@@ -1,5 +1,7 @@
+import { getStore } from "__support__/entities-store";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
+import { generateSchemaId } from "metabase-lib/v1/metadata/utils/schema";
 import {
   createMockDatabase,
   createMockField,
@@ -12,8 +14,9 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { databaseFetched, updateMetadata } from "./actions";
+import { SchemaSchema, TableSchema } from "./schema";
 import {
-  getMetadata,
   getShallowDatabaseSchemas,
   getShallowDatabaseTables,
   getShallowDatabases,
@@ -63,7 +66,7 @@ const entities = createMockEntitiesState({
           id: HIDDEN_TABLE_ID,
           db_id: MULTI_SCHEMA_DB_ID,
           schema: "second",
-          visibility_type: "hidden",
+          data_layer: "hidden",
         }),
       ],
     }),
@@ -78,7 +81,6 @@ function setup() {
 
   return {
     state,
-    metadata: getMetadata(state),
     databases: getShallowDatabases(state),
     schemas: getShallowSchemas(state),
     tables: getShallowTables(state),
@@ -91,42 +93,53 @@ function setup() {
   };
 }
 
-describe("the store's relation selectors", () => {
-  it("should resolve each relation the way the v1 Metadata object hydrates it", () => {
-    const {
-      metadata,
-      databaseSchemas,
-      databaseTables,
-      schemaTables,
-      tableFields,
-    } = setup();
-    const database = metadata.database(MULTI_SCHEMA_DB_ID);
+describe("store relation selectors", () => {
+  it("should resolve each relation from normalized records", () => {
+    const { databaseSchemas, databaseTables, schemaTables, tableFields } =
+      setup();
     const [firstSchema, secondSchema] = databaseSchemas(MULTI_SCHEMA_DB_ID);
 
-    expect(ids(databaseSchemas(MULTI_SCHEMA_DB_ID))).toEqual(
-      ids(database?.getSchemas()),
-    );
-    expect(ids(databaseTables(MULTI_SCHEMA_DB_ID))).toEqual(
-      ids(database?.getTables()),
-    );
-    expect(ids(schemaTables(secondSchema.id))).toEqual(
-      ids(metadata.schema(secondSchema.id)?.tables),
-    );
-    expect(ids(tableFields(ORDERS_ID))).toEqual(
-      ids(metadata.table(ORDERS_ID)?.getFields()),
-    );
-
-    // Guards the comparisons above: two empty lists would also match.
     expect(firstSchema.name).toBe("first");
+    expect(secondSchema.name).toBe("second");
+    expect(ids(databaseTables(MULTI_SCHEMA_DB_ID))).toEqual([101, 102]);
     expect(ids(schemaTables(secondSchema.id))).toEqual([102]);
+    expect(ids(tableFields(ORDERS_ID))).toEqual(
+      entities.tables[ORDERS_ID].fields,
+    );
     expect(tableFields(ORDERS_ID).length).toBeGreaterThan(0);
   });
 
-  it("should leave out hidden tables, like the v1 Metadata object", () => {
-    const { metadata, tables } = setup();
+  it("should list the tables of a schema-less database after its schema list loads", () => {
+    const databaseId = 3;
+    const schemaId = generateSchemaId(databaseId, "");
+    const store = getStore();
+    store.dispatch(
+      databaseFetched(createMockDatabase({ id: databaseId, tables: [] })),
+    );
+    store.dispatch(
+      updateMetadata(
+        [{ ...createMockTable({ id: 301, db_id: databaseId }), schema: null }],
+        [TableSchema],
+      ),
+    );
+    store.dispatch(
+      updateMetadata(
+        [{ id: schemaId, name: "", database: { id: databaseId } }],
+        [SchemaSchema],
+      ),
+    );
+    const schemaTables = getShallowSchemaTables(store.getState());
+
+    expect(ids(schemaTables(schemaId))).toEqual([301]);
+  });
+
+  it("should leave out hidden tables", () => {
+    const { tables, databaseTables } = setup();
 
     expect(tables[HIDDEN_TABLE_ID]).toBeUndefined();
-    expect(metadata.table(HIDDEN_TABLE_ID)).toBeNull();
+    expect(ids(databaseTables(MULTI_SCHEMA_DB_ID))).not.toContain(
+      HIDDEN_TABLE_ID,
+    );
   });
 
   it("should hand out the store's normalized records", () => {

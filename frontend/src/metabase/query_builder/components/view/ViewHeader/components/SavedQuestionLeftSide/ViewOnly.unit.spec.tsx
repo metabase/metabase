@@ -1,20 +1,24 @@
 import userEvent from "@testing-library/user-event";
 
-import { createMockMetadataFromState } from "__support__/metadata";
+import {
+  createMockMetadata,
+  createMockMetadataFromState,
+} from "__support__/metadata";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen } from "__support__/ui";
 import * as Lib from "metabase-lib";
-import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  DEFAULT_TEST_QUERY,
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { Card, Database, Table } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
 import {
-  ORDERS,
   ORDERS_ID,
-  PRODUCTS,
   PRODUCTS_ID,
-  SAMPLE_DB_ID,
   createOrdersTable,
   createProductsTable,
   createSampleDatabase,
@@ -46,14 +50,7 @@ function setup({
   });
 
   const metadata = createMockMetadataFromState(storeInitialState);
-  const isSaved = card.id != null;
-  const question = isSaved
-    ? metadata.question(card.id)
-    : new Question(card, metadata);
-
-  if (!question) {
-    throw new Error("question is null");
-  }
+  const question = new Question(card, metadata);
 
   renderWithProviders(
     <div>
@@ -76,8 +73,6 @@ async function expectPopoverToHaveText(text: string) {
   expect(dialog).toBeInTheDocument();
   expect(dialog).toHaveTextContent(text);
 }
-
-const HIDDEN_VISIBILITY_TYPES = ["hidden", "technical", "cruft"] as const;
 
 const ORDERS_QUERY = (function () {
   const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
@@ -111,6 +106,17 @@ const ORDERS_JOIN_PRODUCTS_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, {
   ],
 });
 
+const SOURCE_CARD_ID = 2;
+
+function createCardProvider(card: Card) {
+  return createMetadataProvider({
+    metadata: createMockMetadata({
+      databases: [createSampleDatabase()],
+      questions: [card],
+    }),
+  });
+}
+
 function createCardFromQuery({
   query,
   ...rest
@@ -124,42 +130,47 @@ function createCardFromQuery({
 describe("ViewOnlyTag", () => {
   describe("cards", () => {
     it("should show the View-only badge when the source card is inaccessible", async () => {
-      setup({
-        card: createCardFromQuery({
-          query: Lib.fromJsQuery(SAMPLE_PROVIDER, {
-            database: SAMPLE_DB_ID,
-            type: "query",
-            query: {
-              "source-table": "card__123",
-            },
-          }),
-        }),
+      const sourceCard = createCardFromQuery({
+        id: SOURCE_CARD_ID,
+        query: Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
       });
+      const query = Lib.createTestQuery(createCardProvider(sourceCard), {
+        stages: [{ source: { type: "card", id: sourceCard.id } }],
+      });
+
+      setup({ card: createCardFromQuery({ query }) });
 
       expect(screen.getByText("View-only")).toBeInTheDocument();
       await expectNoPopover();
     });
 
     it("should show the View-only badge when a joined card is inaccessible", async () => {
-      const query = Lib.fromJsQuery(SAMPLE_PROVIDER, {
-        database: SAMPLE_DB_ID,
-        type: "query",
-        query: {
-          "source-table": ORDERS_ID,
-          joins: [
-            {
-              alias: "Orders Question",
-              fields: "all",
-              // This card does not exist
-              "source-table": "card__123",
-              condition: [
-                "=",
-                ["field", PRODUCTS.ID, null],
-                ["field", ORDERS.PRODUCT_ID, null],
-              ],
-            },
-          ],
-        },
+      const sourceCard = createCardFromQuery({
+        id: SOURCE_CARD_ID,
+        query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+        }),
+      });
+      const query = Lib.createTestQuery(createCardProvider(sourceCard), {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            joins: [
+              {
+                source: { type: "card", id: sourceCard.id },
+                strategy: "left-join",
+                alias: "Orders Question",
+                conditions: [
+                  {
+                    operator: "=",
+                    left: { type: "column", name: "PRODUCT_ID" },
+                    right: { type: "column", name: "ID" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
       });
 
       setup({ card: createCardFromQuery({ query }) });
@@ -169,64 +180,53 @@ describe("ViewOnlyTag", () => {
     });
 
     it("should not show the View-only badge when the source card is accessible", () => {
-      const sourceCard = createMockCard({
-        dataset_query: {
-          type: "query",
-          database: SAMPLE_DB_ID,
-          query: {
-            "source-table": ORDERS_ID,
-          },
-        },
+      const sourceCard = createCardFromQuery({
+        id: SOURCE_CARD_ID,
+        query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: ORDERS_ID } }],
+        }),
+      });
+      const query = Lib.createTestQuery(createCardProvider(sourceCard), {
+        stages: [{ source: { type: "card", id: sourceCard.id } }],
       });
       setup({
         questions: [sourceCard],
-        card: createMockCard({
-          dataset_query: {
-            type: "query",
-            database: SAMPLE_DB_ID,
-            query: {
-              // This card does not exist
-              "source-table": `card__${sourceCard.id}`,
-            },
-          },
-        }),
+        card: createCardFromQuery({ query }),
       });
 
       expect(screen.queryByText("View-only")).not.toBeInTheDocument();
     });
 
     it("should not show the View-only badge when the joined card is accessible", () => {
-      const sourceCard = createMockCard({
-        dataset_query: {
-          type: "query",
-          database: SAMPLE_DB_ID,
-          query: {
-            "source-table": PRODUCTS_ID,
+      const sourceCard = createCardFromQuery({
+        id: SOURCE_CARD_ID,
+        query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+        }),
+      });
+      const query = Lib.createTestQuery(createCardProvider(sourceCard), {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            joins: [
+              {
+                source: { type: "card", id: sourceCard.id },
+                strategy: "left-join",
+                conditions: [
+                  {
+                    operator: "=",
+                    left: { type: "column", name: "PRODUCT_ID" },
+                    right: { type: "column", name: "ID" },
+                  },
+                ],
+              },
+            ],
           },
-        },
+        ],
       });
       setup({
-        card: createMockCard({
-          dataset_query: {
-            type: "query",
-            database: SAMPLE_DB_ID,
-            query: {
-              "source-table": ORDERS_ID,
-              joins: [
-                {
-                  alias: "Orders Question",
-                  fields: "all",
-                  "source-table": `card__${sourceCard.id}`,
-                  condition: [
-                    "=",
-                    ["field", PRODUCTS.ID, null],
-                    ["field", ORDERS.PRODUCT_ID, null],
-                  ],
-                },
-              ],
-            },
-          },
-        }),
+        questions: [sourceCard],
+        card: createCardFromQuery({ query }),
       });
 
       expect(screen.queryByText("View-only")).not.toBeInTheDocument();
@@ -234,52 +234,48 @@ describe("ViewOnlyTag", () => {
   });
 
   describe("tables", () => {
-    for (const visibility_type of HIDDEN_VISIBILITY_TYPES) {
-      it(`should show the View-only badge when the source table is ${visibility_type}`, async () => {
-        setup({
-          card: createCardFromQuery({ query: ORDERS_JOIN_PRODUCTS_QUERY }),
-          tables: [
-            createOrdersTable({ visibility_type }),
-            createProductsTable({ visibility_type: null }),
-          ],
-        });
-
-        expect(screen.getByText("View-only")).toBeInTheDocument();
-        await expectPopoverToHaveText(
-          "One of the administrators hid the source table “Orders”, making this question view-only.",
-        );
+    it("should show the View-only badge when the source table is hidden", async () => {
+      setup({
+        card: createCardFromQuery({ query: ORDERS_JOIN_PRODUCTS_QUERY }),
+        tables: [
+          createOrdersTable({ data_layer: "hidden" }),
+          createProductsTable(),
+        ],
       });
 
-      it(`should show the View-only badge when a joined table is ${visibility_type}`, async () => {
-        setup({
-          card: createCardFromQuery({ query: ORDERS_JOIN_PRODUCTS_QUERY }),
-          tables: [
-            createOrdersTable({ visibility_type: null }),
-            createProductsTable({ visibility_type }),
-          ],
-        });
+      expect(screen.getByText("View-only")).toBeInTheDocument();
+      await expectPopoverToHaveText(
+        "One of the administrators hid the source table “Orders”, making this question view-only.",
+      );
+    });
 
-        expect(screen.getByText("View-only")).toBeInTheDocument();
-        await expectPopoverToHaveText(
-          "One of the administrators hid the source table “Products”, making this question view-only.",
-        );
+    it("should show the View-only badge when a joined table is hidden", async () => {
+      setup({
+        card: createCardFromQuery({ query: ORDERS_JOIN_PRODUCTS_QUERY }),
+        tables: [
+          createOrdersTable(),
+          createProductsTable({ data_layer: "hidden" }),
+        ],
       });
-    }
+
+      expect(screen.getByText("View-only")).toBeInTheDocument();
+      await expectPopoverToHaveText(
+        "One of the administrators hid the source table “Products”, making this question view-only.",
+      );
+    });
   });
 
   describe("implicit joins", () => {
-    for (const visibility_type of HIDDEN_VISIBILITY_TYPES) {
-      it(`should not show the View-only badge when an implicitly joined table is ${visibility_type}`, async () => {
-        setup({
-          card: createCardFromQuery({ query: ORDERS_QUERY }),
-          tables: [
-            createOrdersTable({ visibility_type: null }),
-            createProductsTable({ visibility_type }),
-          ],
-        });
-
-        expect(screen.queryByText("View-only")).not.toBeInTheDocument();
+    it("should not show the View-only badge when an implicitly joined table is hidden", async () => {
+      setup({
+        card: createCardFromQuery({ query: ORDERS_QUERY }),
+        tables: [
+          createOrdersTable(),
+          createProductsTable({ data_layer: "hidden" }),
+        ],
       });
-    }
+
+      expect(screen.queryByText("View-only")).not.toBeInTheDocument();
+    });
   });
 });

@@ -2,6 +2,9 @@ name: Prepare back-end environment
 description: |
   Prepare the backend. Installs jdk, Clojure, and fetches the cache for m2.
 inputs:
+  restore-app-db-snapshots:
+    description: Restore pinned app DB snapshots for backend tests
+    default: "false"
   java-version:
     required: true
     default: "25"
@@ -14,6 +17,13 @@ runs:
       with:
         java-version: ${{ inputs.java-version }}
         distribution: "temurin"
+    # setup-java may set JAVA_HOME to a symlink to the JDK.
+    # environ warns when that differs from the JVM's resolved java.home, so point JAVA_HOME at the real path.
+    - name: Resolve JAVA_HOME to the JDK's real path
+      shell: bash
+      run: |
+        resolved="$(realpath -e "${JAVA_HOME:?}")"
+        echo "JAVA_HOME=$resolved" >> "$GITHUB_ENV"
     - name: Cache spec
       id: cache-spec
       shell: bash
@@ -70,3 +80,16 @@ runs:
         path: ${{ steps.cache-spec.outputs.m2-path }}
         key: ${{ steps.cache-spec.outputs.m2-key }}
         restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
+
+    # The M2 cache contains bin/bb. On a cache miss, or if the version is wrong, bin/mage downloads it.
+    - name: Make sure that Babashka is installed
+      shell: bash
+      run: ./bin/mage -h > /dev/null
+
+    - name: Restore app DB snapshots
+      if: inputs.restore-app-db-snapshots == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: ~/.cache/metabase/app-db-snapshots
+        key: app-db-snapshots-${{ hashFiles('test_resources/app_db_snapshots/SHA256SUMS') }}
+        restore-keys: app-db-snapshots-

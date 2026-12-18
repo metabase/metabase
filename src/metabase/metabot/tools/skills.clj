@@ -9,6 +9,8 @@
    [metabase.metabot.skills :as skills]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
+   [metabase.metabot.util :as metabot.u]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -62,7 +64,9 @@
           (log/info "Skill not available to current request" {:id id})
           (log/info "Unknown skill requested by load_skill"))
         (unknown-skill! {:id id :loadable (loadable-skill-ids)}))
-      {:output (format "<skill id=\"%s\">\n%s\n</skill>" (name (:id skill)) (:body skill))}))
+      {:output (format "<skill id=\"%s\">\n%s\n</skill>"
+                       (name (:id skill))
+                       (metabot.u/apply-application-name (:body skill)))}))
 
   tools/BatchedTool
   (batched-declaration [_ declared]
@@ -80,7 +84,7 @@
 
   (compose [_ entries _ctx]
     ;; Only the first failure lists the loadable skills, so they appear once and survive the runtime's length limit
-    (let [first-failed (first (keep-indexed (fn [i entry] (when (:failed? entry) i)) entries))]
+    (let [first-failed (u/index-of :failed? entries)]
       {:output (str/join "\n\n" (map-indexed (fn [i {:keys [failed? output error]}]
                                                (if (and failed? (not= i first-failed))
                                                  (not-loadable-text (get-in error [:data :id]))

@@ -13,13 +13,13 @@ import { initializePlugin as initializeApplicationPermissions } from "./applicat
 import { initializePlugin as initializeAuditApp } from "./audit_app";
 import { initializePlugin as initializeAuth } from "./auth";
 import { initializePlugin as initializeCaching } from "./caching";
-import { initializePlugin as initializeCleanUp } from "./clean_up";
-import { initializePlugin as initializeCollections } from "./collections";
+import { initializePlugin as initializeCollectionCleanup } from "./collection-cleanup";
+import { initializePlugin as initializeContentVerification } from "./content-verification";
 import { initializePlugin as initializeContentTranslation } from "./content_translation";
-import { initializePlugin as initializeContentVerification } from "./content_verification";
 import { initializePlugin as initializeCustomViz } from "./custom_viz";
 import { initializePlugin as initializeDataApps } from "./data-apps";
 import { initializePlugin as initializeLibrary } from "./data-studio/library";
+import { initializePlugin as initializeDataTesting } from "./data-testing";
 import { initializePlugin as initializeDatabaseReplication } from "./database_replication";
 import { initializePlugin as initializeDatabaseRouting } from "./database_routing";
 import { initializePlugin as initializeDependencies } from "./dependencies";
@@ -31,13 +31,14 @@ import { initializePlugin as initializeFeatureLevelPermissions } from "./feature
 import { initializePlugin as initializeGroupManagers } from "./group_managers";
 import { initializePlugin as initializeMetabot } from "./metabot";
 import { initializePlugin as initializeModelPersistence } from "./model_persistence";
-import { initializePlugin as initializeModeration } from "./moderation";
 import { initializePlugin as initializeMonitorApiKeyUsage } from "./monitor/api-key-usage";
 import { initializePlugin as initializeMonitorContentDiagnostics } from "./monitor/content-diagnostics";
 import { initializePlugin as initializeMonitorDependencyDiagnostics } from "./monitor/dependency-diagnostics";
 import { initializePlugin as initializeMonitorSessionManagement } from "./monitor/session-management";
 import { initializePlugin as initializeTools } from "./monitor/tools";
 import { initializePlugin as initializeMultiFactorAuth } from "./multi_factor_auth";
+import { initializePlugin as initializeOfficialCollections } from "./official-collections";
+import { initializePlugin as initializePermissionPreview } from "./permission_preview";
 import { initializePlugin as initializeRemoteSync } from "./remote_sync";
 import { initializePlugin as initializeReplacement } from "./replacement";
 import { initializePlugin as initializeResourceDownloads } from "./resource_downloads";
@@ -54,10 +55,10 @@ import { initializePlugin as initializeTenants } from "./tenants";
 import { initializePlugin as initializeTransforms } from "./transforms";
 import { initializePlugin as initializeTransformsInspector } from "./transforms-inspector";
 import { initializePlugin as initializeTransformsPython } from "./transforms-python";
-import { initializePlugin as initializeTransformsTesting } from "./transforms-testing";
 import { initializePlugin as initializeUploadManagement } from "./upload_management";
 import { initializePlugin as initializeUserProvisioning } from "./user_provisioning";
 import { initializePlugin as initializeWhitelabel } from "./whitelabel";
+import { initializePlugin as initializeWorkspaces } from "./workspaces";
 import { initializePlugin as initializeWritableConnection } from "./writable_connection";
 
 /**
@@ -72,8 +73,7 @@ export function initializePlugins() {
   initializeAuditApp();
   initializeAuth();
   initializeCaching();
-  initializeCleanUp();
-  initializeCollections();
+  initializeCollectionCleanup();
   initializeContentTranslation();
   initializeContentVerification();
   initializeCustomViz();
@@ -90,12 +90,13 @@ export function initializePlugins() {
   initializeLibrary();
   initializeMetabot();
   initializeModelPersistence();
-  initializeModeration();
   initializeMonitorApiKeyUsage();
   initializeMonitorContentDiagnostics();
   initializeMonitorDependencyDiagnostics();
   initializeMonitorSessionManagement();
   initializeMultiFactorAuth();
+  initializeOfficialCollections();
+  initializePermissionPreview();
   initializeRemoteSync();
   initializeReplacement();
   initializeResourceDownloads();
@@ -112,10 +113,11 @@ export function initializePlugins() {
   initializeTools();
   initializeTransforms();
   initializeTransformsInspector();
-  initializeTransformsTesting();
+  initializeDataTesting();
   initializeTransformsPython();
   initializeUploadManagement();
   initializeUserProvisioning();
   initializeWhitelabel();
+  initializeWorkspaces();
   initializeWritableConnection();
 }

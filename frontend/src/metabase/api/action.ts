@@ -5,6 +5,7 @@ import type {
   CreateActionRequest,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
+  ExecuteUnsavedActionRequest,
   GetActionRequest,
   ListActionsRequest,
   ParametersForActionExecution,
@@ -24,6 +25,7 @@ import {
   provideActionListTags,
   provideActionTags,
 } from "./tags";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 export const actionApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -41,6 +43,18 @@ export const actionApi = Api.injectEndpoints({
         url: `/api/action/${id}`,
       }),
       providesTags: (action) => (action ? provideActionTags(action) : []),
+      onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
+        handleLoadedByEntityId(id, queryFulfilled, (action) =>
+          dispatch(
+            actionApi.util.upsertQueryEntries([
+              {
+                endpointName: "getAction",
+                arg: { ...params, id: action.id },
+                value: action,
+              },
+            ]),
+          ),
+        ),
     }),
     createAction: builder.mutation<WritebackAction, CreateActionRequest>({
       query: (body) => ({
@@ -149,6 +163,16 @@ export const actionApi = Api.injectEndpoints({
         body: { parameters },
       }),
     }),
+    executeUnsavedAction: builder.mutation<
+      ActionExecutionResult,
+      ExecuteUnsavedActionRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/action/execute",
+        body,
+      }),
+    }),
     prefetchActionValues: builder.query<
       ParametersForActionExecution,
       PrefetchActionValuesRequest
@@ -190,6 +214,7 @@ export const actionApi = Api.injectEndpoints({
 
 export const {
   useGetActionQuery,
+  useLazyGetActionQuery,
   useListActionsQuery,
   useListPublicActionsQuery,
   useCreateActionMutation,
@@ -203,6 +228,7 @@ export const {
     deleteActionPublicLink,
     createActionPublicLink,
     executeAction,
+    executeUnsavedAction,
     prefetchActionValues,
     executeDashcardAction,
     prefetchDashcardValues,

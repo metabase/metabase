@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import cx from "classnames";
 import type { MouseEvent } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -159,10 +160,10 @@ export const DropdownSidebarFilter = ({
         </Box>
       </Popover.Target>
 
-      <Popover.Dropdown data-testid="popover">
+      <Popover.Dropdown className={S.dropdown} data-testid="popover">
         <EventSandbox className={S.eventSandbox}>
           {popoverWidth && (
-            <Stack mah="50vh">
+            <Stack mih={0} mah="50vh">
               <ContentComponent
                 value={value}
                 onChange={(selected) => onApplyFilter(selected)}

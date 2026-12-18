@@ -10,6 +10,7 @@ import _ from "underscore";
 
 import { datasetApi } from "metabase/api/dataset";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
+import { isEmbedPreview } from "metabase/embedding/config";
 import type { DownloadsState, State } from "metabase/redux/store";
 import { createAsyncThunk } from "metabase/redux/utils";
 import { getTokenFeature } from "metabase/settings";
@@ -29,6 +30,7 @@ import {
 import { getCardKey } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type {
+  CardDisplayType,
   DashCardId,
   Dashboard,
   DashboardId,
@@ -389,7 +391,9 @@ const getEmbedQuestionParams = (
 
   return {
     method: "GET",
-    url: Urls.embedCard(token, type),
+    url: isEmbedPreview()
+      ? `/api/embed/card/${token}/query/${type}`
+      : Urls.embedCard(token, type),
     params: new URLSearchParams({
       parameters: JSON.stringify(downloadParameters),
       ..._.mapObject(exportParams, (value) => String(value)),
@@ -445,6 +449,7 @@ const getInternalQuestionParams = (
 const getAdHocQuestionParams = (
   type: string,
   result: Dataset,
+  display: CardDisplayType,
   visualizationSettings: VisualizationSettings | undefined,
   exportParams: ExportParams,
 ): DownloadQueryResultsParams => ({
@@ -452,6 +457,7 @@ const getAdHocQuestionParams = (
   url: `/api/dataset/${type}`,
   body: {
     query: _.omit(result?.json_query ?? {}, "constraints"),
+    display,
     visualization_settings: visualizationSettings ?? {},
     ...exportParams,
   },
@@ -563,6 +569,7 @@ export const getDatasetParams = ({
     return getAdHocQuestionParams(
       type,
       result,
+      question.display(),
       visualizationSettings,
       exportParams,
     );

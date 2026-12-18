@@ -73,7 +73,7 @@ export function BrokenDependentsSection({
     <Stack role="region" aria-label={getDependentErrorNodesLabel()}>
       <Group justify="space-between" wrap="nowrap">
         <Group gap="sm" wrap="nowrap">
-          <Badge color="negative" size="sm">
+          <Badge color="negative" size="lg">
             {count}
           </Badge>
           <Title order={5}>
@@ -92,6 +92,7 @@ export function BrokenDependentsSection({
               filterOptions={filterOptions}
               availableGroupTypes={BROKEN_DEPENDENTS_GROUP_TYPES}
               isCompact
+              compactSize="md"
               hasDefaultFilterOptions={hasDefaultFilterOptions}
               onFilterOptionsChange={setFilterOptions}
             />

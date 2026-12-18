@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.parameters.field-test
+(ns metabase.parameters.field-test
   (:require
    [clojure.test :refer :all]
    [metabase.parameters.field :as parameters.field]
@@ -7,7 +7,7 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
-(deftest ^:parallel search-values-test
+(deftest ^:parallel ^:mb/driver-tests search-values-test
   (testing "make sure `search-values` works on with our various drivers"
     (mt/test-drivers (mt/normal-drivers)
       (is (= [[1 "Red Medicine"]
@@ -19,7 +19,7 @@
                                               "Red"
                                               nil)))))))
 
-(deftest ^:parallel search-values-test-2
+(deftest ^:parallel ^:mb/driver-tests search-values-test-2
   (testing "make sure `search-values` works on with our various drivers"
     (tqpt/test-timeseries-drivers
       (is (= (sort-by first [["139" "Red Medicine"]
@@ -40,7 +40,7 @@
                   (mapv #(update % 0 str))
                   (sort-by first)))))))
 
-(deftest ^:parallel search-values-test-3
+(deftest ^:parallel ^:mb/driver-tests search-values-test-3
   (testing "make sure limit works"
     (mt/test-drivers (mt/normal-drivers)
       (is (= [[1 "Red Medicine"]]
@@ -51,7 +51,7 @@
                                               "Red"
                                               1)))))))
 
-(deftest ^:parallel search-values-with-field-same-as-search-field-test
+(deftest ^:parallel ^:mb/driver-tests search-values-with-field-same-as-search-field-test
   (testing "make sure it also works if you use the same Field twice"
     (mt/test-drivers (mt/normal-drivers)
       (is (= [["Fred 62"] ["Red Medicine"]]
@@ -60,7 +60,7 @@
                                              "Red"
                                              nil))))))
 
-(deftest ^:parallel search-values-with-field-same-as-search-field-test-2
+(deftest ^:parallel ^:mb/driver-tests search-values-with-field-same-as-search-field-test-2
   (testing "make sure it also works if you use the same Field twice"
     (tqpt/test-timeseries-drivers
       (is (= [["Fred 62"] ["Red Medicine"]]
@@ -80,13 +80,13 @@
       ;; Another field review.email => you set it up so that it's a FK to user.email
       ;; And the desired behavior is you can search for review.email, where the query
       ;; should query for email from user.email
-      (t2/update! :model/Field (mt/id :categories :name) {:semantic_type :type/PK})
-      (t2/update! :model/Field (mt/id :users :name) {:semantic_type      :type/FK
-                                                     :has_field_values   "search"
-                                                     :fk_target_field_id (mt/id :categories :name)})
+      (t2/update! :model/Field :id (mt/id :categories :name) {:semantic_type :type/PK})
+      (t2/update! :model/Field :id (mt/id :users :name) {:semantic_type      :type/FK
+                                                         :has_field_values   "search"
+                                                         :fk_target_field_id (mt/id :categories :name)})
       (is (= [["African"]]
-             (parameters.field/search-values (t2/select-one :model/Field (mt/id :users :name))
-                                             (t2/select-one :model/Field (mt/id :users :name))
+             (parameters.field/search-values (t2/select-one :model/Field :id (mt/id :users :name))
+                                             (t2/select-one :model/Field :id (mt/id :users :name))
                                              "African"
                                              nil))))))
 
@@ -106,3 +106,16 @@
                                        {:query/query-canceled? true})))))
       (is (= [:error]
              (search (ex-info "Error executing query: Code: 47. DB::Exception: Identifier cannot be resolved" {})))))))
+
+(deftest ^:mb/driver-tests search-values-from-field-id-reports-more-values-at-cap-test
+  (mt/test-driver :h2
+    (testing "fetch without query that fills field-search cap reports more values (#76143)"
+      (mt/with-test-user :rasta
+        (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :people :name) nil)]
+          (is (= 1000 (count values)))
+          (is (true? has_more_values)))))
+    (testing "fetch without query below field-search cap reports no more values"
+      (mt/with-test-user :rasta
+        (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :categories :name) nil)]
+          (is (< (count values) 1000))
+          (is (false? has_more_values)))))))

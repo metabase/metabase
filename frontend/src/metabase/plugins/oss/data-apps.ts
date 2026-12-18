@@ -7,9 +7,16 @@ import { definePluginSlot } from "../slot";
 
 export type DataAppsPlugin = {
   isEnabled: boolean;
-  getRoutes: () => ReactNode | null;
+  getRoutes: (IsAdmin: ComponentType) => ReactNode | null;
   getDataStudioRoutes: (IsAdmin: ComponentType) => ReactNode | null;
-  MainNavbarSection: ComponentType<{ onItemSelect: () => void }>;
+  EmbedDataAppPicker: ComponentType<{
+    value: string | null;
+    onChange: (path: string) => void;
+  }>;
+  MainNavbarSection: ComponentType<{
+    dataApps: DataApp[];
+    onItemSelect: () => void;
+  }>;
   /**
    * The data apps the user can read. `data` is undefined until the list loads, and always without the data apps
    * feature. With `skip`, or without the feature, it sends no request.
@@ -26,6 +33,7 @@ const getDefaultPluginDataApps = (): DataAppsPlugin => ({
   getRoutes: () => null,
   getDataStudioRoutes: () => null,
   MainNavbarSection: PluginPlaceholder,
+  EmbedDataAppPicker: PluginPlaceholder,
   useDataApps: () => ({ data: undefined, isLoading: false }),
 });
 

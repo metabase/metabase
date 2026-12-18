@@ -2,7 +2,9 @@
   "Tests for /api/session"
   (:require
    [clj-http.client :as http]
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.appearance.core :as appearance]
    [metabase.auth-identity.core :as auth-identity]
@@ -14,6 +16,8 @@
    [metabase.session.models.session :as session]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.settings.models.setting]
+   [metabase.sso.core :as sso]
+   [metabase.sso.ldap :as ldap]
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.sso.ldap.default-implementation]
    [metabase.sso.settings]
@@ -27,7 +31,7 @@
    [metabase.util.json :as json]
    [metabase.util.jvm :as u.jvm]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.string :as string]
+   [metabase.util.password :as u.password]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -147,6 +151,66 @@
           wrong-password-resp (mt/client :post 401 "session" (-> (mt/user->credentials :rasta)
                                                                  (assoc :password "whatever-UP12!!")))]
       (is (= wrong-password-resp unknown-email-resp)))))
+
+(defmacro ^:private with-password-login-disabled!
+  "Run `body` with Google Sign-In enabled and password login disabled."
+  [& body]
+  `(mt/with-premium-features #{:disable-password-login}
+     (mt/with-temporary-setting-values [~'google-auth-client-id "pretend-client-id.apps.googleusercontent.com"
+                                        ~'google-auth-enabled   true
+                                        ~'enable-password-login false
+                                        ~'mfa-enforcement       :off]
+       ~@body)))
+
+(defn- do-with-each-throttling-mode!
+  "Call `thunk` with session throttling on, then off, with fresh throttlers each time."
+  [thunk]
+  (doseq [throttling-disabled? [false true]]
+    (testing (str "throttling-disabled? " throttling-disabled?)
+      (with-redefs [api.session/throttling-disabled? throttling-disabled?]
+        (api.session/reset-throttlers-for-testing!)
+        (thunk)))))
+
+(deftest login-password-disabled-same-response-for-any-password-test
+  (testing "POST /api/session with password login disabled answers a right, a wrong and an unknown login alike"
+    (mt/with-temp [:model/User {email :email, user-id :id} {}]
+      (auth-identity/set-password! user-id "rightPassUP12!!")
+      (with-password-login-disabled!
+        (do-with-each-throttling-mode!
+         (fn []
+           (doseq [[username password] [[email "rightPassUP12!!"]
+                                        [email "wrongPassUP12!!"]
+                                        ["no-such-user@metabase.test" "rightPassUP12!!"]]]
+             (testing (str username " " password)
+               (is (= {:errors {:password "did not match, or password login is disabled"}}
+                      (mt/client :post 401 "session" {:username username, :password password})))))))))))
+
+(deftest login-password-disabled-hides-forced-reset-test
+  (testing "POST /api/session with password login disabled does not tell a right password that a reset is required"
+    (mt/with-temp [:model/User {email :email, user-id :id} {}]
+      (auth-identity/set-password! user-id "rightPassUP12!!")
+      (t2/update! :model/AuthIdentity :user_id user-id :provider "password"
+                  {:expires_at (t/minus (t/offset-date-time) (t/days 1))})
+      (with-password-login-disabled!
+        (is (= {:errors {:password "did not match, or password login is disabled"}}
+               (mt/client :post 401 "session" {:username email, :password "rightPassUP12!!"})))))))
+
+(deftest login-password-disabled-skips-password-check-test
+  (testing "POST /api/session with password login disabled refuses a login without checking its password"
+    (mt/with-temp [:model/User {email :email, user-id :id} {}]
+      (auth-identity/set-password! user-id "rightPassUP12!!")
+      (let [checks          (atom 0)
+            verify-password (mt/original-fn #'u.password/verify-password)]
+        (mt/with-dynamic-fn-redefs [u.password/verify-password (fn [& args]
+                                                                 (swap! checks inc)
+                                                                 (apply verify-password args))]
+          (testing "control: with password login enabled, the login checks the password"
+            (mt/client :post 200 "session" {:username email, :password "rightPassUP12!!"})
+            (is (= 1 @checks)))
+          (reset! checks 0)
+          (with-password-login-disabled!
+            (mt/client :post 401 "session" {:username email, :password "rightPassUP12!!"})
+            (is (zero? @checks))))))))
 
 (deftest login-throttling-test
   (testing (str "Test that people get blocked from attempting to login if they try too many times (Check that"
@@ -437,6 +501,33 @@
                      (:email sso-user)
                      (re-pattern "single sign-on")))))))))))
 
+(deftest forgot-password-sso-user-with-used-password-test
+  (testing "POST /api/session/forgot_password - SSO user with enabled provider gets link only for used password, expired or not"
+    (doseq [[password-attrs expected-body] [[{:last_used_at (t/offset-date-time)}
+                                             "Click the button below to reset the password"]
+                                            [{} "You're using Google to log in to"]
+                                            [{:last_used_at (t/offset-date-time)
+                                              :expires_at   (t/minus (t/offset-date-time) (t/days 1))}
+                                             "Click the button below to reset the password"]]]
+      (testing (pr-str password-attrs)
+        (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
+                                    (let [orig (mt/original-fn #'api.session/forgot-password-impl)]
+                                      (fn [& args] (u/deref-with-timeout (apply orig args) 1000)))]
+          (mt/with-temp [:model/User sso-user {:first_name "sso"
+                                               :last_name  "user"
+                                               :email      "sso-password-user@example.com"
+                                               :sso_source :google}
+                         :model/AuthIdentity _ (merge {:user_id     (:id sso-user)
+                                                       :provider    "password"
+                                                       :credentials {:plaintext_password "somePassword12!!"}}
+                                                      password-attrs)]
+            (mt/with-temporary-setting-values [site-url              "http://test.example.com"
+                                               google-auth-client-id "pretend-client-id.apps.googleusercontent.com"
+                                               google-auth-enabled   true]
+              (mt/with-fake-inbox
+                (mt/client :post 204 "session/forgot_password" {:email (:email sso-user)})
+                (is (mt/received-email-body? (:email sso-user) (re-pattern expected-body)))))))))))
+
 (deftest forgot-password-event-test
   (mt/with-premium-features #{:audit-app}
     (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
@@ -484,7 +575,7 @@
                        :new {:password (:new password)
                              :username email}}]
             (mt/client :post 200 "session" (:old creds))
-            (is (=? {:session_id string/valid-uuid?
+            (is (=? {:session_id u/uuid-string?
                      :success    true}
                     (mt/client :post 200 "session/reset_password" {:token    token
                                                                    :password (:new password)})))
@@ -522,7 +613,7 @@
           (let [password {:old "password"
                           :new "whateverUP12!!"}]
             (mt/with-temp [:model/User {:keys [id]} {}]
-              (t2/update! :model/User id {:last_login :%now})
+              (t2/update! :model/User :id id {:last_login [:now]})
               (let [token       (auth-identity/create-password-reset! id)
                     reset-token (auth-identity/reset-token-hash id)]
                 (mt/client :post 200 "session/reset_password" {:token    token
@@ -553,7 +644,7 @@
       (let [uid (mt/user->id :rasta)
             token (auth-identity/create-password-reset! uid)
             ai (t2/select-one :model/AuthIdentity :user_id uid :provider "emailed-secret-password-reset")]
-        (t2/update! :model/AuthIdentity (:id ai)
+        (t2/update! :model/AuthIdentity :id (:id ai)
                     {:credentials (assoc (:credentials ai) :expires_at (java.time.Instant/ofEpochMilli 0))})
         (is (=? {:errors {:password "Invalid reset token"}}
                 (mt/client :post 400 "session/reset_password" {:token    token
@@ -593,7 +684,7 @@
         ;; read core_session directly: auth_identity_id is the column session listing joins the provider on
         (let [password-identity-id (t2/select-one-pk :model/AuthIdentity :user_id (:id user) :provider "password")
               sessions             (t2/query {:select [:id :auth_identity_id]
-                                              :from   [:core_session]
+                                              :from   [(t2/table-name :model/Session)]
                                               :where  [:and [:= :user_id (:id user)] [:= :ended_at nil]]})]
           (is (=? {:end_reason "password-change", :key_hashed nil}
                   (t2/select-one :model/Session :id (:id stale-session)))
@@ -604,10 +695,85 @@
               "the new session is attributed to an auth identity")
           (is (= password-identity-id (:auth_identity_id (first sessions)))
               "the new session is attributed to the password identity the reset just wrote")
-          (is (some? (t2/select-one-fn :last_used_at :model/AuthIdentity password-identity-id))
+          (is (some? (t2/select-one-fn :last_used_at :model/AuthIdentity :id password-identity-id))
               "completing the reset counts as a use of the password identity")
           (is (nil? (t2/select-one :model/AuthIdentity :user_id (:id user) :provider "emailed-secret-password-reset"))
               "the consumed reset identity is still deleted"))))))
+
+(deftest reset-password-refuses-current-password-test
+  (testing "POST /api/session/reset_password refuses, and changes nothing, when the new password is the current one"
+    (mt/with-temp [:model/User user {}]
+      (auth-identity/set-password! (:id user) "whateverUP12!!")
+      (let [token (auth-identity/create-password-reset! (:id user))]
+        (is (= {:errors {:password "New password must be different from your current password."}}
+               (mt/client :post 400 "session/reset_password" {:token token :password "whateverUP12!!"})))
+        (is (some? (t2/select-one :model/AuthIdentity :user_id (:id user) :provider "emailed-secret-password-reset"))
+            "the reset token is not consumed, so the user can retry with a different password")
+        (is (=? {:success true}
+                (mt/client :post 200 "session/reset_password" {:token token :password "somethingElseUP12!!"})))))))
+
+(deftest reset-password-bad-tokens-cost-same-bcrypt-work-test
+  (testing "POST /api/session/reset_password and GET /api/session/password_reset_token_valid run the same number of bcrypt checks for every token that gets the same answer"
+    (mt/with-temp [:model/User {idle-id :id} {}
+                   :model/User {pending-id :id} {}
+                   :model/User {expired-id :id} {}
+                   :model/User {inactive-id :id} {}]
+      (auth-identity/create-password-reset! pending-id)
+      (let [expired-token  (auth-identity/create-password-reset! expired-id)
+            inactive-token (auth-identity/create-password-reset! inactive-id)
+            expired-ai     (t2/select-one :model/AuthIdentity :user_id expired-id :provider "emailed-secret-password-reset")
+            checks         (atom 0)
+            bcrypt         (mt/original-fn #'u.password/bcrypt-verify)
+            invalid-token  {"malformed"           "not-a-token"
+                            "zero user id"        "0_abc"
+                            "no pending reset"    (str idle-id "_" (random-uuid))
+                            "wrong secret"        (str pending-id "_" (random-uuid))
+                            "expired"             expired-token}
+            cost           (fn [f] (reset! checks 0) (f) @checks)]
+        (t2/update! :model/AuthIdentity :id (:id expired-ai)
+                    {:credentials (assoc (:credentials expired-ai) :expires_at (t/minus (t/instant) (t/days 1)))})
+        (t2/update! :model/User :id inactive-id {:is_active false})
+        (mt/with-dynamic-fn-redefs [u.password/bcrypt-verify (fn [token hash] (swap! checks inc) (bcrypt token hash))]
+          (testing "reset_password answering Invalid reset token"
+            (let [costs (into {} (for [[label token] (assoc invalid-token "deactivated user" inactive-token)]
+                                   [label (cost #(is (= {:errors {:password "Invalid reset token"}}
+                                                        (mt/client :post 400 "session/reset_password"
+                                                                   {:token token :password "SomePassword12!!"}))))]))]
+              (is (apply = (vals costs)) (pr-str costs))))
+          (testing "password_reset_token_valid answering false"
+            (let [costs (into {} (for [[label token] (assoc invalid-token "deactivated user" inactive-token)]
+                                   [label (cost #(is (= {:valid false, :password_reset_required false}
+                                                        (mt/client :get 200 "session/password_reset_token_valid" :token token))))]))]
+              (is (apply = (vals costs)) (pr-str costs)))))))))
+
+(deftest reset-password-changes-nothing-for-deactivated-user-test
+  (testing "POST /api/session/reset_password answers like an invalid token, and changes nothing, for a user deactivated after the token was sent"
+    (mt/with-temp [:model/User user {}]
+      (auth-identity/set-password! (:id user) "currentPassUP12!!")
+      (let [token (auth-identity/create-password-reset! (:id user))]
+        (t2/update! :model/User :id (:id user) {:is_active false})
+        (doseq [password ["currentPassUP12!!" "somethingElseUP12!!"]]
+          (testing password
+            (is (= {:errors {:password "Invalid reset token"}}
+                   (mt/client :post 400 "session/reset_password" {:token token :password password})))))
+        (is (:success? (auth-identity/authenticate :provider/password {:email (:email user) :password "currentPassUP12!!"}))
+            "the current password still works")
+        (is (some? (t2/select-one :model/AuthIdentity :user_id (:id user) :provider "emailed-secret-password-reset"))
+            "the reset token is not consumed")))))
+
+(deftest reset-password-compares-against-token-user-after-email-change-test
+  (testing "POST /api/session/reset_password compares with the password of the token's user, not of whoever now has the email the token was sent to"
+    (mt/with-temp [:model/User user  {:email "reset-owner@metabase.com"}
+                   :model/User other {:email "reset-other@metabase.com"}]
+      (auth-identity/set-password! (:id user) "ownerPassUP12!!")
+      (auth-identity/set-password! (:id other) "otherPassUP12!!")
+      (let [token (auth-identity/create-password-reset! (:id user))]
+        (t2/update! :model/User :id (:id user) {:email "reset-owner-moved@metabase.com"})
+        (t2/update! :model/User :id (:id other) {:email "reset-owner@metabase.com"})
+        (is (= {:errors {:password "New password must be different from your current password."}}
+               (mt/client :post 400 "session/reset_password" {:token token :password "ownerPassUP12!!"})))
+        (is (=? {:success true}
+                (mt/client :post 200 "session/reset_password" {:token token :password "otherPassUP12!!"})))))))
 
 (deftest reset-password-refused-when-password-login-disabled-test
   (testing "POST /api/session/reset_password refuses, and changes nothing, when password login is disabled"
@@ -634,22 +800,74 @@
               (is (some? (t2/select-one :model/AuthIdentity :user_id (:id user) :provider "emailed-secret-password-reset"))
                   "the reset token is not consumed"))))))))
 
+(deftest forgot-password-ldap-user-test
+  (testing "POST /api/session/forgot_password - LDAP user with used password gets link only when directory lacks them"
+    (ldap.test/with-ldap-server!
+      (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
+                                  (let [orig (mt/original-fn #'api.session/forgot-password-impl)]
+                                    (fn [& args] (u/deref-with-timeout (apply orig args) 5000)))]
+        (doseq [[email sso-source expected-body] [["sally.brown@metabase.com" :ldap #"single sign-on"]
+                                                  ["sally.brown@metabase.com" nil #"single sign-on"]
+                                                  ["removed-ldap-user@metabase.com" :ldap
+                                                   #"Click the button below to reset the password"]]]
+          (testing (pr-str [email sso-source])
+            (mt/with-temp [:model/User user {:email email :sso_source sso-source}
+                           :model/AuthIdentity _ {:user_id      (:id user)
+                                                  :provider     "password"
+                                                  :credentials  {:plaintext_password "somePassword12!!"}
+                                                  :last_used_at (t/offset-date-time)}]
+              (mt/with-temporary-setting-values [site-url "http://test.example.com"]
+                (mt/with-fake-inbox
+                  (mt/client :post 204 "session/forgot_password" {:email email})
+                  (is (mt/received-email-body? email expected-body)))))))))))
+
+(deftest reset-password-gives-no-session-to-sso-user-test
+  (testing "POST /api/session/reset_password gives no session to user whose SSO provider is enabled"
+    (mt/with-temp [:model/User user {:sso_source :google}]
+      (mt/with-temporary-setting-values [google-auth-client-id "pretend-client-id.apps.googleusercontent.com"
+                                         google-auth-enabled   true]
+        (let [token (auth-identity/create-password-reset! (:id user))]
+          (is (= {:success true}
+                 (mt/client :post 200 "session/reset_password" {:token token :password "newPassUP12!!"})))
+          (is (not (t2/exists? :model/Session :user_id (:id user))))
+          (is (some? (t2/select-one :model/AuthIdentity :user_id (:id user) :provider "password")))
+          (is (nil? (t2/select-one-fn :last_used_at :model/AuthIdentity :user_id (:id user) :provider "password")))))
+      (testing "but gives session once provider is disabled"
+        (mt/with-temporary-setting-values [google-auth-enabled false]
+          (let [token (auth-identity/create-password-reset! (:id user))]
+            (is (=? {:success true :session_id string?}
+                    (mt/client :post 200 "session/reset_password" {:token token :password "otherPassUP12!!"})))))))))
+
+(deftest reset-password-keeps-ldap-check-for-directory-user-test
+  (testing "LDAP directory user gets no session from reset and cannot log in with password it sets"
+    (ldap.test/with-ldap-server!
+      (mt/with-temporary-setting-values [mfa-enforcement :off]
+        (mt/with-temp [:model/User user {:email "sally.brown@metabase.com" :sso_source :ldap}]
+          (let [token (auth-identity/create-password-reset! (:id user))]
+            (is (= {:success true}
+                   (mt/client :post 200 "session/reset_password" {:token token :password "newLocalUP12!!"})))
+            (is (not (t2/exists? :model/Session :user_id (:id user))))
+            (is (= {:errors {:password "did not match stored password"}}
+                   (mt/client :post 401 "session" {:username (:email user) :password "newLocalUP12!!"})))
+            (is (malli= SessionResponse
+                        (mt/client :post 200 "session" {:username (:email user) :password "1234"})))))))))
+
 (deftest check-reset-token-valid-test
   (testing "GET /session/password_reset_token_valid"
     (testing "Check that a valid, unexpired token returns true"
       (let [token (auth-identity/create-password-reset! (mt/user->id :rasta))]
-        (is (= {:valid true}
+        (is (= {:valid true, :password_reset_required false}
                (mt/client :get 200 "session/password_reset_token_valid", :token token)))))
     (testing "Check than an made-up token returns false"
-      (is (= {:valid false}
+      (is (= {:valid false, :password_reset_required false}
              (mt/client :get 200 "session/password_reset_token_valid", :token "ABCDEFG"))))
     (testing "Check that an expired but valid token returns false"
       (let [uid (mt/user->id :rasta)
             token (auth-identity/create-password-reset! uid)
             ai (t2/select-one :model/AuthIdentity :user_id uid :provider "emailed-secret-password-reset")]
-        (t2/update! :model/AuthIdentity (:id ai)
+        (t2/update! :model/AuthIdentity :id (:id ai)
                     {:credentials (assoc (:credentials ai) :expires_at (java.time.Instant/ofEpochMilli 0))})
-        (is (= {:valid false}
+        (is (= {:valid false, :password_reset_required false}
                (mt/client :get 200 "session/password_reset_token_valid", :token token)))))))
 
 (deftest reset-token-ttl-hours-test
@@ -670,35 +888,59 @@
       (mt/with-temp-env-var-value! [mb-reset-token-ttl-hours -1]
         (is (= -1 (setting/get-value-of-type :integer :reset-token-ttl-hours)))))))
 
+(defsetting test-session-api-setting
+  "test setting"
+  :encryption :no
+  :user-local :only
+  :type       :string
+  :default    "FOO")
+
 (deftest properties-test
   (testing "GET /session/properties"
     (testing "Unauthenticated"
-      (is (= (set (keys (setting/user-readable-values-map #{:public})))
+      (is (= (set (keys (setting/user-readable-values-map #{:public :admin-write-public-read})))
              (set (keys (mt/client :get 200 "session/properties"))))))
     (testing "Authenticated normal user"
       (mt/with-test-user :lucky
-        (is (= (set (keys (setting/user-readable-values-map #{:public :authenticated :admin-write-authed-read})))
+        (is (= (set (keys (setting/user-readable-values-map #{:public
+                                                              :authenticated
+                                                              :admin-write-public-read
+                                                              :admin-write-authed-read})))
                (set (keys (mt/user-http-request :lucky :get 200 "session/properties")))))))
     (testing "Authenticated settings manager"
       (mt/with-test-user :lucky
         (mt/with-dynamic-fn-redefs [metabase.settings.models.setting/has-advanced-setting-access? (constantly true)]
-          (is (= (set (keys (setting/user-readable-values-map #{:public :authenticated :settings-manager :admin-write-authed-read})))
+          (is (= (set (keys (setting/user-readable-values-map #{:public
+                                                                :authenticated
+                                                                :settings-manager
+                                                                :admin-write-public-read
+                                                                :admin-write-authed-read})))
                  (set (keys (mt/user-http-request :lucky :get 200 "session/properties"))))))))
     (testing "Authenticated super user"
       (mt/with-test-user :crowberto
-        (is (= (set (keys (setting/user-readable-values-map #{:public :authenticated :settings-manager :admin-write-authed-read :admin})))
+        (is (= (set (keys (setting/user-readable-values-map #{:public
+                                                              :authenticated
+                                                              :settings-manager
+                                                              :admin-write-public-read
+                                                              :admin-write-authed-read
+                                                              :admin})))
                (set (keys (mt/user-http-request :crowberto :get 200 "session/properties")))))))
     (testing "Includes user-local settings"
-      (defsetting test-session-api-setting
-        "test setting"
-        :encryption :no
-        :user-local :only
-        :type       :string
-        :default    "FOO")
       (mt/with-test-user :lucky
         (is (= "FOO"
                (-> (mt/user-http-request :crowberto :get 200 "session/properties")
                    :test-session-api-setting)))))))
+
+(deftest properties-unauthenticated-includes-login-page-auth-settings-test
+  (testing "GET /api/session/properties without a session returns the authentication settings the login page reads"
+    (let [unauthenticated     (mt/client :get 200 "session/properties")
+          login-page-settings #{:enable-password-login
+                                :session-cookies
+                                :google-auth-client-id
+                                :google-auth-enabled
+                                :ldap-enabled}]
+      (is (= login-page-settings
+             (set (keys (select-keys unauthenticated login-page-settings))))))))
 
 (defn- image-data-uri [content-type content]
   (str "data:" content-type ";base64," (u.jvm/encode-base64 content)))
@@ -862,7 +1104,7 @@
                           (mt/client :post 200 "session/google_auth" {:token "foo"})))
               (is (=? {:first_name "test"
                        :last_name "user"}
-                      (t2/select-one :model/User user-id))))
+                      (t2/select-one :model/User :id user-id))))
             (testing "with throttling disabled"
               (with-redefs [api.session/throttling-disabled? true]
                 (is (malli= SessionResponse
@@ -917,14 +1159,87 @@
       (mt/with-premium-features #{:disable-password-login}
         (mt/with-temporary-setting-values [enable-password-login false
                                            mfa-enforcement       :off]
-          (is (= "Password login is disabled for this instance."
+          (is (= {:errors {:password "did not match, or password login is disabled"}}
                  (mt/client :post 401 "session" (mt/user->credentials :crowberto)))))))))
+
+(defn- login-status-and-body
+  "POST `username` and `password` to /api/session, and return the status and body of the response."
+  [username password]
+  (try
+    (select-keys (mt/client-full-response :post "session" {:username username, :password password}) [:status :body])
+    (catch clojure.lang.ExceptionInfo e
+      (let [{:keys [status-code body]} (ex-data e)]
+        (if status-code
+          {:status status-code, :body body}
+          (throw e))))))
+
+(deftest ldap-login-password-disabled-hides-directory-membership-test
+  (testing "POST /api/session with password login disabled answers an LDAP user's wrong password like an unknown user"
+    (ldap.test/with-ldap-server!
+      (with-password-login-disabled!
+        (do-with-each-throttling-mode!
+         (fn []
+           (testing "control: a local user's wrong password is answered like an unknown user"
+             (is (= (login-status-and-body "no-such-user@metabase.test" "wrongPassUP12!!")
+                    (login-status-and-body "crowberto@metabase.com" "wrongPassUP12!!"))))
+           (is (= (login-status-and-body "no-such-user@metabase.test" "wrongPassUP12!!")
+                  (login-status-and-body "sbrown20" "wrongPassUP12!!")))))))))
+
+(deftest ldap-unreachable-password-disabled-same-response-for-any-password-test
+  (testing "POST /api/session with LDAP down and password login disabled answers a right and a wrong password alike"
+    (ldap.test/with-ldap-server!
+      (with-password-login-disabled!
+        (mt/with-temp [:model/User {user-id :id} {:email "John.Smith@metabase.com"}]
+          (auth-identity/set-password! user-id "rightPassUP12!!")
+          (testing "control: a reachable directory finds the user"
+            (is (some? (sso/ldap-directory-user "John.Smith@metabase.com"))))
+          (mt/with-temporary-setting-values [ldap-port 1]
+            (testing "precondition: LDAP is enabled and the unreachable directory does not find the user"
+              (is (true? (setting/get :ldap-enabled)))
+              (is (nil? (sso/ldap-directory-user "John.Smith@metabase.com"))))
+            (do-with-each-throttling-mode!
+             #(is (= (login-status-and-body "John.Smith@metabase.com" "rightPassUP12!!")
+                     (login-status-and-body "John.Smith@metabase.com" "wrongPassUP12!!"))))))))))
+
+(deftest ldap-bind-error-password-disabled-same-response-for-any-password-test
+  (testing "POST /api/session with an LDAP bind error and password login disabled answers any password alike"
+    (ldap.test/with-ldap-server!
+      (with-password-login-disabled!
+        (mt/with-temp [:model/User {user-id :id} {:email "John.Smith@metabase.com"}]
+          (auth-identity/set-password! user-id "rightPassUP12!!")
+          (let [binds (atom 0)]
+            (mt/with-dynamic-fn-redefs [ldap/verify-password (fn [& _args]
+                                                               (swap! binds inc)
+                                                               (throw (ex-info "LDAP server unavailable" {})))]
+              (testing "precondition: the directory finds the user"
+                (is (some? (sso/ldap-directory-user "John.Smith@metabase.com"))))
+              (do-with-each-throttling-mode!
+               #(is (= (login-status-and-body "John.Smith@metabase.com" "rightPassUP12!!")
+                       (login-status-and-body "John.Smith@metabase.com" "wrongPassUP12!!"))))
+              (testing "each login reached the failing LDAP bind"
+                (is (= 4 @binds))))))))))
 
 (deftest ldap-login-no-fallback-for-invalid-ldap-password-test
   (testing "LDAP login - no fallback for users in LDAP with invalid password"
     (ldap.test/with-ldap-server!
       (is (= {:errors {:password "did not match stored password"}}
              (mt/client :post 401 "session" (mt/user->credentials :lucky)))))))
+
+(deftest ldap-login-throttles-account-across-login-aliases-test
+  (testing "LDAP login - failures under uid and mail add up for one directory account"
+    (ldap.test/with-ldap-server!
+      (mt/with-temporary-setting-values [mfa-enforcement :off]
+        (api.session/reset-throttlers-for-testing!)
+        (try
+          (doseq [username (concat (repeat 5 "sbrown20") (repeat 5 "Sally.Brown@metabase.com"))]
+            (mt/client :post 401 "session" {:username username, :password "wrong-password"}))
+          (is (=? {:errors {:username #"Too many attempts!.*"}}
+                  (mt/client :post 401 "session" {:username "sbrown20", :password "1234"})))
+          (testing "refused login creates no user"
+            (is (not (t2/exists? :model/User {:where [:= [:lower :email] "sally.brown@metabase.com"]}))))
+          (finally
+            (api.session/reset-throttlers-for-testing!)
+            (t2/delete! :model/User {:where [:= [:lower :email] "sally.brown@metabase.com"]})))))))
 
 (deftest ldap-login-deactivated-user-test
   (testing "LDAP login - deactivated user cannot login"
@@ -998,7 +1313,7 @@
 (deftest no-password-no-login-test
   (testing "A user with no password should not be able to do password-based login"
     (mt/with-temp [:model/User user]
-      (t2/update! :model/User (u/the-id user) {:password nil, :password_salt nil})
+      (t2/update! :model/User :id (u/the-id user) {:password nil, :password_salt nil})
       (let [device-info {:device_id          "Cam's Computer"
                          :device_description "The computer where Cam wrote this test"
                          :embedded           false
@@ -1021,8 +1336,23 @@
       (is (=? {:errors {:password "password is too common."}}
               (mt/client :post 400 "session/password-check" {:password "blah"}))))))
 
+(deftest ^:parallel password-check-does-not-echo-password-test
+  (testing "POST /api/session/password-check does not echo a rejected password in the response"
+    (let [response (mt/client :post 400 "session/password-check" {:password "password9"})]
+      (is (=? {:errors          {:password "password is too common."}
+               :specific-errors {:password ["valid password that is not too common, received: \"<< REDACTED SECRET >>\""]}}
+              response))
+      (is (not (str/includes? (pr-str response) "password9"))))))
+
 (deftest ^:parallel password-check-test-3
   (testing "POST /api/session/password-check"
     (testing "Should be a valid password"
       (is (= {:valid true}
              (mt/client :post 200 "session/password-check" {:password "something123"}))))))
+
+(deftest deactivated-user-reset-token-is-not-valid-test
+  (testing "GET /session/password_reset_token_valid returns false for a valid token of a deactivated user"
+    (mt/with-temp [:model/User {user-id :id} {:is_active false}]
+      (let [token (auth-identity/create-password-reset! user-id)]
+        (is (= {:valid false, :password_reset_required false}
+               (mt/client :get 200 "session/password_reset_token_valid" :token token)))))))

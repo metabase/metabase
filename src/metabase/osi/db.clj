@@ -1,4 +1,4 @@
-(ns metabase.osi.db
+(ns ^{:instrument/args true} metabase.osi.db
   "Application database queries for the OSI module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -33,14 +33,6 @@
   [entity-type      :- :string
    entity-local-id  :- ms/PositiveInt]
   (t2/delete! :model/OsiAiContext :entity_type entity-type :entity_local_id entity-local-id))
-
-(mu/defn update-ai-context!
-  "Apply `changes` to the OsiAiContext of the entity with `entity-type` and `entity-local-id`, returning the
-  number updated."
-  [entity-type      :- :string
-   entity-local-id  :- ms/PositiveInt
-   changes          :- ::osi.schema/osi-ai-context.update]
-  (t2/update! :model/OsiAiContext :entity_type entity-type :entity_local_id entity-local-id changes))
 
 (mu/defn upsert-ai-context!
   "Insert or replace the `:ai_context` of the OsiAiContext of the entity with `entity-type` and `entity-local-id`

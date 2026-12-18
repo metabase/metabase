@@ -1,7 +1,8 @@
 (ns metabase.channel.render.util
   (:require
    [clojure.string :as str]
-   [hiccup.core :refer [h html]]
+   [hiccup.core :refer [html]]
+   [hiccup.util :as hiccup.util]
    [metabase.channel.render.style :as style]
    [metabase.parameters.shared :as shared.params]
    [metabase.system.core :as system]
@@ -19,16 +20,15 @@
        (filter (complement string?))))
 
 (defn- value-source->card-id
-  "Extracts the card entity_id out of a visualizer value source map
-   e.g. {:sourceId 'card:UfzksyybSdOZv1wM7jYnn', ...} -> 'UfzksyybSdOZv1wM7jYnn'"
+  "Extracts the card id out of a visualizer value source map, e.g. {:sourceId 'card:191', ...} -> 191."
   [{:keys [sourceId]}]
-  (second (str/split sourceId #":")))
+  (parse-long (second (str/split sourceId #":"))))
 
 (defn- name-source->card-id
-  "Extracts card entity_id from a name source string e.g. '$_card:UfzksyybSdOZv1wM7jYnn_name'"
+  "Extracts the card id from a name source string, e.g. '$_card:191_name' -> 191."
   [value]
   (try
-    (second (re-find #":([^_]+)_" value))
+    (some-> (re-find #":([^_]+)_" value) second parse-long)
     (catch Exception _
       nil)))
 
@@ -42,11 +42,12 @@
         (get-in dashcard [:visualization_settings :visualization]))))
 
 (defn visualizer-display-type
-  "The display type a visualizer dashcard renders as (from its visualizer viz settings), or nil when
-  `dashcard` isn't a visualizer dashcard."
+  "The display type a visualizer dashcard renders as (from its visualizer viz settings, or `:bar` when they name
+  none, as in the app), or nil when `dashcard` isn't a visualizer dashcard."
   [dashcard]
   (when (is-visualizer-dashcard? dashcard)
-    (-> dashcard :visualization_settings :visualization :display keyword)))
+    (or (some-> dashcard :visualization_settings :visualization :display keyword)
+        :bar)))
 
 (defn merged-viz-settings
   "Merge a card's and dashcard's `:visualization_settings`, with the dashcard's taking precedence."
@@ -54,13 +55,14 @@
   (merge (:visualization_settings card) (:visualization_settings dashcard)))
 
 (defn dashcard-title
-  "The title to display for `card` on `dashcard`: a non-blank dashboard-level `card.title` override wins over the
-  card's own name. The override lives at the visualizer's nested location (`[:visualization :settings :card.title]`)
-  for visualizer dashcards, otherwise directly on the dashcard's viz settings. Shared by the PDF, email, and Slack
-  renderers (and the attachment-filename logic) so they all resolve titles the same way."
+  "The title to display for `card` on `dashcard`: a dashboard-level `card.title` override wins over the card's own
+  name, and a blank override hides the title, as in the app. The override lives at the visualizer's nested location
+  (`[:visualization :settings :card.title]`) for visualizer dashcards, otherwise directly on the dashcard's viz
+  settings. Shared by the PDF, email, and Slack renderers (and the attachment-filename logic) so they all resolve
+  titles the same way."
   [card dashcard]
-  (or (not-empty (get-in dashcard [:visualization_settings :visualization :settings :card.title]))
-      (not-empty (get-in dashcard [:visualization_settings :card.title]))
+  (or (get-in dashcard [:visualization_settings :visualization :settings :card.title])
+      (get-in dashcard [:visualization_settings :card.title])
       (:name card)))
 
 (defn viz-setting
@@ -92,8 +94,8 @@
    Returns nil for string mappings (name references) or when required data is missing."
   [mapping series-data]
   (when-not (string? mapping) ;; Skip string values which are name references
-    (let [card-entity-id (value-source->card-id mapping)
-          card-with-data (u/find-first-map series-data [:card :entity_id] card-entity-id)
+    (let [card-id        (value-source->card-id mapping)
+          card-with-data (u/find-first-map series-data [:card :id] card-id)
           original-column (u/find-first-map
                            (get-in card-with-data [:data :cols])
                            [:name]
@@ -191,8 +193,8 @@
         ;; Create map from virtual column name e.g. 'COLUMN_1' to a vector of values only for value sources
         remapped-col-name->vals     (reduce
                                      (fn [acc {:keys [name originalName] :as source-mapping}]
-                                       (let [ref-card-entity-id (value-source->card-id source-mapping)
-                                             card-with-data   (u/find-first-map series-data [:card :entity_id] ref-card-entity-id)
+                                       (let [ref-card-id      (value-source->card-id source-mapping)
+                                             card-with-data   (u/find-first-map series-data [:card :id] ref-card-id)
                                              card-cols        (get-in card-with-data [:data :cols])
                                              card-rows        (get-in card-with-data [:data :rows])
                                              col-idx-in-card  (first (u/find-first-map-indexed card-cols [:name] originalName))]
@@ -209,9 +211,9 @@
                                          (->> source-mappings
                                               (mapcat
                                                (fn [source-mapping]
-                                                 ;; Source is a name reference string, lookup card by entity_id to get its name
-                                                 (if-let [card-entity-id (name-source->card-id source-mapping)]
-                                                   (let [card (:card (u/find-first-map series-data [:card :entity_id] card-entity-id))]
+                                                 ;; Source is a name reference string, lookup card by id to get its name
+                                                 (if-let [card-id (name-source->card-id source-mapping)]
+                                                   (let [card (:card (u/find-first-map series-data [:card :id] card-id))]
                                                      (some-> (:name card) vector))
                                                    ;; Source is actual column data
                                                    (get remapped-col-name->vals (:name source-mapping)))))
@@ -244,6 +246,6 @@
          {:style (style/style {:margin-bottom "4px"})}
          [:span {:style (style/style {:color style/color-text-dark
                                       :padding-right "8px"})}
-          (h name)]
+          (hiccup.util/escape-html name)]
          [:span {:style (style/style {:color style/color-text-medium})}
-          (h value-str)]])])))
+          (hiccup.util/escape-html value-str)]])])))

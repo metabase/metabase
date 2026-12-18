@@ -121,7 +121,6 @@ export interface CollectionItem {
   archived?: boolean;
   copy?: boolean;
   collection_position?: number | null;
-  collection_preview?: boolean | null;
   fully_parameterized?: boolean | null;
   based_on_upload?: TableId | null; // only for models
   collection?: Collection | null;
@@ -139,6 +138,7 @@ export interface CollectionItem {
   can_restore?: boolean;
   can_delete?: boolean;
   is_library_root?: boolean;
+  is_sample?: boolean;
   "last-edit-info"?: LastEditInfo;
   location?: string | null;
   effective_location?: string;
@@ -185,6 +185,7 @@ export type ListCollectionItemsRequest = {
   "collection-type"?: CollectionType;
   "show-dashboard-questions"?: boolean;
   "include-library"?: boolean;
+  "include-personal-collection"?: boolean;
   "sort-column"?: ListCollectionItemsSortColumn;
   "sort-direction"?: SortDirection;
 } & PaginationRequest;
@@ -227,6 +228,7 @@ export interface CreateCollectionRequest {
   namespace?: CollectionNamespace;
   authority_level?: CollectionAuthorityLevel;
   is_shared_tenant_collection?: boolean;
+  is_remote_synced?: boolean;
 }
 
 export type ListCollectionsRequest = {
@@ -234,7 +236,6 @@ export type ListCollectionsRequest = {
   namespace?: CollectionNamespace;
   "personal-only"?: boolean;
   "exclude-other-user-collections"?: boolean;
-  collection_type?: CollectionType;
 };
 export type ListCollectionsTreeRequest = {
   "exclude-archived"?: boolean;
@@ -244,7 +245,6 @@ export type ListCollectionsTreeRequest = {
   namespaces?: string[];
   shallow?: boolean;
   "collection-id"?: RegularCollectionId | null;
-  collection_type?: CollectionType;
   "include-tenant-collections"?: boolean;
 };
 

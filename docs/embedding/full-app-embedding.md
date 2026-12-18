@@ -1,5 +1,6 @@
 ---
 title: Full app embedding
+summary: Embed all of Metabase in an iframe, wired up to your app's SSO and permissions, with the full query builder and drill-through.
 redirect_from:
   - /docs/latest/enterprise-guide/full-app-embedding
   - /docs/latest/embedding/full-app-embedding
@@ -41,6 +42,8 @@ If you have your app running locally, and you're using the Pro Cloud version, or
 2. Toggle on **Full-app embedding**.
 3. Under **Authorized origins for full-app embedding** (it appears once you flip the toggle), add the URL of the website or web app where you want to embed Metabase (such as `https://*.example.com`).
 
+On self-hosted Metabases, you can also turn on full app embedding and set authorized origins with the environment variables [`MB_ENABLE_EMBEDDING_INTERACTIVE`](../configuring-metabase/environment-variables.md#mb_enable_embedding_interactive) and [`MB_EMBEDDING_APP_ORIGINS_INTERACTIVE`](../configuring-metabase/environment-variables.md#mb_embedding_app_origins_interactive), or in the [config file](../configuring-metabase/config-file.md).
+
 ## Setting up embedding on your website
 
 1. Create an iframe with a `src` attribute set to:
@@ -73,13 +76,13 @@ To embed a specific Metabase dashboard, you'll want to use the dashboard's Entit
 src="https://metabase.yourcompany.com/dashboard/entity/[Entity ID]"
 ```
 
-To get a dashboard's Entity ID, visit the dashboard and click on the **info** button. In the **Overview** tab, copy the **Entity ID**. Then set your iframe's `src` attribute to:
+To get a dashboard's Entity ID, visit the dashboard and click on the **info** button. At the bottom of the info panel, click **Entity ID info**, and copy the dashboard's Entity ID. The **Entity ID info** section doesn't appear when Metabase is embedded in an iframe, so open your Metabase directly in a browser, not through your app, to copy the ID. Then set your iframe's `src` attribute to:
 
 ```
 src=https://metabase.yourcompany.com/dashboard/entity/Dc_7X8N7zf4iDK9Ps1M3b
 ```
 
-If your dashboard has more than one tab, select the tab you want people to land on and copy the Tab's ID. Add the tab's ID to the URL:
+If your dashboard has more than one tab, copy the ID of the tab you want people to land on. The **Entity ID info** section lists each tab's ID under the tab's name. Add the tab's ID to the URL:
 
 ```
 src=https://metabase.yourcompany.com/dashboard/entity/Dc_7X8N7zf4iDK9Ps1M3b?tab=YLNdEYtzuSMA0lqO7u3FD

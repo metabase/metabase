@@ -2,25 +2,44 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.analytics-interface.core :as analytics]
+   [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
+   [metabase.dashboards.models.dashboard :as dashboard]
+   [metabase.documents.models.document :as document]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib-be.metadata.jvm :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.measures.models.measure :as measure]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.search :as search]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search-core]
    [metabase.search.engine :as search.engine]
    [metabase.search.test-util :as search.tu]
+   [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
+   [metabase.test.util :as tu]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.registry :as mr]
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent Semaphore TimeUnit)))
+
+(set! *warn-on-reflection* true)
 
 (defn- invoke-search
   ([tool-list args] (invoke-search tool-list args nil nil))
@@ -33,6 +52,43 @@
    :output (str "Provide at least one query. Every query must be non-blank.\n"
                 "Remove blank entries from every query list, then call `search` again "
                 "with non-blank queries in `keyword_queries`.")})
+
+(defn- do-with-search-stub!
+  "Call `thunk` with the engines set to `engines`, `ranked-results` answering each search string from
+  `string->ranked`, and `search-results` paginating whatever ranking it is handed. A search string that
+  `string->ranked` has no entry for throws the error of a missing search index."
+  [engines string->ranked thunk]
+  (mt/with-dynamic-fn-redefs [perms/impersonated-user?     (constantly false)
+                              perms/sandboxed-user?        (constantly false)
+                              search.engine/active-engines (constantly engines)
+                              ;; Without a semantic engine every query goes to the default one, which must keep them
+                              ;; apart whatever engine this test run is configured with.
+                              search.engine/default-engine (constantly :search.engine/appdb)
+                              search-core/ranked-results   (fn [{:keys [search-string]}]
+                                                             (or (string->ranked search-string)
+                                                                 (throw (ex-info "Search index unavailable"
+                                                                                 {:search/index-not-found? true}))))
+                              search-core/search-results   (fn [{:keys [limit-int]} _ ranked]
+                                                             {:data  (vec (cond->> ranked limit-int (take limit-int)))
+                                                              :total (count ranked)})]
+    (thunk)))
+
+(defn- result-notes
+  "The lines a search output adds after its results, up to `</result>`."
+  [output]
+  (->> (str/split-lines output)
+       (drop-while #(not= "</search-results>" %))
+       rest
+       (take-while #(not= "</result>" %))
+       (remove str/blank?)))
+
+(def ^:private failed-note
+  (str "The search failed for \"broken\", so these results may be incomplete. "
+       "If what you need isn't listed, tell the user the search was incomplete."))
+
+(def ^:private retry-note
+  (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
+       "If that also finds nothing, tell the user instead of searching again."))
 
 (deftest ^:parallel search-requires-query-test
   (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search must not run" {})))]
@@ -108,6 +164,242 @@
                                    :data {:results [] :total_count 0}}]}
                     (invoke-search [tool-var] (merge extra-args queries) metabot "internal")))
             (is (=? (merge {:metabot metabot} search-opts) @captured))))))))
+
+(deftest search-result-notes-test
+  (mt/with-test-user :rasta
+    (do-with-search-stub!
+     [:search.engine/appdb]
+     {"orders"  (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})
+      "reports" (for [id (range 1 1001)] {:id id :model "card" :name (str "Report " id)})}
+     (fn []
+       (testing "pagination advice respects the maximum limit"
+         (doseq [[limit hint] [[1 "Raise `limit` (max 50) to check more close candidates."]
+                               [50 (str "More close candidates were retrieved. "
+                                        "Use a more specific query to narrow the search.")]]]
+           (is (= [(str "Results on this page: " limit) hint]
+                  (result-notes (:output (invoke-search [#'search/search-tool]
+                                                        {:keyword_queries ["reports"], :limit limit})))))))
+       (testing "a page that holds every match gives the total"
+         (is (= ["Total results: 3"]
+                (result-notes (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))))))
+       (testing "a query that fails is named, and the other query's results are kept"
+         (let [result (invoke-search [#'search/search-tool] {:keyword_queries ["orders" "broken"]})]
+           (is (nil? (:error result)))
+           (is (= [1 2 3] (map :id (get-in result [:structured-output :data]))))
+           (is (= ["Total results: 3" failed-note] (result-notes (:output result))))))
+       (testing "a search whose every query fails is a search failure the agent can recover from"
+         (is (= {:class :recoverable :code ::search/search-failed}
+                (:error (invoke-search [#'search/search-tool] {:keyword_queries ["broken" "also broken"]})))))))))
+
+(def ^:private weak-note
+  (str "Results marked weak_match=\"true\" are only loosely related by meaning to the semantic queries. "
+       "Check their names and descriptions before using one."))
+
+(deftest weak-matches-follow-strong-ones-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-test-user :rasta
+      (do-with-search-stub!
+       [:search.engine/semantic]
+       ;; Leads ranks above Pipeline, so only listing weak hits last puts Pipeline first.
+       {"sales pipeline" [{:id 2 :model "card" :name "Leads" :weak_match true}
+                          {:id 1 :model "card" :name "Pipeline"}
+                          {:id 3 :model "card" :name "Opportunities" :weak_match true}]
+        "opportunities"  [{:id 3 :model "card" :name "Opportunities"}]
+        "far away"       [{:id 4 :model "card" :name "Holidays" :weak_match true}]}
+       (fn []
+         (testing "a hit a keyword search also found is not weak, and weak hits come last"
+           (let [{:keys [output structured-output data-parts]}
+                 (invoke-search [#'search/search-tool] {:semantic_queries ["sales pipeline"]
+                                                        :keyword_queries  ["opportunities"]})]
+             ;; Pipeline and Opportunities each lead one strong list, so they tie and either may come first.
+             (is (= #{[3 nil] [1 nil]} (set (take 2 (map (juxt :id :weak_match) (:data structured-output))))))
+             (is (= [2 true] ((juxt :id :weak_match) (last (:data structured-output)))))
+             (let [items (get-in data-parts [0 :data :results])]
+               (is (= 3 (count items)))
+               (is (= [2] (mapv :id (filter :weak_match items)))))
+             (is (str/includes? output "name=\"Leads\" weak_match=\"true\""))
+             (is (not (str/includes? output "name=\"Pipeline\" weak_match")))
+             (is (= ["Total results: 3" weak-note] (result-notes output)))))
+         (testing "weak hits page with the others, but don't count towards the total that promises more results"
+           (is (=? {:total 3 :strong-total 1}
+                   (meta (search/search {:semantic-queries ["sales pipeline"] :limit 1})))))
+         (testing "a truncated page gives the retrieved count when all remaining hits are weak"
+           (doseq [limit [1 2]]
+             (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
+                                                               {:semantic_queries ["sales pipeline"], :limit limit})))]
+               (is (= (str "Showing " limit " of 3 retrieved results (1 close match).") (first notes))))))
+         (testing "a page of only weak hits says that nothing is a close match"
+           (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
+                                                             {:semantic_queries ["far away"]})))]
+             (is (= ["Total results: 1" "<no-close-matches>"] (take 2 notes)))
+             (is (= "</no-close-matches>" (last notes))))))))))
+
+(deftest stale-document-page-count-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-test-user :rasta
+      (let [deleted {:id Integer/MAX_VALUE, :model "document", :name "Deleted"}
+            weak    {:id 1, :model "card", :name "Forecast", :weak_match true}]
+        (do-with-search-stub!
+         [:search.engine/semantic]
+         {"mixed"      [deleted weak]
+          "stale"      [deleted]
+          "short page" [(dissoc weak :weak_match) deleted (assoc weak :id 2)]
+          "truncated"  [deleted (dissoc weak :weak_match)]
+          "stale tail" [(dissoc weak :weak_match) deleted (update deleted :id dec)]}
+         (fn []
+           (let [page (fn [query limit] (invoke-search [#'search/search-tool]
+                                                       {:semantic_queries [query], :limit limit}))]
+             (doseq [[query summary note] [["mixed" "Total results: 1" "<no-close-matches>"]
+                                           ["stale" "Total results: 0" "<no-results>"]]]
+               (let [notes (result-notes (:output (invoke-search [#'search/search-tool] {:semantic_queries [query]})))]
+                 (is (= [summary note] (take 2 notes)))))
+             (testing "a full first page can be followed entirely by stale candidates"
+               (is (= ["Results on this page: 1" "Raise `limit` (max 50) to check more close candidates."]
+                      (result-notes (:output (page "stale tail" 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page "stale tail" 3) [:structured-output :data])))))
+             (testing "a larger page can recover a close hit after a stale first hit"
+               (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
+                       "Raise `limit` (max 50) to check more close candidates." "</no-results>"]
+                      (result-notes (:output (page "truncated" 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page "truncated" 2) [:structured-output :data])))))
+             (testing "a shortened page distinguishes visible hits from retrieved candidates"
+               (let [result (page "short page" 2)]
+                 (is (= ["Showing 1 of 3 retrieved candidates."
+                         "Raise `limit` (max 50) to check the remaining candidates."]
+                        (result-notes (:output result))))))
+             (testing "an empty first page can still have weak candidates beyond the limit"
+               (let [result (page "mixed" 1)]
+                 (let [results (search/search {:semantic-queries ["mixed"], :limit 1, :debug? true})]
+                   (is (empty? results))
+                   (is (=? {:candidates 2, :close_candidates 1, :page_candidates 1, :visible 0, :beyond_page 1}
+                           (:search-debug (meta results)))))
+                 (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
+                         "Raise `limit` (max 50) to check the remaining candidates." "</no-results>"]
+                        (result-notes (:output result)))))))))))))
+
+(deftest weak-hits-do-not-reorder-strong-ones-test
+  (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :rasta
+        (let [card       (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak       (assoc (card 9) :weak_match true)
+              ids        (fn [lists]
+                           (do-with-search-stub!
+                            [:search.engine/semantic]
+                            lists
+                            #(mapv :id (search/search {:semantic-queries ["first query" "second query"]}))))
+              ;; Folding the weak hit into the first list's ranks would put card 2 ahead of card 3.
+              lists      {"first query"  [(card 1) (card 2) weak (card 3)]
+                          "second query" [(card 3) (card 2)]}
+              strong-ids (ids (update lists "first query" #(vec (remove :weak_match %))))]
+          (is (= [1 3 2] strong-ids))
+          (is (= (conj strong-ids 9) (ids lists))))))))
+
+(deftest strong-hits-take-no-place-in-the-weak-ranking-test
+  (testing "a hit strong for one query and weak for others takes no rank among the weak hits"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :rasta
+        (let [card  (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak  (fn [id] (assoc (card id) :weak_match true))
+              ;; Card 7 is strong for the last query. Ranked ahead of card 9 in two weak lists, it would leave card 9
+              ;; second in each, behind card 8, which is first in one list and second in another.
+              lists {"a" [(weak 7) (weak 9)]
+                     "b" [(weak 7) (weak 9)]
+                     "c" [(weak 8)]
+                     "d" [(weak 10) (weak 8)]
+                     "e" [(card 7)]}]
+          (is (= [7 9 8 10]
+                 (do-with-search-stub!
+                  [:search.engine/semantic]
+                  lists
+                  #(mapv :id (search/search {:semantic-queries ["a" "b" "c" "d" "e"]}))))))))))
+
+(deftest vector-selection-setting-reaches-the-search-context-test
+  (mt/with-test-user :rasta
+    (let [contexts (atom [])]
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user?     (constantly false)
+                                  perms/sandboxed-user?        (constantly false)
+                                  search.engine/active-engines (constantly [:search.engine/semantic])
+                                  search-core/ranked-results   (fn [ctx] (swap! contexts conj ctx) [])]
+        (testing "the default rule tops searches up to 10"
+          (search/search {:semantic-queries ["orders"]})
+          (is (=? [{:vector-selection :floor :vector-k 10}] @contexts)))
+        (reset! contexts [])
+        (testing "a changed vector count reaches the search context"
+          (mt/with-temporary-setting-values [metabot-search-vector-k 20]
+            (search/search {:semantic-queries ["orders"]})
+            (is (=? [{:vector-selection :floor, :vector-k 20}] @contexts))))
+        (reset! contexts [])
+        (testing "the cutoff rule leaves the context as it was"
+          (mt/with-temporary-setting-values [metabot-search-vector-selection :cutoff]
+            (search/search {:semantic-queries ["orders"]})
+            (is (not-any? :vector-selection @contexts))))))))
+
+(deftest empty-search-explains-itself-test
+  (let [explain (fn [tool-var args metabot]
+                  (let [{:keys [output structured-output]} (invoke-search [tool-var] args metabot nil)]
+                    {:empty_reason (:empty_reason structured-output)
+                     :notes        (result-notes output)}))]
+    (mt/with-dynamic-fn-redefs [search/search (constantly [])]
+      (testing "nothing narrowed the search"
+        (is (= {:empty_reason "no_match"
+                :notes        ["Total results: 0" "<no-results>" retry-note "</no-results>"]}
+               (explain #'search/search-tool {:keyword_queries ["zzz"]} nil)))
+        (is (= {:empty_reason "no_match"
+                :notes        ["Total results: 0" "<no-results>" retry-note "</no-results>"]}
+               (explain #'search/nlq-search-tool {:keyword_queries ["zzz"]
+                                                  :entity_types    (vec @#'search/general-entity-types)}
+                        nil))
+            "every type the tool accepts narrows nothing, even beyond the tool's defaults"))
+      (testing "the entity types the model picked, curated content only and a confined collection are named"
+        (is (= {:empty_reason "restricted"
+                :notes        ["Total results: 0"
+                               "<no-results>"
+                               "Only these entity types were searched: dashboard, metric. If other types could match, add them to `entity_types`."
+                               "This Metabot searches only curated content."
+                               "This Metabot searches only inside its own collection."
+                               retry-note
+                               "</no-results>"]}
+               (explain #'search/nlq-search-tool
+                        {:keyword_queries ["zzz"] :entity_types ["metric" "dashboard"]}
+                        {:collection_id 7 :use_verified_content true})))))
+    (mt/with-dynamic-fn-redefs [search/search (constantly (with-meta [] {:total 0 :failed-queries ["broken"]}))]
+      (testing "a failed query comes first among the reasons"
+        (is (= {:empty_reason "incomplete"
+                :notes        ["Total results: 0"
+                               failed-note
+                               "<no-results>"
+                               "This Metabot searches only curated content."
+                               retry-note
+                               "</no-results>"]}
+               (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
+
+(deftest empty-search-has-no-instructions-test
+  (mt/with-dynamic-fn-redefs [search/search (constantly [])]
+    (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["brex cards"]}))]
+      (is (str/includes? output "<no-results>"))
+      (is (str/includes? output retry-note))
+      (is (not (str/includes? output "<instructions>"))))))
+
+(deftest search-result-has-no-instructions-test
+  (mt/with-test-user :rasta
+    (do-with-search-stub!
+     [:search.engine/appdb]
+     {"orders" (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})}
+     (fn []
+       (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))]
+         (is (str/includes? output "Total results: 3"))
+         (is (str/ends-with? output "</result>"))
+         (is (not (str/includes? output "<instructions>"))))))))
+
+(deftest ^:parallel search-descriptions-hold-the-result-rules-test
+  (let [description #(:description (tools/declaration %))]
+    (doseq [tool [search/search-tool search/nlq-search-tool]]
+      (doseq [text ["ranked" "`can_write=true`" "fallback"]]
+        (is (str/includes? (description tool) text) text)))
+    (is (str/includes? (description search/sql-search-tool) "ranked"))
+    (doseq [tool [search/search-tool search/nlq-search-tool search/sql-search-tool]]
+      (is (not (str/includes? (description tool) "](metabase://"))))))
 
 (deftest ^:parallel unsupported-search-entity-types-test
   (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search must not run" {})))]
@@ -266,31 +558,237 @@
       ;; Item 99 appears in all 5 lists at position 2, so should rank very high
       (is (= 99 (:id (first result)))))))
 
+(defn- do-with-search-turns
+  "Call `(thunk permits)` with Metabot's search turns bound to a fresh fair semaphore of `n` permits and `wait-ms`."
+  [n wait-ms thunk]
+  (let [permits (Semaphore. n true)]
+    (mc/with-bindings* {@#'search/search-turns {:permits permits, :limit n, :wait-ms wait-ms}} thunk permits)))
+
+(defn- term-search!
+  "Start a keyword search for `queries` on another thread."
+  [queries]
+  (future (search/search {:term-queries queries :entity-types ["question"] :limit 10 :partial-results? true})))
+
+(deftest search-concurrency-test
+  (testing "searches run at most five at once across concurrent calls, and every query is still searched"
+    (let [running  (atom 0)
+          peak     (atom 0)
+          release  (promise)
+          searched (atom #{})
+          queries  (fn [call] (mapv #(str "call " call " term " %) (range 6)))]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         5 10000
+         (fn [^Semaphore permits]
+           ;; No semantic engine, so each call sends all its queries to appdb.
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (swap! peak max (swap! running inc))
+              (swap! searched conj query)
+              (deref release 10000 nil)
+              (swap! running dec)
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [calls [(term-search! (queries 1)) (term-search! (queries 2))]]
+                ;; Hold the five until a sixth is waiting for a turn, so a missing limit would let it in first.
+                (tu/poll-until 10000 (= 5 @running))
+                (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+                (is (= 5 @running))
+                (deliver release true)
+                (run! deref calls)))))))
+      (is (= 5 @peak))
+      (is (= (set (concat (queries 1) (queries 2))) @searched)))))
+
+(deftest search-turns-are-not-starved-test
+  (testing "a later call's search takes the next free turn, ahead of an earlier call's backlog"
+    (let [big      (mapv #(str "big " %) (range 10))
+          releases (into {} (map (juxt identity (fn [_] (promise)))) big)
+          entered  (atom [])]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         5 10000
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (swap! entered conj query)
+              (some-> (releases query) (deref 10000 nil))
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [big-call (term-search! big)]
+                (tu/poll-until 10000 (= 5 (count @entered)))
+                (let [small-call (term-search! ["small"])]
+                  (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+                  (deliver (releases (first @entered)) true)
+                  @small-call
+                  (run! #(deliver % true) (vals releases))
+                  @big-call)))))))
+      (is (= "small" (nth @entered 5))))))
+
+(deftest search-turn-timeout-test
+  (testing "a search that gets no turn in time fails as its own query, and the call keeps the other's results"
+    (let [entered (atom nil)]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         1 50
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (reset! entered query)
+              ;; Keep the only turn until the other query has queued for it and given up.
+              (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+              (tu/poll-until 10000 (zero? (.getQueueLength permits)))
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [results @(term-search! ["first" "second"])]
+                (is (= [@entered] (mapv :name results)))
+                (is (= (vec (remove #{@entered} ["first" "second"]))
+                       (:failed-queries (meta results)))))))))))))
+
+(deftest filters-only-search-takes-a-turn-test
+  (testing "a listing with no queries waits for a search turn like any other search"
+    (mt/with-test-user :rasta
+      (do-with-search-turns
+       0 50
+       (fn [_]
+         (do-with-search-stub!
+          [:search.engine/appdb]
+          (constantly [{:id 1 :model "card" :name "listed"}])
+          #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches are running"
+                                 (search/search {:entity-types ["question"] :limit 10 :filters-only? true})))))))))
+
 (deftest multi-query-total-is-deduped-not-summed-test
   (testing "under multi-query fusion, :total is the size of the deduped fused set, not the sum of
             per-query counts — the real reciprocal-rank-fusion feeds search-results, so an item
             appearing in both queries is counted once"
     (mt/with-test-user :rasta
-      (with-redefs [perms/impersonated-user? (fn [] false)
-                    perms/sandboxed-user? (fn [] false)
-                    ;; default engine only, so both queries run through the same ranked-fn* branch
-                    search.engine/active-engines (constantly [:search.engine/appdb])
-                    search.engine/disjunction (fn [_ terms] terms)
-                    ;; two queries, overlapping on item 1 (in both) — union is {1 2 3}, sum is 4
-                    search-core/ranked-results (fn [context]
-                                                 (if (= (:search-string context) "a")
-                                                   [{:id 1 :model "card" :name "Shared"}
-                                                    {:id 2 :model "card" :name "OnlyA"}]
-                                                   [{:id 1 :model "card" :name "Shared"}
-                                                    {:id 3 :model "card" :name "OnlyB"}]))
-                    ;; the real search-results is app-db-bound; stand in with a faithful passthrough
-                    ;; that reports total over the (already fused + deduped) ranking it is handed.
-                    search-core/search-results (fn [_ctx _model-set ranked]
-                                                 {:data (vec ranked) :total (count ranked)})]
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user? (fn [] false)
+                                  perms/sandboxed-user? (fn [] false)
+                                  ;; default engine only, so both queries run through the same ranked-fn* branch
+                                  search.engine/active-engines (constantly [:search.engine/appdb])
+                                  search.engine/default-engine (constantly :search.engine/appdb)
+                                  ;; two queries, overlapping on item 1 (in both) — union is {1 2 3}, sum is 4
+                                  search-core/ranked-results (fn [context]
+                                                               (if (= (:search-string context) "a")
+                                                                 [{:id 1 :model "card" :name "Shared"}
+                                                                  {:id 2 :model "card" :name "OnlyA"}]
+                                                                 [{:id 1 :model "card" :name "Shared"}
+                                                                  {:id 3 :model "card" :name "OnlyB"}]))
+                                  ;; the real search-results is app-db-bound; stand in with a faithful passthrough
+                                  ;; that reports total over the (already fused + deduped) ranking it is handed.
+                                  search-core/search-results (fn [_ctx _model-set ranked]
+                                                               {:data (vec ranked) :total (count ranked)})]
         (let [results (search/search {:term-queries ["a" "b"] :entity-types ["question"] :limit 10})]
           ;; three distinct items survive fusion; total counts them once, not 2+2=4
           (is (= 3 (:total (meta results))))
           (is (= #{1 2 3} (set (map :id results)))))))))
+
+(deftest best-rank-fusion-test
+  (testing "an entity matching every query lower stays below the one a single query found first"
+    (mt/with-test-user :rasta
+      (do-with-search-stub!
+       [:search.engine/appdb]
+       {"weekly active users" [{:id 1 :model "card" :name "Weekly active users"}
+                               {:id 2 :model "card" :name "Long document"}]
+        "internal usage"      [{:id 3 :model "card" :name "Internal usage"}
+                               {:id 2 :model "card" :name "Long document"}]
+        "product analytics"   [{:id 4 :model "card" :name "Product analytics"}
+                               {:id 2 :model "card" :name "Long document"}]}
+       (fn []
+         ;; Summed, the long document's three second places would put it first.
+         (is (= 2 (->> (search/search {:term-queries ["weekly active users" "internal usage" "product analytics"]
+                                       :entity-types ["question"]
+                                       :limit        10})
+                       (map :id)
+                       last))))))))
+
+(deftest fusion-tie-break-test
+  (testing "entities that tie in the fusion keep the order they first appeared in, so the earlier query's comes first"
+    (mt/with-test-user :rasta
+      ;; More than eight entities, so the fused map is a hash map and its own order is no help.
+      (let [card    (fn [id] {:id id :model "card" :name (str "Card " id)})
+            queries {"first"  (mapv card [907 512 33 64])
+                     "second" (mapv card [11 740 288 5])
+                     "third"  (mapv card [376 19 821 450])}]
+        (do-with-search-stub!
+         [:search.engine/appdb]
+         queries
+         (fn []
+           (is (= [907 11 376 512 740 19 33 288 821 64 5 450]
+                  (map :id (search/search {:term-queries ["first" "second" "third"]
+                                           :entity-types ["question"]
+                                           :limit        20}))))))))))
+
+(deftest partial-results-test
+  (mt/with-test-user :rasta
+    (doseq [[engines queries] [[[:search.engine/appdb]
+                                {:term-queries ["orders" "broken"]}]
+                               [[:search.engine/semantic :search.engine/appdb]
+                                {:term-queries ["orders"] :semantic-queries ["broken"]}]]]
+      (testing (str "engines " engines)
+        (do-with-search-stub!
+         engines
+         {"orders" [{:id 1 :model "card" :name "Orders"}]}
+         (fn []
+           (let [search* #(search/search (merge queries {:entity-types ["question"]} %))]
+             (testing "partial-results? keeps the other queries' results, lists the failed ones and logs the failure"
+               (mt/with-log-messages-for-level [logs [metabase.metabot.tools.search :error]]
+                 (let [results (search* {:partial-results? true})]
+                   (is (= [1] (map :id results)))
+                   (is (= {:total 1 :strong-total 1 :failed-queries ["broken"]} (meta results)))
+                   (is (=? [{:level :error :e #(= "Search index unavailable" (ex-message %))}] (logs))))))
+             (testing "without partial-results?, any failure fails the search"
+               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Search index unavailable" (search* {}))))
+             (testing "a search where every query fails still fails"
+               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Search index unavailable"
+                                     (search* {:term-queries     ["broken" "also broken"]
+                                               :semantic-queries []
+                                               :partial-results? true})))))))))
+    (testing "a failed search that an engine folded from several queries lists every one of them"
+      (do-with-search-stub!
+       [:search.engine/semantic :search.engine/appdb]
+       {"orders" [{:id 1 :model "card" :name "Orders"}]}
+       (fn []
+         (with-redefs [search.engine/disjunction (fn [engine terms]
+                                                   (if (= :search.engine/appdb engine)
+                                                     [(str/join " OR " terms)]
+                                                     terms))]
+           (is (= {:total 1 :strong-total 1 :failed-queries ["a" "b"]}
+                  (meta (search/search {:semantic-queries ["orders"]
+                                        :term-queries     ["a" "b"]
+                                        :entity-types     ["question"]
+                                        :partial-results? true}))))))))))
+
+(deftest repeated-queries-are-searched-once-test
+  (testing "a repeated keyword or semantic query is searched once, so its ranking enters the fusion once"
+    (let [searched (atom [])]
+      (mt/with-test-user :rasta
+        (do-with-search-stub!
+         [:search.engine/semantic :search.engine/appdb]
+         {}
+         (fn []
+           (mt/with-dynamic-fn-redefs [search-core/ranked-results (fn [{:keys [search-string]}]
+                                                                    (swap! searched conj search-string)
+                                                                    [{:id 1 :model "card" :name "Orders"}])]
+             (search/search {:term-queries     ["orders" "orders"]
+                             :semantic-queries ["monthly sales" "monthly sales"]
+                             :entity-types     ["question"]})
+             (is (= #{"orders" "monthly sales"} (set @searched)))
+             (is (= 2 (count @searched))))))))))
+
+(deftest ^:parallel queries-are-capped-test
+  (testing "a search takes at most ten keyword and ten semantic queries, since each runs as its own search"
+    (doseq [schema [@#'search/keyword-queries-schema @#'search/semantic-queries-schema]]
+      (is (mr/validate schema (repeat 10 "orders")))
+      (is (not (mr/validate schema (repeat 11 "orders"))))))
+  (testing "a caller that skips the tool schema, such as the Agent API, is refused too"
+    (let [eleven (map #(str "query " %) (range 11))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at most 10 keyword queries"
+                            (search/search {:term-queries eleven})))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at most 10 keyword queries and 10 semantic queries"
+                            (search/search {:semantic-queries eleven}))))))
 
 (deftest ^:parallel postprocess-search-result-test
   (testing "table result postprocessing"
@@ -311,18 +809,16 @@
                     :database_id 42
                     :database_schema "public"
                     :official false
-                    :data_authority nil
                     :updated_at "2024-01-01"
                     :created_at "2024-01-01"}]
       (is (= expected (#'search/postprocess-search-result result))))))
 
 (deftest ^:parallel postprocess-search-result-curation-signals-test
-  (testing "non-null curation signals (curated, official collection, table data_authority + data_layer) carried through"
-    (is (=? {:type           "table"
-             :curated        true
-             :official       true
-             :data_authority "authoritative"
-             :data_layer     "final"}
+  (testing "non-null curation signals (curated, official collection, table data_layer) carried through"
+    (is (=? {:type       "table"
+             :curated    true
+             :official   true
+             :data_layer "final"}
             (#'search/postprocess-search-result
              {:model          "table"
               :id             9
@@ -331,13 +827,11 @@
               :database_id    1
               :table_schema   "public"
               :curated        true
-              :data_authority "authoritative"
               :data_layer     "final"
               :collection     {:id 3 :name "Official" :authority_level "official"}})))))
 
 (deftest ^:parallel search-result-xml-renders-curation-signals-test
-  (testing "the XML the LLM actually sees carries curated/data_layer/data_authority for a table result —
-            the render path that was a no-op until these reached search results (BOT-1570)"
+  (testing "the XML the LLM sees carries curated and data_layer for a table result, and no data_authority"
     (let [result (#'search/postprocess-search-result
                   {:model          "table"
                    :id             9
@@ -353,7 +847,111 @@
       (is (str/includes? xml "is_curated=\"true\""))
       (is (str/includes? xml "is_official=\"true\""))
       (is (str/includes? xml "data_layer=\"final\""))
-      (is (str/includes? xml "data_authority=\"authoritative\"")))))
+      (is (not (str/includes? xml "data_authority"))))))
+
+(deftest ^:parallel postprocess-search-result-library-membership-test
+  (let [metric {:model  "metric", :id 9, :name "Completed deliveries"
+                :scores [{:name :official-collection, :score 0, :weight 1, :contribution 0}]}]
+    (testing "Library membership comes from the type of the result's collection"
+      (is (true? (:in_library (#'search/postprocess-search-result
+                               (assoc metric :collection {:id 3 :name "Metrics" :type "library-metrics"})))))
+      (is (false? (:in_library (#'search/postprocess-search-result
+                                (assoc metric :collection {:id 4 :name "Other" :type nil}))))))
+    (testing "A result from an engine without the official collection score leaves membership unspecified"
+      (let [result (assoc metric :scores [{:name :text, :score 1}])]
+        (is (not (contains? (#'search/postprocess-search-result result) :in_library)))))))
+
+(deftest search-tool-library-membership-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library :official-collections}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {library-id :id}  {:type collection/library-metrics-collection-type}
+                       :model/Collection {official-id :id} {:authority_level "official"}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp (mt/metadata-provider)
+                  metric {:type                   :metric
+                          :creator_id             api/*current-user-id*
+                          :database_id            (mt/id)
+                          :display                :scalar
+                          :visualization_settings {}
+                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                      (lib/aggregate (lib/count)))}
+                  [library-metric official-metric]
+                  (card/create-cards! [(assoc metric :name "MembershipScope Cedar" :collection_id library-id)
+                                       (assoc metric :name "MembershipScope Maple" :collection_id official-id)])
+                  result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
+                                                                :entity_types    ["metric"]})
+                  data (get-in result [:structured-output :data])
+                  flags-by-id (u/for-map [hit data]
+                                [(:id hit) (select-keys hit [:in_library :curated :official])])]
+              (is (= {(:id library-metric)  {:in_library true,  :curated true, :official false}
+                      (:id official-metric) {:in_library false, :curated true, :official true}}
+                     flags-by-id)))))))))
+
+(deftest search-tool-document-library-membership-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {library-id :id} {:type collection/library-dashboards-collection-type}
+                       :model/Collection {plain-id :id}   {}
+                       :model/Document {library-doc-id :id} {:name          "MembershipScope Birch"
+                                                             :collection_id library-id
+                                                             :document      "{\"type\":\"doc\"}"
+                                                             :creator_id    (mt/user->id :crowberto)}
+                       :model/Document {plain-doc-id :id} {:name          "MembershipScope Alder"
+                                                           :collection_id plain-id
+                                                           :document      "{\"type\":\"doc\"}"
+                                                           :creator_id    (mt/user->id :crowberto)}]
+          (search-core/reindex! {:async? false, :in-place? true})
+          (let [result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
+                                                              :entity_types    ["document"]})]
+            (is (= {library-doc-id {:in_library true,  :curated true}
+                    plain-doc-id   {:in_library false, :curated false}}
+                   (u/for-map [hit (get-in result [:structured-output :data])]
+                     [(:id hit) (select-keys hit [:in_library :curated])])))))))))
+
+(deftest search-tool-official-flag-follows-mark-official-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:official-collections :remote-sync :content-verification}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
+                       :model/Collection {synced-id :id}   {:is_remote_synced true}
+                       :model/Collection {plain-id :id}    {}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp     (mt/metadata-provider)
+                  metric {:type                   :metric
+                          :creator_id             api/*current-user-id*
+                          :database_id            (mt/id)
+                          :display                :scalar
+                          :visualization_settings {}
+                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                      (lib/aggregate (lib/count)))}
+                  [official-metric synced-metric verified-metric]
+                  (card/create-cards! [(assoc metric :name "OfficialFlag Cedar" :collection_id official-id)
+                                       (assoc metric :name "OfficialFlag Maple" :collection_id synced-id)
+                                       (assoc metric :name "OfficialFlag Birch" :collection_id plain-id)])
+                  flags-by-id #(u/for-map [hit (get-in (invoke-search [#'search/search-tool]
+                                                                      {:keyword_queries ["OfficialFlag"]
+                                                                       :entity_types    ["metric"]})
+                                                       [:structured-output :data])]
+                                 [(:id hit) (assoc (select-keys hit [:official :verified :moderated_status])
+                                                   :authority_level (get-in hit [:collection :authority_level]))])]
+              (mt/with-verified! {:card [(:id verified-metric)]}
+                (testing "while synced content is official, only synced content is official, and nothing is verified"
+                  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+                    (is (= {(:id official-metric) {:official false, :verified false, :authority_level nil}
+                            (:id synced-metric)   {:official true, :verified false, :authority_level nil}
+                            (:id verified-metric) {:official false, :verified false, :authority_level nil}}
+                           (flags-by-id)))))
+                (testing "while it isn't, content in Official collections is official, and verified content is verified"
+                  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+                    (is (= {(:id official-metric) {:official true, :verified false, :authority_level "official"}
+                            (:id synced-metric)   {:official false, :verified false, :authority_level nil}
+                            (:id verified-metric) {:official         false
+                                                   :verified         true
+                                                   :moderated_status "verified"
+                                                   :authority_level  nil}}
+                           (flags-by-id)))))))))))))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
@@ -523,29 +1121,6 @@
                                                   :table_name   "ORDERS"
                                                   :table_schema "PUBLIC"}))))))
 
-(deftest search-native-query-test
-  (mt/with-test-user :rasta
-    (with-redefs [perms/impersonated-user? (fn [] false)
-                  perms/sandboxed-user? (fn [] false)
-                  api/*current-user-id* 1]
-      (testing ":search-native-query is included in context when true"
-        (mt/with-dynamic-fn-redefs [search-core/ranked-results (fn [context]
-                                                                 (is (true? (:search-native-query context)))
-                                                                 [])]
-          (search/search {:term-queries ["test"]
-                          :entity-types ["card"]
-                          :search-native-query true})))
-      (testing ":search-native-query is not included in context when nil or false"
-        (mt/with-dynamic-fn-redefs [search-core/ranked-results (fn [context]
-                                                                 (is (not (contains? context :search-native-query)))
-                                                                 [])]
-          (search/search {:term-queries ["test"]
-                          :entity-types ["card"]
-                          :search-native-query false})
-          (search/search {:term-queries ["test"]
-                          :entity-types ["card"]
-                          :search-native-query nil}))))))
-
 (deftest tool-default-entity-types-test
   (testing "tool variants restrict default entity types to their allowed set"
     (mt/with-test-user :rasta
@@ -634,37 +1209,96 @@
             (is (=? {:error {:class :validation :code :invalid-arguments}}
                     (invoke-search [#'search/search-tool] {:keyword_queries ["x"] :limit limit})))))))))
 
-(deftest unexpected-search-failure-test
+(deftest ^:parallel search-failure-test
+  (testing "a missing search index lets the agent browse what the search was limited to (BOT-2540)"
+    (mt/with-test-user :crowberto
+      (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search Index not found."
+                                                                        {:search/index-not-found? true})))]
+        (let [instance-step (str "Find the data with `read_resource` instead: read `metabase://collections` for "
+                                 "metrics, models, questions and dashboards, or `metabase://databases`, then "
+                                 "`metabase://database/{id}/tables`, for tables.")
+              no-retry-step (str "Do not call `search` again in this turn. If you cannot find the data another "
+                                 "way, tell the user that search is unavailable right now.")
+              confined      {:entity_id metabot.config/embedded-metabot-id :collection_id 42}]
+          (doseq [[scope tool-var extra-args metabot profile-id step]
+                  [["the instance" #'search/search-tool {} nil "internal" instance-step]
+                   ["the instance" #'search/nlq-search-tool {} nil "nlq" instance-step]
+                   ["one database" #'search/sql-search-tool {:database_id (mt/id)} nil "sql"
+                    (str "Find the data with `read_resource` instead: read `metabase://database/" (mt/id)
+                         "/tables` and `metabase://database/" (mt/id) "/models`.")]
+                   ["a confined collection" #'search/search-tool {} confined "internal"
+                    "Find the data with `read_resource` instead: read `metabase://collection/42/items`."]
+                   ["a confined collection" #'search/nlq-search-tool {} {:collection_id 42} "nlq"
+                    "Find the data with `read_resource` instead: read `metabase://collection/42/items`."]
+                   ;; `read_resource` shows only verified content here too, so the browse step stays
+                   ["verified content" #'search/search-tool {} {:use_verified_content true} "internal" instance-step]
+                   ;; Profiles exempt from curation, where `read_resource` shows unverified content
+                   ["verified content" #'search/nlq-search-tool {} {:use_verified_content true} "nlq-fallback" nil]
+                   ["verified content" #'search/sql-search-tool {:database_id (mt/id)} {:use_verified_content true}
+                    "sql" nil]
+                   ["verified content" #'search/nlq-search-tool {} (assoc confined :use_verified_content true)
+                    "nlq" nil]]]
+            (testing (str tool-var " limited to " scope " under " profile-id)
+              (is (= {:error  {:class :recoverable :code ::search/search-failed}
+                      :output (str/join "\n" (remove nil? ["Search failed." step no-retry-step]))}
+                     (invoke-search [tool-var #'metabot.tools/read-resource-tool]
+                                    (merge extra-args {:keyword_queries ["orders"]})
+                                    metabot
+                                    profile-id)))))
+          (testing "a profile without `read_resource`, like slackbot, is still told to stop searching"
+            (is (= {:error  {:class :recoverable :code ::search/search-failed}
+                    :output (str "Search failed.\n" no-retry-step)}
+                   (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]})))))))))
+
+(deftest search-failure-is-recoverable-only-for-a-missing-index-test
   (mt/with-test-user :crowberto
-    (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search index unavailable" {})))]
-      (doseq [[tool-var extra-args] [[#'search/search-tool {}]
-                                     [#'search/sql-search-tool {:database_id (mt/id)}]
-                                     [#'search/nlq-search-tool {}]]]
-        (is (= {:error {:class :unrecoverable :code :internal}
-                :output "This call failed and the user was shown the error (:internal). Don't retry it."}
-               (invoke-search [tool-var] (merge extra-args {:keyword_queries ["orders"]}))))))))
+    (doseq [[description ex expected-error]
+            [["a missing index" (ex-info "Search Index not found." {:search/index-not-found? true})
+              {:class :recoverable :code ::search/search-failed}]
+             ["a missing index in the cause chain, as an engine that wraps its errors throws it"
+              (ex-info "Error executing semantic search" {:type :semantic-search-error}
+                       (ex-info "Search Index not found." {:search/index-not-found? true}))
+              {:class :recoverable :code ::search/search-failed}]
+             ["a failure nobody planned for" (ex-info "Boom" {})
+              {:class :unrecoverable :code :internal}]]
+            queries [["orders"] ["orders" "invoices"]]]
+      ;; Several queries run in futures, so this also checks that the futures do not change the outcome.
+      ;; Outside H2, appdb joins keyword queries into one query, so keep them separate.
+      (testing (str description ", with " (count queries) " queries")
+        (with-redefs [search.engine/disjunction  (fn [_ terms] terms)
+                      search-core/ranked-results (fn [_] (throw ex))]
+          (is (= expected-error
+                 (:error (invoke-search [#'search/search-tool] {:keyword_queries queries})))))))))
 
 (deftest ^:parallel scalar-search-args-test
   (testing "a scalar where an array is declared is rejected with guidance on how to repair the call"
     (doseq [[field value message]
             [[:keyword_queries  "metabot byok"
-              "Invalid tool arguments: `keyword_queries` must be an array of strings; received a string."]
+              "Invalid tool arguments: `keyword_queries` must be an array of at most 10 strings; received a string."]
              [:semantic_queries "monthly revenue"
-              "Invalid tool arguments: `semantic_queries` must be an array of strings; received a string."]
+              "Invalid tool arguments: `semantic_queries` must be an array of at most 10 strings; received a string."]
              [:entity_types     "table"
               "Invalid tool arguments: `entity_types` must be an array of supported entity type strings; received a string."]]]
       (testing (str "a scalar " field)
         (is (= message
                (test-util/tool-boundary-error "search" #'metabot.tools/search-tool {field value})))))))
 
+(deftest ^:parallel repeated-bad-search-args-test
+  (testing "one mistake repeated across a long list does not hide a later argument's error"
+    (is (= (str "Invalid tool arguments: `entity_types[0]`, `[1]`, `[2]` and 197 more should be either "
+                "\"dashboard\", \"document\", \"measure\", \"metric\", \"model\", \"question\", \"segment\" "
+                "or \"table\"; received a number. `keyword_queries[1]` should be a string; received a number.")
+           (test-util/tool-boundary-error "search" #'metabot.tools/search-tool
+                                          {:entity_types    (vec (repeat 200 5))
+                                           :keyword_queries ["orders" 5]})))))
+
 (deftest ^:parallel scalar-search-args-every-variant-test
   (testing "every search tool variant rejects a scalar the same way"
     (doseq [[tool-var extra-args] [[#'metabot.tools/search-tool {}]
                                    [#'metabot.tools/sql-search-tool {:database_id 1}]
-                                   [#'metabot.tools/nlq-search-tool {}]
-                                   [#'metabot.tools/transform-search-tool {}]]]
+                                   [#'metabot.tools/nlq-search-tool {}]]]
       (testing (str tool-var)
-        (is (= "Invalid tool arguments: `keyword_queries` must be an array of strings; received a string."
+        (is (= "Invalid tool arguments: `keyword_queries` must be an array of at most 10 strings; received a string."
                (test-util/tool-boundary-error "search" tool-var
                                               (assoc extra-args :keyword_queries "metabot byok"))))))))
 
@@ -674,11 +1308,12 @@
       (search.tu/with-temp-index-table
         (let [admins-coll-id (t2/select-one-pk :model/Collection :personal_owner_id api/*current-user-id*)
               others-coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
-          (mt/with-temp [:model/Collection {public-coll-id :id} {}
-                         :model/Dashboard  {dash-id-1 :id}      {:name "Our Dashboard",  :collection_id public-coll-id}
-                         :model/Dashboard  {dash-id-2 :id}      {:name "My Dashboard",   :collection_id admins-coll-id}
-                         :model/Dashboard  {dash-id-3 :id}      {:name "Your Dashboard", :collection_id others-coll-id}]
-            (let [test-dashboard-ids #{dash-id-1 dash-id-2 dash-id-3}]
+          (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+            (let [[{public-coll-id :id}] (collection/create-collections! [{:name (mt/random-name)}])
+                  [{dash-id-1 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Our Dashboard",  :collection_id public-coll-id})])
+                  [{dash-id-2 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "My Dashboard",   :collection_id admins-coll-id})])
+                  [{dash-id-3 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Your Dashboard", :collection_id others-coll-id})])
+                  test-dashboard-ids #{dash-id-1 dash-id-2 dash-id-3}]
               (is (= #{"Our Dashboard" "My Dashboard"}
                      (->> (search/search {:term-queries ["Dashboard"]})
                           (filter (fn [{:keys [id type]}] (and (= "dashboard" type) (contains? test-dashboard-ids id))))
@@ -689,9 +1324,9 @@
   (testing "search can discover documents by name"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Document {document-id :id}
-                       {:name "Quarterly planning sh1b0le#doc"}]
-          (let [result (->> (search/search {:term-queries ["sh1b0le#doc"]
+        (mt/with-model-cleanup [:model/Document]
+          (let [[{document-id :id}] (document/create-documents! [(merge (dissoc (mt/with-temp-defaults :model/Document) :created_at :updated_at) {:name "Quarterly planning sh1b0le#doc"})])
+                result (->> (search/search {:term-queries ["sh1b0le#doc"]
                                             :entity-types ["document"]})
                             (filter #(= document-id (:id %)))
                             first)]
@@ -708,6 +1343,24 @@
           (is (= [{:id document-id :type "document" :name "Existing document" :can_write true}
                   {:id 1 :type "dashboard" :name "Unrelated dashboard"}]
                  (#'search/validate-and-enrich-documents false results))))))))
+
+(deftest document-search-respects-collection-permissions-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/Collection {collection-id :id} {}
+                   :model/Document   {document-id :id}   {:collection_id collection-id}]
+      (let [hit {:id document-id, :type "document"}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) collection-id)
+        (mt/with-test-user :rasta
+          (is (= [(assoc hit :can_write false)]
+                 (#'search/validate-and-enrich-documents false [hit]))))
+        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
+        (testing "a non-admin with write access gets can_write from the narrow rows"
+          (mt/with-test-user :rasta
+            (is (= [(assoc hit :can_write true)]
+                   (#'search/validate-and-enrich-documents false [hit])))))
+        (perms/revoke-collection-permissions! (perms-group/all-users) collection-id)
+        (mt/with-test-user :rasta
+          (is (empty? (#'search/validate-and-enrich-documents false [hit]))))))))
 
 (deftest archived-document-hits-survive-an-archived-search-test
   (testing "GHY-4137: the staleness check must validate document hits against the archived set the
@@ -741,83 +1394,88 @@
   (mt/with-premium-features #{:content-verification}
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Collection {finance-coll-id :id} {:name "Finance Team"
-                                                                :description "Finance team collection"}
-                       :model/Collection {analytics-coll-id :id} {:name "Analytics"
-                                                                  :description "Analytics collection"}
-                       :model/Collection {no-desc-coll-id :id} {:name "No Description"}
-                       :model/Dashboard {dash-1-id :id} {:name "Finance Dashboard"
-                                                         :collection_id finance-coll-id}
-                       :model/Dashboard {dash-2-id :id} {:name "Analytics Dashboard"
-                                                         :collection_id analytics-coll-id}
-                       :model/Dashboard {dash-3-id :id} {:name "No Desc Dashboard"
-                                                         :collection_id no-desc-coll-id}]
-          (testing "search results include collection descriptions"
-            (let [results (search/search {:term-queries ["Dashboard"]})
-                  test-dashboard-ids #{dash-1-id dash-2-id dash-3-id}
-                  test-results (->> results
-                                    (filter (fn [{:keys [id type]}]
-                                              (and (= "dashboard" type)
-                                                   (contains? test-dashboard-ids id)))))]
-              (testing "includes collection descriptions when present"
-                (let [finance-dash (u/seek #(= dash-1-id (:id %)) test-results)
-                      analytics-dash (u/seek #(= dash-2-id (:id %)) test-results)]
-                  (is (= "Finance team collection" (get-in finance-dash [:collection :description])))
-                  (is (= "Analytics collection" (get-in analytics-dash [:collection :description])))))
-              (testing "handles nil collection descriptions"
-                (let [no-desc-dash (u/seek #(= dash-3-id (:id %)) test-results)]
-                  (is (nil? (get-in no-desc-dash [:collection :description])))
-                  (is (= "No Description" (get-in no-desc-dash [:collection :name]))))))))))))
+        (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+          (let [[{finance-coll-id :id}] (collection/create-collections! [{:name "Finance Team"
+                                                                          :description "Finance team collection"}])
+                [{analytics-coll-id :id}] (collection/create-collections! [{:name "Analytics"
+                                                                            :description "Analytics collection"}])
+                [{no-desc-coll-id :id}] (collection/create-collections! [{:name "No Description"}])
+                [{dash-1-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Finance Dashboard"
+                                                                                                                                                   :collection_id finance-coll-id})])
+                [{dash-2-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Analytics Dashboard"
+                                                                                                                                                   :collection_id analytics-coll-id})])
+                [{dash-3-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "No Desc Dashboard"
+                                                                                                                                                   :collection_id no-desc-coll-id})])]
+            (testing "search results include collection descriptions"
+              (let [results (search/search {:term-queries ["Dashboard"]})
+                    test-dashboard-ids #{dash-1-id dash-2-id dash-3-id}
+                    test-results (->> results
+                                      (filter (fn [{:keys [id type]}]
+                                                (and (= "dashboard" type)
+                                                     (contains? test-dashboard-ids id)))))]
+                (testing "includes collection descriptions when present"
+                  (let [finance-dash (u/seek #(= dash-1-id (:id %)) test-results)
+                        analytics-dash (u/seek #(= dash-2-id (:id %)) test-results)]
+                    (is (= "Finance team collection" (get-in finance-dash [:collection :description])))
+                    (is (= "Analytics collection" (get-in analytics-dash [:collection :description])))))
+                (testing "handles nil collection descriptions"
+                  (let [no-desc-dash (u/seek #(= dash-3-id (:id %)) test-results)]
+                    (is (nil? (get-in no-desc-dash [:collection :description])))
+                    (is (= "No Description" (get-in no-desc-dash [:collection :name])))))))))))))
 
 (deftest enrich-with-portable-entity-ids-test
   (testing "saved-question and model search results expose `portable_entity_id` (the card's NanoID)\nso the LLM can use it verbatim as `source-card:` without a follow-up read_resource call"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Card {q-id :id q-eid :entity_id} {:name "PortableEID Sample Question"
-                                                                :type :question
-                                                                :database_id (mt/id)
-                                                                :table_id    (mt/id :orders)
-                                                                :dataset_query {:database (mt/id)
-                                                                                :type     :query
-                                                                                :query    {:source-table (mt/id :orders)
-                                                                                           :aggregation  [[:count]]}}}
-                       :model/Card {m-id :id m-eid :entity_id} {:name "PortableEID Sample Model"
-                                                                :type :model
-                                                                :database_id (mt/id)
-                                                                :table_id    (mt/id :orders)
-                                                                :dataset_query {:database (mt/id)
-                                                                                :type     :query
-                                                                                :query    {:source-table (mt/id :orders)}}}
-                       :model/Dashboard {dash-id :id} {:name "PortableEID Sample Dashboard"}]
-          (let [results      (search/search {:term-queries ["PortableEID Sample"]})
-                by-id        (into {} (map (juxt (juxt :id :type) identity)) results)
-                question-res (get by-id [q-id "question"])
-                model-res    (get by-id [m-id "model"])
-                dash-res     (get by-id [dash-id "dashboard"])]
-            (testing "question results carry :portable_entity_id copied from the card's entity_id"
-              (is (some? question-res) "expected the question to appear in search results")
-              (is (= q-eid (:portable_entity_id question-res))))
-            (testing "model results carry :portable_entity_id too"
-              (is (some? model-res) "expected the model to appear in search results")
-              (is (= m-eid (:portable_entity_id model-res))))
-            (testing "dashboard results do NOT get :portable_entity_id (source-card only accepts cards)"
-              (is (some? dash-res) "expected the dashboard to appear in search results")
-              (is (not (contains? dash-res :portable_entity_id))))))))))
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp (mt/metadata-provider)
+                [{q-id :id q-eid :entity_id} {m-id :id m-eid :entity_id}]
+                (card/create-cards! [{:name                   "PortableEID Sample Question"
+                                      :type                   :question
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                  (lib/aggregate (lib/count)))}
+                                     {:name                   "PortableEID Sample Model"
+                                      :type                   :model
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :orders)))}])]
+            (mt/with-model-cleanup [:model/Dashboard]
+              (let [[{dash-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "PortableEID Sample Dashboard"})])
+                    results      (search/search {:term-queries ["PortableEID Sample"]})
+                    by-id        (into {} (map (juxt (juxt :id :type) identity)) results)
+                    question-res (get by-id [q-id "question"])
+                    model-res    (get by-id [m-id "model"])
+                    dash-res     (get by-id [dash-id "dashboard"])]
+                (testing "question results carry :portable_entity_id copied from the card's entity_id"
+                  (is (some? question-res) "expected the question to appear in search results")
+                  (is (= q-eid (:portable_entity_id question-res))))
+                (testing "model results carry :portable_entity_id too"
+                  (is (some? model-res) "expected the model to appear in search results")
+                  (is (= m-eid (:portable_entity_id model-res))))
+                (testing "dashboard results do NOT get :portable_entity_id (source-card only accepts cards)"
+                  (is (some? dash-res) "expected the dashboard to appear in search results")
+                  (is (not (contains? dash-res :portable_entity_id))))))))))))
 
 (deftest measure-segment-search-test
   (testing "measure and segment hits carry a portable entity id and their base table's portable FK, as metrics do"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Measure
-                       {measure-id :id measure-eid :entity_id}
-                       {:name     "MeasureSearch Sample Revenue"
-                        :table_id (mt/id :orders)}
-
-                       :model/Segment
-                       {segment-id :id segment-eid :entity_id}
-                       {:name     "MeasureSearch Sample Big Orders"
-                        :table_id (mt/id :orders)}]
-          (let [db-name (t2/select-one-fn :name :model/Database :id (mt/id))
+        (mt/with-model-cleanup [:model/Segment :model/Measure]
+          (let [[{measure-id :id measure-eid :entity_id}] (measure/create-measures! [(merge (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at) {:name       "MeasureSearch Sample Revenue"
+                                                                                                                                                                     :definition (let [mp (mt/metadata-provider)]
+                                                                                                                                                                                   (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                                                                                                                       (lib/aggregate (lib/count))))})])
+                [{segment-id :id segment-eid :entity_id}] (segment/create-segments! [(merge (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at) {:name       "MeasureSearch Sample Big Orders"
+                                                                                                                                                                     :definition (let [mp (mt/metadata-provider)]
+                                                                                                                                                                                   (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                                                                                                                       (lib/filter (lib/= 1 1))))})])
+                db-name (t2/select-one-fn :name :model/Database :id (mt/id))
                 by-key  (into {} (map (juxt (juxt :type :id) identity))
                               (search/search {:term-queries ["MeasureSearch Sample"]}))]
             (is (=? {:type                   "measure"
@@ -903,6 +1561,26 @@
             (mt/with-test-user :rasta
               (is (empty? (search/entity-refs->search-results refs))))))))))
 
+(deftest entity-refs->search-results-verified-follows-mark-official-test
+  (mt/with-test-user :crowberto
+    (mt/with-temp [:model/Card {verified-id :id} {:type :model}
+                   :model/Card {plain-id :id}    {:type :model}
+                   :model/ModerationReview _     {:moderated_item_id   verified-id
+                                                  :moderated_item_type "card"
+                                                  :moderator_id        (mt/user->id :crowberto)
+                                                  :status              "verified"
+                                                  :most_recent         true}]
+      (let [verified #(into #{}
+                            (comp (filter :verified) (map :id))
+                            (search/entity-refs->search-results [{:model "model" :id verified-id}
+                                                                 {:model "model" :id plain-id}]))]
+        (testing "while synced content is official, no model is verified"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+            (is (= #{} (verified)))))
+        (testing "while synced content isn't official, the model whose latest review is verified is verified"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+            (is (= #{verified-id} (verified)))))))))
+
 (def ^:private metric-source-keys
   "Every key [[metabase.metabot.tools.util/metric-source-fields]] can set, so `select-keys` over it asserts presence and
   absence in one comparison."
@@ -919,20 +1597,21 @@
                 "hallucinated the base table (`[<db>, public, customers]`).")
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Card {metric-id :id} {:name        "BaseTable Sample Metric"
-                                                    :type        :metric
-                                                    :database_id (mt/id)
-                                                    :table_id    (mt/id :orders)
-                                                    :dataset_query
-                                                    {:database (mt/id)
-                                                     :type     :query
-                                                     :query    {:source-table (mt/id :orders)
-                                                                :aggregation  [[:count]]}}}]
-          (let [results   (search/search {:term-queries ["BaseTable Sample Metric"]})
-                by-id     (into {} (map (juxt (juxt :id :type) identity)) results)
-                metric-res (get by-id [metric-id "metric"])
-                db-name   (t2/select-one-fn :name :model/Database :id (mt/id))
-                orders-t  (t2/select-one [:model/Table :schema :name] :id (mt/id :orders))]
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp                (mt/metadata-provider)
+                [{metric-id :id}] (card/create-cards! [{:name                   "BaseTable Sample Metric"
+                                                        :type                   :metric
+                                                        :creator_id             (mt/user->id :rasta)
+                                                        :database_id            (mt/id)
+                                                        :display                :table
+                                                        :visualization_settings {}
+                                                        :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                    (lib/aggregate (lib/count)))}])
+                results           (search/search {:term-queries ["BaseTable Sample Metric"]})
+                by-id             (into {} (map (juxt (juxt :id :type) identity)) results)
+                metric-res        (get by-id [metric-id "metric"])
+                db-name           (t2/select-one-fn :name :model/Database :id (mt/id))
+                orders-t          (t2/select-one [:model/Table :schema :name] :id (mt/id :orders))]
             (is (some? metric-res) "metric should appear in search results")
             (testing "base_table_* fields are populated"
               (is (= (mt/id :orders) (:base_table_id metric-res)))
@@ -947,16 +1626,18 @@
     (mt/with-no-data-perms-for-all-users!
       (mt/with-test-user :rasta
         (search.tu/with-temp-index-table
-          (mt/with-temp [:model/Card {metric-id :id} {:name          "Restricted Base Table Metric"
-                                                      :type          :metric
-                                                      :database_id   (mt/id)
-                                                      :table_id      (mt/id :orders)
-                                                      :dataset_query {:database (mt/id)
-                                                                      :type     :query
-                                                                      :query    {:source-table (mt/id :orders)
-                                                                                 :aggregation  [[:count]]}}}]
-            (let [results    (search/search {:term-queries ["Restricted Base Table Metric"]})
-                  metric-res (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp                (mt/metadata-provider)
+                  [{metric-id :id}] (card/create-cards! [{:name                   "Restricted Base Table Metric"
+                                                          :type                   :metric
+                                                          :creator_id             (mt/user->id :rasta)
+                                                          :database_id            (mt/id)
+                                                          :display                :table
+                                                          :visualization_settings {}
+                                                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                      (lib/aggregate (lib/count)))}])
+                  results           (search/search {:term-queries ["Restricted Base Table Metric"]})
+                  metric-res        (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
               (is (some? metric-res) "collection access still makes the metric searchable")
               (is (not-any? #(contains? metric-res %)
                             [:base_table_id
@@ -967,26 +1648,27 @@
 (deftest embedded-metabot-search-test
   (mt/with-test-user :crowberto
     (search.tu/with-temp-index-table
-      (mt/with-temp [:model/Collection {collection-id :id} {:name "Embedded sources" :authority_level "official"}
-                     :model/Collection {elsewhere-id :id} {:name "Other sources" :authority_level "official"}
-                     :model/Collection {drafts-id :id} {:name "Embedded drafts"
-                                                        :location (collection/location-path collection-id)}
-                     :model/Dashboard {included-id :id} {:name "Embedded report" :collection_id collection-id}
-                     :model/Dashboard {draft-id :id} {:name "Embedded report draft" :collection_id drafts-id}
-                     :model/Dashboard _ {:name "Embedded report elsewhere" :collection_id elsewhere-id}]
-        (mt/with-temp-vals-in-db :model/Metabot
-                                 (:id (metabot.config/resolve-metabot metabot.config/embedded-metabot-id))
-                                 {:collection_id collection-id :use_verified_content true}
-          (doseq [request-id [metabot.config/embedded-metabot-id "c61bf5f5-1025-47b6-9298-bf1827105bb6"]]
-            (let [metabot (metabot.config/resolve-metabot request-id)
-                  search-args {:term-queries ["Embedded report"]
-                               :entity-types ["dashboard"]
-                               :collection-id elsewhere-id
-                               :metabot metabot}]
-              (is (= #{included-id draft-id}
-                     (into #{} (map :id) (search/search (assoc-in search-args [:metabot :use_verified_content] false)))))
-              (is (= [included-id]
-                     (mapv :id (search/search search-args)))))))))))
+      (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+        (let [[{collection-id :id}] (collection/create-collections! [{:name "Embedded sources" :authority_level "official"}])
+              [{elsewhere-id :id}] (collection/create-collections! [{:name "Other sources" :authority_level "official"}])
+              [{drafts-id :id}] (collection/create-collections! [{:name "Embedded drafts"
+                                                                  :location (collection/location-path collection-id)}])
+              [{included-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Embedded report" :collection_id collection-id})])
+              [{draft-id :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Embedded report draft" :collection_id drafts-id})])
+              _ (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Embedded report elsewhere" :collection_id elsewhere-id})])]
+          (mt/with-temp-vals-in-db :model/Metabot
+                                   (:id (metabot.config/resolve-metabot metabot.config/embedded-metabot-id))
+                                   {:collection_id collection-id :use_verified_content true}
+            (doseq [request-id [metabot.config/embedded-metabot-id "c61bf5f5-1025-47b6-9298-bf1827105bb6"]]
+              (let [metabot (metabot.config/resolve-metabot request-id)
+                    search-args {:term-queries ["Embedded report"]
+                                 :entity-types ["dashboard"]
+                                 :collection-id elsewhere-id
+                                 :metabot metabot}]
+                (is (= #{included-id draft-id}
+                       (into #{} (map :id) (search/search (assoc-in search-args [:metabot :use_verified_content] false)))))
+                (is (= [included-id]
+                       (mapv :id (search/search search-args))))))))))))
 
 (deftest confined-collection-is-not-overridable-test
   (testing "an embedded metabot (and the nlq profile) is confined to its own collection — that is a
@@ -1002,7 +1684,8 @@
                                (let [captured (atom ::unset)]
                                  (mt/with-dynamic-fn-redefs [search-core/ranked-results
                                                              (fn [context]
-                                                               (reset! captured (:collection context))
+                                                               (reset! captured
+                                                                       (get-in context [:filters :collection-id]))
                                                                [])]
                                    (search/search (merge {:term-queries ["anything"]
                                                           :entity-types ["dashboard"]
@@ -1074,25 +1757,26 @@
   (testing "Search offers the source card required by a single-stage card metric"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Card {question-id :id, question-eid :entity_id}
-                       {:name          "SourceCard Sample Question"
-                        :type          :question
-                        :database_id   (mt/id)
-                        :table_id      (mt/id :orders)
-                        :dataset_query {:database (mt/id)
-                                        :type     :query
-                                        :query    {:source-table (mt/id :orders)}}}
-                       :model/Card {metric-id :id}
-                       {:name          "SourceCard Sample Metric"
-                        :type          :metric
-                        :database_id   (mt/id)
-                        :table_id      (mt/id :orders)
-                        :dataset_query {:database (mt/id)
-                                        :type     :query
-                                        :query    {:source-table (str "card__" question-id)
-                                                   :aggregation  [[:count]]}}}]
-          (let [results    (search/search {:term-queries ["SourceCard Sample Metric"]})
-                metric-res (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp                (mt/metadata-provider)
+                [{question-id :id, question-eid :entity_id}]
+                (card/create-cards! [{:name                   "SourceCard Sample Question"
+                                      :type                   :question
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :orders)))}])
+                [{metric-id :id}] (card/create-cards! [{:name                   "SourceCard Sample Metric"
+                                                        :type                   :metric
+                                                        :creator_id             (mt/user->id :rasta)
+                                                        :database_id            (mt/id)
+                                                        :display                :table
+                                                        :visualization_settings {}
+                                                        :dataset_query          (-> (lib/query mp (lib.metadata/card mp question-id))
+                                                                                    (lib/aggregate (lib/count)))}])
+                results           (search/search {:term-queries ["SourceCard Sample Metric"]})
+                metric-res        (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
             (is (= {:source_card_id                 question-id
                     :source_card_name               "SourceCard Sample Question"
                     :source_card_portable_entity_id question-eid}
@@ -1103,32 +1787,32 @@
   (testing "Search does not reveal an unreadable source card or offer its base table"
     (mt/with-test-user :rasta
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Collection {coll-id :id} {:name "Private SourceCard Collection"}
-                       :model/Card {question-id :id}
-                       {:name          "Restricted SourceCard Question"
-                        :type          :question
-                        :collection_id coll-id
-                        :database_id   (mt/id)
-                        :table_id      (mt/id :orders)
-                        :dataset_query {:database (mt/id)
-                                        :type     :query
-                                        :query    {:source-table (mt/id :orders)}}}
-                       :model/Card {metric-id :id}
-                       {:name          "Restricted SourceCard Metric"
-                        :type          :metric
-                        :database_id   (mt/id)
-                        :table_id      (mt/id :orders)
-                        :dataset_query {:database (mt/id)
-                                        :type     :query
-                                        :query    {:source-table (str "card__" question-id)
-                                                   :aggregation  [[:count]]}}}]
-          (perms/revoke-collection-permissions! (perms-group/all-users) coll-id)
-          (let [results    (search/search {:term-queries ["Restricted SourceCard Metric"]})
-                metric-res (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
-            (is (some? metric-res) "collection access still makes the metric searchable")
-            (is (= {:source_unavailable true}
-                   (select-keys metric-res metric-source-keys))
-                "the source is marked unavailable, as it is in metric details")))))))
+        (mt/with-temp [:model/Collection {coll-id :id} {:name "Private SourceCard Collection"}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp                  (mt/metadata-provider)
+                  [{question-id :id}] (card/create-cards! [{:name                   "Restricted SourceCard Question"
+                                                            :type                   :question
+                                                            :collection_id          coll-id
+                                                            :creator_id             (mt/user->id :rasta)
+                                                            :database_id            (mt/id)
+                                                            :display                :table
+                                                            :visualization_settings {}
+                                                            :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :orders)))}])
+                  [{metric-id :id}]   (card/create-cards! [{:name                   "Restricted SourceCard Metric"
+                                                            :type                   :metric
+                                                            :creator_id             (mt/user->id :rasta)
+                                                            :database_id            (mt/id)
+                                                            :display                :table
+                                                            :visualization_settings {}
+                                                            :dataset_query          (-> (lib/query mp (lib.metadata/card mp question-id))
+                                                                                        (lib/aggregate (lib/count)))}])]
+              (perms/revoke-collection-permissions! (perms-group/all-users) coll-id)
+              (let [results    (search/search {:term-queries ["Restricted SourceCard Metric"]})
+                    metric-res (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
+                (is (some? metric-res) "collection access still makes the metric searchable")
+                (is (= {:source_unavailable true}
+                       (select-keys metric-res metric-source-keys))
+                    "the source is marked unavailable, as it is in metric details")))))))))
 
 (deftest remove-unreadable-transforms-test
   (testing "remove-unreadable-transforms correctly filters transforms based on source database access"
@@ -1137,7 +1821,7 @@
         (let [mp (lib-be/application-database-metadata-provider db-id)]
           (mt/with-temp [:model/Transform {transform-id :id}
                          {:name   "Test Transform"
-                          :source {:type  "query"
+                          :source {:type  :query
                                    :query (lib/native-query mp "SELECT 1")}}]
             (let [mock-results [{:id transform-id :type "transform" :name "Test Transform"}
                                 {:id 999 :type "dashboard" :name "Some Dashboard"}]]
@@ -1159,18 +1843,19 @@
   (testing "weights can be overridden on a per-tool-call basis"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Collection {coll-id :id} {}
-                       :model/Dashboard  {id-1 :id}    {:name "Regular Dash (sh1b0le#h)",    :collection_id coll-id}
-                       :model/Dashboard  {id-2 :id}    {:name "Bookmarked Dash (sh1b0le#h)", :collection_id coll-id}
-                       :model/DashboardBookmark _      {:dashboard_id id-2, :user_id api/*current-user-id*}]
-          (let [base-query   {:term-queries ["sh1b0le#h"], :entity-types ["dashboard"]}
-                test-entity? (comp #{id-1 id-2} :id)
-                query        (fn [& [weights]]
-                               (->> (search/search (assoc base-query :weights weights))
-                                    (filter test-entity?)
-                                    (map (comp first #(str/split % #"\s") :name))))]
-            (is (= ["Bookmarked" "Regular"] (query)))
-            (is (= ["Regular" "Bookmarked"] (query {:bookmarked -1})))))))))
+        (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+          (let [[{coll-id :id}] (collection/create-collections! [{:name (mt/random-name)}])
+                [{id-1 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Regular Dash (sh1b0le#h)",    :collection_id coll-id})])
+                [{id-2 :id}] (dashboard/create-dashboards! [(merge (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at) {:name "Bookmarked Dash (sh1b0le#h)", :collection_id coll-id})])]
+            (mt/with-temp [:model/DashboardBookmark _ {:dashboard_id id-2, :user_id api/*current-user-id*}]
+              (let [base-query   {:term-queries ["sh1b0le#h"], :entity-types ["dashboard"]}
+                    test-entity? (comp #{id-1 id-2} :id)
+                    query        (fn [& [weights]]
+                                   (->> (search/search (assoc base-query :weights weights))
+                                        (filter test-entity?)
+                                        (map (comp first #(str/split % #"\s") :name))))]
+                (is (= ["Bookmarked" "Regular"] (query)))
+                (is (= ["Regular" "Bookmarked"] (query {:bookmarked -1})))))))))))
 
 (deftest card-ref-hydration-emits-current-string-type-test
   (testing "a card ref hydrates to the Card's CURRENT type as a string — not the stale ref type, not a keyword"
@@ -1186,30 +1871,41 @@
   (testing "Search reports the source required by each metric in a mixed result set"
     (mt/with-test-user :crowberto
       (search.tu/with-temp-index-table
-        (mt/with-temp [:model/Card {question-id :id, question-eid :entity_id}
-                       {:name "MixedSources Question" :type :question :database_id (mt/id)
-                        :table_id (mt/id :orders)
-                        :dataset_query {:database (mt/id) :type :query
-                                        :query {:source-table (mt/id :orders)}}}
-                       :model/Card {card-metric-id :id}
-                       {:name "MixedSources CardMetric" :type :metric :database_id (mt/id)
-                        :table_id (mt/id :orders)
-                        :dataset_query {:database (mt/id) :type :query
-                                        :query {:source-table (str "card__" question-id)
-                                                :aggregation  [[:count]]}}}
-                       :model/Card {table-metric-id :id}
-                       {:name "MixedSources TableMetric" :type :metric :database_id (mt/id)
-                        :table_id (mt/id :orders)
-                        :dataset_query {:database (mt/id) :type :query
-                                        :query {:source-table (mt/id :orders)
-                                                :aggregation  [[:count]]}}}
-                       :model/Card {multi-metric-id :id}
-                       {:name "MixedSources MultiStageCardMetric" :type :metric :database_id (mt/id)
-                        :table_id (mt/id :orders)
-                        :dataset_query {:database (mt/id) :type :query
-                                        :query {:source-query {:source-table (str "card__" question-id)}
-                                                :aggregation  [[:count]]}}}]
-          (let [results (search/search {:term-queries ["MixedSources"]})
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp       (mt/metadata-provider)
+                orders-q (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                [{question-id :id, question-eid :entity_id}]
+                (card/create-cards! [{:name                   "MixedSources Question"
+                                      :type                   :question
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          orders-q}])
+                question-q (lib/query mp (lib.metadata/card mp question-id))
+                [{card-metric-id :id} {table-metric-id :id} {multi-metric-id :id}]
+                (card/create-cards! [{:name                   "MixedSources CardMetric"
+                                      :type                   :metric
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (lib/aggregate question-q (lib/count))}
+                                     {:name                   "MixedSources TableMetric"
+                                      :type                   :metric
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (lib/aggregate orders-q (lib/count))}
+                                     {:name                   "MixedSources MultiStageCardMetric"
+                                      :type                   :metric
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (-> question-q lib/append-stage (lib/aggregate (lib/count)))}])
+                results (search/search {:term-queries ["MixedSources"]})
                 by-id   (into {} (map (juxt :id identity)) results)
                 card-m  (get by-id card-metric-id)
                 table-m (get by-id table-metric-id)
@@ -1234,15 +1930,155 @@
     (mt/with-no-data-perms-for-all-users!
       (mt/with-test-user :rasta
         (search.tu/with-temp-index-table
-          (mt/with-temp [:model/Card {metric-id :id}
-                         {:name "Unreadable Base Table Metric" :type :metric :database_id (mt/id)
-                          :table_id (mt/id :orders)
-                          :dataset_query {:database (mt/id) :type :query
-                                          :query {:source-table (mt/id :orders)
-                                                  :aggregation  [[:count]]}}}]
-            (let [results (search/search {:term-queries ["Unreadable Base Table Metric"]})
-                  metric  (first (filter #(= metric-id (:id %)) results))]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp                (mt/metadata-provider)
+                  [{metric-id :id}] (card/create-cards! [{:name                   "Unreadable Base Table Metric"
+                                                          :type                   :metric
+                                                          :creator_id             (mt/user->id :rasta)
+                                                          :database_id            (mt/id)
+                                                          :display                :table
+                                                          :visualization_settings {}
+                                                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                                      (lib/aggregate (lib/count)))}])
+                  results           (search/search {:term-queries ["Unreadable Base Table Metric"]})
+                  metric            (first (filter #(= metric-id (:id %)) results))]
               (is (some? metric) "the metric is still readable via its collection")
               (is (= {:source_unavailable true}
                      (select-keys metric metric-source-keys))
                   "the source is explicitly marked unavailable"))))))))
+
+(deftest queue-timeout-metrics-test
+  (mt/with-test-user :rasta
+    (do-with-search-turns
+     0 0
+     (fn [_]
+       (do-with-search-stub!
+        [:search.engine/appdb] {}
+        (fn []
+          (let [counted (atom [])
+                counts  (fn [metric] (filter #(= metric (first %)) @counted))]
+            (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+              ;; One search per path that takes a permit: a ranked query, as MCP runs, and a listing over the
+              ;; filters. Each caller label comes from the test.
+              (doseq [args [{:term-queries ["orders"], :telemetry-caller :mcp}
+                            {:filters-only? true, :telemetry-caller :metabot}]]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args)))))
+            (is (=? [[:metabase-search/stage-ms {:caller "mcp", :stage "queue"} #(<= 0 %)]
+                     [:metabase-search/stage-ms {:caller "metabot", :stage "queue"} #(<= 0 %)]]
+                    (counts :metabase-search/stage-ms)))
+            (is (= [[:metabase-search/permit-attempts {:outcome "timeout"} 1]
+                    [:metabase-search/permit-attempts {:outcome "timeout"} 1]]
+                   (counts :metabase-search/permit-attempts))))))))))
+
+(deftest search-permit-gauges-test
+  (mt/with-prometheus-system! [_ system]
+    (do-with-search-turns
+     3 60000
+     (fn [^Semaphore permits]
+       (let [gauges (fn []
+                      ((:f (analytics.core/pull-collector ::search/search-turns)))
+                      {:in-use  (mt/metric-value system :metabase-search/permits-in-use)
+                       :waiting (mt/metric-value system :metabase-search/permits-waiting)})]
+         (.acquire permits 2)
+         (is (= {:in-use 2.0, :waiting 0.0} (gauges)))
+         (.acquire permits 1)
+         (let [waiter (future (.tryAcquire permits 30 TimeUnit/SECONDS))]
+           (try
+             (is (u/poll {:thunk #(.hasQueuedThreads permits), :done? true?, :timeout-ms 5000}))
+             (is (= {:in-use 3.0, :waiting 1.0} (gauges)))
+             (finally
+               (.release permits 3)
+               @waiter))))))))
+
+(deftest interrupted-search-stops-its-workers-test
+  (testing "interrupting a search cancels its workers, and they take no further queries"
+    (mt/with-test-user :rasta
+      (mt/with-prometheus-system! [_ system]
+        (do-with-search-turns
+         0 60000
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb] {}
+            (fn []
+              ;; More queries than workers, so a worker that swallowed the interrupt would wait for another permit.
+              (let [call (term-search! (mapv #(str "term " %) (range 7)))]
+                (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 5 %), :timeout-ms 5000}))
+                (future-cancel call)
+                (is (u/poll {:thunk #(.getQueueLength permits), :done? zero?, :timeout-ms 5000}))
+                ;; A worker leaves the queue just before it records its wait.
+                (is (u/poll {:thunk      #(mt/metric-value system :metabase-search/permit-attempts
+                                                           {:outcome "interrupted"})
+                             :done?      #(= 5.0 %)
+                             :timeout-ms 5000}))))))))))
+  (testing "an interrupted filters-only search, which waits on the calling thread, keeps the interrupt flag set"
+    (mt/with-test-user :rasta
+      (do-with-search-turns
+       0 60000
+       (fn [^Semaphore permits]
+         (do-with-search-stub!
+          [:search.engine/appdb] {}
+          (fn []
+            (let [flag-set? (promise)
+                  thread    (Thread. ^Runnable (bound-fn []
+                                                 (try
+                                                   (search/search {:filters-only? true})
+                                                   (catch InterruptedException _
+                                                     (deliver flag-set? (.isInterrupted (Thread/currentThread)))))))]
+              (.start thread)
+              (is (u/poll {:thunk #(.getQueueLength permits), :done? #(= 1 %), :timeout-ms 5000}))
+              (.interrupt thread)
+              (is (true? (deref flag-set? 5000 ::timed-out)))))))))))
+
+(deftest fused-page-query-spans-test
+  (mt/with-test-user :crowberto
+    (mt/with-dynamic-fn-redefs [tracing/group-enabled?        #(= % :search)
+                                search.engine/active-engines  (constantly [:search.engine/appdb])
+                                search.engine/default-engine  (constantly :search.engine/appdb)
+                                search-core/ranked-results    (constantly [])]
+      (doseq [[args length] [[{:term-queries ["id" "orders"]} 6] [{:filters-only? true} 0]]]
+        (tracing.tu/with-span-exporter [exporter]
+          (search/search args)
+          (is (=? [{:name "search.page", :attrs {"search.has_query" (pos? length), "search.query_length" length}}
+                   {:name "search.enrich", :attrs {"search.has_query" (pos? length), "search.query_length" length}}]
+                  (filter #(contains? #{"search.page" "search.enrich"} (:name %))
+                          (tracing.tu/finished-spans exporter)))))))))
+
+(deftest search-operation-and-permit-metrics-test
+  (mt/with-test-user :crowberto
+    (mt/with-prometheus-system! [_ system]
+      (with-redefs [search.engine/disjunction (fn [_ terms] terms)]
+        (do-with-search-stub!
+         [:search.engine/appdb]
+         {"orders" []}
+         (fn []
+           (is (= "incomplete"
+                  (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders" "broken"]})
+                          [:structured-output :empty_reason])))
+           (is (= ::search/missing-query
+                  (get-in (invoke-search [#'search/search-tool] {}) [:error :code])))
+           (is (= ::search/search-failed
+                  (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["broken"]}) [:error :code])))
+           (is (empty? (search/search {:term-queries ["orders"]})))
+           (doseq [[outcome expected] [["partial" 1.0] ["rejected" 1.0] ["error" 1.0] ["success" 0.0]]]
+             (is (= expected (mt/metric-value system :metabase-search/operations
+                                              {:caller "metabot", :outcome outcome}))))
+           (is (= 4.0 (mt/metric-value system :metabase-search/permit-attempts {:outcome "acquired"})))))))))
+
+(deftest tool-response-formatting-failure-counts-as-search-error-test
+  (mt/with-test-user :crowberto
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [search/search (constantly [])
+                                  search/format-search-output (fn [& _] (throw (ex-info "Formatting failed" {})))]
+        (is (= :internal (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}) [:error :code])))
+        (is (= 1.0 (mt/metric-value system :metabase-search/operations {:caller "metabot", :outcome "error"})))))))
+
+(deftest portable-id-lookup-failure-propagates-test
+  (mt/with-test-user :crowberto
+    (let [failure (ex-info "Portable ID lookup failed" {})]
+      (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
+                                  search.engine/active-engines           (constantly [:search.engine/appdb])
+                                  search-core/ranked-results
+                                  (constantly [{:model "card", :id 1, :name "Ibis"}])
+                                  search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
+        (is (identical? failure (try (search/search {:term-queries ["ibis"]})
+                                     (catch Exception e e))))))))

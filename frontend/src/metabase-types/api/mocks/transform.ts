@@ -19,10 +19,7 @@ import type {
   UpdateTransformRequest,
 } from "metabase-types/api";
 
-import {
-  createMockNativeDatasetQuery,
-  createMockStructuredDatasetQuery,
-} from "./query";
+import { EMPTY_NATIVE_QUERY, EMPTY_STRUCTURED_QUERY } from "./query";
 
 export function createMockTransformOwner(
   opts?: Partial<TransformOwner>,
@@ -39,7 +36,7 @@ export function createMockTransformOwner(
 export function createMockTransformSource(): TransformSource {
   return {
     type: "query",
-    query: createMockStructuredDatasetQuery(),
+    query: EMPTY_STRUCTURED_QUERY,
   };
 }
 
@@ -112,6 +109,7 @@ export function createMockTransform(opts?: Partial<Transform>): Transform {
     created_at: "2000-01-01T00:00:00Z",
     updated_at: "2000-01-01T00:00:00Z",
     source_readable: true,
+    can_write: true,
     ...opts,
   };
 }
@@ -229,6 +227,7 @@ export function createMockTransformTag(
     created_at: "2000-01-01T00:00:00Z",
     updated_at: "2000-01-01T00:00:00Z",
     can_run: true,
+    can_write: true,
     ...opts,
   };
 }
@@ -245,6 +244,7 @@ export function createMockTransformJob(
     active: true,
     created_at: "2000-01-01T00:00:00Z",
     updated_at: "2000-01-01T00:00:00Z",
+    can_write: true,
     ...opts,
   };
 }
@@ -276,7 +276,7 @@ export function createMockInspectorCard(
     id: "card-1",
     title: "Card",
     display: "scalar",
-    dataset_query: createMockNativeDatasetQuery(),
+    dataset_query: EMPTY_NATIVE_QUERY,
     metadata: {
       card_type: "table_count",
       dedup_key: ["table-1"],

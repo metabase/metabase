@@ -152,11 +152,12 @@ export function ViewTitleHeaderRightSide({
           {
             id: "query-builder-data-refresh",
             perform: () =>
-              isRunning ? cancelQuery : runQuestionQuery({ ignoreCache: true }),
+              isRunning
+                ? cancelQuery()
+                : runQuestionQuery({ ignoreCache: true }),
           },
         ]
       : [],
-    [isRunning, isShowingNotebook, hasRunButton],
   );
 
   return (
@@ -184,6 +185,7 @@ export function ViewTitleHeaderRightSide({
         isActionListVisible,
       }) && (
         <QuestionSummarizeWidget
+          question={question}
           isShowingSummarySidebar={isShowingSummarySidebar}
           editSummary={editSummary}
           onCloseSummary={onCloseSummary}
@@ -232,7 +234,6 @@ export function ViewTitleHeaderRightSide({
         <QuestionActions
           question={question}
           isBookmarked={isBookmarked}
-          isShowingQuestionInfoSidebar={isShowingQuestionInfoSidebar}
           onOpenModal={onOpenModal}
           onToggleBookmark={toggleBookmark}
           onSetQueryBuilderMode={setQueryBuilderMode}

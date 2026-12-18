@@ -4,6 +4,8 @@
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.auth-identity.models.auth-identity :as auth-identity.model]
+   [metabase.events.test-util :as events.tu]
    [metabase.test :as mt]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
@@ -49,7 +51,7 @@
       (let [auth-identity (t2/select-one :model/AuthIdentity :user_id user-id :provider "password")
             auth-identity-id (:id auth-identity)
             new-password "new-password-456"]
-        (t2/update! :model/AuthIdentity auth-identity-id
+        (t2/update! :model/AuthIdentity :id auth-identity-id
                     {:credentials {:plaintext_password new-password}})
         (let [updated (t2/select-one :model/AuthIdentity :id auth-identity-id)
               {:keys [password_hash password_salt]} (:credentials updated)]
@@ -70,7 +72,7 @@
             auth-identity-id (:id auth-identity)
             original-hash (get-in auth-identity [:credentials :password_hash])
             original-salt (get-in auth-identity [:credentials :password_salt])]
-        (t2/update! :model/AuthIdentity auth-identity-id
+        (t2/update! :model/AuthIdentity :id auth-identity-id
                     {:metadata {:last_login "2024-01-01"}})
         (let [updated (t2/select-one :model/AuthIdentity :id auth-identity-id)]
           (is (= original-hash (get-in updated [:credentials :password_hash]))
@@ -98,7 +100,7 @@
                             :provider "google"
                             :metadata {:email "old@example.com"}})
             auth-identity-id (:id auth-identity)]
-        (t2/update! :model/AuthIdentity auth-identity-id
+        (t2/update! :model/AuthIdentity :id auth-identity-id
                     {:metadata {:email "new@example.com"}})
         (let [updated (t2/select-one :model/AuthIdentity :id auth-identity-id)]
           (is (= "new@example.com" (get-in updated [:metadata :email]))
@@ -151,7 +153,7 @@
           (is (= "legit"
                  (get-in (t2/select-one :model/AuthIdentity :user_id user-id :provider "google")
                          [:credentials :secret])))
-          (t2/update! :auth_identity {:user_id user-id :provider "google"}
+          (t2/update! (t2/table-name :model/AuthIdentity) {:user_id user-id :provider "google"}
                       {:credentials "{\"secret\":\"injected\"}"})
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not encrypted"
                                 (t2/select-one :model/AuthIdentity :user_id user-id :provider "google"))))))))
@@ -164,8 +166,110 @@
       (encryption-test/with-secret-key nil
         (mt/with-temp [:model/User {user-id :id}]
           (t2/insert! :model/AuthIdentity {:user_id user-id :provider "google" :credentials {}})
-          (t2/update! :auth_identity {:user_id user-id :provider "google"}
+          (t2/update! (t2/table-name :model/AuthIdentity) {:user_id user-id :provider "google"}
                       {:credentials "{\"secret\":\"plain\"}"})
           (is (= "plain"
                  (get-in (t2/select-one :model/AuthIdentity :user_id user-id :provider "google")
                          [:credentials :secret]))))))))
+
+(deftest password-reset-required?-test
+  (testing "password-reset-required? is true only for a password an admin's forced reset expired"
+    (mt/with-temp [:model/User {user-id :id}]
+      (auth-identity/set-password! user-id "old-pw-1!Abc")
+      (is (false? (auth-identity/password-reset-required? user-id))
+          "a live password")
+      (auth-identity/force-password-resets! [user-id] nil)
+      (is (true? (auth-identity/password-reset-required? user-id))
+          "a password expired by a forced reset")
+      (is (= :password-reset-required
+             (:error (auth-identity/authenticate :provider/password {:email    (t2/select-one-fn :email :model/User :id user-id)
+                                                                     :password "old-pw-1!Abc"})))
+          "authenticate reports it apart from an ordinary expiry")
+      (auth-identity/set-password! user-id "new-pw-2!Abc")
+      (is (false? (auth-identity/password-reset-required? user-id))
+          "setting a new password clears it"))))
+
+(deftest user-ids-with-password-reset-required-test
+  (mt/with-temp [:model/User         {forced :id}   {}
+                 :model/User         {live :id}     {}
+                 :model/User         {sso-only :id} {:sso_source :google}
+                 :model/User         {granted :id}  {}]
+    (mt/with-model-cleanup [:model/AuthIdentity :model/Session]
+      ;; A table insert skips the before-insert hook: only EE registers the validation of "support-access-grant".
+      (t2/insert! (t2/table-name :model/AuthIdentity) {:user_id     granted
+                                                       :provider    "support-access-grant"
+                                                       :provider_id (str granted "-support-access-grant")
+                                                       :created_at  [:now]
+                                                       :updated_at  [:now]})
+      (doseq [user-id [forced live granted]]
+        (auth-identity/set-password! user-id "old-pw-1!Abc"))
+      (auth-identity/force-password-resets! [forced granted] nil)
+      (let [user-ids #{forced live sso-only granted}]
+        (testing "only the user whose password a forced reset expired, and who has no support access grant"
+          (is (= #{forced} (auth-identity/user-ids-with-password-reset-required user-ids))))
+        (testing "the same users as password-reset-required? for each user"
+          (is (= (into #{} (filter auth-identity/password-reset-required?) user-ids)
+                 (auth-identity/user-ids-with-password-reset-required user-ids))))
+        (testing "the same users when the ids are read in partitions"
+          (is (= #{forced} (mt/with-partition-size 2
+                             (auth-identity/user-ids-with-password-reset-required user-ids)))))
+        (testing "no users for no ids"
+          (is (= #{} (auth-identity/user-ids-with-password-reset-required #{}))))
+        (testing "the number of statements does not grow with the users"
+          (let [counted (fn [ids] (events.tu/statement-count! #(auth-identity/user-ids-with-password-reset-required ids)))]
+            (counted #{forced})
+            (is (= (counted #{forced live})
+                   (counted user-ids)))))))))
+
+(deftest force-password-resets!-test
+  (mt/with-temp [:model/User {with-pw :id}    {}
+                 :model/User {sso-only :id}   {:sso_source :google}
+                 :model/User {bystander :id}  {}]
+    (mt/with-model-cleanup [:model/AuthIdentity :model/Session]
+      (auth-identity/set-password! with-pw "old-pw-1!Abc")
+      (auth-identity/set-password! bystander "old-pw-1!Abc")
+      (auth-identity.model/create-auth-identity! {:user_id with-pw :provider "emailed-secret-password-reset"})
+      (auth-identity.model/create-auth-identity! {:user_id bystander :provider "emailed-secret-password-reset"})
+      (testing "returns only the users who had a password to expire"
+        (is (= #{with-pw} (auth-identity/force-password-resets! [with-pw sso-only] nil))))
+      (testing "expires their passwords and deletes their outstanding reset tokens"
+        (is (true? (auth-identity/password-reset-required? with-pw)))
+        (is (not (t2/exists? :model/AuthIdentity :user_id with-pw :provider "emailed-secret-password-reset"))))
+      (testing "leaves everyone else alone"
+        (is (false? (auth-identity/password-reset-required? bystander)))
+        (is (t2/exists? :model/AuthIdentity :user_id bystander :provider "emailed-secret-password-reset")))
+      (testing "an empty list resets nobody"
+        (is (= #{} (auth-identity/force-password-resets! [] nil)))))))
+
+(deftest force-password-resets!-statement-count-does-not-grow-with-users-test
+  (mt/with-temp [:model/User {user-1 :id} {}
+                 :model/User {user-2 :id} {}
+                 :model/User {user-3 :id} {}
+                 :model/User {user-4 :id} {}
+                 :model/User {user-5 :id} {}
+                 :model/User {user-6 :id} {}]
+    (mt/with-model-cleanup [:model/AuthIdentity :model/Session]
+      (let [user-ids [user-1 user-2 user-3 user-4 user-5 user-6]
+            counted  (fn [n]
+                       (doseq [user-id user-ids]
+                         (auth-identity/set-password! user-id "old-pw-1!Abc")
+                         (auth-identity.model/create-auth-identity! {:user_id  user-id
+                                                                     :provider "emailed-secret-password-reset"}))
+                       (events.tu/statement-count! #(auth-identity/force-password-resets! (take n user-ids) nil)))]
+        (counted 1)
+        (is (= (counted 2) (counted 6)))))))
+
+(deftest update-auth-identities-statement-count-does-not-grow-with-rows-test
+  (mt/with-temp [:model/User {user-1 :id} {}
+                 :model/User {user-2 :id} {}
+                 :model/User {user-3 :id} {}
+                 :model/User {user-4 :id} {}
+                 :model/User {user-5 :id} {}
+                 :model/User {user-6 :id} {}]
+    (mt/with-model-cleanup [:model/AuthIdentity]
+      (doseq [user-id [user-1 user-2 user-3 user-4 user-5 user-6]]
+        (auth-identity.model/create-auth-identity! {:user_id user-id :provider "emailed-secret-password-reset"}))
+      (let [ids     (t2/select-pks-vec :model/AuthIdentity :user_id [:in [user-1 user-2 user-3 user-4 user-5 user-6]])
+            counted (fn [n] (events.tu/statement-count! #(auth-identity.model/update-auth-identities! (let [now (t/instant)] (mapv (fn [id] {:id id :expires_at now}) (take n ids))))))]
+        (counted 1)
+        (is (= (counted 2) (counted 6)))))))

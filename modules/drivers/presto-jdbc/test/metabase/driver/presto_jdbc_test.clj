@@ -11,10 +11,13 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.test :as qp]
    [metabase.sync.core :as sync]
+   [metabase.sync.util :as sync-util]
    [metabase.test :as mt]
    [metabase.test.data.presto-jdbc :as data.presto-jdbc]
    [metabase.test.fixtures :as fixtures]
@@ -38,7 +41,7 @@
                       {:name "test_data_checkins" :schema "default"}
                       {:name "test_data_users" :schema "default"}
                       {:name "test_data_venues" :schema "default"}}}
-           (-> (driver/describe-database :presto-jdbc (mt/db))
+           (-> (driver/describe-database :presto-jdbc (lib.metadata/database (mt/metadata-provider)))
                (update :tables #(into #{} (filter (comp #{"test_data_categories"
                                                           "test_data_venues"
                                                           "test_data_checkins"
@@ -75,7 +78,7 @@
                        :database-type "integer"
                        :base-type     :type/Integer
                        :database-position 0}}}
-           (driver/describe-table :presto-jdbc (mt/db) (t2/select-one 'Table :id (mt/id :venues)))))))
+           (driver/describe-table :presto-jdbc (lib.metadata/database (mt/metadata-provider)) (t2/select-one 'Table :id (mt/id :venues)))))))
 
 (deftest ^:parallel table-rows-sample-test
   (mt/test-driver :presto-jdbc
@@ -126,7 +129,7 @@
 (deftest ^:parallel db-default-timezone-test
   (mt/test-driver :presto-jdbc
     (is (= "UTC"
-           (driver/db-default-timezone :presto-jdbc (mt/db))))))
+           (driver/db-default-timezone :presto-jdbc (lib.metadata/database (mt/metadata-provider)))))))
 
 (deftest ^:synchronized template-tag-timezone-test
   (mt/test-driver :presto-jdbc
@@ -224,13 +227,134 @@
         (mt/with-temp [:model/Database db {:engine :presto-jdbc, :name "Temp Presto JDBC Schema DB", :details with-schema}]
           (mt/with-db db
             ;; same as test_data, but with schema, so should NOT pick up venues, users, etc.
-            (sync/sync-database! db)
+            (sync/sync-database! (:id db))
             (is (= [{:name t, :schema s, :db_id (mt/id)}]
                    (map #(select-keys % [:name :schema :db_id]) (t2/select :model/Table :db_id (mt/id)))))))
         (execute-ddl! [(format "DROP TABLE %s.%s" s t)
                        (format "DROP SCHEMA %s" s)])))))
 
-(deftest test-database-connection-test
+(deftest describe-database-skips-unreadable-tables-test
+  (mt/test-driver :presto-jdbc
+    (testing "describe-database skips a view whose source table was dropped"
+      (let [schema   "unreadable_schema"
+            drop-all [(format "DROP VIEW IF EXISTS %s.broken_view" schema)
+                      (format "DROP VIEW IF EXISTS %s.readable_view" schema)
+                      (format "DROP TABLE IF EXISTS %s.dropped_table" schema)
+                      (format "DROP TABLE IF EXISTS %s.readable_table" schema)
+                      (format "DROP SCHEMA IF EXISTS %s" schema)]]
+        (execute-ddl! drop-all)
+        (try
+          ;; The view still appears in SHOW TABLES, but SELECT on it fails.
+          (execute-ddl! [(format "CREATE SCHEMA %s" schema)
+                         (format "CREATE TABLE %s.readable_table (pk INTEGER)" schema)
+                         (format "CREATE VIEW %s.readable_view AS SELECT pk FROM %s.readable_table" schema schema)
+                         (format "CREATE TABLE %s.dropped_table (pk INTEGER)" schema)
+                         (format "CREATE VIEW %s.broken_view AS SELECT pk FROM %s.dropped_table" schema schema)
+                         (format "DROP TABLE %s.dropped_table" schema)])
+          (let [details (assoc (clone-db-details) :schema schema)]
+            (mt/with-temp-env-var-value! [mb-jdbc-data-warehouse-max-connection-pool-size "1"
+                                          mb-jdbc-data-warehouse-connection-pool-checkout-timeout-ms "5000"]
+              (mt/with-temp [:model/Database db {:engine  :presto-jdbc
+                                                 :name    "Temp Presto JDBC unreadable tables DB"
+                                                 :details details}]
+                (let [database    (driver.u/ensure-lib-database db)
+                      data-source (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection-data-source)
+                      checkouts   (atom 0)]
+                  (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                              (fn [driver database options]
+                                                (swap! checkouts inc)
+                                                (data-source driver database options))]
+                    (is (= #{{:name "readable_table", :schema schema}
+                             {:name "readable_view", :schema schema}}
+                           (:tables (driver/describe-database :presto-jdbc database)))))
+                  (is (= 1 @checkouts))))))
+          (finally
+            (execute-ddl! drop-all)))))))
+
+(defn- do-with-presto-http!
+  [respond f]
+  (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+        port   (.getPort (.getAddress server))
+        base   (str "http://127.0.0.1:" port)
+        shared {:id       "query"
+                :infoUri  (str base "/info")
+                :stats    {:state "FINISHED"}
+                :warnings []}]
+    (.createContext server "/"
+                    (reify HttpHandler
+                      (handle [_ exchange]
+                        (with-open [^HttpExchange exchange exchange]
+                          (let [sql (String. (.readAllBytes (.getRequestBody exchange)) "UTF-8")]
+                            (when-let [response (respond base exchange sql)]
+                              (if (number? response)
+                                (.sendResponseHeaders exchange (int response) -1)
+                                (let [body (.getBytes ^String (json/encode (merge shared response)) "UTF-8")]
+                                  (.set (.getResponseHeaders exchange) "Content-Type" "application/json")
+                                  (.sendResponseHeaders exchange 200 (alength body))
+                                  (with-open [out (.getResponseBody exchange)]
+                                    (.write out body))))))))))
+    (.start server)
+    (try
+      (f port)
+      (finally
+        (.stop server 0)))))
+
+(defn- presto-error
+  [code error-name error-type]
+  {:stats {:state "FAILED"}
+   :error {:message   (str "Probe failed with " error-name)
+           :errorCode code
+           :errorName error-name
+           :errorType error-type}})
+
+(defn- describe-database-with-probe-response!
+  "Run `describe-database` against a stub Presto that lists one table, `probed`, and answers its SELECT probe with
+  `probe-response`."
+  [probe-response]
+  (do-with-presto-http!
+   (fn [_base _exchange sql]
+     (cond
+       (str/starts-with? sql "SHOW TABLES")
+       {:columns [{:name "Table", :type "varchar", :typeSignature {:rawType "varchar", :arguments []}}]
+        :data    [["probed"]]}
+
+       (str/starts-with? sql "SELECT")
+       probe-response
+
+       :else
+       {:columns [], :updateType "PREPARE"}))
+   (fn [port]
+     (mt/with-temp [:model/Database db {:engine  :presto-jdbc
+                                        :details {:host    "127.0.0.1"
+                                                  :port    port
+                                                  :user    "test"
+                                                  :ssl     false
+                                                  :catalog "test_data"
+                                                  :schema  "default"}}]
+       (:tables (driver/describe-database :presto-jdbc (driver.u/ensure-lib-database db)))))))
+
+(deftest describe-database-probe-errors-test
+  (mt/test-driver :presto-jdbc
+    (testing "A probe error that shows the table can't be read drops the table"
+      (doseq [[code error-name] [[1 "SYNTAX_ERROR"]
+                                 [4 "PERMISSION_DENIED"]]]
+        (testing error-name
+          (is (= #{}
+                 (describe-database-with-probe-response! (presto-error code error-name "USER_ERROR")))))))
+    (testing "Any other probe error keeps the table"
+      (doseq [[scenario response] [["internal error" (presto-error 65536 "GENERIC_INTERNAL_ERROR" "INTERNAL_ERROR")]
+                                   ["full queue" (presto-error 131074 "QUERY_QUEUE_FULL" "INSUFFICIENT_RESOURCES")]
+                                   ["time limit" (presto-error 131075 "EXCEEDED_TIME_LIMIT" "INSUFFICIENT_RESOURCES")]]]
+        (testing scenario
+          (is (= #{{:name "probed", :schema "default"}}
+                 (describe-database-with-probe-response! response))))))
+    (testing "A transport error stops describe-database"
+      (is (sync-util/transient-exception?
+           (try (describe-database-with-probe-response! 502)
+                nil
+                (catch Exception e e)))))))
+
+(deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
     (testing "can-test-database-connection works properly"
       ;; for whatever reason, :let-user-control-scheduling is the only "always available" option that goes into details
@@ -283,7 +407,7 @@
   (doto (File/createTempFile prefix ".jks")
     .deleteOnExit))
 
-(deftest ssl-store-properties-test
+(deftest ^:parallel ssl-store-properties-test
   (testing "SSL keystore and truststore properties are added as URL parameters"
     (let [keystore   (create-dummy-keystore "keystore")
           truststore (create-dummy-keystore "truststore")
@@ -311,11 +435,11 @@
           (.delete truststore)
           (.delete keystore))))))
 
-(deftest bytes-to-varbinary-test
+(deftest ^:parallel bytes-to-varbinary-test
   (is (= ["FROM_BASE64(?)" "YSBzdHJpbmc="]
          (sql/format (sql.qp/->honeysql :presto-jdbc (.getBytes "a string"))))))
 
-(deftest column->field-test
+(deftest ^:parallel column->field-test
   (testing "no field comment with blank column"
     (is (= {:name "foo"
             :database-type "integer"
@@ -342,32 +466,23 @@
 (defn- do-with-presto-cancellation!
   "Run `f` with a Presto HTTP endpoint that cancels after its first page of rows."
   [f]
-  (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
-        base   (str "http://127.0.0.1:" (.getPort (.getAddress server)))
-        shared {:id "canceled-query", :infoUri (str base "/info"), :warnings []}
-        page   (merge shared {:nextUri (str base "/next")
-                              :columns [{:name "x", :type "bigint", :typeSignature {:rawType "bigint", :arguments []}}]
-                              :data [[1]], :stats {:state "RUNNING"}})
-        failed (merge shared {:stats {:state "FAILED"}
-                              :error {:message "Query was canceled", :sqlState nil, :errorCode 3
-                                      :errorName "USER_CANCELED", :errorType "USER_ERROR", :retriable false}})]
-    (.createContext server "/"
-                    (reify HttpHandler
-                      (handle [_ exchange]
-                        (let [^HttpExchange exchange exchange]
-                          (.readAllBytes (.getRequestBody exchange))
-                          (if (= "DELETE" (.getRequestMethod exchange))
-                            (.sendResponseHeaders exchange 204 -1)
-                            (let [body (.getBytes ^String (json/encode (if (= "/next" (.getPath (.getRequestURI exchange)))
-                                                                         failed page)) "UTF-8")]
-                              (.set (.getResponseHeaders exchange) "Content-Type" "application/json")
-                              (.sendResponseHeaders exchange 200 (alength body))
-                              (with-open [out (.getResponseBody exchange)] (.write out body))))
-                          (.close ^HttpExchange exchange)))))
-    (.start server)
-    (try
-      (f (.getPort (.getAddress server)))
-      (finally (.stop server 0)))))
+  (do-with-presto-http!
+   (fn [base ^HttpExchange exchange _sql]
+     (cond
+       (= "DELETE" (.getRequestMethod exchange))
+       204
+
+       (= "/next" (.getPath (.getRequestURI exchange)))
+       {:stats {:state "FAILED"}
+        :error {:message "Query was canceled", :sqlState nil, :errorCode 3
+                :errorName "USER_CANCELED", :errorType "USER_ERROR", :retriable false}}
+
+       :else
+       {:nextUri (str base "/next")
+        :columns [{:name "x", :type "bigint", :typeSignature {:rawType "bigint", :arguments []}}]
+        :data    [[1]]
+        :stats   {:state "RUNNING"}}))
+   f))
 
 (deftest presto-server-cancellation-is-qp-error-test
   (mt/test-driver :presto-jdbc
@@ -381,9 +496,44 @@
          (is (.next rs))
          (let [failure (try (.next rs) (catch SQLException e e))]
            (is (nil? (.getSQLState ^SQLException failure)))
-           (is (= 3 (.getErrorCode ^SQLException failure)))))
+           (is (= 3 (.getErrorCode ^SQLException failure)))
+           (is (true? (driver/query-canceled? :presto-jdbc failure)))))
        (mt/with-temp [:model/Database db {:engine :presto-jdbc
                                           :details {:host "127.0.0.1", :port port, :user "test", :ssl false}}]
          (mt/with-db db
            (is (=? {:status :failed, :error_type :qp}
                    (qp/process-query (qp/userland-query (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")))))))))))
+
+(deftest ^:parallel url-building-details-reject-separators-test
+  (doseq [details [{:host "localhost" :port 8080 :catalog "c" :schema "a?b"}
+                   {:host "localhost" :port 8080 :catalog "c" :schema "a%26b"}]]
+    (testing (pr-str details)
+      (is (=? {:status-code 400}
+              (try (driver.u/validate-connection-parameters! :presto-jdbc details)
+                   nil
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))))
+
+(deftest ^:parallel stage-ctes-presto-version-test
+  (testing "Stage CTEs only on Presto 0.272 and later: before 0.272 a `?` in a `WITH` binds in the wrong order (QUE-1294)"
+    (doseq [[version expected] [["0.295"       true]
+                                ["0.272"       true]
+                                ["0.272-edge4" true]
+                                ["1.0"         true]
+                                ["0.271"       false]
+                                ["0.215"       false]
+                                ["unknown"     false]]]
+      (testing (pr-str version)
+        ;; The JDBC driver records `[0 0]` as the semantic version, whatever the server version is.
+        (is (= expected
+               (driver/database-supports? :presto-jdbc :stage-ctes
+                                          {:dbms-version {:flavor           "Presto"
+                                                          :version          version
+                                                          :semantic-version [0 0]}})))))
+    (testing "No recorded version"
+      (is (false? (driver/database-supports? :presto-jdbc :stage-ctes {:dbms-version nil})))
+      (is (false? (driver/database-supports? :presto-jdbc :stage-ctes nil))))
+    (testing "The test database still uses stage CTEs"
+      (mt/test-driver :presto-jdbc
+        (is (true? (driver/database-supports? :presto-jdbc :stage-ctes
+                                              (lib.metadata/database (mt/metadata-provider)))))))))

@@ -1,5 +1,6 @@
 ---
 title: API keys
+summary: Create API keys for programmatic requests to the Metabase API, with permissions set by the group you assign each key to.
 ---
 
 # API keys
@@ -30,6 +31,10 @@ To create an API key:
 ### Creating API keys from the config file
 
 If you're on a [Pro or Enterprise self-hosted plan](https://www.metabase.com/pricing), you can [create API keys via the configuration file](../configuring-metabase/config-file.md#api-keys).
+
+### Creating API keys from the command line
+
+Admins can also create, list, and delete API keys with the Metabase CLI. See [`mb api-key`](../cli/api-key.md).
 
 ## Managing API Keys
 

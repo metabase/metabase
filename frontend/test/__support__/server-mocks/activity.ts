@@ -50,3 +50,7 @@ export function setupMostRecentlyViewedDashboard(
     mostRecentlyViewedDashboard ?? 204,
   );
 }
+
+export function setupLogRecentItemEndpoint() {
+  fetchMock.post("path:/api/activity/recents", 200);
+}

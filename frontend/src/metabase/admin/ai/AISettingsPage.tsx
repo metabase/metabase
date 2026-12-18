@@ -1,11 +1,9 @@
 import type { ReactNode } from "react";
-import { jt, t } from "ttag";
+import { t } from "ttag";
 
-import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
-import { useDocsUrl } from "metabase/common/hooks";
 import { useListMetabotsQuery } from "metabase/metabot";
 import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
 import {
@@ -34,7 +32,6 @@ const SETUP_SECTION_ID = "setup";
 const MODELS_SECTION_ID = "models";
 const METABOT_SECTION_ID = "metabot";
 const MCP_SECTION_ID = "mcp";
-const AGENT_API_SECTION_ID = "agent-api";
 const AI_FEATURES_ENABLED_SECTION_ID = "ai-features-enabled";
 const METABOT_SETTINGS_PATH = "/admin/metabot";
 const METABOT_ID_QUERY_PARAM = "metabot_id";
@@ -106,47 +103,12 @@ export function McpSettingsPage() {
   return (
     <SettingsPageWrapper
       title={t`MCP`}
-      description={t`Manage MCP server and Agent API access.`}
+      description={t`Manage MCP server access.`}
     >
       <DisabledSection disabled={!areAiFeaturesEnabled}>
         <McpAppsSettings id={MCP_SECTION_ID} />
-
-        <AgentApiSettingsSection disabled={!areAiFeaturesEnabled} />
       </DisabledSection>
     </SettingsPageWrapper>
-  );
-}
-
-function AgentApiSettingsSection({ disabled }: { disabled: boolean }) {
-  const {
-    value: agentApiEnabledValue,
-    updateSetting: updateAgentApiSetting,
-    isLoading: isUpdatingAgentApi,
-  } = useAdminSetting("agent-api-enabled?");
-  const isAgentApiEnabled = agentApiEnabledValue !== false;
-
-  const { url: agentApiDocsUrl } = useDocsUrl("ai/agent-api");
-
-  const handleAgentApiChange = async (checked: boolean) => {
-    await updateAgentApiSetting({
-      key: "agent-api-enabled?",
-      value: checked,
-    });
-  };
-
-  return (
-    <ToggleSettingsSection
-      checked={isAgentApiEnabled}
-      description={jt`Enable external access to the Agent API. ${(
-        <ExternalLink key="docs" href={agentApiDocsUrl}>
-          {t`Learn more`}
-        </ExternalLink>
-      )}`}
-      disabled={disabled || isUpdatingAgentApi}
-      id={AGENT_API_SECTION_ID}
-      onChange={handleAgentApiChange}
-      title={t`Agent API`}
-    />
   );
 }
 
@@ -212,14 +174,18 @@ function MetabotSettingsSection({
 }
 
 function ToggleSettingsSection({
+  busy = false,
   checked,
+  children,
   description,
   disabled,
   id,
   onChange,
   title,
 }: {
+  busy?: boolean;
   checked: boolean;
+  children?: ReactNode;
   description: ReactNode;
   disabled: boolean;
   id: string;
@@ -236,14 +202,21 @@ function ToggleSettingsSection({
             aria-label={title}
             checked={checked}
             disabled={disabled}
-            onChange={(event) => onChange(event.target.checked)}
+            // aria-disabled, not disabled, so focus stays on the switch during a write
+            aria-disabled={busy || undefined}
+            onChange={(event) => {
+              if (!busy) {
+                onChange(event.target.checked);
+              }
+            }}
             w="auto"
           />
         </Flex>
       }
       description={description}
     >
-      <></>
+      {/* SettingsSection renders nothing for a falsy child; the title row is the content here */}
+      {children || <></>}
     </SettingsSection>
   );
 }

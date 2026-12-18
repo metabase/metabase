@@ -86,10 +86,13 @@
                               :identifiers-with-spaces          true
                               :native-pivot-tables              true
                               :now                              true
+                              :percentile-aggregations/discrete true
                               ;; these don't seem to ERROR on Oracle but they don't work as expected either, see
                               ;; https://github.com/metabase/metabase/pull/66982#issuecomment-3667113995
                               :regex/lookaheads-and-lookbehinds false
-                              :table-privileges                true}]
+                              :stage-ctes                       true
+                              :table-privileges                 true
+                              :metadata/table-row-count-estimates true}]
   (defmethod driver/database-supports? [:oracle feature] [_driver _feature _db] supported?))
 
 (mr/def ::details
@@ -125,10 +128,14 @@
 ;;; name, and leaving any of it through is what makes `config-https://attacker/x` or `x))(ADDRESS=(HOST=attacker)` a
 ;;; connection Metabase would open.
 
+(def ^:private host-pattern
+  "A hostname or IPv4 literal, or an IPv6 literal in the brackets Oracle needs to tell it from the port separator."
+  "(?:[A-Za-z0-9][A-Za-z0-9._-]*|\\[[0-9A-Fa-f:.]+\\])")
+
 (def ^:private detail-patterns
   "What each detail interpolated into the connect descriptor is allowed to look like, keyed by detail."
-  {;; a hostname or IPv4 literal, or an IPv6 literal in the brackets Oracle needs to tell it from the port separator
-   :host         #"[A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\]"
+  {;; one host, or a comma-separated list of hosts that the driver tries in order
+   :host         (re-pattern (str host-pattern "(?:\\s*,\\s*" host-pattern ")*"))
    ;; bounded rather than `\d+` so that the `parse-long` in [[validated-details]] is total -- no TCP port needs more
    :port         #"\d{1,5}"
    ;; `$` and `#` are legal in an Oracle identifier; a service name is commonly qualified, e.g.
@@ -161,7 +168,10 @@
                  (do
                    (when-not (re-matches pattern value)
                      (throw (invalid-detail-exception detail-key)))
-                   (assoc details detail-key (cond-> value (= detail-key :port) parse-long)))
+                   (assoc details detail-key (case detail-key
+                                               :port (parse-long value)
+                                               :host (str/replace value #"\s*,\s*" ",")
+                                               value)))
                  ;; a blank detail names nowhere. Dropping it rather than passing `""` along lets the `:or` defaults in
                  ;; [[sql-jdbc.conn/connection-details->spec]] apply, and keeps a blank port out of [[ssl-spec]]'s `%d`
                  (dissoc details detail-key)))
@@ -273,9 +283,10 @@
    port         :- :int
    sid          :- [:maybe :string]
    service-name :- [:maybe :string]]
-  (assoc spec :subname (format "@(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=%s)(PORT=%d))(CONNECT_DATA=%s%s))"
-                               host
-                               port
+  (assoc spec :subname (format "@(DESCRIPTION=%s(CONNECT_DATA=%s%s))"
+                               ;; one address for each host, which the driver tries in order
+                               (str/join (for [h (str/split host #",")]
+                                           (format "(ADDRESS=(PROTOCOL=tcps)(HOST=%s)(PORT=%d))" h port)))
                                (if sid (str "(SID=" sid ")") "")
                                (if service-name (str "(SERVICE_NAME=" service-name ")") ""))))
 
@@ -805,6 +816,29 @@
     "XDB"
     "XS$NULL"})
 
+(defn- query-row-count-estimates
+  "The row count estimates of the tables that the user of `conn` can see, by schema and table name, without the
+  temporary tables and the tables of the excluded system schemas."
+  [driver ^Connection conn]
+  (let [excluded (vec (sql-jdbc.sync/excluded-schemas driver))]
+    (sql-jdbc.sync/row-count-estimates
+     (juxt :owner :table_name) :num_rows
+     ;; Oracle fills `NUM_ROWS` only when it collects statistics on the table, and `ALL_TABLES` has no views. The
+     ;; statistics of a temporary table can count rows that this session never sees. Leaving out the excluded schemas
+     ;; keeps the result small.
+     (jdbc/query {:connection conn}
+                 (into [(str "SELECT owner, table_name, num_rows FROM all_tables"
+                             " WHERE num_rows > 0 AND temporary = 'N'"
+                             " AND owner NOT IN (" (str/join ", " (repeat (count excluded) "?")) ")")]
+                       excluded)
+                 {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds}))))
+
+(defmethod sql-jdbc.sync/active-tables :oracle
+  [driver ^Connection conn & args]
+  (sql-jdbc.sync/with-row-count-estimates driver (str "user " (.getUserName (.getMetaData conn)))
+    #(query-row-count-estimates driver conn) (juxt :schema :name)
+    (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
+
 (defmethod driver/escape-entity-name-for-metadata :oracle
   [_ entity-name]
   (str/replace entity-name "/" "//"))
@@ -919,7 +953,7 @@
   "metabot/prompts/dialects/oracle.md")
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :oracle
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; ALL_TABLES/ALL_VIEWS are user-scoped views that only show objects accessible to the current user.
   ;; Write privileges come from three sources: ownership, ALL_TAB_PRIVS (includes role/PUBLIC grants),
   ;; and system privileges (e.g. INSERT ANY TABLE) via SESSION_PRIVS.
@@ -959,7 +993,8 @@
           "                  WHERE p.table_schema = ao.owner AND p.table_name = ao.table_name"
           "                    AND p.privilege = 'DELETE')"
           "       THEN 1 ELSE 0 END AS \"delete\""
-          "FROM accessible_objects ao"]))
+          "FROM accessible_objects ao"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        ;; Oracle SQL has no BOOLEAN type before 23c, so CASE returns 1/0
        (map (fn [row]
               (-> row

@@ -280,12 +280,12 @@
         no-values
 
         ;; Field-backed source (no `values_source_type`): `card-param-values` would route to
-        ;; `search-values-from-field-id`, which lies to an agent two ways — it reports
-        ;; `has_more_values false` even when the fetch fills its 1000-row cap (a truncated list read as
-        ;; complete), and it swallows a fetch error into `[]` (a warehouse/sandbox failure read as "no
-        ;; values"). The strict variant reports a truthful floor at the cap and lets the error surface as
-        ;; an isError, matching the dashboard path. Static-list and card sources already report
-        ;; `has_more_values` truthfully, so they keep the normal path.
+        ;; `search-values-from-field-id`, which misleads an agent two ways — it reports
+        ;; `has_more_values true` for any narrowed search, even one that returned every match, and it
+        ;; swallows a fetch error into `[]` (a warehouse/sandbox failure read as "no values"). The strict
+        ;; variant reports `has_more_values true` only when the fetch fills its 1000-row cap and lets the
+        ;; error surface as an isError, matching the dashboard path. Static-list and card sources already
+        ;; report `has_more_values` truthfully, so they keep the normal path.
         (nil? (:values_source_type param))
         (let [field-id (params/param-target->field-id (:target param) card)]
           (if (range-shaped-date-param? param)
@@ -425,7 +425,7 @@
     [:maybe [:int {:min 0 :description "Index of the first value to return (default 0) — continue a truncated response. Each page refetches from the source, which returns at most 1000 values, so narrow with `query` rather than paging to reach anything past that."}]]]])
 
 (registry/deftool get-parameter-values
-  "Fetch the valid values for one filter on a dashboard or saved question, so you filter with real values instead of guessing. Pass target (\"dashboard\" or \"question\" — the latter accepts any card id: question, model, or metric), id (numeric or 21-char entity_id), and parameter_id from get_content's `parameters` (each lists id, name, type). Values come back as [value] pairs, or [value, display_label] when the column is remapped — filter with the first element, show the second. query searches a large list rather than paging it; constraints (dashboards only) chain-filters — pass the other filters' current selections keyed by parameter id to get only the values still valid alongside them. Paged with limit (default 100, max 1000) and offset. A parameter with nothing behind it (e.g. a free-text template tag) returns no values. A column-backed date parameter answers with its range instead of a value list — {kind: \"date\", min, max, distinct_dates, accepts} — where accepts is the grammar to write a value in (\"YYYY-MM-DD\", \"YYYY-MM-DD~YYYY-MM-DD\", \"past30days\", \"thisyear\") and min/max are the column's real first and last dates to write between. constraints narrow the range as they narrow a list; query, limit and offset don't apply to it. Pair with run_saved_question, which takes these values as its `parameters`."
+  "Fetch the valid values for one filter on a dashboard or saved question, so you filter with real values instead of guessing. Pass target (\"dashboard\" or \"question\" — the latter accepts any card id: question, model, or metric), id (numeric or 21-char entity_id), and parameter_id from get_content's `parameters` (each lists id, name and type; a dashboard's parameters also show any default and value source). Values come back as [value] pairs, or [value, display_label] when the column is remapped — filter with the first element, show the second. query searches a large list rather than paging it; constraints (dashboards only) chain-filters — pass the other filters' current selections keyed by parameter id to get only the values still valid alongside them. Paged with limit (default 100, max 1000) and offset. A parameter with nothing behind it (e.g. a free-text template tag) returns no values. A column-backed date parameter answers with its range instead of a value list — {kind: \"date\", min, max, distinct_dates, accepts} — where accepts is the grammar to write a value in (\"YYYY-MM-DD\", \"YYYY-MM-DD~YYYY-MM-DD\", \"past30days\", \"thisyear\") and min/max are the column's real first and last dates to write between. constraints narrow the range as they narrow a list; query, limit and offset don't apply to it. Pair with run_saved_question, which takes these values as its `parameters`."
   {:name           "get_parameter_values"
    :default-access :allowed
    :scope          metabot.scope/agent-content-read

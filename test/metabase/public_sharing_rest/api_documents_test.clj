@@ -6,6 +6,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.documents.test-util :as documents.test-util]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -72,7 +74,7 @@
                      :model/Card {card2-id :id} {:name "Card 2"
                                                  :dataset_query (mt/mbql-query venues {:limit 10})
                                                  :document_id (:id document)}]
-        (t2/update! :model/Document (:id document)
+        (t2/update! :model/Document :id (:id document)
                     {:document (documents.test-util/cards->prose-mirror-ast [card1-id card2-id])})
         (let [result (mt/client :get 200 (str "public/document/" (:public_uuid document)))]
           (testing "response includes cards field"
@@ -112,7 +114,7 @@
             (is (= 200
                    (:status (mt/client-full-response :get (str "public/document/" uuid))))))
           (testing "Document is not accessible after archiving"
-            (t2/update! :model/Document (:id document) {:archived true})
+            (t2/update! :model/Document :id (:id document) {:archived true})
             (is (= "Not found."
                    (mt/client :get 404 (str "public/document/" uuid))))))))))
 
@@ -134,11 +136,78 @@
                        :model/Card card {:name "Test Card"
                                          :dataset_query (mt/mbql-query venues {:limit 5})
                                          :document_id (:id document)}]
-          (t2/update! :model/Document (:id document)
+          (t2/update! :model/Document :id (:id document)
                       {:document (documents.test-util/cards->prose-mirror-ast [(:id card)])})
           (let [result (mt/client :get 202 (format "public/document/%s/card/%d" (:public_uuid document) (:id card)))]
             (is (some? result))
             (is (= "completed" (:status result)))))))))
+
+(defn- venues-count-measure
+  "A measure definition counting venues."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (lib/count)))))
+
+(deftest public-document-card-goal-values-test
+  (testing "GET /api/public/document/:uuid/card/:card-id/goal-values runs the goals in the card's saved settings"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card     {goal-id :id}    {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}
+                     :model/Measure  {measure-id :id} {:name       "Venue count"
+                                                       :table_id   (mt/id :venues)
+                                                       :definition (venues-count-measure)}
+                     :model/Document document         (document-with-public-link {})
+                     :model/Card     card             {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                       :display                :scalar
+                                                       :document_id            (:id document)
+                                                       :visualization_settings
+                                                       {:scalar.segments [{:min   {:id goal-id :type "card" :column "count"}
+                                                                           :max   {:id measure-id :type "measure" :column "count"}
+                                                                           :color "red"}]}}]
+        (t2/update! :model/Document :id (:id document)
+                    {:document (documents.test-util/cards->prose-mirror-ast [(:id card)])})
+        (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[1000]]}}}
+                 :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                (mt/client :get 202 (format "public/document/%s/card/%d/goal-values"
+                                            (:public_uuid document) (:id card)))))))))
+
+(deftest public-document-card-goal-values-source-columns-test
+  (testing "GET /api/public/document/.../goal-values keeps only each source column's name"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card     {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
+                                                                                             :order-by [[:asc $id]]
+                                                                                             :limit    1})}
+                     :model/Measure  {measure-id :id} {:name       "Venue count"
+                                                       :table_id   (mt/id :venues)
+                                                       :definition (venues-count-measure)}
+                     :model/Document document         (document-with-public-link {})
+                     :model/Card     card
+                     {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                      :display                :scalar
+                      :document_id            (:id document)
+                      :visualization_settings
+                      {:scalar.segments [{:min   {:id goal-id :type "card" :column "PRICE"}
+                                          :max   {:id measure-id :type "measure" :column "count"}
+                                          :color "red"}]}}]
+        (t2/update! :model/Document :id (:id document)
+                    {:document (documents.test-util/cards->prose-mirror-ast [(:id card)])})
+        (let [response (mt/client :get 202 (format "public/document/%s/card/%d/goal-values"
+                                                   (:public_uuid document) (:id card)))]
+          (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[3]]}}}
+                   :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                  response))
+          (doseq [[source-type id] [[:card goal-id] [:measure measure-id]]]
+            (is (= [#{:name}]
+                   (map #(set (keys %)) (get-in response [source-type id :data :cols]))))))))))
+
+(deftest public-document-card-goal-values-validates-association-test
+  (testing "GET /api/public/document/:uuid/card/:card-id/goal-values 404s for a card not in the document"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Document document (document-with-public-link {})
+                     :model/Card     card     {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+        (is (= "Not found."
+               (mt/client :get 404 (format "public/document/%s/card/%d/goal-values"
+                                           (:public_uuid document) (:id card)))))))))
 
 (deftest public-document-card-validates-association-test
   (testing "GET /api/public/document/:uuid/card/:card-id validates card is associated with document"
@@ -158,7 +227,7 @@
                      :model/Card card {:name "Export Test Card"
                                        :dataset_query (mt/mbql-query venues {:limit 5})
                                        :document_id (:id document)}]
-        (t2/update! :model/Document (:id document)
+        (t2/update! :model/Document :id (:id document)
                     {:document (documents.test-util/cards->prose-mirror-ast [(:id card)])})
         (testing "Can export card results as CSV"
           (let [response (mt/client-full-response :post (format "public/document/%s/card/%d/csv"

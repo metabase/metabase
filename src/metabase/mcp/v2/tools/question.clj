@@ -5,13 +5,15 @@
    question."
   (:require
    [clojure.string :as str]
-   [metabase.agent-api.query-guards :as query-guards]
+   [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.channel.urls :as channel.urls]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.mcp.db :as mcp.db]
+   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.scope :as mcp.scope]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
@@ -22,7 +24,13 @@
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.queries.core :as queries]
+   [metabase.queries.models.card :as queries.card]
+   [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.humanize :as mu.humanize]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.match :as match]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -32,23 +40,18 @@
    "dimension" :dimension "temporal-unit" :temporal-unit})
 
 (defn- tag-field-id
-  "The field the tag binds: `field_id` (the write dialect), or the id embedded in a read-shape
-   `dimension` ref — `[\"field\", <id>, opts]` legacy or `[\"field\", opts, <id>]` MBQL 5 — so the
-   tags `get_content` returns round-trip through this tool unchanged."
-  [{:keys [field_id dimension]}]
-  (or field_id
-      (when (sequential? dimension)
-        (some #(when (or (int? %) (v2.resolve/entity-id? %)) %) (rest dimension)))))
+  "The field the tag binds: `field_id` (the write dialect) or the read-shape `field-id` `get_content` emits."
+  [tag]
+  (or (:field_id tag) (:field-id tag)))
 
 (defn- ->lib-template-tag
   "Map the tool's tag shape onto `existing-tag` (the lib-extracted template-tag map, which
    already carries `:id`/`:name`/`:display-name`). `dimension` and `temporal-unit` tags
-   additionally carry a field (`field_id` — a numeric field id, resolved here and built into a
-   pMBQL field ref, since a JSON caller cannot construct one directly: it requires a `:lib/uuid`.
+   additionally carry a field (`field_id` — a numeric field id, resolved here.
    Numeric only: `metabase_field.entity_id` was dropped by migration and `:model/Field` is not in
    the eid-translation map, so an entity_id here could only ever fail); `dimension` tags also carry a widget type (`widget_type`). Alongside the
    underscore write dialect, the kebab-case read shape `get_content` emits (`display-name`,
-   `widget-type`, a `dimension` ref) is accepted, so a read-modify-write round-trip needs no
+   `widget-type`, `field-id`) is accepted, so a read-modify-write round-trip needs no
    translation."
   [existing-tag {tag-type :type :keys [display_name widget_type required default] :as tag}]
   (let [t            (or (tag-type->kw tag-type)
@@ -76,43 +79,42 @@
       display-name (assoc :display-name display-name)
       (some? required) (assoc :required (boolean required))
       (some? default) (assoc :default default)
-      field-ref? (assoc :dimension [:field {:lib/uuid (str (random-uuid))}
-                                    (v2.resolve/resolve-id-or-404 :model/Field field-id)])
+      field-ref? (assoc :field-id (v2.resolve/resolve-id-or-404 :model/Field field-id))
       (and (= t :dimension) widget-type) (assoc :widget-type (keyword widget-type)))))
 
 (def ^:private reference-tag-types
   "Tag types that reference server-side SQL text — `{{snippet: …}}`, `{{#42}}` card refs, and
    source-table tags. They carry no caller-configurable value, but `get_content` emits them
    alongside the value tags, so a verbatim round-trip must accept them; entries of these types
-   are skipped and the auto-extracted tag stands."
+   are skipped. On create the auto-extracted tag stands; on an update that keeps the database, a
+   snippet reference the card already has keeps its stored snippet."
   #{"snippet" "card" "table"})
 
 (defn- apply-template-tags
-  "Apply caller-supplied `template_tags` to a native `query`. Every supplied tag name must
-   appear in the SQL (i.e. among the tags `lib/native-query` auto-extracted); unknown names
-   are a teaching error naming the tag."
+  "Apply caller-supplied settings to the template tags of a native query in SQL order.
+   Throw a teaching error if any supplied name does not appear in the SQL."
   [query template_tags]
   (if (empty? template_tags)
     query
-    (let [extracted (get-in query [:stages 0 :template-tags])
-          present (into #{} (map :name) extracted)
-          existing-by-name (into {} (map (juxt :name identity)) extracted)]
-      (doseq [tag-name (keys template_tags)]
-        (when-not (contains? present (name tag-name))
+    (let [extracted   (lib/template-tags query)
+          tag-names   (into #{} (map :name) extracted)
+          settings    (update-keys template_tags name)]
+      (doseq [tag-name (keys settings)]
+        (when-not (contains? tag-names tag-name)
           (common/throw-teaching-error
            (message/msg ["Template tag %s does not appear in the SQL — add %s to the query or drop the tag."]
-                        (name tag-name) (str "{{" (name tag-name) "}}")))))
+                        tag-name (str "{{" tag-name "}}")))))
       (lib/with-template-tags
         query
-        (into {}
-              (keep (fn [[tag-name tag]]
-                      (let [nm (name tag-name)]
-                        (when-not (contains? reference-tag-types (:type tag))
-                          [nm (->lib-template-tag (get existing-by-name nm) tag)]))))
-              template_tags)))))
+        (mapv (fn [{tag-name :name :as tag}]
+                (let [tag-settings (get settings tag-name)]
+                  (if (and tag-settings (not (contains? reference-tag-types (:type tag-settings))))
+                    (->lib-template-tag tag tag-settings)
+                    tag)))
+              extracted)))))
 
 (defn- ensure-pmbql-type
-  "Fill in the pMBQL `:lib/type` discriminators a hand-written JSON `query` can't be expected to
+  "Fill in the MBQL 5 `:lib/type` discriminators a hand-written JSON `query` can't be expected to
    supply: `:mbql/query` at the top level (unless the query is already legacy MBQL 4, carrying
    `:type`), and `:mbql.stage/native` or `:mbql.stage/mbql` on each stage. A query that already
    carries `:lib/type` throughout — e.g. one round-tripped through a lib helper — passes through
@@ -136,9 +138,8 @@
   ;; `execute_sql`'s own three gates. A stored native card is raw SQL a later `run_saved_question` executes, so
   ;; accepting one under `question_write`'s policy and the content write scope alone would rebuild `execute_sql` for
   ;; a user an admin denied it, or without its scope or its kill switch. Every source that can resolve to native
-  ;; passes these, `query_handle` included: holding a handle is not proof the gates were spent
-  ;; (`construct_native_query` mints under `agent:sql:construct` and never consults the kill switch, and a handle
-  ;; resolves on `core_session.user_id`, so any credential of that user can spend one minted by another).
+  ;; passes these, `query_handle` included: holding a handle is not proof that this credential passed the gates
+  ;; (a handle resolves on `core_session.user_id`, so any credential of that user can spend one minted by another).
   (registry/check-tool-allowed! "execute_sql" (message/raw "Saving a native (SQL) query"))
   (when-not (mcp.scope/matches? token-scopes metabot.scope/agent-sql-run)
     (common/throw-insufficient-scope!
@@ -148,16 +149,110 @@
      metabot.scope/agent-sql-run))
   (v2.queries/check-execute-sql-enabled! (message/raw "Saving a native (SQL) query")))
 
+(defn- needs-by-name-field-types?
+  "Whether a structured MBQL 5 query contains a by-name field reference without a base type."
+  [query]
+  (and (not (:type query))
+       (not (query-guards/native-query? query))
+       (match/match-one (:stages query)
+         [(_tag :guard #{:field "field"})
+          (opts :guard (and (map? opts)
+                            (not (contains? (lib.schema.common/normalize-map opts) :base-type))))
+          #'string?] true)))
+
+(defn- can-show-repair-details?
+  "Whether the token and group policy allow the caller to use `execute_query`."
+  [token-scopes]
+  (and (mcp.scope/matches? token-scopes metabot.scope/agent-query-run)
+       (nil? (registry/tool-denial "execute_query" (message/raw "Showing query repair details")))))
+
+(defn- repair-inline-query
+  "Return the repaired query in the input database.
+   Include repair details in teaching errors only for callers who can use `execute_query`."
+  [query token-scopes]
+  (let [repaired (try
+                   (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
+                   (catch clojure.lang.ExceptionInfo e
+                     ;; execute_query uses the same pipeline, including diagnostics about indirect sources.
+                     (if (and (:agent-error? (ex-data e))
+                              (not (can-show-repair-details? token-scopes)))
+                       (common/throw-teaching-error
+                        (message/msg ["Could not resolve the inline query. Check its column names and types."]))
+                       (throw e))))]
+    (when-not (= (:database query) (:database repaired))
+      (common/throw-teaching-error
+       (message/msg ["The inline query's database must match the first stage's source."])))
+    repaired))
+
+(defn- resolve-inline-query
+  "Return normalized, schema-valid MBQL 5 for an inline query.
+   Throw a teaching error for invalid input."
+  [query token-scopes]
+  (let [typed    (ensure-pmbql-type query)
+        ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
+        resolved (if (needs-by-name-field-types? typed)
+                   (repair-inline-query typed token-scopes)
+                   (try
+                     (lib-be/normalize-query nil typed {:strict? true})
+                     (catch clojure.lang.ExceptionInfo e
+                       (common/throw-teaching-error
+                        (if-let [text (common/exception-message e)]
+                          (message/msg ["Invalid inline query. %s"] text)
+                          (message/msg ["Invalid inline query."]))))))]
+    (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
+      (common/throw-teaching-error
+       (message/msg ["Invalid inline query. %s"]
+                    (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))))
+    resolved))
+
+(defn- native-query-on-database?
+  "Whether `stored-query` is a native-only query on `database-id`. An SQL update of such a card keeps its stored
+   tag settings and snippet references."
+  [stored-query database-id]
+  (and stored-query
+       (lib/native-only-query? stored-query)
+       (= database-id (lib/database-id stored-query))))
+
+(defn- sql-template-tag-defaults
+  "Extract SQL defaults using the snippet IDs in the supplied references."
+  [query references]
+  (let [mp          (lib-be/application-database-metadata-provider (lib/database-id query))
+        snippet-ids (into {}
+                          (keep (fn [[tag-name {:keys [snippet-id]}]]
+                                  (when snippet-id [tag-name snippet-id])))
+                          references)]
+    (lib/extract-template-tags mp (lib/raw-native-query query) nil snippet-ids)))
+
+(defn- tags-for-retained-snippets
+  "Re-extract tags when the saved snippet reference differs from the one resolved by the incoming SQL."
+  [query stored configured]
+  (let [incoming (lib/template-tags query)
+        retained (into {}
+                       (filter (fn [[tag-name tag]]
+                                 (and (:snippet-id tag) (not (contains? configured tag-name)))))
+                       stored)]
+    (if (some (fn [{tag-name :name, tag-type :type, :keys [snippet-id]}]
+                (when (= tag-type :snippet)
+                  (when-let [stored-id (:snippet-id (get retained tag-name))]
+                    (not= snippet-id stored-id))))
+              incoming)
+      (let [incoming-by-name (u/index-by :name incoming)
+            configured-tags  (select-keys incoming-by-name configured)]
+        (mapv (fn [tag] (get configured-tags (:name tag) tag))
+              (sql-template-tag-defaults query (merge incoming-by-name retained))))
+      incoming)))
+
 (defn- resolve-query-source
   "Resolve exactly one query source to a `dataset_query` map. `query_handle` re-runs the
    save-path guards (native allowed); `query` is inline MBQL 5; `native` is built from raw SQL
-   once `token-scopes` clears [[check-native-source-gates!]].
+   once `token-scopes` clears [[check-native-source-gates!]]. For a native update, resolve retained
+   snippets from `stored-query` before applying the caller's tag settings.
 
-   Every branch returns genuine normalized pMBQL: the save path feeds `dataset_query` into
+   Every branch returns genuine normalized MBQL 5: the save path feeds `dataset_query` into
    strictly schema-checked functions (`queries/check-allowed-to-create-card!` and friends), so
    the JSON-shaped maps a handle or inline source yields — keyword *values* flattened to strings
    by the JSON round-trip — must be restored first."
-  [{:keys [query_handle query native]} session-id token-scopes]
+  [{:keys [query_handle query native]} session-id token-scopes & [stored-query]]
   (let [sources (cond-> []
                   query_handle (conj :query_handle)
                   query        (conj :query)
@@ -177,13 +272,7 @@
         resolved)
 
       query
-      (let [resolved (try
-                       (lib-be/normalize-query nil (ensure-pmbql-type query) {:strict? true})
-                       (catch clojure.lang.ExceptionInfo e
-                         (common/throw-teaching-error
-                          (if-let [text (common/exception-message e)]
-                            (message/msg ["Invalid inline query — see learn(\"query-dialect\"). %s"] text)
-                            (message/msg ["Invalid inline query — see learn(\"query-dialect\")."])))))]
+      (let [resolved (resolve-inline-query query token-scopes)]
         ;; `native` on the source arg is not the same thing as native in the resolved query: an inline
         ;; `query` can carry a native stage (`ensure-pmbql-type` stamps `:mbql.stage/native` on any stage
         ;; with `:native`), and that stored card is raw SQL a later run_saved_question executes. Gate on
@@ -197,9 +286,14 @@
       (do
         (check-native-source-gates! token-scopes)
         (let [{:keys [database_id sql template_tags]} native
-              mp (lib-be/application-database-metadata-provider database_id)]
-          (-> (lib/native-query mp sql)
-              (apply-template-tags template_tags)))))))
+              mp    (lib-be/application-database-metadata-provider database_id)
+              query (lib/native-query mp sql)
+              query (if (native-query-on-database? stored-query database_id)
+                      (let [stored (u/index-by :name (lib/template-tags stored-query))
+                            tags   (tags-for-retained-snippets query stored #{})]
+                        (lib/update-query-stage query 0 #(assoc % :template-tags tags)))
+                      query)]
+          (apply-template-tags query template_tags))))))
 
 ;;; ------------------------------------------------------ Create --------------------------------------------------
 
@@ -271,14 +365,14 @@
    through untouched. Every `column_metadata` name must match a computed column, or a
    teaching error names the offending one."
   [computed-columns column_metadata]
-  (let [by-name (into {} (map (juxt :name identity)) computed-columns)]
+  (let [by-name (u/index-by :name computed-columns)]
     (doseq [{col-name :name} column_metadata]
       (when-not (contains? by-name col-name)
         (common/throw-teaching-error
          (message/msg [(str "Column %s is not in the query results — column_metadata "
                             "names must match the query's output columns.")]
                       col-name))))
-    (let [overrides (into {} (map (juxt :name identity)) column_metadata)]
+    (let [overrides (u/index-by :name column_metadata)]
       (mapv (fn [col]
               (if-let [override (get overrides (:name col))]
                 (apply-column-override col override)
@@ -316,18 +410,6 @@
      (message/msg [(str "Pass either collection_id or dashboard_id, not both — a "
                         "dashboard question's collection is the dashboard's collection.")]))))
 
-(defn- normalize-model-display
-  "Force `display` to table when a patch retypes a card to a model, as `PUT /api/card/:id` does. A
-   model's display is not inert: the query processor runs the pivot QP when it is `:pivot`, and a
-   chart display also drives subscription rendering, dashcard sizing, and the search display filter.
-   An explicit `list` is left alone, as REST leaves it: the list view is one of the two displays the
-   model editor offers, so it is a real choice rather than a leftover chart display."
-  [card-updates]
-  (cond-> card-updates
-    (and (= :model (:type card-updates))
-         (not= :list (:display card-updates)))
-    (assoc :display :table)))
-
 (defn- resolve-dashboard!
   "Resolve `dashboard_id` to `{:dashboard-id id :collection-id (its collection_id)}`, or nil when
    `dashboard_id` is absent. Read-checked, so a dashboard that doesn't exist and one the caller
@@ -353,26 +435,34 @@
         collection-id (if dashboard
                         (:collection-id dashboard)
                         (v2.resolve/resolve-collection-id-or-personal (:collection_id args)))]
-    (queries/check-allowed-to-create-card! {:dataset_query dataset-query :collection_id collection-id}
+    (queries/check-allowed-to-create-card! {:dataset_query          dataset-query
+                                            :collection_id          collection-id
+                                            :display                (keyword (or display "table"))
+                                            :visualization_settings (or visualization_settings {})}
                                            (keyword (or card_type "question")))
     (let [result-metadata (when (seq column_metadata)
                             (resolve-result-metadata dataset-query
                                                      {:type (keyword (or card_type "question"))}
                                                      column_metadata))
-          card (queries/create-card!
-                (cond-> (u/remove-nils
-                         {:name                   name
-                          :type                   (keyword (or card_type "question"))
-                          :dataset_query          dataset-query
-                          :display                (keyword (or display "table"))
-                          :description            description
-                          :collection_id          collection-id
-                          :collection_position    collection_position
-                          :cache_ttl              cache_ttl
-                          :visualization_settings (or visualization_settings {})})
-                  result-metadata (assoc :result_metadata result-metadata)
-                  dashboard-id    (assoc :dashboard_id dashboard-id))
-                {:id api/*current-user-id*})]
+          row  (cond-> (u/remove-nils
+                        {:name                   name
+                         :type                   (keyword (or card_type "question"))
+                         :dataset_query          dataset-query
+                         :display                (keyword (or display "table"))
+                         :description            description
+                         :collection_id          collection-id
+                         :collection_position    collection_position
+                         :cache_ttl              cache_ttl
+                         :visualization_settings (or visualization_settings {})
+                         :creator_id             api/*current-user-id*})
+                 result-metadata (assoc :result_metadata result-metadata)
+                 dashboard-id    (assoc :dashboard_id dashboard-id))
+          _    (queries/check-new-dashboard-questions-timeline-permissions [row])
+          card (t2/with-transaction [_conn]
+                 (collection/maybe-reconcile-collection-position! (select-keys row [:collection_id :collection_position]))
+                 (let [[created] (queries.card/create-cards! [row])]
+                   (queries.card/place-new-dashboard-questions! [created] [row])
+                   created))]
       (assoc (card-response card)
              :url (common/frontend-url (channel.urls/card-path (:id card)))))))
 
@@ -412,12 +502,145 @@
                                   "it — archive and move are separate operations.")])))
             (assoc updates :archived false :archived_directly false)))))
 
+;; Possessive repeats keep quoted tokens from recursing through long literals.
+;; An unclosed dollar quote runs to the end of the SQL: a scan that failed at each of many distinct unclosed tags
+;; would take time quadratic in the SQL length.
+(def ^:private sql-comments-and-quoted-text
+  #"(?sx)
+    (--[^\r\n]*|/\*.*?(?:\*/|$))
+    | (?<![\w$])(?i:e)'(?:''|\\.|[^'\\]++)*+'
+    | '(?:''|[^']++)*+'
+    | \"(?:\"\"|[^\"]++)*+\"
+    | `(?:``|[^`]++)*+`
+    | (?<![\w$])(\$(?:[A-Za-z_]\w*)?\$).*?(?:\2|\z)")
+
+(def ^:private template-tag-use-pattern
+  #"\{\{\s*([A-Za-z0-9_.]+)\s*\}\}")
+
+(def ^:private quoted-placeholder-pattern
+  "A quoted token that holds only a placeholder, with optional `%` wildcards, such as `'{{d}}'` or `'%{{d}}%'`."
+  (re-pattern (str "(?s)(?i:e)?(['\"`])%?" template-tag-use-pattern "%?\\1")))
+
+;; A placeholder with a comparison operator before or after it. Before it, `>` after `-` or `=` is part of `->` or
+;; `=>`, which take an expression. After it, `IS` stays allowed: `{{d}} IS TRUE` is a valid condition.
+(def ^:private field-filter-comparison-pattern
+  (re-pattern (str "(?ix)"
+                   "(?:[=<] | (?<![-=])> | \\bin\\s*\\( | \\b(?:i?like|between)\\b)\\s*(?:\\(\\s*)*+"
+                   template-tag-use-pattern
+                   " | "
+                   template-tag-use-pattern
+                   ;; A lookahead, so that the operator can still match before a later placeholder. It does not skip
+                   ;; closing parentheses, which can end a subquery whose result the operator compares.
+                   "(?=\\s*(?:[=<>!] | \\b(?:not\\s+)?(?:in|i?like|between)\\b))"
+                   " | "
+                   ;; Parentheses that wrap only the placeholder, as in `({{d}}) <= total`, end no subquery.
+                   "\\(\\s*(?:\\(\\s*)*+"
+                   template-tag-use-pattern
+                   "(?:\\s*\\))++"
+                   "(?=\\s*(?:[=<>!] | \\b(?:not\\s+)?(?:in|i?like|between)\\b))")))
+
+(defn- retained-tag-in
+  "Return the first name in retained captured by pattern in the SQL."
+  [pattern sql retained]
+  (some (fn [[_ & tag-names]] (some retained tag-names)) (re-seq pattern sql)))
+
+(mu/defn- invalid-field-filter-use :- [:maybe [:map
+                                               [:type [:enum :quoted :comparison]]
+                                               [:tag-name :string]]]
+  "Return an invalid use of a name in `retained` as a map with :type and :tag-name, or nil.
+   A quoted use wins over a comparison use, wherever each one is in the SQL.
+   The type is :quoted for a quoted token that holds only the placeholder, or :comparison for a placeholder right
+   before or after a comparison operator once comments and quoted text are blanked.
+   The checks catch common misuses and are not a validator: SQL that the lexer misreads can hide an invalid use,
+   and a quoted placeholder with other text around it is not checked."
+  [sql      :- :string
+   retained :- [:set :string]]
+  (when (seq retained)
+    ;; Native parameter substitution still expands placeholders inside quoted text.
+    (if-let [tag-name (some (fn [[token sql-comment]]
+                              (when-not sql-comment
+                                (when-let [[_ _ tag-name] (re-matches quoted-placeholder-pattern token)]
+                                  (retained tag-name))))
+                            (re-seq sql-comments-and-quoted-text sql))]
+      {:type :quoted, :tag-name tag-name}
+      (let [sql (str/replace sql sql-comments-and-quoted-text
+                             (fn [[_ sql-comment]] (if sql-comment " " "''")))]
+        (when-let [tag-name (retained-tag-in field-filter-comparison-pattern sql retained)]
+          {:type :comparison, :tag-name tag-name})))))
+
+(defn- field-filter-use-error
+  "Return a teaching message for an invalid SQL placement of a retained field filter."
+  [{use-type :type, :keys [tag-name]}]
+  ;; Raw, because a quoted placeholder in the hint would fail this same check. The tag-name pattern limits the name
+  ;; to `[A-Za-z0-9_.]`.
+  (let [placeholder (message/raw (str "{{" tag-name "}}"))]
+    (case use-type
+      :quoted
+      (message/msg ["Template tag %s is a field filter. Place it outside quotes as a condition (WHERE %s)."
+                    "%s"]
+                   tag-name placeholder skills/template-tag-contract)
+
+      :comparison
+      (message/msg [(str "Template tag %s is a field filter and expands to a whole condition. "
+                         "Use it as a condition (WHERE %s). To compare a value, pass native.template_tags "
+                         "with a raw variable type for that tag.")
+                    "%s"]
+                   tag-name placeholder skills/template-tag-contract))))
+
+(mu/defn- configured-template-tag-names :- [:set :string]
+  "Return names of configured native tags and handle tags that differ from SQL defaults."
+  [query  :- :metabase.lib.schema/query
+   native :- [:maybe :map]]
+  (if native
+    (into #{}
+          (keep (fn [[tag-name tag]]
+                  (when-not (contains? reference-tag-types (:type tag))
+                    (name tag-name))))
+          (:template_tags native))
+    ;; An execute_sql handle can contain the default tags extracted from raw SQL. The tag ID alone
+    ;; cannot tell those apart from configured tags because the SQL extractor assigns a fresh ID.
+    (let [incoming (lib/template-tags query)
+          defaults (u/index-by :name (sql-template-tag-defaults query (u/index-by :name incoming)))]
+      (into #{}
+            (keep (fn [{tag-name :name :as tag}]
+                    (when (not= (dissoc tag :id) (some-> (get defaults tag-name) (dissoc :id)))
+                      tag-name)))
+            incoming))))
+
+(mu/defn- keep-stored-template-tags :- :metabase.lib.schema/query
+  "Merge stored tag settings by exact name and keep the incoming query's tag order.
+   Preserve stored IDs and let explicitly configured tags replace the stored settings.
+   Throw a teaching error if a retained field filter is quoted or compared as a value."
+  [query        :- :metabase.lib.schema/query
+   stored-query :- :metabase.lib.schema/query
+   native       :- [:maybe :map]]
+  (let [configured (configured-template-tag-names query native)
+        stored     (u/index-by :name (lib/template-tags stored-query))
+        tags       (mapv (fn [{tag-name :name :as tag}]
+                           (let [{stored-id :id :as stored-tag} (get stored tag-name)]
+                             (if (and stored-tag (not (contains? configured tag-name)))
+                               ;; Extraction replaces the ID of a deleted snippet with the snippet of the same name.
+                               (m/assoc-some stored-tag :snippet-id (:snippet-id tag))
+                               (cond-> tag stored-id (assoc :id stored-id)))))
+                         (tags-for-retained-snippets query stored configured))
+        retained   (into #{}
+                         (comp (filter #(= :dimension (:type %)))
+                               (map :name)
+                               (remove configured))
+                         tags)]
+    (when-let [invalid-use (invalid-field-filter-use (lib/raw-native-query query) retained)]
+      (common/throw-teaching-error (field-filter-use-error invalid-use)))
+    (lib/update-query-stage query 0 #(assoc % :template-tags tags))))
+
 (defn- update!
   "Write-check the existing card, patch only the caller-supplied fields (archiving/restoring via
    `archived`; moving into a dashboard via `dashboard_id`, which forces the card's collection to
    the dashboard's — the model layer enforces the dashboard-question move rules), then run the
    shared REST update check stack ([[metabase.queries.core/check-allowed-to-update-card!]] plus the
-   save-cycle guard) before persisting. Returns [[update-card-response]].
+   metric validity guard) before persisting. Returns [[update-card-response]].
+
+   A native SQL update of a native-only card on the same database keeps the stored settings of each
+   tag the caller does not configure; see [[keep-stored-template-tags]].
 
    Moving a card OUT of a dashboard isn't expressible here: a `nil` `dashboard_id` is
    indistinguishable from an omitted one once JSON-RPC args are stripped of nulls."
@@ -439,7 +662,13 @@
         dashboard    (resolve-dashboard! dashboard_id)
         dashboard-id (:dashboard-id dashboard)
         new-query    (when (or (:query_handle args) (:query args) (:native args))
-                       (resolve-query-source args session-id token-scopes))
+                       (resolve-query-source args session-id token-scopes (:dataset_query card-before)))
+        new-query    (if (and (or (:native args) (:query_handle args))
+                              (lib/native-only-query? new-query)
+                              (string? (lib/raw-native-query new-query))
+                              (native-query-on-database? (:dataset_query card-before) (lib/database-id new-query)))
+                       (keep-stored-template-tags new-query (:dataset_query card-before) (:native args))
+                       new-query)
         raw-updates  (cond-> {}
                        (contains? args :name)                   (assoc :name name)
                        (contains? args :description)            (assoc :description description)
@@ -453,15 +682,12 @@
                        (contains? args :card_type)              (assoc :type (keyword card_type))
                        (contains? args :archived)               (assoc :archived (boolean archived))
                        new-query                                (assoc :dataset_query new-query))
-        card-updates (api/updates-with-archived-directly card-before raw-updates)
-        card-updates (force-restore-on-dashboard-move card-before card-updates)
-        card-updates (normalize-model-display card-updates)]
+        card-updates (api/updates-without-collection-when-archiving card-before raw-updates)
+        card-updates (force-restore-on-dashboard-move card-before card-updates)]
     ;; the type the card will have once written: the patch's when the caller is converting, else the
     ;; stored one. Never the raw request, which is nil whenever `card_type` is omitted.
     (queries/check-card-can-be-saved! (:dataset_query card-updates)
                                       (or (:type card-updates) (:type card-before)))
-    (when-some [query (:dataset_query card-updates)]
-      (queries/check-no-save-cycle! card-id query))
     (queries/check-allowed-to-update-card! card-before card-updates)
     ;; Result-metadata inference runs the query's preprocess over whatever tables and cards the query
     ;; names, and its teaching errors name the columns it found — so it must come AFTER a permission
@@ -478,10 +704,12 @@
                                                        (or new-query (:dataset_query card-before))
                                                        card-before
                                                        column_metadata)))]
-      (queries/update-card! {:card-before-update    card-before
-                             :card-updates          card-updates
-                             :actor                 @api/*current-user*
-                             :delete-old-dashcards? false}))
+      (t2/with-transaction [_conn]
+        (collection/maybe-reconcile-collection-position!
+         (select-keys card-before [:collection_id :collection_position])
+         (select-keys card-updates [:collection_id :collection_position]))
+        (queries.card/place-updated-dashboard-question! card-before card-updates false)
+        (queries.card/update-cards! [(assoc (queries.card/card-changes card-updates) :id (:id card-before))])))
     (update-card-response (mcp.db/select-one-by-id :model/Card card-id))))
 
 (def ^:private question-write-args-schema
@@ -497,7 +725,7 @@
    [:card_type {:optional true}
     [:maybe [:enum {:description "\"question\" (default) or \"model\"."} "question" "model"]]]
    [:query_handle {:optional true}
-    [:maybe [:string {:description (str "A handle returned by execute_query, execute_sql, or visualize_query. The "
+    [:maybe [:string {:description (str "A handle returned by execute_query or execute_sql. The "
                                         "preferred query source on create: it saves exactly the query that tool "
                                         "validated.")}]]]
    [:query {:optional true}
@@ -512,9 +740,13 @@
              [:sql [:string {:min 1}]]
              [:template_tags {:optional true}
               [:maybe [:map-of
-                       {:description (str "One entry per {{tag}} in the SQL, keyed by tag name; a name "
-                                          "absent from the SQL is an error. The shape get_content "
-                                          "returns round-trips verbatim.")}
+                       {:description (str "At most one entry per {{tag}} in the SQL, keyed by tag name; a name "
+                                          "absent from the SQL is an error. When an update of a single-stage "
+                                          "native card keeps its database, a tag left out keeps its stored "
+                                          "settings if the card already has a tag of that name. An entry "
+                                          "replaces all of its tag's settings: a resubmitted field filter "
+                                          "loses its stored alias and options. The shape get_content returns "
+                                          "is accepted back.")}
                        :keyword
                        [:map
                         [:type [:enum {:description (str "\"dimension\" = field filter, a widget bound to a column — "
@@ -537,7 +769,7 @@
                                                              "\"id\".")}]]]
                         [:required {:optional true} [:maybe :boolean]]
                         [:default {:optional true} [:maybe :any]]]]]]]]]
-   [:name {:optional true} [:maybe [:string {:min 1 :description "Question title. Required on create."}]]]
+   [:name {:optional true :description "Question title. Required on create."} [:maybe ::queries.schema/card.name]]
    [:description {:optional true}
     [:maybe [:string {:description "One or two sentences on what the question answers."}]]]
    [:collection_id {:optional true}
@@ -582,14 +814,15 @@
                              visibility-type-strs)]]]]]]])
 
 (registry/deftool question-write-tool
-  "Create, update, or archive a saved question or model. method: \"create\" | \"update\". On create, pass a name and exactly one query source: query_handle (from an execute tool — MBQL or native SQL), query (an inline query — numeric ids and a top-level database id, learn(\"query-dialect\"); prefer query_handle, which saves exactly the query execute_query validated), or native ({database_id, sql, template_tags?} — the template_tags shape is MCP-specific and not guessable: before first passing it, call learn(\"native-parameters\") unless already read; on create or update, native additionally requires the agent:sql:run scope, the instance-level mcp-execute-sql-enabled setting, and the execute_sql tool enabled for your groups, since the saved card is raw SQL). Optional: card_type (\"question\" default, or \"model\"), description, collection_id (omit = your personal collection; \"root\" = the root collection) or dashboard_id (saves the question inside that dashboard, whose collection it inherits — passing both is an error), display, visualization_settings (learn(\"visualization-settings\") covers display choice and settings keys), cache_ttl, column_metadata (list of {name, display_name?, description?, semantic_type?, visibility_type?} — sets result_metadata; typically used with card_type \"model\"). On update, pass id and the fields to change; archived: true trashes, false restores; dashboard_id moves the card into that dashboard (collection follows; a question saved in another dashboard can't move to a different one; moving a card OUT of a dashboard isn't supported yet). Updating a card that is a metric is refused rather than retyping it — use metric_write."
-  {:name           "question_write"
-   :default-access :allowed
-   :scope          metabot.scope/agent-content-write
+  "Create, update, or archive a saved question or model. method: \"create\" | \"update\". On create, pass a name and exactly one query source: query_handle (from an execute tool — MBQL or native SQL), query (an inline query — numeric ids and a top-level database id, learn(\"query-dialect\"); prefer query_handle, which saves exactly the query execute_query validated), or native ({database_id, sql, template_tags?} — the template_tags shape is MCP-specific and not guessable: before first passing it, call learn(\"native-parameters\") unless already read; on create or update, native additionally requires the agent:sql:run scope, the instance-level mcp-execute-sql-enabled setting, and the execute_sql tool enabled for your groups, since the saved card is raw SQL). Optional: card_type (\"question\" default, or \"model\"), description, collection_id (omit = your personal collection; \"root\" = the root collection) or dashboard_id (saves the question inside that dashboard, whose collection it inherits — passing both is an error), display, visualization_settings (learn(\"visualization-settings\") covers display choice and settings keys), cache_ttl, column_metadata (list of {name, display_name?, description?, semantic_type?, visibility_type?} — sets result_metadata; typically used with card_type \"model\"). On update, pass id and the fields to change; when a native SQL update keeps the database, each tag left out of native.template_tags keeps its stored settings, so omit a field filter you are not changing; archived: true trashes, false restores; dashboard_id moves the card into that dashboard (collection follows; a question saved in another dashboard can't move to a different one; moving a card OUT of a dashboard isn't supported yet). Updating a card that is a metric is refused rather than retyping it — use metric_write."
+  {:name                    "question_write"
+   :default-access          :allowed
+   :scope                   metabot.scope/agent-content-write
    ;; `archived: true` trashes the card, so this is not the additive-only update
    ;; `destructiveHint false` would assert.
-   :annotations    {:readOnlyHint false :destructiveHint true}
-   :args           question-write-args-schema}
+   :annotations             {:readOnlyHint false :destructiveHint true}
+   :json-string-object-args #{:query}
+   :args                    question-write-args-schema}
   [args {:keys [token-scopes session-id]}]
   (let [[op a b] (v2.write/dispatch-write
                   {:create-required [:name]

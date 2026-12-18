@@ -1,8 +1,12 @@
 import { useElementSize } from "@mantine/hooks";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
-import { skipToken, useGetAdhocQueryMetadataQuery } from "metabase/api";
+import {
+  skipToken,
+  useGetAdhocQueryMetadataQuery,
+  useGetDatabaseQuery,
+} from "metabase/api";
 import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -18,7 +22,10 @@ import type {
   MetabotMessage,
 } from "metabase/metabot/state/types";
 import { convertSlackMessage } from "metabase/metabot/utils/slack-mrkdwn";
-import { useQuestionFromCardBuilder } from "metabase/metadata-store";
+import {
+  useMetadataProvider,
+  useQuestionFromCardBuilder,
+} from "metabase/metadata-store";
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
 import { Sidebar } from "metabase/monitor/components/MonitorLayout/Sidebar";
 import { Notebook } from "metabase/querying/notebook/components/Notebook";
@@ -41,19 +48,39 @@ import {
 import * as Urls from "metabase/urls";
 import { question as ML_getUrl } from "metabase/urls/questions";
 import { formatNumber } from "metabase/utils/formatting";
+import { formatDurationLong } from "metabase/utils/formatting/duration";
 import { checkNotNull } from "metabase/utils/types";
 import { getUserName } from "metabase/utils/user";
 import { useGetMetabotAnalyticsConversationQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/api";
+import { InfoTooltip } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/InfoTooltip";
 import type {
   ConversationDetail,
   ConversationFeedback,
   GeneratedQuery,
+  LlmCallTiming,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
+import * as Lib from "metabase-lib";
 import type { DatasetQuery, VisualizationDisplay } from "metabase-types/api";
 
+import { ConversationDownloadButton } from "./ConversationDownloadButton";
 import { ConversationHeader } from "./ConversationHeader";
+import {
+  LlmCallRow,
+  TimelineEntry,
+  ToolCallRowTiming,
+} from "./ConversationTimeline";
+import TimelineS from "./ConversationTimeline.module.css";
 import { ForkBoundary } from "./ForkBoundary";
 import { ToolCallDetailsSidebar } from "./ToolCallDetailsSidebar";
+import {
+  type TimelineRow,
+  getLlmCallRowKey,
+  getLlmCallsByRowKey,
+  getReplyEndRowKey,
+  getTimelinePassRow,
+  getTimelineRowKey,
+  getTimelineRows,
+} from "./timeline";
 
 const SLACK_PROFILE_IDS = ["slackbot", "slack"];
 
@@ -112,6 +139,34 @@ export function ConversationDetailPage() {
   const { messages, getExtraActions } =
     useBranchableMessages(conversationMessages);
 
+  const timings = conversation?.timings;
+  const toolCallTimingByCallId = useMemo(
+    () =>
+      new Map(
+        timings
+          ?.flatMap((timing) => timing.tool_calls)
+          .map((toolCall) => [toolCall.call_id, toolCall]),
+      ),
+    [timings],
+  );
+  const selectedToolCallTiming = selectedToolCall
+    ? toolCallTimingByCallId.get(selectedToolCall.id)
+    : undefined;
+  const timelineRows = useMemo(
+    () =>
+      conversation
+        ? getTimelineRows(messages, conversation)
+        : new Map<string, TimelineRow>(),
+    [messages, conversation],
+  );
+  const llmCallsByRowKey = useMemo(
+    () =>
+      conversation
+        ? getLlmCallsByRowKey(messages, conversation)
+        : new Map<string, LlmCallTiming[]>(),
+    [messages, conversation],
+  );
+
   if (isLoading || error) {
     return (
       <MonitorMain>
@@ -125,8 +180,10 @@ export function ConversationDetailPage() {
   }
 
   const {
-    total_tokens,
+    uncached_tokens,
+    cache_read_tokens,
     message_count,
+    duration_ms,
     search_count,
     query_count,
     queries,
@@ -150,16 +207,19 @@ export function ConversationDetailPage() {
       <MonitorMain>
         <Box w="100%" maw={800} mx="auto">
           <Stack gap="xxl">
-            <ConversationHeader conversation={conversation} />
+            <ConversationHeader
+              conversation={conversation}
+              actions={
+                <ConversationDownloadButton
+                  conversationId={conversation.conversation_id}
+                />
+              }
+            />
 
-            <SimpleGrid cols={4}>
+            <SimpleGrid cols={3}>
               <StatCard
                 label={t`Messages`}
                 value={formatNumber(message_count)}
-              />
-              <StatCard
-                label={t`Total tokens`}
-                value={formatNumber(total_tokens)}
               />
               <StatCard
                 label={t`Queries run`}
@@ -169,6 +229,23 @@ export function ConversationDetailPage() {
                 label={t`Searches`}
                 value={formatNumber(search_count)}
               />
+              <StatCard
+                label={t`Tokens`}
+                tooltip={t`Sum of input tokens and output tokens, without cached tokens.`}
+                value={formatNumber(uncached_tokens)}
+              />
+              <StatCard
+                label={t`Cached tokens`}
+                tooltip={t`Cached input tokens. Not part of Tokens.`}
+                value={formatNumber(cache_read_tokens)}
+              />
+              {duration_ms != null && (
+                <StatCard
+                  label={t`Time worked`}
+                  tooltip={t`Time the server worked on the replies of this conversation.`}
+                  value={formatDurationLong(duration_ms)}
+                />
+              )}
             </SimpleGrid>
 
             {feedback.length > 0 && (
@@ -196,7 +273,13 @@ export function ConversationDetailPage() {
                   </ExternalLink>
                 )}
               </Flex>
-              <Card withBorder shadow="none" p="xxl">
+              <Card
+                withBorder
+                shadow="none"
+                p="xxl"
+                className={TimelineS.transcript}
+                data-testid="conversation-transcript"
+              >
                 <Messages
                   messages={messages}
                   size="md"
@@ -206,11 +289,57 @@ export function ConversationDetailPage() {
                   readonly
                   conversationId={convoId}
                   onToolCallSelect={handleToolCallSelect}
-                  renderAfterMessage={(message) =>
-                    message === forkBoundaryMessage ? (
-                      <ForkBoundary href={forkBoundaryHref} />
-                    ) : null
-                  }
+                  renderPartAside={(message, part) => {
+                    const rowKey = getTimelineRowKey(message.id, part?.id);
+                    const row = timelineRows.get(rowKey);
+                    return (
+                      <>
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={llmCallsByRowKey.get(rowKey)}
+                          timelineRows={timelineRows}
+                        />
+                        {row && <TimelineEntry row={row} />}
+                      </>
+                    );
+                  }}
+                  renderToolCallRightSection={(part) => {
+                    const timing = toolCallTimingByCallId.get(part.id);
+                    return timing && <ToolCallRowTiming timing={timing} />;
+                  }}
+                  renderAfterMessage={(message) => {
+                    const endCalls = llmCallsByRowKey.get(
+                      getReplyEndRowKey(message.id),
+                    );
+                    const lastEndCall = endCalls?.at(-1);
+                    // The last row of the message, the one before the boundary.
+                    const lastRow = timelineRows.get(
+                      lastEndCall
+                        ? getLlmCallRowKey(message.id, lastEndCall.id)
+                        : getTimelineRowKey(message.id),
+                    );
+                    return (
+                      <>
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={endCalls}
+                          timelineRows={timelineRows}
+                        />
+                        {message === forkBoundaryMessage && (
+                          <>
+                            {lastRow && (
+                              <TimelineEntry
+                                row={getTimelinePassRow(lastRow)}
+                              />
+                            )}
+                            <Box className={TimelineS.content}>
+                              <ForkBoundary href={forkBoundaryHref} />
+                            </Box>
+                          </>
+                        )}
+                      </>
+                    );
+                  }}
                 />
               </Card>
             </Stack>
@@ -235,6 +364,7 @@ export function ConversationDetailPage() {
         <Sidebar containerWidth={containerWidth}>
           <ToolCallDetailsSidebar
             message={selectedToolCall}
+            timing={selectedToolCallTiming}
             onClose={handleSidebarClose}
           />
         </Sidebar>
@@ -243,15 +373,45 @@ export function ConversationDetailPage() {
   );
 }
 
-function StatCard({ label, value }: { label: string; value: string }) {
+interface LlmCallRowsProps {
+  messageId: string;
+  calls: LlmCallTiming[] | undefined;
+  timelineRows: Map<string, TimelineRow>;
+}
+
+/** The timeline entry and the content cell of each LLM call attempt. */
+function LlmCallRows({ messageId, calls, timelineRows }: LlmCallRowsProps) {
+  return calls?.map((call) => {
+    const llmCallRow = timelineRows.get(getLlmCallRowKey(messageId, call.id));
+    return (
+      <Fragment key={call.id}>
+        {llmCallRow && <TimelineEntry row={llmCallRow} />}
+        <Box className={TimelineS.content}>
+          <LlmCallRow call={call} />
+        </Box>
+      </Fragment>
+    );
+  });
+}
+
+function StatCard({
+  label,
+  value,
+  tooltip,
+}: {
+  label: string;
+  value: string;
+  tooltip?: string;
+}) {
   return (
     <Card withBorder shadow="none" p="lg">
       <Text size="sm" c="text-secondary">
         {label}
       </Text>
-      <Title order={2} mt="xxs">
-        {value}
-      </Title>
+      <Flex align="center" gap="sm" mt="xxs">
+        <Title order={2}>{value}</Title>
+        {tooltip && <InfoTooltip label={tooltip} size={16} />}
+      </Flex>
     </Card>
   );
 }
@@ -289,7 +449,7 @@ function FeedbackCard({
           />
           <Text fw={700}>{feedback.positive ? t`Positive` : t`Negative`}</Text>
           {!feedback.positive && feedback.issue_type && (
-            <Badge color="negative" ml="xxs" size="sm">
+            <Badge color="negative" ml="xxs" size="lg">
               {getIssueTypeLabel(feedback.issue_type)}
             </Badge>
           )}
@@ -334,22 +494,27 @@ export function GeneratedQueryCard({ query }: { query: GeneratedQuery }) {
 function SqlGeneratedQueryCard({ query }: { query: GeneratedQuery }) {
   const buildQuestion = useQuestionFromCardBuilder();
 
+  const { data: database } = useGetDatabaseQuery(
+    query.database_id != null ? { id: query.database_id } : skipToken,
+  );
+  const metadataProvider = useMetadataProvider(database?.id ?? null);
+
   const runUrl = useMemo(() => {
-    if (query.database_id == null || !query.sql) {
+    if (database == null || !query.sql) {
       return null;
     }
-    const datasetQuery: DatasetQuery = {
-      type: "native",
-      database: query.database_id,
-      native: { query: query.sql, "template-tags": {} },
-    };
+    const nativeQuery = Lib.nativeQuery(
+      database.id,
+      metadataProvider,
+      query.sql,
+    );
     const question = buildQuestion({
       display: "table",
       visualization_settings: {},
-      dataset_query: datasetQuery,
+      dataset_query: Lib.toJsQuery(nativeQuery),
     }).setType("question");
     return ML_getUrl(question);
-  }, [buildQuestion, query.database_id, query.sql]);
+  }, [buildQuestion, database, metadataProvider, query.sql]);
 
   return (
     <Card withBorder shadow="none" p="lg">

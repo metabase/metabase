@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useState } from "react";
 import { t } from "ttag";
 
@@ -9,16 +10,17 @@ import {
   useUserKeyValue,
 } from "metabase/current-user";
 import { useDataStudioSettings } from "metabase/data-studio/settings/hooks/use-data-studio-settings";
+import { AreaLayout } from "metabase/nav/components/AreaLayout";
+import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
+import { AreaLayoutTabGroup } from "metabase/nav/components/AreaLayoutTabGroup";
 import {
-  AreaLayout,
-  AreaTab,
-  AreaTabGroup,
-} from "metabase/nav/components/AreaLayout";
-import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+  PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
-import { useSetting } from "metabase/settings";
-import { canAccessTransforms as canAccessTransformsSelector } from "metabase/transforms/selectors";
+import { canAccessTransforms } from "metabase/transforms/selectors";
 import * as Urls from "metabase/urls";
 
 import { getCurrentTab } from "./utils";
@@ -36,37 +38,22 @@ export function DataStudioLayout() {
 
   const { pathname } = useLocation();
   const canAccessDataModel = useSelector(canAccessDataModelSelector);
-  const canAccessTransforms = useSelector(canAccessTransformsSelector);
+  const shouldShowTransforms = useSelector(canAccessTransforms);
   const isAdmin = useSelector(getUserIsAdmin);
-  const hasDirtyChanges = PLUGIN_REMOTE_SYNC.useHasLibraryDirtyChanges();
-  const hasTransformDirtyChanges =
-    PLUGIN_REMOTE_SYNC.useHasTransformDirtyChanges();
-  const hasSnippetsDirtyChanges =
-    PLUGIN_REMOTE_SYNC.useHasSnippetsDirtyChanges();
-  const hasDataActionsDirtyChanges =
-    PLUGIN_REMOTE_SYNC.useHasDataActionsDirtyChanges();
-  const hasGlossaryDirtyChanges =
-    PLUGIN_REMOTE_SYNC.useHasGlossaryDirtyChanges();
-  const [isGitSettingsOpen, setIsGitSettingsOpen] = useState(false);
+  const [isRemoteSyncSettingsOpen, setIsRemoteSyncSettingsOpen] =
+    useState(false);
 
   const hasLibraryFeature = useHasTokenFeature("library");
   const hasDependenciesFeature = useHasTokenFeature("dependencies");
   const hasSchemaViewerFeature = useHasTokenFeature("schema-viewer");
   const hasRemoteSyncFeature = useHasTokenFeature("remote_sync");
 
-  const isTransformsSetupComplete = useSetting("transforms-setup-complete");
-  const areTransformsEnabled = useSetting("transforms-enabled");
-
-  const canUseTransforms = canAccessTransforms && areTransformsEnabled;
-  // if transform setup isn't complete, we still show transforms - that's where the upsell/enable pages are
-  const shouldShowTransforms = canUseTransforms || !isTransformsSetupComplete;
-
   const settings = useDataStudioSettings();
   const currentTab = getCurrentTab(pathname);
 
   const upperNav = (
     <>
-      <AreaTab
+      <AreaLayoutTab
         label={t`Guide`}
         icon="book_open"
         to={Urls.dataStudioGuide()}
@@ -74,9 +61,9 @@ export function DataStudioLayout() {
         showLabel={isNavbarOpened}
       />
 
-      <AreaTabGroup label={t`Data`} showLabel={isNavbarOpened}>
+      <AreaLayoutTabGroup label={t`Data`} showLabel={isNavbarOpened}>
         {canAccessDataModel && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Connected data`}
             icon="database"
             to={Urls.dataStudioData()}
@@ -85,96 +72,60 @@ export function DataStudioLayout() {
           />
         )}
         {shouldShowTransforms && (
-          <AreaTab
+          <AreaLayoutTab
             label={t`Data transformation`}
             icon="transform"
             to={Urls.transformList()}
             isSelected={currentTab === "transforms"}
             showLabel={isNavbarOpened}
-            rightSection={
-              hasTransformDirtyChanges &&
-              PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge ? (
-                <PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge />
-              ) : null
-            }
           />
         )}
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
 
-      <AreaTabGroup label={t`Library`} showLabel={isNavbarOpened}>
-        <AreaTab
+      <AreaLayoutTabGroup label={t`Library`} showLabel={isNavbarOpened}>
+        <AreaLayoutTab
           label={t`Semantic layer`}
           icon="repository"
           to={Urls.dataStudioLibrary()}
           isSelected={currentTab === "library"}
           showLabel={isNavbarOpened}
           isGated={!hasLibraryFeature}
-          rightSection={
-            hasDirtyChanges && PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge ? (
-              <PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge />
-            ) : null
-          }
         />
-        <AreaTab
-          label={t`Dashboards`}
-          icon="dashboard"
-          to={Urls.dataStudioDashboards()}
-          isSelected={currentTab === "dashboards"}
-          showLabel={isNavbarOpened}
-          isGated={!hasLibraryFeature}
-        />
-        <AreaTab
+        <AreaLayoutTab
           label={t`SQL snippets`}
           icon="snippet"
           to={Urls.dataStudioSnippets()}
           isSelected={currentTab === "snippets"}
           showLabel={isNavbarOpened}
-          rightSection={
-            hasSnippetsDirtyChanges &&
-            PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge ? (
-              <PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge />
-            ) : null
-          }
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`Data actions`}
           icon="bolt"
           to={Urls.dataStudioActions()}
           isSelected={currentTab === "actions"}
           showLabel={isNavbarOpened}
-          rightSection={
-            hasDataActionsDirtyChanges &&
-            PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge ? (
-              <PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge />
-            ) : null
-          }
         />
-        {PLUGIN_DATA_APPS.isEnabled && isAdmin && (
-          <AreaTab
+        {isAdmin && (
+          <AreaLayoutTab
             label={t`Data apps`}
             icon="app"
             to={Urls.dataStudioDataApps()}
             isSelected={currentTab === "data-apps"}
             showLabel={isNavbarOpened}
+            isGated={!PLUGIN_DATA_APPS.isEnabled}
           />
         )}
-        <AreaTab
+        <AreaLayoutTab
           label={t`Glossary`}
           icon="glossary"
           to={Urls.dataStudioGlossary()}
           isSelected={currentTab === "glossary"}
           showLabel={isNavbarOpened}
-          rightSection={
-            hasGlossaryDirtyChanges &&
-            PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge ? (
-              <PLUGIN_REMOTE_SYNC.CollectionSyncStatusBadge />
-            ) : null
-          }
         />
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
 
-      <AreaTabGroup label={t`Tools`} showLabel={isNavbarOpened}>
-        <AreaTab
+      <AreaLayoutTabGroup label={t`Tools`} showLabel={isNavbarOpened}>
+        <AreaLayoutTab
           label={t`Schema viewer`}
           icon="network"
           to={Urls.dataStudioSchemaViewer()}
@@ -182,7 +133,7 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasSchemaViewerFeature}
         />
-        <AreaTab
+        <AreaLayoutTab
           label={t`Dependency graph`}
           icon="dependencies"
           to={Urls.dependencyGraph()}
@@ -190,7 +141,16 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasDependenciesFeature}
         />
-      </AreaTabGroup>
+        {PLUGIN_DATA_TESTING.isEnabled && (
+          <AreaLayoutTab
+            label={t`Test fixtures`}
+            icon="table2"
+            to={Urls.dataStudioTestFixtures()}
+            isSelected={currentTab === "test-fixtures"}
+            showLabel={isNavbarOpened}
+          />
+        )}
+      </AreaLayoutTabGroup>
     </>
   );
 
@@ -198,18 +158,22 @@ export function DataStudioLayout() {
     <>
       {hasRemoteSyncFeature ? (
         <>
-          <PLUGIN_REMOTE_SYNC.GitSyncSetupMenuItem
+          <PLUGIN_REMOTE_SYNC.SetupMenuItem
             isNavbarOpened={isNavbarOpened}
-            onClick={() => setIsGitSettingsOpen(true)}
+            onClick={() => setIsRemoteSyncSettingsOpen(true)}
           />
-          <PLUGIN_REMOTE_SYNC.GitSettingsModal
-            isOpen={isGitSettingsOpen}
-            onClose={() => setIsGitSettingsOpen(false)}
+          <PLUGIN_REMOTE_SYNC.WorktreesNavItem
+            isNavbarOpened={isNavbarOpened}
+            isSelected={currentTab === "worktrees"}
+          />
+          <PLUGIN_REMOTE_SYNC.SettingsModal
+            opened={isRemoteSyncSettingsOpen}
+            onClose={() => setIsRemoteSyncSettingsOpen(false)}
           />
         </>
       ) : (
-        <AreaTab
-          label={t`Remote sync`}
+        <AreaLayoutTab
+          label={t`Git integration`}
           icon="git_branch"
           to={Urls.dataStudioGitSync()}
           isSelected={currentTab === "git-sync"}
@@ -218,7 +182,7 @@ export function DataStudioLayout() {
         />
       )}
       {settings.length > 0 && (
-        <AreaTab
+        <AreaLayoutTab
           label={t`Settings`}
           icon="gear"
           to={Urls.dataStudioSettings()}
@@ -244,7 +208,7 @@ export function DataStudioLayout() {
       isLoading={isLoadingNavbarKey}
       isNavbarOpened={isNavbarOpened}
       onNavbarToggle={setIsNavbarOpened}
-      headerControls={<PLUGIN_REMOTE_SYNC.GitSyncAppBarControls />}
+      headerControls={<PLUGIN_REMOTE_SYNC.AppBarControls />}
       upperNav={upperNav}
       lowerNav={lowerNav}
     >

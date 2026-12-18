@@ -6,7 +6,10 @@
   `:direction`) to strings; [[keywordize-structured]] turns them back into keywords so a driver can dispatch on
   `:kind`."
   (:require
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -83,8 +86,13 @@
     (:kind structured)    (update :kind keyword)
     (:style structured)   (update :style keyword)
     (:type structured)    (update :type keyword)
-    (:columns structured) (update :columns (fn [cols]
-                                             (mapv #(cond-> % (:direction %) (update :direction keyword)) cols)))))
+    (sequential? (:columns structured)) (update :columns (fn [cols]
+                                                           (mapv #(cond-> % (:direction %) (update :direction keyword)) cols)))))
+
+(def index-kinds
+  "Every `:kind` an [[::index-structured]] can have."
+  [:btree :hash :gin :gist :brin :spgist :fulltext :spatial :clustered :nonclustered :columnstore
+   :sortkey :distkey :clustering :order-by :skip-index])
 
 (mr/def ::index-structured
   "A single structured index definition, dispatched on `:kind`. The shape stored in
@@ -106,22 +114,44 @@
   "The `:structured` column of a TableIndex, decoded."
   ::index-structured)
 
-(mr/def ::table-index
-  "A TableIndex as selected from the app DB: every column of `:metabase_table_indexes`."
-  [:merge
-   ::table-index.update
-   [:map {:closed true}
-    [:id               ms/PositiveInt]]])
+(def ^:private properties
+  "The schema of each property of a TableIndex, with the keys that hydration and serialization add."
+  {:id               ms/PositiveInt
+   :transform_id     ::lib.schema.id/transform
+   :index_name       :string
+   :structured       ::table-index.structured
+   :status           ::lib.schema.common/keyword
+   :error_message    :string
+   :created_by       :int
+   :created_at       ms/TemporalInstant
+   :updated_at       ms/TemporalInstant
+   :last_executed_at ms/TemporalInstant
+   :serdes/meta      ::models.schema/external-meta})
 
 (mr/def ::table-index.update
-  "What an update (or insert) of a TableIndex accepts: every column of `:metabase_table_indexes` except `id`, all optional."
-  [:map {:closed true}
-   [:transform_id     {:optional true} [:maybe ::lib.schema.id/transform]]
-   [:index_name       {:optional true} [:maybe :string]]
-   [:structured       {:optional true} [:maybe ::table-index.structured]]
-   [:status           {:optional true} [:maybe [:or :keyword :string]]]
-   [:error_message    {:optional true} [:maybe :string]]
-   [:created_by       {:optional true} [:maybe :int]]
-   [:created_at       {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at       {:optional true} [:maybe ms/TemporalInstant]]
-   [:last_executed_at {:optional true} [:maybe ms/TemporalInstant]]])
+  "What an update of a TableIndex takes: its `id` and the columns to change, any column of `:metabase_table_indexes`."
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:transform_id :index_name :structured :status :error_message :created_by :created_at :updated_at
+               :last_executed_at]}))
+
+(mr/def ::table-index
+  "A TableIndex as selected from the app DB: its `id` and every column of `:metabase_table_indexes`."
+  ::table-index.update)
+
+(mr/def ::table-index.create
+  "What creating a TableIndex takes: its Transform, its name, its definition and the User who asks for it, whom an
+  import leaves out."
+  (mu/map-of
+   properties
+   {:required [:transform_id :index_name :structured]
+    :optional [:created_by]}))
+
+(mr/def ::external-table-index
+  "A TableIndex as serialization writes it, with portable references in place of ids."
+  [:schema {:registry lib.schema.id/external-registry}
+   (mu/map-of
+    properties
+    {:required [:index_name :structured]
+     :optional [:serdes/meta]})])

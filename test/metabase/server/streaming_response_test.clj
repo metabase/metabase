@@ -22,10 +22,11 @@
   (:import
    (jakarta.servlet AsyncContext ServletOutputStream)
    (jakarta.servlet.http HttpServletResponse)
-   (java.io ByteArrayOutputStream Closeable InputStream)
+   (java.io ByteArrayInputStream ByteArrayOutputStream Closeable EOFException InputStream)
    (java.util.concurrent CountDownLatch Executors Future TimeUnit)
    (java.util.concurrent.atomic AtomicBoolean)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory$Builder)))
+   (java.util.zip GZIPInputStream)
+   (org.apache.commons.compress.compressors.gzip GzipCompressorOutputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -36,12 +37,7 @@
 (def ^:private thread-pool-size 5)
 
 (defn- do-with-streaming-response-thread-pool! [thunk]
-  (let [pool (Executors/newFixedThreadPool thread-pool-size
-                                           (.build
-                                            (doto (BasicThreadFactory$Builder.)
-                                              (.namingPattern "streaming-response-test-thread-pool-%d")
-                                              ;; Daemon threads do not block shutdown of the JVM
-                                              (.daemon true))))]
+  (let [pool (Executors/newFixedThreadPool thread-pool-size (u/thread-factory "streaming-response-test-thread-pool-%d"))]
     (mt/with-dynamic-fn-redefs [thread-pool/thread-pool (constantly pool)]
       (try
         (thunk)
@@ -223,6 +219,59 @@
             (is (thrown? Exception (consume))))
           (testing "no JSON error blob is appended to the body"
             (is (not (re-find #"boom" (try (second (consume)) (catch Exception _ "")))))))))))
+
+(deftest gzip-encoded-response-is-complete-test
+  (testing "A gzip-encoded streaming response is complete when the body returns without closing the stream"
+    ;; The body finishes its own gzip stream without closing it, as the serialization export's tar writer does.
+    (let [payload (apply str (repeat 20 "0123456789abcdefghij"))
+          handler (fn [req respond _raise]
+                    (respond
+                     (compojure.response/render
+                      (streaming-response/streaming-response {:content-type "application/octet-stream"} [os _canceled-chan]
+                        (doto (GzipCompressorOutputStream. os)
+                          (.write (.getBytes ^String payload "UTF-8"))
+                          .finish))
+                      req)))
+          gunzip  (fn [ba]
+                    (when (bytes? ba)
+                      (try
+                        (.readAllBytes (GZIPInputStream. (ByteArrayInputStream. ^bytes ba)))
+                        (catch EOFException _ ::truncated))))]
+      (server.tu/with-test-server [url handler]
+        (doseq [accept-encoding ["identity" "gzip"]]
+          (testing (str "Accept-Encoding: " accept-encoding)
+            (let [res  (server.tu/request url :get "" {:as      :byte-array
+                                                       :headers {"accept-encoding" accept-encoding}})
+                  body (cond-> (:body res)
+                         (= "gzip" (get-in res [:headers "content-encoding"])) gunzip)]
+              (is (= payload
+                     (some-> ^bytes (gunzip body) (String. "UTF-8")))))))))))
+
+(deftest gzip-content-is-not-gzip-encoded-again-test
+  (testing "A client that accepts gzip gets gzip content as it was written, not gzip-encoded a second time (#75165)"
+    (let [archive (let [os (ByteArrayOutputStream.)]
+                    (with-open [gzip (GzipCompressorOutputStream. os)]
+                      (.write gzip (.getBytes "0123456789abcdefghij" "UTF-8")))
+                    (.toByteArray os))
+          handler (fn [content-type]
+                    (fn [req respond _raise]
+                      (respond
+                       (compojure.response/render
+                        (streaming-response/streaming-response {:content-type content-type} [os _canceled-chan]
+                          (.write os ^bytes archive))
+                        req))))]
+      (doseq [[content-type content-encoding] [["application/gzip" nil]
+                                               ["application/octet-stream" "gzip"]]]
+        (testing (str "Content-Type: " content-type)
+          (server.tu/with-test-server [url (handler content-type)]
+            (let [res  (server.tu/request url :get "" {:as      :byte-array
+                                                       :headers {"accept-encoding" "gzip"}})
+                  body (cond-> (:body res)
+                         content-encoding (-> ByteArrayInputStream. GZIPInputStream. .readAllBytes))]
+              (is (= content-encoding
+                     (get-in res [:headers "content-encoding"])))
+              (is (= (seq archive)
+                     (seq body))))))))))
 
 (def ^:private ^:dynamic *number-of-cans* nil)
 
@@ -802,10 +851,7 @@
 
 (deftest do-f-async-custom-executor-test
   (testing "the :executor option runs `f` on that executor instead of the shared streaming pool"
-    (let [executor      (java.util.concurrent.Executors/newSingleThreadExecutor
-                         (reify java.util.concurrent.ThreadFactory
-                           (newThread [_ r]
-                             (doto (Thread. ^Runnable r) (.setName "custom-streaming-executor")))))
+    (let [executor      (Executors/newSingleThreadExecutor (u/thread-factory "custom-streaming-executor"))
           ran-on        (promise)
           finished-chan (a/promise-chan)
           canceled-chan (a/promise-chan)]
@@ -827,3 +873,107 @@
           (is (= :completed (a/<!! finished-chan))))
         (finally
           (.shutdownNow executor))))))
+
+(defn- rows-reducible
+  "A reducible that yields up to `n` maps `{:id i :payload payload}`, calling `(on-row i)` before each row. When
+  `throw-on-end?` is true, throws (setting `poison-hit?`) if reduction reaches `n`."
+  [n payload {:keys [on-row emitted throw-on-end? poison-hit?]}]
+  (reify clojure.lang.IReduceInit
+    (reduce [_ f init]
+      (loop [acc init, i 0]
+        (if (>= i n)
+          (if throw-on-end?
+            (do
+              (when poison-hit? (reset! poison-hit? true))
+              (throw (ex-info "poison pill: reducible was consumed too far" {:i i})))
+            acc)
+          (do
+            (when emitted (swap! emitted inc))
+            (when on-row (on-row i))
+            (let [res (f acc {:id i :payload payload})]
+              (if (reduced? res) @res (recur res (inc i))))))))))
+
+(defn- json-array-handler [reducible]
+  (fn [req respond _raise]
+    (respond (compojure.response/render (streaming-response/json-array-response reducible) req))))
+
+(defn- decode-response-body [res]
+  (let [raw-bytes (if (= "gzip" (get-in res [:headers "content-encoding"]))
+                    (.readAllBytes (GZIPInputStream. (ByteArrayInputStream. ^bytes (:body res))))
+                    (:body res))]
+    (String. ^bytes raw-bytes "UTF-8")))
+
+(deftest json-array-response-test
+  (testing "streams empty and populated reducibles as 200 JSON over HTTP, including gzip"
+    (doseq [[label rows] [["empty" []]
+                          ["populated" [{:id 1 :name "canary"} {:id 2 :name "finch"}]]]
+            accept-encoding ["identity" "gzip"]]
+      (testing (str label " / Accept-Encoding: " accept-encoding)
+        (let [reducible (reify clojure.lang.IReduceInit
+                          (reduce [_ f init] (reduce f init rows)))]
+          (server.tu/with-test-server [url (json-array-handler reducible)]
+            (let [res (server.tu/request url :get "" {:as      :byte-array
+                                                      :headers {"accept-encoding" accept-encoding}})]
+              (is (= 200 (:status res)))
+              (is (str/starts-with? (get-in res [:headers "content-type"]) "application/json"))
+              (is (= rows (json/decode+kw (decode-response-body res))))))))))
+  (testing "uncommitted error before first flush returns JSON error with exception status code or 500"
+    (doseq [[expected-status ex] [[500 (ex-info "boom before first flush" {})]
+                                  [429 (ex-info "too many exports" {:status-code 429})]]]
+      (let [reducible (reify clojure.lang.IReduceInit
+                        (reduce [_ _ _] (throw ex)))]
+        (server.tu/with-test-server [url (json-array-handler reducible)]
+          (let [res (server.tu/request url :get "" {:throw-exceptions false})]
+            (is (= expected-status (:status res)))
+            (is (= (ex-message ex) (:cause (json/decode+kw (:body res))))))))))
+  (testing "committed mid-stream error aborts the connection without emitting a bogus closing bracket"
+    (let [payload   (apply str (repeat 1024 "x"))
+          reducible (rows-reducible 100 payload {:throw-on-end? true})]
+      (server.tu/with-test-server [url (json-array-handler reducible)]
+        (let [res (server.tu/request url :get "" {:as               :stream
+                                                  :throw-exceptions false
+                                                  :headers          {"accept-encoding" "identity"}})]
+          (is (= 200 (:status res)))
+          (is (= "chunked" (get-in res [:headers "transfer-encoding"])))
+          (is (thrown? Exception (slurp (:body res)))))))))
+
+(deftest write-json-array-streaming-test
+  (testing "writes rows incrementally before the reducible finishes"
+    (let [baos         (ByteArrayOutputStream.)
+          bytes-midway (atom 0)
+          payload      (apply str (repeat 200 "x"))
+          reducible    (rows-reducible 200 payload {:on-row (fn [i]
+                                                              (when (= i 150)
+                                                                (reset! bytes-midway (.size baos))))})]
+      (#'streaming-response/write-json-array! baos (a/promise-chan) reducible)
+      (is (pos? @bytes-midway)
+          "bytes should flush to OutputStream while still reducing rows")
+      (let [decoded (json/decode+kw (.toString baos "UTF-8"))]
+        (is (= 200 (count decoded)))
+        (is (= 0 (:id (first decoded))))
+        (is (= 199 (:id (last decoded)))))))
+  (testing "stops reducing before a poison pill when canceled-chan fires without writing a closing bracket"
+    (let [baos        (ByteArrayOutputStream.)
+          emitted     (atom 0)
+          poison-hit? (atom false)
+          canceled    (a/promise-chan)
+          reducible   (rows-reducible 3 "x" {:emitted       emitted
+                                             :throw-on-end? true
+                                             :poison-hit?   poison-hit?
+                                             :on-row        (fn [i]
+                                                              (when (= i 2)
+                                                                (a/>!! canceled ::canceled)))})]
+      (#'streaming-response/write-json-array! baos canceled reducible)
+      (is (= 3 @emitted))
+      (is (false? @poison-hit?))
+      (is (not (str/ends-with? (.toString baos "UTF-8") "]")))))
+  (testing "does not write a closing bracket when reduction throws mid-stream"
+    (let [baos      (ByteArrayOutputStream.)
+          payload   (apply str (repeat 1024 "x"))
+          reducible (rows-reducible 30 payload {:throw-on-end? true})]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"poison pill"
+                            (#'streaming-response/write-json-array! baos (a/promise-chan) reducible)))
+      (let [written (.toString baos "UTF-8")]
+        (is (str/starts-with? written "[{\"id\":0,"))
+        (is (not (str/ends-with? written "]")))))))

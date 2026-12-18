@@ -1,7 +1,6 @@
 import fetchMock from "fetch-mock";
 
 import type {
-  ListTransformTestRunsResponse,
   RunTransformTestResponse,
   TransformTest,
   TransformTestId,
@@ -15,11 +14,8 @@ export function setupGetTransformTestEndpoint(test: TransformTest) {
   fetchMock.get(`path:/api/ee/transform-test/${test.id}`, test);
 }
 
-export function setupListTransformTestRunsEndpoint(
-  testId: TransformTestId,
-  response: ListTransformTestRunsResponse,
-) {
-  fetchMock.get(`path:/api/ee/transform-test/${testId}/run`, response);
+export function setupGetTransformTestByEntityIdEndpoint(test: TransformTest) {
+  fetchMock.get(`path:/api/ee/transform-test/${test.entity_id}`, test);
 }
 
 export function setupRunTransformTestEndpoint(

@@ -1,21 +1,25 @@
 (ns metabase-enterprise.data-apps.api
   "Data-app endpoints, mounted at `/api/ee/apps`: manage data apps and the groups that can read their collections, serve
-  their bundles, and generate their typed schema."
+  their bundles, and generate the TypeScript files of their repository."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-apps.apps :as data-apps.apps]
+   [metabase-enterprise.data-apps.checks :as data-apps.checks]
    [metabase-enterprise.data-apps.config :as data-app.config]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase-enterprise.data-apps.generate :as data-apps.generate]
    [metabase-enterprise.data-apps.group-access :as data-app.group-access]
    [metabase-enterprise.data-apps.models.data-app :as data-app]
-   [metabase-enterprise.data-apps.schema :as data-apps.schema]
-   [metabase-enterprise.data-apps.typed-schema :as data-apps.typed-schema]
+   [metabase.actions.schema :as actions.schema]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.events.core :as events]
-   [metabase.remote-sync.core :as remote-sync]
+   [metabase.data-apps.schema :as data-apps.schema]
+   [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.server.middleware.security :as mw.security]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.schema :as ms])
@@ -26,8 +30,8 @@
 
 ;;; ------------------------------------------------ Constants ------------------------------------------------
 
-;; Slug must not collide with the literal `repo-status`/`sandbox-host` sub-routes.
-(def ^:private slug-regex #"(?!repo-status$|sandbox-host$)[^/]+")
+;; Slug must not collide with the literal `repo-status`/`generate` sub-routes.
+(def ^:private slug-regex #"(?!repo-status$|generate$)[^/]+")
 
 (def ^:private bundle-response-headers
   ;; `no-cache` so the browser may cache but must revalidate via
@@ -58,8 +62,8 @@
 (def ^:private DataAppResponse
   [:map
    [:id              ms/PositiveInt]
+   [:slug            ms/NonBlankString]
    [:name            ms/NonBlankString]
-   [:display_name    ms/NonBlankString]
    [:description     [:maybe :string]]
    [:version         ms/PositiveInt]
    [:outdated        :boolean]
@@ -71,36 +75,15 @@
    [:created_at      :any]
    [:updated_at      :any]])
 
-(def ^:private CreateDataAppRequest
-  [:map {:closed true}
-   [:name          ::data-apps.schema/slug]
-   [:display_name  {:optional true} ::data-apps.schema/display-name]
-   [:description   {:optional true} ::data-apps.schema/description]
-   [:version       {:optional true} ::data-apps.schema/version]
-   [:bundle_path   {:optional true} ::data-apps.schema/bundle-path]
-   [:allowed_hosts {:optional true} ::data-apps.schema/allowed-hosts]
-   [:enabled       {:optional true} :boolean]])
-
-(def ^:private create-defaults
-  "What a new app starts with: an empty bundle, and unless its request says otherwise, the bundle path the app
-  template builds to; it is enabled, like an app an import creates."
-  {:bundle_path "dist/index.js"
-   :bundle      ""})
-
 (def ^:private UpdateDataAppRequest
   [:map {:closed true}
-   [:enabled       {:optional true} :boolean]
-   [:display_name  {:optional true} ::data-apps.schema/display-name]
-   [:description   {:optional true} ::data-apps.schema/description]
-   [:version       {:optional true} ::data-apps.schema/version]
-   [:bundle_path   {:optional true} ::data-apps.schema/bundle-path]
-   [:allowed_hosts {:optional true} ::data-apps.schema/allowed-hosts]])
+   [:enabled :boolean]])
 
 (def ^:private PublicDataAppResponse
   [:map {:closed true}
    [:id           ms/PositiveInt]
+   [:slug         ms/NonBlankString]
    [:name         ms/NonBlankString]
-   [:display_name ms/NonBlankString]
    [:enabled      :boolean]
    [:outdated     :boolean]])
 
@@ -108,6 +91,38 @@
   [:map
    [:configured :boolean]
    [:url [:maybe :string]]])
+
+(defn- generated-file-response
+  "The response whose body is `text`, a generated TypeScript file, as plain text."
+  [text]
+  {:status  200
+   :headers {"Content-Type" "text/plain; charset=utf-8"}
+   :body    text})
+
+(defn- exports-schema
+  "A list of `export-schema` with distinct `:name`s."
+  [export-schema]
+  [:and
+   [:sequential export-schema]
+   [:fn {:error/message "must have distinct names"} #(or (empty? %) (apply distinct? (map :name %)))]])
+
+(def ^:private GenerateQueriesRequest
+  [:map {:closed true}
+   [:queries (exports-schema
+              [:map {:closed true}
+               [:name      ::data-apps.schema/export-name]
+               [:entity_id ms/NanoIdString]
+               [:query     ::lib-be.schema/maybe-legacy-query]])]])
+
+(def ^:private GenerateActionsRequest
+  [:map {:closed true}
+   [:actions (exports-schema
+              [:map {:closed true}
+               [:name      ::data-apps.schema/export-name]
+               [:entity_id ms/NanoIdString]
+               [:kind      ::actions.schema/implicit-action.kind]
+               [:table_id  ::lib.schema.id/table]
+               [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]])]])
 
 (def ^:private AddGroupsRequest
   [:map {:closed true}
@@ -118,45 +133,10 @@
 (api.macros/defendpoint :get "/repo-status" :- RepoStatusResponse
   "Status of the connected repository as it relates to data apps. Data apps are
    pulled by the remote-sync import (manual \"Pull changes\", auto-import, or
-   startup); the connection is configured on the remote-sync settings page."
+   saving the settings); the connection is configured on the remote-sync settings page."
   []
   (api/check-superuser)
   (repo-status))
-
-;;; --------------------------------------------- Sandbox host ---------------------------------------------
-
-(def ^:private sandbox-host-html
-  "Empty document loaded as the Near-Membrane realm iframe. It only needs to exist and carry the
-   CSP below; the membrane populates the realm itself."
-  "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>")
-
-(def ^:private sandbox-host-csp
-  "CSP for the sandbox realm document ONLY.
-
-   `'unsafe-eval'` is what Near-Membrane needs to evaluate the app bundle inside the realm.
-   Serving the realm from its own document is what lets the data-app document drop that grant:
-   an `about:blank` realm would instead inherit the data-app document's CSP, forcing
-   `'unsafe-eval'` there and handing an attacker `eval`/`Function` in the host realm.
-
-   `default-src 'none'` gives the realm no network of its own — unlike the inherited case, where
-   it would pick up the data-app document's `connect-src` (which includes the instance origin)."
-  (str "default-src 'none'; "
-       "script-src 'unsafe-eval'; "
-       "frame-ancestors 'self';"))
-
-(api.macros/defendpoint :get "/sandbox-host" :- :any
-  "Serve the document used as the `src` of the Near-Membrane realm iframe, carrying a
-   per-document CSP that confines `'unsafe-eval'` to that realm. See [[sandbox-host-csp]]."
-  []
-  {:status  200
-   :headers {"Content-Type"                 "text/html; charset=utf-8"
-             "Content-Security-Policy"      sandbox-host-csp
-             "X-Frame-Options"              "SAMEORIGIN"
-             "X-Content-Type-Options"       "nosniff"
-             "Cross-Origin-Resource-Policy" "same-origin"
-             "Referrer-Policy"              "no-referrer"
-             "Cache-Control"                "public, max-age=60"}
-   :body    sandbox-host-html})
 
 ;;; ------------------------------------------------ Apps ------------------------------------------------
 
@@ -165,7 +145,7 @@
    navigational fields to other users."
   [app]
   (cond-> (assoc app :outdated (data-app.config/outdated? app))
-    (not api/*is-superuser?*) (select-keys [:id :name :display_name :enabled :outdated])))
+    (not api/*is-superuser?*) (select-keys [:id :slug :name :enabled :outdated])))
 
 (defn- check-not-outdated
   "Refuse an app built for an older contract than this Metabase serves with a 409 carrying
@@ -188,90 +168,37 @@
        (remove #(and (not api/*is-superuser?*) (data-app.config/outdated? %)))
        (mapv data-app-response)))
 
-(defn- with-bundle
-  "The DataApp `changes` with their `bundle` text as the bytes the app is served."
-  [changes]
-  (cond-> changes
-    (contains? changes :bundle) (update :bundle data-app/file->bundle)))
+;; NOTE on the `slug-regex` constraint: the default path-param matcher allows slashes inside a segment, so `/:slug`
+;; would otherwise swallow `/x/bundle`. The regex also excludes the literal `repo-status` and `generate` routes.
+(api.macros/defendpoint :put ["/:slug" :slug slug-regex] :- DataAppResponse
+  "Enable or disable a data app, which is served to superusers only while disabled and otherwise changes only through
+  a repository import."
+  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
+   _query-params
+   {:keys [enabled]} :- UpdateDataAppRequest]
+  (let [{:keys [id] :as app} (api/check-404 (data-apps.db/data-app-by-slug slug))]
+    (api/update-check app {:enabled enabled})
+    (data-app/update-data-apps! [{:id id :enabled enabled}])
+    (data-app-response (data-apps.db/data-app id))))
 
-(defn- write-check-data-app
-  "The DataApp named `slug` without its bundle, checked for existence and write permissions."
-  [slug]
-  (api/write-check (api/check-404 (data-apps.db/data-app-by-slug slug))))
-
-(defn- check-editable!
-  "Throws a 403 when `app` is read-only under remote sync."
-  [app]
-  (api/check-403 (remote-sync/model-editable? :model/DataApp app)))
-
-(api.macros/defendpoint :post "/" :- DataAppResponse
-  "Create a data app with its resource collection and an empty bundle. It is enabled unless the request says
-  otherwise."
+(api.macros/defendpoint :post "/generate/queries" :- :any
+  "The `src/metabase.queries.ts` file of a data app, as plain text, which declares each question in `queries` under its
+  `name`, with its `entity_id` and the columns its `query` returns. Nothing is saved. Superusers only."
   [_route-params
    _query-params
-   body :- CreateDataAppRequest]
-  (api/create-check :model/DataApp body)
-  (check-editable! body)
-  (let [row (merge create-defaults {:display_name (:name body)} body)
-        app (data-apps.db/data-app (data-apps.apps/create-app! (with-bundle row)))]
-    (events/publish-event! :event/data-app-create {:object app :user-id api/*current-user-id*})
-    (data-app-response app)))
+   {:keys [queries]} :- GenerateQueriesRequest]
+  (api/check-superuser)
+  (generated-file-response (data-apps.generate/queries queries)))
 
-(defn- update-app!
-  "Apply `changes` to the data app named `slug` and return the updated app."
-  [slug changes]
-  (let [app            (write-check-data-app slug)
-        synced-changes (dissoc changes :enabled)]
-    (when (seq synced-changes)
-      (check-editable! app))
-    (when (seq changes)
-      (data-apps.db/update-data-app! (:id app) (with-bundle changes)))
-    (let [app (data-apps.db/data-app (:id app))]
-      (when (seq synced-changes)
-        (events/publish-event! :event/data-app-update {:object app :user-id api/*current-user-id*}))
-      (data-app-response app))))
-
-;; NOTE on the `slug-regex` constraint: the default path-param matcher allows slashes inside a segment, so `/:slug`
-;; would otherwise swallow `/x/bundle`. The regex also excludes the literal `repo-status` and `sandbox-host` routes.
-(api.macros/defendpoint :put ["/:slug" :slug slug-regex] :- DataAppResponse
-  "Update a data app's manifest fields, or enable or disable it. A disabled app is served to superusers only."
-  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
+(api.macros/defendpoint :post "/generate/actions" :- :any
+  "The `src/metabase.actions.ts` file of a data app, as plain text, which declares each implicit action in `actions`
+  under its `name`, with its `entity_id` and the parameters of its `kind` on its Table. Nothing is saved. Superusers
+  only."
+  [_route-params
    _query-params
-   changes :- UpdateDataAppRequest]
-  (update-app! slug changes))
-
-(api.macros/defendpoint :put ["/:slug/bundle" :slug slug-regex] :- DataAppResponse
-  "Replace a data app's bundle."
-  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
-   _query-params
-   {:keys [bundle]} :- [:map {:closed true} [:bundle ::data-apps.schema/bundle-text]]]
-  (update-app! slug {:bundle bundle}))
-
-(api.macros/defendpoint :delete ["/:slug" :slug slug-regex] :- :nil
-  "Delete a data app, its bundle, and its collection with the grants on it."
-  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
-  (let [app (write-check-data-app slug)]
-    (check-editable! app)
-    (data-apps.db/delete-data-app! (:id app))
-    (events/publish-event! :event/data-app-delete {:object app :user-id api/*current-user-id*}))
-  ;; a `nil` body is rendered as a 204; matches the `:- :nil` response schema
-  ;; above (returning `generic-204-no-content` would fail that validation).
-  nil)
-
-(def ^:private typescript-response-headers
-  {"Content-Type"                 "text/typescript; charset=utf-8"
-   "X-Content-Type-Options"       "nosniff"
-   "Cross-Origin-Resource-Policy" "same-origin"
-   "Referrer-Policy"              "no-referrer"
-   "Cache-Control"                "no-store"})
-
-(api.macros/defendpoint :get ["/:slug/typed-schema" :slug slug-regex] :- :any
-  "Return the TypeScript module of the data app's queries and actions: a `defineQuery` call for each question and metric
-  and a `defineAction` call for each action in the app's collection, addressed by entity ID. Superusers only."
-  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
-  {:status  200
-   :headers typescript-response-headers
-   :body    (data-apps.typed-schema/generate (write-check-data-app slug))})
+   {:keys [actions]} :- GenerateActionsRequest]
+  (api/check-superuser)
+  (generated-file-response (data-apps.generate/actions actions)))
 
 (def ^:private GroupPermissionWarning
   [:map
@@ -283,11 +210,18 @@
       [:name :string]
       [:schema [:maybe :string]]
       [:database_id ms/PositiveInt]
-      [:database_name :string]]]]])
+      [:database_name :string]]]]
+   [:missing_actions
+    [:sequential
+     [:map
+      [:id ms/PositiveInt]
+      [:name :string]
+      [:collection_id [:maybe ms/PositiveInt]]
+      [:collection_name [:maybe :string]]]]]])
 
 (api.macros/defendpoint :get ["/:slug/group-permission-warnings" :slug slug-regex]
   :- [:sequential GroupPermissionWarning]
-  "Return missing table access for the groups listed for this app."
+  "Return the tables and the opted-in data actions that the groups listed for this app have no access to."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
   (api/check-superuser)
   (data-app.group-access/permission-warnings (api/check-404 (data-apps.db/data-app-by-slug slug))))
@@ -296,7 +230,8 @@
   [:map
    [:id ms/PositiveInt]
    [:name :string]
-   [:member_count ms/IntGreaterThanOrEqualToZero]])
+   [:member_count ms/IntGreaterThanOrEqualToZero]
+   [:is_tenant_group :boolean]])
 
 (api.macros/defendpoint :get ["/:slug/groups" :slug slug-regex] :- [:sequential AssignedGroup]
   "List the groups other than Administrators that can read a data app's resource collection."
@@ -305,7 +240,7 @@
   (data-app.group-access/assigned-groups (api/check-404 (data-apps.db/data-app-by-slug slug))))
 
 (api.macros/defendpoint :post ["/:slug/groups" :slug slug-regex] :- [:sequential AssignedGroup]
-  "Grant a batch of internal groups read access to a data app's resource collection atomically."
+  "Grant a batch of internal or tenant groups read access to a data app's resource collection atomically."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
    _query-params
    {group-ids :group_ids} :- AddGroupsRequest]
@@ -325,12 +260,12 @@
 (api.macros/defendpoint :get ["/:slug" :slug slug-regex] :- [:or DataAppResponse PublicDataAppResponse]
   "Fetch metadata for a single data app by its slug, disabled ones to superusers only."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
-  (let [app (api/read-check (data-apps.db/data-app-by-slug slug))]
+  (let [app (data-apps.checks/live-app-by-slug slug)]
     (data-app-response (cond-> app (not api/*is-superuser?*) check-not-outdated))))
 
 (api.macros/defendpoint :get ["/:slug/bundle" :slug slug-regex] :- :any
-  "Serve the cached JS bundle for a single data app by slug, disabled ones to superusers only. Honors
-   `If-None-Match` against the content-hash ETag with a 304."
+  "Serve the cached JS bundle and its CSP for a single data app by slug, disabled ones to superusers only.
+   Honors `If-None-Match` against the content-hash ETag with a 304."
   {:scope api-scope/data-app}
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
    _query-params
@@ -339,14 +274,15 @@
    respond
    raise]
   (try
-    (let [row  (check-not-outdated (api/read-check (data-apps.db/data-app-by-slug slug)))
+    (let [row  (check-not-outdated (data-apps.checks/live-app-by-slug slug))
           hash (:bundle_hash row)
           etag (some->> hash (format "\"%s\""))]
       (cond
         (and hash (contains? (if-none-match-hashes (get-in request [:headers "if-none-match"])) hash))
         ;; 304 carries only the cacheable headers (Cache-Control) + ETag — never
-        ;; Content-Type or a body, per RFC 9110 §15.4.5.
-        (respond {:status 304, :headers {"Cache-Control" "no-cache", "ETag" etag}})
+        ;; Content-Type or a body, per RFC 9110 §15.4.5. `:body` must be present, even nil:
+        ;; without it the endpoint wrapper sends this map as the JSON body of a 200.
+        (respond {:status 304, :headers {"Cache-Control" "no-cache", "ETag" etag}, :body nil})
 
         :else
         (let [^bytes bundle (data-apps.db/data-app-bundle (:id row))]
@@ -354,7 +290,9 @@
             (respond {:status  200
                       :headers (-> bundle-response-headers
                                    (assoc "X-Metabase-Data-App-Allowed-Hosts"
-                                          (json/encode (:allowed_hosts row)))
+                                          (json/encode (:allowed_hosts row))
+                                          "X-Metabase-Data-App-Content-Security-Policy"
+                                          (mw.security/embedded-data-app-content-security-policy (:allowed_hosts row)))
                                    (cond-> etag (assoc "ETag" etag)))
                       :body    (ByteArrayInputStream. bundle)})
             (respond {:status  404

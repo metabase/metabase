@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import slugg from "slugg";
 
 import {
@@ -7,6 +8,7 @@ import {
 import type {
   Collection as BaseCollection,
   CollectionId,
+  CollectionItem,
 } from "metabase-types/api";
 
 import { appendSlug, extractEntityId } from "./utils";
@@ -22,8 +24,8 @@ export const tenantUsersPersonalCollectionsForTenant = (tenantId: number) =>
 
 type Collection = Pick<
   BaseCollection,
-  "name" | "originalName" | "personal_owner_id" | "type"
-> & { id: CollectionId | null };
+  "name" | "originalName" | "personal_owner_id"
+> & { id: CollectionId | null; type?: CollectionItem["type"] };
 
 function slugifyPersonalCollection(collection: Collection) {
   // Current user's personal collection name is replaced with "Your personal collection"

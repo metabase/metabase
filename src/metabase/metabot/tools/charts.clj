@@ -15,10 +15,10 @@
 (set! *warn-on-reflection* true)
 
 (defn- format-chart-output
-  [{:keys [chart-id] :as structured}]
-  (let [chart-xml (llm-shape/chart->xml structured)]
-    (str "<result>\n" chart-xml "\n</result>\n"
-         "<instructions>\n" (instructions/chart-created-instructions chart-id) "\n</instructions>")))
+  [structured]
+  ;; The chart ID is in the result, and the system prompt says how to link a chart.
+  (str "<result>\n" (llm-shape/chart->xml structured) "\n</result>\n"
+       "<instructions>\n" instructions/not-saved-instruction "\n</instructions>"))
 
 (def ^:private chart-type-enum
   (into [:enum] shared/chart-types))
@@ -37,10 +37,9 @@
   (declaration [_]
     {:name        "create_chart"
      :description (str "Create a chart from a query.\n\n"
-                       "Provide a query_id in data_source, a chart_type in viz_settings, and a short, "
-                       "human-friendly `title` shown above the chart. Also provide a concise one- or two-sentence "
-                       "`description` explaining what the chart shows (the metric, the grouping, and any notable "
-                       "filter); it is used as the saved question's description.")
+                       "`title` is a short name shown above the chart. `description` says in one or two sentences "
+                       "what the chart shows (metric, grouping, notable filter); if the chart is saved, the saved "
+                       "question keeps it.")
      :scope       scope/agent-viz-create
      :args        create-chart-schema})
 
@@ -76,18 +75,17 @@
   tools/Tool
   (declaration [_]
     {:name        "edit_chart"
-     :description (str "Edit an existing chart's visualization type.\n\n"
-                       "Provide a new chart_type in new_viz_settings and a short, human-friendly `title` shown above "
-                       "the chart. Also provide a concise `description` of what the chart shows; it is used as the "
-                       "saved question's description.")
+     :description (str "Change the visualization type of an existing chart.\n\n"
+                       "`title` is shown above the chart. `description` says what the chart shows; if the chart is "
+                       "saved, the saved question keeps it.")
      :scope       scope/agent-viz-edit
      :args        edit-chart-schema})
 
   (handle [_ {:keys [chart_id new_viz_settings title description]} _ctx]
     (let [new-viz (keyword (get new_viz_settings :chart_type))
           chart (get (shared/current-charts-state) chart_id)
-          query (or (first (:queries chart))
-                    (get (shared/current-queries-state) (:query_id chart)))
+          query (or (get (shared/current-queries-state) (:query_id chart))
+                    (first (:queries chart)))
 
           {:keys [new-chart-data result]}
           (edit-chart-tools/edit-chart

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import * as d3 from "d3";
 import _ from "underscore";
 
@@ -608,14 +609,5 @@ export function findSensibleSankeyColumns(
     metric: metricColumn.name,
   };
 }
-
-export const segmentIsValid = (
-  { min, max }: { min: number | null; max: number | null },
-  { allowOpenEnded = false } = {},
-): boolean => {
-  const hasMin = typeof min === "number" && Number.isFinite(min);
-  const hasMax = typeof max === "number" && Number.isFinite(max);
-  return allowOpenEnded ? hasMin || hasMax : hasMin && hasMax;
-};
 
 export const DATA_IMAGE_URI_PATTERN: RegExp = data_image_uri_pattern;

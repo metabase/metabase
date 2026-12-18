@@ -114,14 +114,14 @@ export const createMockMcpToolPermissionsResponse = (
 
 /**
  * The setting keys `GET /api/embed-mcp/bootstrap` returns, out of those
- * {@link createMockSettings} defines: the `:public`, `:authenticated` and
- * `:admin-write-authed-read` settings a non-admin authenticated user may read.
+ * {@link createMockSettings} defines: the `:public`, `:authenticated`,
+ * `:admin-write-public-read` and `:admin-write-authed-read` settings a
+ * non-admin authenticated user may read.
  * Everything else — SMTP and SSO configuration, LLM keys, Slack tokens — is
  * `:admin`, `:internal` or `:settings-manager`, and the endpoint drops it.
  */
 export const MCP_APPS_BOOTSTRAP_SETTING_KEYS = [
   "admin-email",
-  "agent-api-enabled?",
   "ai-features-enabled?",
   "airgap-enabled",
   "allowed-iframe-hosts",

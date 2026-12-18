@@ -111,7 +111,7 @@ describe("scenarios > admin > settings", () => {
 
       // switch site url to use https
       cy.findByTestId("site-url-setting")
-        .findByRole("textbox", { name: "input-prefix" })
+        .findByRole("combobox", { name: "input-prefix" })
         .click();
     });
 
@@ -246,7 +246,7 @@ describe("Cloud settings section", () => {
     cy.visit("/admin/settings");
     cy.findByTestId("admin-layout-sidebar").findByText(/Cloud/i).click();
     cy.findByTestId("admin-layout-content")
-      .findByText("Go to the Metabase Store")
+      .findByRole("link", { name: "Go to the Metabase Store" })
       .should("have.attr", "href", "https://test-store.metabase.com/");
   });
 
@@ -269,6 +269,7 @@ describe("scenarios > admin > settings > email settings", () => {
   describe("self-hosted instance", () => {
     beforeEach(() => {
       cy.intercept("PUT", "api/email").as("smtpSaved");
+      cy.intercept("PUT", "/api/setting/email-reply-to").as("replyToSaved");
       H.restore();
       cy.signInAsAdmin();
       H.resetSnowplow();
@@ -322,15 +323,21 @@ describe("scenarios > admin > settings > email settings", () => {
         .should("be.visible");
 
       // Non SMTP-settings should save automatically
+      // Each save disables the setting inputs until the settings refetch completes.
       cy.findByLabelText("From Address")
+        .should("be.enabled")
         .clear()
         .type("mailer@metabase.test")
         .blur();
 
-      cy.findByLabelText("From Name").type("Sender Name").blur();
+      cy.findByLabelText("From Name")
+        .should("be.enabled")
+        .type("Sender Name")
+        .blur();
       cy.findByLabelText("Reply-To Address")
         .type("reply-to@metabase.test")
         .blur();
+      cy.wait("@replyToSaved");
 
       // Refresh page to confirm changes persist
       cy.reload();
@@ -448,6 +455,7 @@ describe("scenarios > admin > settings > email settings", () => {
     beforeEach(() => {
       cy.intercept("DELETE", "api/ee/email/override").as("smtpCleared");
       cy.intercept("PUT", "api/ee/email/override").as("smtpSaved");
+      cy.intercept("PUT", "/api/setting/email-reply-to").as("replyToSaved");
       H.restore();
       cy.signInAsAdmin();
       H.activateToken("pro-cloud");
@@ -501,15 +509,21 @@ describe("scenarios > admin > settings > email settings", () => {
         cy.findByLabelText("Custom SMTP Server").should("be.checked");
       });
 
+      // Each save disables the setting inputs until the settings refetch completes.
       cy.findByLabelText("From Address")
+        .should("be.enabled")
         .clear()
         .type("mailer@metabase.test")
         .blur();
 
-      cy.findByLabelText("From Name").type("Sender Name").blur();
+      cy.findByLabelText("From Name")
+        .should("be.enabled")
+        .type("Sender Name")
+        .blur();
       cy.findByLabelText("Reply-To Address")
         .type("reply-to@metabase.test")
         .blur();
+      cy.wait("@replyToSaved");
 
       // Refresh page to confirm changes persist
       cy.reload();
@@ -558,7 +572,7 @@ describe("scenarios > admin > license and billing", () => {
     it("should show the user a link to the store for an unlincensed enterprise instance", () => {
       cy.visit("/admin/settings/license");
       cy.findByTestId("license-and-billing-content")
-        .findByText("Go to the Metabase Store")
+        .findByRole("link", { name: "Go to the Metabase Store" })
         .should("have.prop", "tagName", "A");
     });
   });
@@ -661,7 +675,7 @@ describe("scenarios > admin > localization", () => {
               name: "date_range",
               "display-name": "Date range",
               type: "dimension",
-              dimension: ["field", ORDERS.CREATED_AT, null],
+              "field-id": ORDERS.CREATED_AT,
               "widget-type": "date/all-options",
               default: "past220weeks",
               required: true,
@@ -693,7 +707,7 @@ describe("scenarios > admin > localization", () => {
 
     // Runs after the currency toast assertion because saving the timezone shows another toast
     cy.log("should search for and select a new timezone");
-    cy.findByRole("textbox", { name: /timezone/i })
+    cy.findByRole("combobox", { name: /timezone/i })
       .as("timezoneSelect")
       .clear()
       .type("Centr");
@@ -1010,6 +1024,17 @@ describe("notifications", { tags: "@external" }, () => {
     H.modal()
       .button(/Delete this destination/)
       .click();
+
+    cy.log("should confirm the delete and say that no alert uses the webhook");
+    cy.findByTestId("confirm-modal").within(() => {
+      cy.findByRole("heading", { name: "Delete this webhook?" }).should(
+        "be.visible",
+      );
+      cy.findByText(
+        "No alerts or dashboard subscriptions send to this webhook. You can't undo this.",
+      ).should("be.visible");
+      cy.button("Delete").click();
+    });
 
     cy.findByRole("heading", { name: "Add a webhook" }).should("exist");
   });

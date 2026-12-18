@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { useListCollectionsTreeQuery } from "metabase/api";
-import { isLibraryCollection } from "metabase/common/collections/utils";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import type { Collection, CollectionType } from "metabase-types/api";
 
 import { getAccessibleCollection } from "../../utils";
@@ -11,7 +11,6 @@ export type LibraryCollections = {
   libraryCollection: Collection | undefined;
   tableCollection: Collection | undefined;
   metricCollection: Collection | undefined;
-  dashboardCollection: Collection | undefined;
 };
 
 /**
@@ -26,7 +25,7 @@ export function useLibraryCollections(): LibraryCollections {
   });
 
   return useMemo(() => {
-    const libraryCollection = collections?.find(isLibraryCollection);
+    const libraryCollection = collections?.find(isLibraryRootOrSubCollection);
     const getSection = (type: CollectionType) =>
       libraryCollection && getAccessibleCollection(libraryCollection, type);
     return {
@@ -34,7 +33,6 @@ export function useLibraryCollections(): LibraryCollections {
       libraryCollection,
       tableCollection: getSection("library-data"),
       metricCollection: getSection("library-metrics"),
-      dashboardCollection: getSection("library-dashboards"),
     };
   }, [collections, isLoading]);
 }

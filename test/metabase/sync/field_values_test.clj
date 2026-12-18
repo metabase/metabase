@@ -5,6 +5,10 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.analyze.core :as analyze]
+   [metabase.driver.util :as driver.u]
+   [metabase.logger.core :as logger]
+   [metabase.query-processor :as qp]
+   [metabase.sync.analyze.test-util :as analyze.tu]
    [metabase.sync.core :as sync]
    [metabase.sync.db :as sync.db]
    [metabase.sync.field-values :as sync.field-values]
@@ -12,9 +16,14 @@
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
+   [metabase.util :as u]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
+   [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.field-values :as field-values]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -39,7 +48,7 @@
   (testing "Test that when we delete FieldValues syncing the Table again will cause them to be re-created"
     (testing "Check that we have expected field values to start with"
       ;; Manually activate Field values since they are not created during sync (#53387)
-      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :venues :price)))
+      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :venues :price)))
       ;; Reset them to values that should get updated during sync
       (t2/update! :model/FieldValues :field_id (mt/id :venues :price) {:values [10 20 30 40]})
       ;; sync to make sure the field values are filled
@@ -55,7 +64,7 @@
              (sync-database-counts! "update-field-values" (data/db)))))
     (testing "Now re-sync the table and make sure they're back"
       ;; Manually activate Field values since they are not created during sync (#53387)
-      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :venues :price)))
+      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :venues :price)))
       ;; Reset them to values that should get updated during sync
       (t2/update! :model/FieldValues :field_id (mt/id :venues :price) {:values [10 20 30 40]})
       (sync/sync-table! (t2/select-one :model/Table :id (mt/id :venues)))
@@ -70,7 +79,7 @@
       (is (= [1 2 3 4]
              (venues-price-field-values))))
     (testing "Update the FieldValues, remove one of the values that should be there"
-      (t2/update! :model/FieldValues (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full) {:values [1 2 3]})
+      (t2/update! :model/FieldValues :id (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full) {:values [1 2 3]})
       (is (= [1 2 3]
              (venues-price-field-values))))
     (testing "Now re-sync the table and validate the field values updated"
@@ -84,12 +93,12 @@
   (testing "sync refreshes a table's FieldValues until a user hides it through PUT /api/table/:id"
     (data/with-temp-copy-of-db
       (letfn [(field-values-after-sync! []
-                (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :venues :price)))
+                (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :venues :price)))
                 (t2/update! :model/FieldValues :field_id (mt/id :venues :price) :type :full {:values [10 20 30 40]})
-                (sync/update-field-values! (data/db))
+                (sync/update-field-values! (:id (data/db)))
                 (venues-price-field-values))]
         (is (= [1 2 3 4] (field-values-after-sync!)))
-        (mt/user-http-request :crowberto :put 200 (format "table/%d" (mt/id :venues)) {:visibility_type "hidden"})
+        (mt/user-http-request :crowberto :put 200 (format "table/%d" (mt/id :venues)) {:data_layer "hidden"})
         (is (= [10 20 30 40] (field-values-after-sync!)))))))
 
 (deftest sync-should-properly-handle-last-used-at
@@ -97,7 +106,7 @@
     (testing "Test that syncing will skip updating inactive FieldValues"
       (mt/with-full-data-perms-for-all-users!
         (t2/update! :model/FieldValues
-                    (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full)
+                    :id (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full)
                     {:last_used_at (t/minus (t/offset-date-time) (t/days 20))
                      :values       [1 2 3]})
         (is (= (repeat 2 {:errors 0, :created 0, :updated 0, :deleted 0})
@@ -110,7 +119,7 @@
                         (t/minus (t/offset-date-time) (t/hours 2))))
           (testing "Field is syncing after usage"
             (t2/update! :model/FieldValues
-                        (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full)
+                        :id (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full)
                         {:values [1 2 3]})
             (is (= (repeat 2 {:errors 0, :created 0, :updated 1, :deleted 0})
                    (sync-database-counts! "update-field-values" (data/db))))
@@ -118,7 +127,7 @@
                           (mt/user-http-request :rasta :get 200 (format "field/%d/values" (mt/id :venues :price)))))))
         (testing "If only advanced fields have been used recently, still sync"
           (t2/update! :model/FieldValues
-                      (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full)
+                      :id (t2/select-one-pk :model/FieldValues :field_id (mt/id :venues :price) :type :full)
                       {:last_used_at (t/minus (t/offset-date-time) (t/days 20))
                        :values       [1 2 3]})
           (t2/insert! :model/FieldValues {:field_id     (mt/id :venues :price)
@@ -193,7 +202,7 @@
     ;; insert 50 rows & sync
     (one-off-dbs/insert-rows-and-sync! (one-off-dbs/range-str 50))
     ;; Manually activate Field values since they are not created during sync (#53387)
-    (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :blueberries_consumed :str)))
+    (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :blueberries_consumed :str)))
     (testing "has_field_values should be auto-list"
       (is (= :auto-list
              (t2/select-one-fn :has_field_values :model/Field :id (mt/id :blueberries_consumed :str)))))
@@ -224,7 +233,7 @@
     ;; insert 50 rows & sync
     (one-off-dbs/insert-rows-and-sync! [(str/join (repeat 50 "A"))])
     ;; Manually activate Field values since they are not created during sync (#53387)
-    (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :blueberries_consumed :str)))
+    (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :blueberries_consumed :str)))
     (testing "has_field_values should be auto-list"
       (is (= :auto-list
              (t2/select-one-fn :has_field_values :model/Field :id (mt/id :blueberries_consumed :str)))))
@@ -254,8 +263,8 @@
       (one-off-dbs/insert-rows-and-sync! (one-off-dbs/range-str 50))
       ;; change has_field_values to list
       ;; Manually activate Field values since they are not created during sync (#53387)
-      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :blueberries_consumed :str)))
-      (t2/update! :model/Field (mt/id :blueberries_consumed :str) {:has_field_values "list"})
+      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :blueberries_consumed :str)))
+      (t2/update! :model/Field :id (mt/id :blueberries_consumed :str) {:has_field_values "list"})
       (testing "has_more_values should initially be false"
         (is (= false
                (t2/select-one-fn :has_more_values :model/FieldValues :field_id (mt/id :blueberries_consumed :str)))))
@@ -286,9 +295,9 @@
       ;; insert a row with values contain 50 chars
       (one-off-dbs/insert-rows-and-sync! [(str/join (repeat 50 "A"))])
       ;; Manually activate Field values since they are not created during sync (#53387)
-      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :blueberries_consumed :str)))
+      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :blueberries_consumed :str)))
       ;; change has_field_values to list
-      (t2/update! :model/Field (mt/id :blueberries_consumed :str) {:has_field_values "list"})
+      (t2/update! :model/Field :id (mt/id :blueberries_consumed :str) {:has_field_values "list"})
       (testing "has_more_values should initially be false"
         (is (= false
                (t2/select-one-fn :has_more_values :model/FieldValues :field_id (mt/id :blueberries_consumed :str)))))
@@ -311,26 +320,24 @@
       ;; insert 50 rows & sync
       (one-off-dbs/insert-rows-and-sync! [(str/join (repeat 50 "A"))])
       ;; Manually activate Field values since they are not created during sync (#53387)
-      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field (mt/id :blueberries_consumed :str)))
+      (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :blueberries_consumed :str)))
       ;; we throw ConnectException, which is a non-recoverable exception. Mock the SQL-path fetcher
       ;; (run-distinct-batch) since that's what the H2 sync path will call.
       (mt/with-dynamic-fn-redefs [distinct-batch/run-distinct-batch (fn [& _] (throw (java.net.ConnectException.)))]
         (is (=?
              {:steps [["delete-expired-advanced-field-values" {}]
                       ["update-field-values" {:throwable #(instance? Exception %)}]]}
-             (sync/update-field-values! (data/db))))))))
+             (sync/update-field-values! (:id (data/db)))))))))
 
-;;; ---------------------------------- table->fields-to-scan ----------------------------------
-
-(deftest table->fields-to-scan-respects-limit-test
+(deftest fields-to-scan-respects-limit-test
   (testing "returns at most `limit` active, normal-visibility fields so very wide tables don't load every field"
     (mt/with-temp [:model/Table {table-id :id} {}
                    :model/Field _ {:table_id table-id :active true :visibility_type :normal}
                    :model/Field _ {:table_id table-id :active true :visibility_type :normal}
                    :model/Field _ {:table_id table-id :active true :visibility_type :normal}]
       (let [table (t2/select-one :model/Table :id table-id)]
-        (is (= 2 (count (#'sync.field-values/table->fields-to-scan table 2))))
-        (is (= 3 (count (#'sync.field-values/table->fields-to-scan table 100))))))))
+        (is (= 2 (count (get (#'sync.field-values/fields-to-scan [table] 2) table-id))))
+        (is (= 3 (count (get (#'sync.field-values/fields-to-scan [table] 100) table-id))))))))
 
 ;;; ---------------------------------- can-batch-distinct? ----------------------------------
 
@@ -341,25 +348,25 @@
       (testing "sanity check: the sync values show by default"
         (is (=? {:has_field_values nil, :visibility_type :normal}
                 (first (sync.db/fields-for-field-values [field-id])))))
-      (mt/with-temp [:model/FieldUserSettings _ {:field_id field-id, :has_field_values :none, :visibility_type :sensitive}]
-        (is (=? {:has_field_values :none, :visibility_type :sensitive}
-                (first (sync.db/fields-for-field-values [field-id]))))))))
+      (field-user-settings/upsert-field-user-settings! {:id field-id} {:has_field_values :none, :visibility_type :sensitive})
+      (is (=? {:has_field_values :none, :visibility_type :sensitive}
+              (first (sync.db/fields-for-field-values [field-id])))))))
 
 (deftest can-batch-distinct?-test
   (testing "SQL driver with :nested-queries and no required filter → batch path"
     (mt/with-temp [:model/Database {db-id :id} {:engine :h2}
                    :model/Table table {:db_id db-id, :name "t", :database_require_filter false}]
-      (is (true? (#'sync.field-values/can-batch-distinct? table)))))
+      (is (true? (#'sync.field-values/can-batch-distinct? (driver.u/lib-database db-id) table)))))
   (testing "Tables with :database_require_filter true (e.g. partitioned BigQuery) fall back to per-field"
     (mt/with-temp [:model/Database {db-id :id} {:engine :h2}
                    :model/Table table {:db_id db-id, :name "t", :database_require_filter true}]
-      (is (false? (#'sync.field-values/can-batch-distinct? table))
+      (is (false? (#'sync.field-values/can-batch-distinct? (driver.u/lib-database db-id) table))
           "Partitioned tables that require a WHERE on the partition column can't go through the
            native UNION ALL path because it bypasses add-required-filters-if-needed middleware"))))
 
 ;;; ---------------------------------- nested-JSON fields dispatch ----------------------------------
 
-(deftest ^:synchronized sync-fields-for-table!-routes-parent-id-fields-to-per-field-test
+(deftest ^:synchronized table-field-values-changes-routes-parent-id-fields-to-per-field-test
   (testing "Fields with :parent_id (nested-JSON unfolded) go through the per-field path even when
             the table is otherwise batch-able. Batching builds a CAST(name AS …) that doesn't
             qualify the column with its parent, so the SQL would target the wrong column AND the
@@ -381,7 +388,7 @@
                      :model/Field plain-c  {:table_id tbl-id, :name "plain"
                                             :base_type :type/Text, :has_field_values :list}]
         (mt/with-dynamic-fn-redefs [sync.field-values/fetch-distinct-for-table
-                                    (fn [_table fields]
+                                    (fn [_driver _table fields]
                                       (swap! calls-to-fetch-distinct-for-table conj (set (map :id fields)))
                                       {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
                                        :queries 1
@@ -392,11 +399,47 @@
                                       {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
                                        :queries (count fields)
                                        :failed-fields #{}})]
-          (#'sync.field-values/sync-fields-for-table! table [nested-a nested-b plain-c] {})
+          (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table
+                                                          [nested-a nested-b plain-c] {} {:rescan? false})
           (testing "Plain field goes to batch path"
             (is (= [#{(:id plain-c)}] @calls-to-fetch-distinct-for-table)))
           (testing "Both nested-JSON children with the same name go to per-field, preserving each field's identity"
             (is (= [#{(:id nested-a) (:id nested-b)}] @calls-to-fetch-distinct-per-field))))))))
+
+(deftest ^:synchronized table-field-values-changes-routes-nfc-path-fields-to-per-field-test
+  (testing "Fields with an :nfc_path (unfolded JSON) go through the per-field path. They have no :parent_id, and the
+            batch query uses only the field name, which is not a column"
+    (let [calls-to-fetch-distinct-for-table (atom [])
+          calls-to-fetch-distinct-per-field (atom [])]
+      (mt/with-temp [:model/Database {db-id :id}            {:engine :h2}
+                     :model/Table    {tbl-id :id :as table} {:db_id                   db-id
+                                                             :name                    "t"
+                                                             :database_require_filter false}
+                     :model/Field    json-field             {:table_id         tbl-id
+                                                             :name             "payload → paid"
+                                                             :nfc_path         ["payload" "paid"]
+                                                             :base_type        :type/Text
+                                                             :has_field_values :list}
+                     :model/Field    plain                  {:table_id         tbl-id
+                                                             :name             "plain"
+                                                             :base_type        :type/Text
+                                                             :has_field_values :list}]
+        (mt/with-dynamic-fn-redefs [sync.field-values/fetch-distinct-for-table
+                                    (fn [_driver _table fields]
+                                      (swap! calls-to-fetch-distinct-for-table conj (set (map :id fields)))
+                                      {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
+                                       :queries 1
+                                       :failed-fields #{}})
+                                    sync.field-values/fetch-distinct-per-field
+                                    (fn [fields]
+                                      (swap! calls-to-fetch-distinct-per-field conj (set (map :id fields)))
+                                      {:results (into {} (map (fn [f] [(:id f) {:values []}])) fields)
+                                       :queries (count fields)
+                                       :failed-fields #{}})]
+          (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table [json-field plain] {}
+                                                          {:rescan? false})
+          (is (= [#{(:id plain)}] @calls-to-fetch-distinct-for-table))
+          (is (= [#{(:id json-field)}] @calls-to-fetch-distinct-per-field)))))))
 
 ;;; ---------------------------------- sync-fields-grouped-by-table! ----------------------------------
 
@@ -419,6 +462,28 @@
               (is (contains? states "CA"))
               (is (not (contains? states "XX")) "Stale seeded values were replaced"))))))))
 
+(deftest ^:synchronized sync-fields-grouped-by-table!-too-large-count-test
+  (testing "The counts say how many of the scanned lists are too large"
+    (mt/dataset test-data
+      (mt/with-temp [:model/FieldValues _ {:field_id        (mt/id :people :state)
+                                           :type            :full
+                                           :values          ["XX" "YY"]
+                                           :has_more_values false}
+                     :model/FieldValues _ {:field_id        (mt/id :people :source)
+                                           :type            :full
+                                           :values          ["XX"]
+                                           :has_more_values false}]
+        (let [fields (t2/select :model/Field :id [:in [(mt/id :people :state) (mt/id :people :source)]])]
+          ;; `people.state` has more than 10 values and `people.source` has fewer
+          (binding [field-values/*distinct-limit* (int 10)]
+            (testing "first scan: both lists change, and one of them is too large"
+              (is (= {:probed 2, :updated 2, :too-large 1}
+                     (select-keys (sync.field-values/sync-fields-grouped-by-table! fields)
+                                  [:probed :updated :too-large :too-large-updated]))))
+            (testing "second scan: the list is still counted as too large"
+              (is (=? {:probed 2, :too-large 1}
+                      (sync.field-values/sync-fields-grouped-by-table! fields))))))))))
+
 (deftest sync-fields-grouped-by-table!-empty-input-test
   (testing "Empty/nil input → nil (no work)"
     (is (nil? (sync.field-values/sync-fields-grouped-by-table! [])))
@@ -439,3 +504,354 @@
               "Every FV-eligible field is reported as probed; sync-fields-grouped-by-table! drops the rest")
           (is (>= (:queries counts) 2)
               "More fields than *batch-size* should produce more than one query"))))))
+
+(defn- list-or-plain-field
+  "Every other Field a list Field, the others plain text Fields that should have no FieldValues."
+  [j]
+  {:has_field_values (when (even? j) :auto-list)})
+
+(defn- add-field-values!
+  "Give every Field of `database` full FieldValues `[\"a\" \"b\"]` in use, and an advanced FieldValues past its max
+  age."
+  [database]
+  (let [field-ids (t2/select-pks-vec :model/Field :table_id [:in (t2/select-pks-vec :model/Table :db_id (:id database))])
+        expired   (t/minus (t/offset-date-time) (t/plus field-values/advanced-field-values-max-age (t/days 1)))]
+    (t2/insert! :model/FieldValues (for [field-id field-ids]
+                                     {:field_id field-id :type :full :values ["a" "b"] :has_more_values false
+                                      :last_used_at (t/offset-date-time)}))
+    (t2/insert! (t2/table-name :model/FieldValues) (for [field-id field-ids]
+                                                     {:field_id field-id :type "advanced" :hash_key "hash"
+                                                      :created_at expired :updated_at expired}))))
+
+(defn- distinct-values-a-and-b
+  "Rows `a` and `b` of every arm of a query of [[distinct-batch/run-distinct-batch]], as the warehouse gives them."
+  [_query]
+  {:data {:rows (for [arm (range distinct-batch/*batch-size*) value ["a" "b"]] [arm value])}})
+
+(defn- update-field-values!
+  "Run both steps of field values sync over `database`, returning the result of each."
+  [database]
+  {:expired (#'sync.field-values/delete-expired-advanced-field-values-for-database! database)
+   :updated (#'sync.field-values/update-field-values-for-database! database {:rescan? false})})
+
+(deftest update-field-values-statement-count-test
+  (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+    (testing "field values sync issues as many statements for 16 Tables as for 4"
+      (testing "when FieldValues are cleared and expired ones deleted"
+        (let [[small large] (analyze.tu/statement-counts-by-tables list-or-plain-field add-field-values! update-field-values!)]
+          (is (= small large))))
+      (testing "when nothing changed"
+        (let [[small large] (analyze.tu/statement-counts-by-tables list-or-plain-field
+                                                                   (fn [database]
+                                                                     (add-field-values! database)
+                                                                     (update-field-values! database))
+                                                                   update-field-values!)]
+          (is (= small large)))))
+    (testing "field values sync issues as many statements for 20 Fields per Table as for 5"
+      (testing "when FieldValues are cleared and expired ones deleted"
+        (let [[small large] (analyze.tu/statement-counts-by-fields list-or-plain-field add-field-values! update-field-values!)]
+          (is (= small large))))
+      (testing "when nothing changed"
+        (let [[small large] (analyze.tu/statement-counts-by-fields list-or-plain-field
+                                                                   (fn [database]
+                                                                     (add-field-values! database)
+                                                                     (update-field-values! database))
+                                                                   update-field-values!)]
+          (is (= small large)))))))
+
+(deftest update-field-values-clears-and-expires-field-values-test
+  (testing "field values sync deletes FieldValues of Fields that should have none and expired advanced ones"
+    (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+      (mt/with-temp [:model/Database db      {:engine :h2}
+                     :model/Table    table-1 {:db_id (u/the-id db) :active true}
+                     :model/Table    table-2 {:db_id (u/the-id db) :active true}
+                     :model/Field    listed  {:table_id (u/the-id table-1) :base_type :type/Text :has_field_values :auto-list}
+                     :model/Field    plain-1 {:table_id (u/the-id table-1) :base_type :type/Text :has_field_values nil}
+                     :model/Field    plain-2 {:table_id (u/the-id table-2) :base_type :type/Text :has_field_values nil}]
+        (let [database (driver.u/lib-database (u/the-id db))]
+          (add-field-values! database)
+          (is (=? {:expired {:deleted 3}
+                   :updated {:deleted 2 :errors 0}}
+                  (update-field-values! database)))
+          (is (= [(u/the-id listed)]
+                 (t2/select-fn-vec :field_id :model/FieldValues
+                                   :field_id [:in (map u/the-id [listed plain-1 plain-2])]))))))))
+
+(defn- add-full-field-values!
+  "Give every Field of `database` full FieldValues `values` last used at `last-used-at`."
+  [database values last-used-at]
+  (t2/insert! :model/FieldValues (for [field-id (t2/select-pks-vec :model/Field
+                                                                   :table_id [:in (t2/select-pks-vec :model/Table :db_id (:id database))])]
+                                   {:field_id field-id :type :full :values values :has_more_values false
+                                    :last_used_at last-used-at})))
+
+(defn- add-unused-field-values!
+  "Give every Field of `database` full FieldValues last used past the cutoff of active FieldValues."
+  [database]
+  (add-full-field-values! database ["a" "b"] (t/minus (t/offset-date-time) (t/days 30))))
+
+(defn- add-other-field-values!
+  "Give every Field of `database` full FieldValues in use whose values differ from those the warehouse gives."
+  [database]
+  (add-full-field-values! database ["x"] (t/offset-date-time)))
+
+(deftest update-field-values-unused-or-changed-statement-count-test
+  (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+    (doseq [[what prepare!] [["FieldValues are not used recently" add-unused-field-values!]
+                             ["FieldValues change" add-other-field-values!]]]
+      (testing (str "field values sync issues as many statements for 16 Tables as for 4 when " what)
+        (let [[small large] (analyze.tu/statement-counts-by-tables list-or-plain-field prepare! update-field-values!)]
+          (is (= small large))))
+      (testing (str "field values sync issues as many statements for 20 Fields per Table as for 5 when " what)
+        (let [[small large] (analyze.tu/statement-counts-by-fields list-or-plain-field prepare! update-field-values!)]
+          (is (= small large)))))))
+
+(defn- update-field-values-on-demand!
+  "Update on demand the FieldValues of every Field of `database`."
+  [database]
+  (sync.field-values/update-field-values-for-on-demand-dbs!
+   (t2/select-pks-vec :model/Field :table_id [:in (t2/select-pks-vec :model/Table :db_id (:id database))])))
+
+(defn- on-demand
+  "Make `database` update its FieldValues on demand, after `prepare!`."
+  [prepare!]
+  (fn [database]
+    (t2/update! :model/Database :id (:id database) {:is_on_demand true})
+    (prepare! database)))
+
+(deftest update-field-values-for-on-demand-dbs-statement-count-test
+  (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+    (doseq [[what prepare!] [["Fields have no FieldValues" (constantly nil)]
+                             ["FieldValues change" add-other-field-values!]]]
+      (testing (str "on-demand field values update issues as many statements for 16 Tables as for 4 when " what)
+        (let [[small large] (analyze.tu/statement-counts-by-tables list-or-plain-field (on-demand prepare!)
+                                                                   update-field-values-on-demand!)]
+          (is (= small large))))
+      (testing (str "on-demand field values update issues as many statements for 20 Fields per Table as for 5 when " what)
+        (let [[small large] (analyze.tu/statement-counts-by-fields list-or-plain-field (on-demand prepare!)
+                                                                   update-field-values-on-demand!)]
+          (is (= small large)))))))
+
+(deftest update-field-values-for-on-demand-dbs-writes-every-field-test
+  (testing "on-demand field values update creates missing FieldValues and updates changed ones of every Table"
+    (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+      (mt/with-temp [:model/Database db      {:engine :h2 :is_on_demand true}
+                     :model/Table    table-1 {:db_id (u/the-id db) :active true}
+                     :model/Table    table-2 {:db_id (u/the-id db) :active true}
+                     :model/Field    missing {:table_id (u/the-id table-1) :base_type :type/Text :has_field_values :auto-list}
+                     :model/Field    changed {:table_id (u/the-id table-2) :base_type :type/Text :has_field_values :auto-list}
+                     :model/FieldValues _    {:field_id (u/the-id changed) :type :full :values ["x"]}]
+        (is (=? {:created 1 :updated 1 :errors 0}
+                (sync.field-values/update-field-values-for-on-demand-dbs! [(u/the-id missing) (u/the-id changed)])))
+        (is (= {(u/the-id missing) ["a" "b"] (u/the-id changed) ["a" "b"]}
+               (t2/select-fn->fn :field_id :values :model/FieldValues
+                                 :field_id [:in [(u/the-id missing) (u/the-id changed)]] :type :full)))))))
+
+(deftest update-field-values-saves-other-fields-when-one-write-fails-test
+  (testing "field values sync saves the FieldValues of other Fields when writing those of one Field throws"
+    (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+      (mt/with-temp [:model/Database db      {:engine :h2}
+                     :model/Table    table-1 {:db_id (u/the-id db) :active true}
+                     :model/Table    table-2 {:db_id (u/the-id db) :active true}
+                     :model/Field    broken  {:table_id (u/the-id table-1) :base_type :type/Text :has_field_values :auto-list}
+                     :model/Field    other-1 {:table_id (u/the-id table-1) :base_type :type/Text :has_field_values :auto-list}
+                     :model/Field    other-2 {:table_id (u/the-id table-2) :base_type :type/Text :has_field_values :auto-list}]
+        (add-other-field-values! db)
+        (let [save!     (mt/original-fn #'field-values/save-field-values-changes!)
+              broken-id (t2/select-one-pk :model/FieldValues :field_id (u/the-id broken))]
+          (mt/with-dynamic-fn-redefs [field-values/save-field-values-changes!
+                                      (fn [changes]
+                                        (when (some #(= broken-id (get-in % [:update :id])) changes)
+                                          (throw (ex-info "write failed" {})))
+                                        (save! changes))]
+            (is (=? {:updated 2 :errors 1}
+                    (:updated (update-field-values! (driver.u/lib-database (u/the-id db))))))))
+        (is (= {(u/the-id broken) ["x"] (u/the-id other-1) ["a" "b"] (u/the-id other-2) ["a" "b"]}
+               (t2/select-fn->fn :field_id :values :model/FieldValues
+                                 :field_id [:in (map u/the-id [broken other-1 other-2])] :type :full)))))))
+
+(deftest update-field-values-error-is-not-retried-per-field-test
+  (testing "field values sync throws an Error of writing all FieldValues without writing those of each Field"
+    (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+      (mt/with-temp [:model/Database db      {:engine :h2}
+                     :model/Table    table-1 {:db_id (u/the-id db) :active true}
+                     :model/Table    table-2 {:db_id (u/the-id db) :active true}
+                     :model/Field    _       {:table_id (u/the-id table-1) :base_type :type/Text :has_field_values :auto-list}
+                     :model/Field    _       {:table_id (u/the-id table-2) :base_type :type/Text :has_field_values :auto-list}]
+        (add-other-field-values! db)
+        (let [writes (atom 0)]
+          (mt/with-dynamic-fn-redefs [field-values/save-field-values-changes! (fn [_changes]
+                                                                                (swap! writes inc)
+                                                                                (throw (StackOverflowError.)))]
+            (is (thrown? StackOverflowError
+                         (update-field-values! (driver.u/lib-database (u/the-id db))))))
+          (is (= 1 @writes)))))))
+
+(deftest rescan-functions-pass-the-rescan-option-test
+  (testing "the scheduled scan and the scan of one Table are not rescans; the rescan functions are"
+    (let [opts (atom [])]
+      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables!
+                                  (fn [_database _tables scan-opts]
+                                    (swap! opts conj scan-opts)
+                                    {})]
+        (let [table (t2/select-one :model/Table :id (mt/id :venues))
+              opts! (fn [f]
+                      (reset! opts [])
+                      (f)
+                      (distinct @opts))]
+          (is (= [{:rescan? false}] (opts! #(sync.field-values/update-field-values! (mt/id)))))
+          (is (= [{:rescan? true}] (opts! #(sync.field-values/rescan-field-values! (mt/id)))))
+          (is (= [{:rescan? false}] (opts! #(sync.field-values/update-field-values-for-table! table))))
+          (is (= [{:rescan? true}] (opts! #(sync.field-values/rescan-field-values-for-table! table)))))))))
+
+(defn- venues-price-list-id!
+  "The id of the value list of `venues.price`, created when it does not exist."
+  []
+  (:id (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :venues :price)))))
+
+(deftest ^:synchronized rescan-reads-like-the-scheduled-scan-test
+  (testing "a rescan reads a used list from the warehouse and stores its values"
+    (let [fv-id (venues-price-list-id!)
+          table (t2/select-one :model/Table :id (mt/id :venues))]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values ["XX"] :last_used_at (t/offset-date-time)}
+        (sync.field-values/rescan-field-values-for-table! table)
+        (is (= [1 2 3 4] (venues-price-field-values)))))))
+
+(deftest ^:synchronized scan-records-when-it-read-each-list-test
+  (testing "each scan records when it read a list, also when the list did not change"
+    (let [table    (t2/select-one :model/Table :id (mt/id :venues))
+          fv-id    (venues-price-list-id!)
+          fv       #(t2/select-one :model/FieldValues :id fv-id)
+          recent?  #(t/after? (:last_scanned_at (fv)) (t/minus (t/offset-date-time) (t/hours 1)))
+          set-old! #(t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                                {:last_scanned_at (t/minus (t/offset-date-time) (t/days 2))})]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+        (sync.field-values/update-field-values-for-table! table)
+        (testing "the first scan records its time"
+          (is (some? (:last_scanned_at (fv)))))
+        (let [updated-at (:updated_at (fv))]
+          (set-old!)
+          (sync.field-values/update-field-values-for-table! table)
+          (testing "the second scan found no change, and still records its time"
+            (is (recent?)))
+          (testing "the record does not change `updated_at`"
+            (is (= updated-at (:updated_at (fv))))))
+        (testing "a rescan records its time too"
+          (set-old!)
+          (sync.field-values/rescan-field-values-for-table! table)
+          (is (recent?)))))))
+
+(deftest ^:synchronized scan-records-the-time-it-started-test
+  (testing "a use of the list after the read and before the save is later than the recorded scan time"
+    (testing "also in the same second as the start of the scan, on app DBs whose clock has whole seconds by default"
+      (let [table      (t2/select-one :model/Table :id (mt/id :venues))
+            fv-id      (venues-price-list-id!)
+            scan-time  (mt/original-fn #'field-values/scan-time)
+            read!      (mt/original-fn #'distinct-batch/run-distinct-batch)
+            ;; a scan time in the first half of a second, so that the use falls in the same second
+            early-time (fn []
+                         (loop []
+                           (let [now (scan-time)]
+                             (if (< (t/as now :milli-of-second) 500)
+                               now
+                               (do (Thread/sleep 50)
+                                   (recur))))))]
+        (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+          (mt/with-dynamic-fn-redefs [field-values/scan-time           early-time
+                                      distinct-batch/run-distinct-batch (fn [& args]
+                                                                          (u/prog1 (apply read! args)
+                                                                            (field-values/touch-field-values!
+                                                                             {:id fv-id})))]
+            (sync.field-values/update-field-values-for-table! table))
+          (let [{last-used-at :last_used_at last-scanned-at :last_scanned_at} (t2/select-one :model/FieldValues
+                                                                                             :id fv-id)]
+            (is (some? last-scanned-at))
+            (is (t/before? last-scanned-at last-used-at))))))))
+
+(deftest ^:synchronized scan-records-the-app-db-time-test
+  (testing "the recorded scan time is the application database's time, not the time of the Metabase host"
+    (let [table   (t2/select-one :model/Table :id (mt/id :venues))
+          fv-id   (venues-price-list-id!)
+          db-time (t/offset-date-time 2020 1 2 3 4 5 0 (t/zone-offset 0))]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+        (mt/with-dynamic-fn-redefs [warehouse-schema.db/app-db-now (constantly db-time)]
+          (sync.field-values/update-field-values-for-table! table))
+        (is (= (t/instant db-time)
+               (t/instant (t2/select-one-fn :last_scanned_at :model/FieldValues :id fv-id))))))))
+
+(deftest ^:synchronized scan-that-fails-to-read-records-nothing-test
+  (testing "a list the scan failed to read gets no record of the scan"
+    (let [table (t2/select-one :model/Table :id (mt/id :venues))
+          fv-id (venues-price-list-id!)]
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+        (mt/with-dynamic-fn-redefs [distinct-batch/run-distinct-batch (fn [& _] (throw (ex-info "boom" {})))]
+          (sync.field-values/update-field-values-for-table! table))
+        (is (nil? (t2/select-one-fn :last_scanned_at :model/FieldValues :id fv-id)))))))
+
+(deftest ^:synchronized scan-that-fails-to-record-counts-an-error-test
+  (let [table (t2/select-one :model/Table :id (mt/id :venues))
+        fv-id (venues-price-list-id!)]
+    (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/offset-date-time) :last_scanned_at nil}
+      (testing "a failure to record the scan time counts as an error of the scan"
+        (mt/with-dynamic-fn-redefs [field-values/record-scans! (fn [& _] (throw (ex-info "boom" {})))]
+          (is (= 1 (:errors (sync.field-values/update-field-values-for-table! table))))))
+      (testing "an Error while recording the scan time ends the scan"
+        (mt/with-dynamic-fn-redefs [field-values/record-scans! (fn [& _] (throw (Error. "fatal")))]
+          (is (thrown? Error (sync.field-values/update-field-values-for-table! table))))))))
+
+(deftest core-wrappers-pass-the-rescan-option-test
+  (testing "the functions of `sync` that the endpoints call run a rescan or the scheduled scan, as named"
+    (let [opts (atom [])]
+      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables!
+                                  (fn [_database _tables scan-opts]
+                                    (swap! opts conj scan-opts)
+                                    {})]
+        (let [table (t2/select-one :model/Table :id (mt/id :venues))
+              opts! (fn [f]
+                      (reset! opts [])
+                      (f)
+                      (distinct @opts))]
+          (is (= [{:rescan? false}] (opts! #(sync/update-field-values! (mt/id)))))
+          (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values! (mt/id)))))
+          (is (= [{:rescan? false}] (opts! #(sync/update-field-values-for-table! table))))
+          (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values-for-table! table)))))))))
+
+(deftest update-field-values-for-table-log-context-test
+  (let [table (t2/select-one :model/Table :id (mt/id :venues))]
+    (doseq [[description scan!]
+            {"the scan of one table"
+             #(sync.field-values/update-field-values-for-table! table)
+             "the rescan of one table"
+             #(sync.field-values/rescan-field-values-for-table! table)
+             "the scan of a group of tables, which the scans of one table and of a database go through"
+             #(#'sync.field-values/update-field-values-for-tables! (driver.u/lib-database (mt/id)) [table]
+                                                                   {:rescan? false})}]
+      (testing (str description " runs with the database in the log context")
+        (let [seen (atom nil)]
+          (with-redefs-fn {#'sync.field-values/fields-to-scan
+                           (fn [& _]
+                             (reset! seen (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
+                             {})}
+            scan!)
+          (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))))
+
+(deftest update-field-values-for-on-demand-dbs-log-context-test
+  (testing "the warning of an on-demand fetch that fails names the database of its Table"
+    (mt/with-temp [:model/Database db-1    {:engine :h2 :is_on_demand true}
+                   :model/Database db-2    {:engine :h2 :is_on_demand true}
+                   :model/Table    table-1 {:db_id (u/the-id db-1) :active true}
+                   :model/Table    table-2 {:db_id (u/the-id db-2) :active true}
+                   :model/Field    field-1 {:table_id         (u/the-id table-1)
+                                            :base_type        :type/Text
+                                            :has_field_values :auto-list}
+                   :model/Field    field-2 {:table_id         (u/the-id table-2)
+                                            :base_type        :type/Text
+                                            :has_field_values :auto-list}]
+      (mt/with-dynamic-fn-redefs [qp/process-query (fn [_query] (throw (ex-info "fetch failed" {})))]
+        (sync.field-values/update-field-values-for-on-demand-dbs! (map u/the-id [field-1 field-2])))
+      (doseq [[db table] [[db-1 table-1] [db-2 table-2]]]
+        (is (= [{"db-id" (str (u/the-id db)), "db-name" (:name db)}]
+               (for [{:keys [msg context]} (logger/messages)
+                     :when (and (str/starts-with? (str msg) "Error fetching union distinct values")
+                                (str/includes? (str msg) (:name table)))]
+                 (select-keys context ["db-id" "db-name"]))))))))

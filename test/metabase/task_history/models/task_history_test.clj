@@ -2,10 +2,17 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.events.test-util :as events.tu]
+   [metabase.lib.core :as lib]
+   [metabase.models.interface :as mi]
    [metabase.task-history.models.task-history :as task-history]
+   [metabase.task-history.models.task-run :as task-run]
+   [metabase.task-history.schema :as task-history.schema]
+   [metabase.task-history.task.task-history-cleanup :as task-history-cleanup]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2])
   (:import
    (java.time Clock Instant ZoneId)))
@@ -51,7 +58,7 @@
         ;; temp ones created, so delete any stale ones from previous tests
         (t2/delete! :model/TaskHistory :id [:not-in (map u/the-id [t1 t2 t3 t4 t5])])
         ;; Delete all but 2 task history rows
-        (task-history/cleanup-task-history! 2)
+        (#'task-history-cleanup/delete-old-task-history! 2)
         (is (= #{task-4 task-5}
                (set (map :task (t2/select :model/TaskHistory)))))))))
 
@@ -70,7 +77,7 @@
         ;; We're keeping 100 rows, but there are only 2 present, so there should be no affect on running this
         (is (= #{task-1 task-2}
                (set (map :task (t2/select :model/TaskHistory)))))
-        (task-history/cleanup-task-history! 100)
+        (#'task-history-cleanup/delete-old-task-history! 100)
         (is (= #{task-1 task-2}
                (set (map :task (t2/select :model/TaskHistory)))))))))
 
@@ -186,6 +193,16 @@
                     :fqns      string?
                     :exception (mt/malli=? [:sequential string?])}]
                   logs)))))
+    (testing "the innermost cause of a long exception chain is kept"
+      (let [task-name (mt/random-name)
+            chain     (reduce (fn [cause i] (Exception. (str "wrapper " i) cause))
+                              (Exception. "innermost cause")
+                              (range 15))]
+        (task-history/with-task-history {:task task-name}
+          (log/error chain "error message"))
+        (let [{[{:keys [exception]}] :logs} (t2/select-one :model/TaskHistory :task task-name)]
+          (is (some #(re-find #"^Caused by: java.lang.Exception: innermost cause" %) exception))
+          (is (some #(re-find #"more causes cut" %) exception)))))
     (testing "debug/trace are elided"
       (let [task-name (mt/random-name)]
         (task-history/with-task-history {:task task-name}
@@ -238,3 +255,149 @@
                        {:level "info" :msg "message 9" :timestamp "1970-01-01T00:00:01.009Z" :fqns string?}
                        {:level "warn" :msg "warning 9" :timestamp "1970-01-01T00:00:01.009Z" :fqns string?}]
                       remaining-logs)))))))))
+
+(deftest status-must-be-known-test
+  (testing "the schema refuses an unknown status and takes a known one, as a keyword or a string"
+    (is (not (mr/validate ::task-history.schema/task-history.update {:status :bogus})))
+    (is (mr/validate ::task-history.schema/task-history.update {:status :unknown}))
+    (is (= {:status :unknown} (lib/normalize ::task-history.schema/task-history.update {:status "unknown"})))))
+
+(deftest mark-started-tasks-unknown-statement-count-does-not-grow-with-rows-test
+  (let [counted (fn [run-ids] (events.tu/statement-count! #(task-history/mark-task-history-unknown-for-task-runs! (set run-ids))))]
+    (counted [Integer/MAX_VALUE])
+    (is (= (counted (range 1000001 1000003)) (counted (range 1000003 1000009))))))
+
+(deftest with-task-history-measures-task-with-database-clock-test
+  (mt/with-model-cleanup [:model/TaskHistory]
+    (let [task-name (mt/random-name)]
+      (task-history/with-task-history {:task task-name}
+        (Thread/sleep 300))
+      (let [{:keys [started_at ended_at duration]} (t2/select-one :model/TaskHistory :task task-name)]
+        (testing "the duration is the slept interval in whole milliseconds"
+          (is (int? duration))
+          (is (<= 250 duration 10000)))
+        (testing "the end is the start plus the duration"
+          (is (<= (Math/abs (- (.between java.time.temporal.ChronoUnit/MILLIS (t/instant started_at) (t/instant ended_at))
+                               (long duration)))
+                  1)))))))
+
+(deftest permission-hydration-statements-do-not-grow-with-rows-test
+  (mt/with-premium-features #{:advanced-permissions}
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [hydrate (fn [n]
+                      (t2/with-call-count [call-count]
+                        (let [rows (doall (t2/hydrate (mapv #(t2/instance :model/TaskHistory {:id %}) (range 1 (inc n)))
+                                                      :can_read :can_write))]
+                          {:statements (call-count)
+                           :values     (mapv (juxt mi/can-read? :can_write) rows)})))]
+        (hydrate 1)
+        (is (= (:statements (hydrate 2)) (:statements (hydrate 6))))
+        (testing "each row gets the answer the per-row check gave"
+          (let [answer (boolean (#'task-history/can-access?))]
+            (is (= (repeat 6 [answer answer]) (:values (hydrate 6))))))))))
+
+(deftest matching-rows-test
+  (let [now   (t/truncate-to (t/offset-date-time) :micros)
+        since (t/minus now (t/days 7))
+        ago   #(t/minus now (t/minutes %))
+        sends #{"notification-send" "channel-send"}]
+    (mt/with-temp [:model/Card        {card-id :id}  {:name "Toucan sightings"}
+                   :model/TaskRun     {run-id :id}   {:run_type :alert :entity_type :card :entity_id card-id
+                                                      :notification_id 42 :status :success :started_at (ago 5)}
+                   :model/TaskRun     {gone-run :id} {:run_type :subscription :entity_type :dashboard
+                                                      :entity_id Integer/MAX_VALUE :notification_id 42 :status :success
+                                                      :started_at (ago 5)}
+                   :model/TaskHistory {send-id :id}  {:task "notification-send" :status :success :run_id run-id
+                                                      :started_at (ago 4) :ended_at (ago 4)}
+                   :model/TaskHistory {failed-id :id} {:task "channel-send" :status :failed :run_id run-id
+                                                       :started_at (ago 3) :ended_at (ago 3)
+                                                       :task_details {:message "Slack API error: invalid_auth"}}
+                   :model/TaskHistory {no-run-id :id} {:task "channel-send" :status :success
+                                                       :started_at (ago 2) :ended_at (ago 2)}
+                   :model/TaskHistory {gone-id :id}  {:task "channel-send" :status :success :run_id gone-run
+                                                      :started_at (ago 1) :ended_at (ago 1)}
+                   :model/TaskHistory {other-id :id} {:task "sync" :status :success
+                                                      :started_at (ago 1) :ended_at (ago 1)}
+                   :model/TaskHistory {old-id :id}   {:task "channel-send" :status :success :run_id run-id
+                                                      :started_at (t/minus now (t/days 8))
+                                                      :ended_at (t/minus now (t/days 8))}]
+      (let [ours  #{send-id failed-id no-run-id gone-id other-id old-id}
+            ids   (fn [filters] (map :id (filter (comp ours :id) (:rows (task-history/matching-rows filters 1000)))))]
+        (testing "it reads the rows of the tasks since `since`, newest first, with their run and its entity name"
+          (is (=? [{:id gone-id :run_id gone-run :run_type "subscription" :entity_type :dashboard :entity_name nil}
+                   {:id no-run-id :run_id nil :run_type nil :entity_type nil :entity_id nil :entity_name nil}
+                   {:id failed-id :task "channel-send" :status :failed :run_id run-id :run_type "alert"
+                    :entity_type :card :entity_id card-id :notification_id 42 :entity_name "Toucan sightings"
+                    :task_details {:message "Slack API error: invalid_auth"}}
+                   {:id send-id :task "notification-send" :entity_name "Toucan sightings"}]
+                  (filter (comp ours :id) (:rows (task-history/matching-rows {:tasks sends :since since} 1000))))))
+        (testing "it narrows to a status"
+          (is (= [failed-id] (ids {:tasks sends :since since :status :failed}))))
+        (testing "it narrows to the start time: `since` included, `until` excluded"
+          (is (= [old-id] (ids {:until since})))
+          (is (= [no-run-id failed-id] (ids {:tasks sends :since (ago 3) :until (ago 1)}))))
+        (testing "it narrows to the run, its type, its entity and its notification"
+          (is (= [failed-id send-id old-id] (ids {:run-id run-id})))
+          (is (= [gone-id] (ids {:run-types #{:subscription}})))
+          (is (= [gone-id failed-id send-id old-id] (ids {:run-types #{:alert :subscription}})))
+          (is (= [failed-id send-id old-id] (ids {:entity-type :card :entity-id card-id})))
+          (is (= [failed-id send-id old-id] (ids {:notification-id 42 :run-types #{:alert}})))
+          (is (= [gone-id] (ids {:notification-id 42 :run-types #{:subscription}}))))
+        (testing "a notification id with no alert or subscription run type is refused, as it can name both"
+          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42})))
+          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42 :run-types #{:sync}})))
+          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42 :run-types #{:alert :subscription}}))))
+        (testing "with no filter it reads the rows of every task"
+          (is (= #{send-id failed-id no-run-id gone-id other-id old-id} (set (ids {})))))
+        (testing "it reads at most `limit` rows, and counts all matches"
+          (let [{:keys [total rows]} (task-history/matching-rows {:run-id run-id} 1)]
+            (is (= 1 (count rows)))
+            (is (= 3 total))))))))
+
+(deftest matching-rows-entity-type-and-id-test
+  (testing "the entity filters match the type and the id of the entity of the run, each on its own"
+    (let [now (t/offset-date-time)
+          run (fn [entity-type entity-id]
+                {:run_type :alert :entity_type entity-type :entity_id entity-id :status :success :started_at now})
+          row (fn [run-id] {:task "notification-send" :status :success :run_id run-id :started_at now :ended_at now})]
+      (mt/with-temp [:model/TaskRun     {card-run :id}  (run :card 7)
+                     :model/TaskRun     {dash-run :id}  (run :dashboard 7)
+                     :model/TaskRun     {other-run :id} (run :card 8)
+                     :model/TaskHistory {card-row :id}  (row card-run)
+                     :model/TaskHistory {dash-row :id}  (row dash-run)
+                     :model/TaskHistory {other-row :id} (row other-run)]
+        (let [ours #{card-row dash-row other-row}
+              ids  (fn [filters] (into #{} (comp (map :id) (filter ours)) (:rows (task-history/matching-rows filters 1000))))]
+          (is (= #{card-row} (ids {:entity-type :card :entity-id 7})))
+          (is (= #{dash-row} (ids {:entity-type :dashboard :entity-id 7})))
+          (is (= #{card-row other-row} (ids {:entity-type :card})))
+          (is (= #{card-row dash-row} (ids {:entity-id 7}))))))))
+
+(deftest matching-rows-statements-do-not-grow-with-rows-test
+  (testing "`with-entity-names` and `matching-rows` run the same statements for 2 and 6 rows"
+    (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun :model/Card :model/Dashboard]
+      (let [since   (t/minus (t/offset-date-time) (t/days 1))
+            entity  (fn [i]
+                      (let [[entity-type model] (if (even? i) [:card :model/Card] [:dashboard :model/Dashboard])]
+                        {:entity_type entity-type
+                         :entity_id   (t2/insert-returning-pk! model (mt/with-temp-defaults model))}))
+            rows    (vec (for [i (range 6)]
+                           (let [{:keys [entity_type entity_id] :as e} (entity i)
+                                 run-id (t2/insert-returning-pk!
+                                         :model/TaskRun
+                                         {:run_type    (if (= :card entity_type) :alert :subscription)
+                                          :entity_type entity_type
+                                          :entity_id   entity_id
+                                          :status      :success
+                                          :started_at  (t/offset-date-time)})]
+                             (t2/insert! :model/TaskHistory {:task "channel-send" :status :success :run_id run-id
+                                                             :started_at (t/offset-date-time)
+                                                             :ended_at   (t/offset-date-time)})
+                             e)))
+            counted (fn [thunk] (events.tu/statement-count! #(doall (thunk))))]
+        (counted #(task-run/with-entity-names (take 1 rows)))
+        (is (= (counted #(task-run/with-entity-names (take 2 rows)))
+               (counted #(task-run/with-entity-names rows))))
+        (counted #(:rows (task-history/matching-rows {:since since} 1)))
+        (is (= (counted #(:rows (task-history/matching-rows {:since since} 2)))
+               (counted #(:rows (task-history/matching-rows {:since since} 6)))))))))

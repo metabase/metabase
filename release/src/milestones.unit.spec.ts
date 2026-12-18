@@ -1,9 +1,54 @@
-import {
-  checkMilestoneForRelease,
-  getNextMilestone,
-  setMilestoneForCommits,
-} from "./milestones";
+import type { Octokit } from "@octokit/rest";
+
+import { getNextMilestone, setMilestoneForCommits } from "./milestones";
 import type { Milestone } from "./types";
+
+type GraphqlNode = {
+  __typename: "Issue" | "PullRequest";
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  milestone: { number: number; title: string } | null;
+  labels: { nodes: { name: string }[] };
+};
+
+const buildNode = ({
+  number,
+  isPullRequest = true,
+  body = "",
+  milestone = null,
+}: {
+  number: number;
+  isPullRequest?: boolean;
+  body?: string;
+  milestone?: GraphqlNode["milestone"];
+}): GraphqlNode => ({
+  __typename: isPullRequest ? "PullRequest" : "Issue",
+  number,
+  title: `Item ${number}`,
+  body,
+  url: `https://github.com/metabase/metabase/pull/${number}`,
+  milestone,
+  labels: { nodes: [] },
+});
+
+const getRequestedNumbers = (query: string) =>
+  Array.from(query.matchAll(/i(\d+): issueOrPullRequest/g), (match) =>
+    Number(match[1]),
+  );
+
+const buildRepositoryResponse = (
+  query: string,
+  nodes: Record<number, GraphqlNode>,
+) => ({
+  repository: Object.fromEntries(
+    getRequestedNumbers(query).map((number) => [
+      `i${number}`,
+      nodes[number] ?? null,
+    ]),
+  ),
+});
 
 describe("milestones", () => {
   const testMilestones = [
@@ -93,15 +138,27 @@ describe("milestones", () => {
   });
 
   describe("setMilestoneForCommits", () => {
-    const buildGithub = () => ({
+    const buildGithub = (nodes: Record<number, GraphqlNode> = {}) => ({
       paginate: jest.fn().mockResolvedValue(testMilestones),
+      graphql: jest.fn((query: string) =>
+        Promise.resolve(buildRepositoryResponse(query, nodes)),
+      ),
       rest: {
         issues: {
           listMilestones: jest.fn(),
-          update: jest.fn(),
+          get: jest.fn(),
+          update: jest.fn().mockResolvedValue({}),
         },
       },
     });
+
+    const asOctokit = (github: ReturnType<typeof buildGithub>) =>
+      github as unknown as Octokit;
+
+    const getUpdatedNumbers = (github: ReturnType<typeof buildGithub>) =>
+      github.rest.issues.update.mock.calls.map(
+        ([params]: [{ issue_number: number }]) => params.issue_number,
+      );
 
     it("is a no-op when no commit messages reference a PR", async () => {
       const github = buildGithub();
@@ -109,7 +166,7 @@ describe("milestones", () => {
       // e.g. the version-bump commit created when cutting a release branch
       await expect(
         setMilestoneForCommits({
-          github: github as any,
+          github: asOctokit(github),
           owner: "metabase",
           repo: "metabase",
           branchName: "release-x.57.x",
@@ -119,85 +176,198 @@ describe("milestones", () => {
 
       expect(github.rest.issues.update).not.toHaveBeenCalled();
     });
-  });
 
-  describe("checkMilestoneForRelease", () => {
-    // string sentinels so paginate can dispatch on which rest endpoint it got
-    const listMilestones = "listMilestones";
-    const listForRepo = "listForRepo";
-    const listMatchingRefs = "listMatchingRefs";
-
-    const buildGithub = ({
-      milestones = [{ number: 620, title: "0.62" }] as Milestone[],
-      tags = [] as { ref: string }[],
-    } = {}) => {
-      const rest = {
-        issues: { listMilestones, listForRepo },
-        git: { listMatchingRefs },
-        repos: { compareCommitsWithBasehead: jest.fn() },
-      };
-      const paginate = jest.fn((fn: unknown) => {
-        if (fn === listMilestones) return Promise.resolve(milestones);
-        if (fn === listMatchingRefs) return Promise.resolve(tags);
-        return Promise.resolve([]); // listForRepo -> no milestone issues
-      });
-      return { paginate, rest };
-    };
-
-    it("is a no-op for a pre-release, bailing before any API calls (a major .0 is always cut as a beta/RC)", async () => {
-      const github = buildGithub();
-
-      await expect(
-        checkMilestoneForRelease({
-          github: github as any,
-          owner: "metabase",
-          repo: "metabase",
-          version: "v0.62.0-beta",
-          commitHash: "b36890cda1b4bd8009b3c416c071937273fe87dc",
+    it("reads PRs and linked issues with GraphQL and tags only items without a milestone", async () => {
+      const github = buildGithub({
+        101: buildNode({ number: 101, body: "Closes #201" }),
+        102: buildNode({ number: 102 }),
+        103: buildNode({
+          number: 103,
+          milestone: { number: 577, title: "0.57.7" },
         }),
-      ).resolves.toBeUndefined();
+        201: buildNode({ number: 201, isPullRequest: false }),
+      });
 
-      // never attempt the compare with an `undefined` base ref
-      expect(
-        github.rest.repos.compareCommitsWithBasehead,
-      ).not.toHaveBeenCalled();
-      // and bail before touching the API at all — not even the tag list
-      expect(github.paginate).not.toHaveBeenCalled();
+      await setMilestoneForCommits({
+        github: asOctokit(github),
+        owner: "metabase",
+        repo: "metabase",
+        branchName: "release-x.57.x",
+        commitMessages: [
+          "Fix a thing (#101)",
+          "Add a thing (#102)",
+          "Change a thing (#103)",
+        ],
+        ignoreExistingMilestones: true,
+      });
+
+      expect(github.graphql).toHaveBeenCalledTimes(2);
+      expect(getRequestedNumbers(github.graphql.mock.calls[0][0])).toEqual([
+        101, 102, 103,
+      ]);
+      expect(getRequestedNumbers(github.graphql.mock.calls[1][0])).toEqual([
+        201,
+      ]);
+      expect(github.rest.issues.get).not.toHaveBeenCalled();
+      expect(getUpdatedNumbers(github)).toEqual([201, 102]);
+      expect(github.rest.issues.update).toHaveBeenCalledWith(
+        expect.objectContaining({ issue_number: 201, milestone: 577 }),
+      );
     });
 
-    it("safety net: skips when there is no prior stable tag in this major, without comparing against `undefined`", async () => {
-      // A stable .0 shouldn't happen by convention, but if one ever reaches
-      // here, getLastReleaseTag finds no stable base and we must not feed
-      // `undefined` into the compare API.
-      const github = buildGithub({
-        tags: [
-          { ref: "refs/tags/v0.62.0-beta" },
-          { ref: "refs/tags/v0.62.0-RC1" },
-        ],
+    it("reads at most 50 items in one GraphQL request", async () => {
+      const prNumbers = Array.from({ length: 120 }, (_, index) => 1000 + index);
+      const github = buildGithub(
+        Object.fromEntries(
+          prNumbers.map((number) => [
+            number,
+            buildNode({
+              number,
+              milestone: { number: 577, title: "0.57.7" },
+            }),
+          ]),
+        ),
+      );
+
+      await setMilestoneForCommits({
+        github: asOctokit(github),
+        owner: "metabase",
+        repo: "metabase",
+        branchName: "release-x.57.x",
+        commitMessages: prNumbers.map((number) => `Change (#${number})`),
+        ignoreExistingMilestones: true,
       });
 
-      await expect(
-        checkMilestoneForRelease({
-          github: github as any,
-          owner: "metabase",
-          repo: "metabase",
-          version: "v0.62.0",
-          commitHash: "b36890cda1b4bd8009b3c416c071937273fe87dc",
-        }),
-      ).resolves.toBeUndefined();
-
       expect(
-        github.rest.repos.compareCommitsWithBasehead,
-      ).not.toHaveBeenCalled();
-      // only the tag list was queried, then we bailed before milestone lookups
-      expect(github.paginate).toHaveBeenCalledWith(
-        listMatchingRefs,
-        expect.anything(),
+        github.graphql.mock.calls.map(
+          ([query]: [string]) => getRequestedNumbers(query).length,
+        ),
+      ).toEqual([50, 50, 20]);
+      expect(github.rest.issues.get).not.toHaveBeenCalled();
+      expect(github.rest.issues.update).not.toHaveBeenCalled();
+    });
+
+    it("reads an item with REST when GraphQL does not return it", async () => {
+      const github = buildGithub();
+      github.graphql.mockRejectedValueOnce(
+        Object.assign(new Error("Could not resolve to an issue"), {
+          data: {
+            repository: { i301: buildNode({ number: 301 }), i302: null },
+          },
+          errors: [{ type: "NOT_FOUND", path: ["repository", "i302"] }],
+        }),
       );
-      expect(github.paginate).not.toHaveBeenCalledWith(
-        listMilestones,
-        expect.anything(),
+      github.rest.issues.get.mockResolvedValue({
+        data: {
+          number: 302,
+          title: "Item 302",
+          body: "",
+          labels: [],
+          milestone: null,
+          pull_request: {
+            html_url: "https://github.com/metabase/metabase/pull/302",
+          },
+        },
+      });
+
+      await setMilestoneForCommits({
+        github: asOctokit(github),
+        owner: "metabase",
+        repo: "metabase",
+        branchName: "release-x.57.x",
+        commitMessages: ["Change (#301)", "Change (#302)"],
+        ignoreExistingMilestones: true,
+      });
+
+      expect(github.rest.issues.get).toHaveBeenCalledTimes(1);
+      expect(github.rest.issues.get).toHaveBeenCalledWith(
+        expect.objectContaining({ issue_number: 302 }),
       );
+      expect(getUpdatedNumbers(github)).toEqual([301, 302]);
+    });
+
+    it("reads an item with REST when one of its GraphQL fields fails", async () => {
+      const github = buildGithub();
+      github.graphql.mockRejectedValueOnce(
+        Object.assign(new Error("Something went wrong"), {
+          data: {
+            repository: {
+              i401: buildNode({ number: 401 }),
+              i402: buildNode({ number: 402 }),
+            },
+          },
+          errors: [{ path: ["repository", "i401", "milestone"] }],
+        }),
+      );
+      github.rest.issues.get.mockResolvedValue({
+        data: {
+          number: 401,
+          title: "Item 401",
+          body: "",
+          labels: [],
+          milestone: { number: 600, title: "0.60" },
+          pull_request: {
+            html_url: "https://github.com/metabase/metabase/pull/401",
+          },
+        },
+      });
+
+      await setMilestoneForCommits({
+        github: asOctokit(github),
+        owner: "metabase",
+        repo: "metabase",
+        branchName: "release-x.57.x",
+        commitMessages: ["Change (#401)", "Change (#402)"],
+        ignoreExistingMilestones: true,
+      });
+
+      expect(github.rest.issues.get).toHaveBeenCalledTimes(1);
+      expect(github.rest.issues.get).toHaveBeenCalledWith(
+        expect.objectContaining({ issue_number: 401 }),
+      );
+      expect(getUpdatedNumbers(github)).toEqual([402]);
+    });
+
+    it("reads the whole batch with REST when a GraphQL error has no path", async () => {
+      const github = buildGithub();
+      github.graphql.mockRejectedValueOnce(
+        Object.assign(new Error("Timeout"), {
+          data: {
+            repository: {
+              i501: buildNode({ number: 501 }),
+              i502: buildNode({ number: 502 }),
+            },
+          },
+          errors: [{ message: "Timeout" }],
+        }),
+      );
+      github.rest.issues.get.mockImplementation(
+        ({ issue_number }: { issue_number: number }) =>
+          Promise.resolve({
+            data: {
+              number: issue_number,
+              title: `Item ${issue_number}`,
+              body: "",
+              labels: [],
+              milestone: { number: 600, title: "0.60" },
+              pull_request: {
+                html_url: `https://github.com/metabase/metabase/pull/${issue_number}`,
+              },
+            },
+          }),
+      );
+
+      await setMilestoneForCommits({
+        github: asOctokit(github),
+        owner: "metabase",
+        repo: "metabase",
+        branchName: "release-x.57.x",
+        commitMessages: ["Change (#501)", "Change (#502)"],
+        ignoreExistingMilestones: true,
+      });
+
+      expect(github.rest.issues.get).toHaveBeenCalledTimes(2);
+      expect(github.rest.issues.update).not.toHaveBeenCalled();
     });
   });
 });

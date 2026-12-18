@@ -27,7 +27,8 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.core :as warehouses])
+   [metabase.warehouses.core :as warehouses]
+   [metabase.warehouses.models.database :as database])
   (:import
    (org.quartz
     JobDetail)))
@@ -75,30 +76,31 @@
                           (do
                             (sync-databases-trigger/unschedule-tasks-for-db! (mi/instance :model/Database {:id database-id}))
                             (log/warnf "Cannot sync Database %d: Database does not exist." database-id)))]
-    (if-let [ex (try
-                  ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
-                  ;; purposes of creating a new H2 database.
-                  (binding [driver.settings/*allow-testing-h2-connections* true
-                            driver.settings/*allow-testing-sqlite-connections* true]
-                    (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
-                  nil
-                  (catch Throwable e
-                    e))]
-      (log/warnf "Cannot sync Database %d: %s" database-id (ex-message ex))
-      (database-routing/with-database-routing-off
-        (let [db-id            (:id database)
-              metadata-results (tracing/with-span :sync "sync.metadata" {:db/id db-id}
-                                 (sync-metadata/sync-db-metadata! database))
-              analyze-results  (when (:is_full_sync database)
-                                 (tracing/with-span :sync "sync.analyze" {:db/id db-id}
-                                   (analyze/analyze-db! database)))
-              refingerprint-results (when (and (:refingerprint database)
-                                               (should-refingerprint-fields? analyze-results))
-                                      (tracing/with-span :sync "sync.refingerprint" {:db/id db-id}
-                                        (analyze/refingerprint-db! database)))]
-          (cond-> {:metadata-results metadata-results}
-            analyze-results (assoc :analyze-results analyze-results)
-            refingerprint-results (assoc :refingerprint-results refingerprint-results)))))))
+    (driver.u/with-database-log-context database
+      (if-let [ex (try
+                    ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
+                    ;; purposes of creating a new H2 database.
+                    (binding [driver.settings/*allow-testing-h2-connections* true
+                              driver.settings/*allow-testing-sqlite-connections* true]
+                      (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
+                    nil
+                    (catch Throwable e
+                      e))]
+        (log/warnf "Cannot sync Database %d: %s" database-id (ex-message ex))
+        (database-routing/with-anonymous-router-access
+          (let [db-id            (:id database)
+                metadata-results (tracing/with-span :sync "sync.metadata" {:db/id db-id}
+                                   (sync-metadata/sync-db-metadata! db-id))
+                analyze-results  (when (:is_full_sync database)
+                                   (tracing/with-span :sync "sync.analyze" {:db/id db-id}
+                                     (analyze/analyze-db! db-id)))
+                refingerprint-results (when (and (:refingerprint database)
+                                                 (should-refingerprint-fields? analyze-results))
+                                        (tracing/with-span :sync "sync.refingerprint" {:db/id db-id}
+                                          (analyze/refingerprint-db! db-id)))]
+            (cond-> {:metadata-results metadata-results}
+              analyze-results (assoc :analyze-results analyze-results)
+              refingerprint-results (assoc :refingerprint-results refingerprint-results))))))))
 
 (defn- sync-and-analyze-database!
   "The sync and analyze database job, as a function that can be used in a test"
@@ -125,8 +127,9 @@
 
 (task/defjob SyncAndAnalyzeDatabase
   "Sync and analyze the database"
-  {:saved-class "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
-   :concurrent? false}
+  {:saved-class    "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (sync-and-analyze-database! job-context))
 
@@ -143,13 +146,14 @@
                                   (sync-databases-trigger/unschedule-tasks-for-db! (mi/instance :model/Database {:id database-id}))
                                   (log/warnf "Cannot update Field values for Database %d: Database does not exist." database-id)))]
           (if (:is_full_sync database)
-            (sync.field-values/update-field-values! database)
+            (sync.field-values/update-field-values! database-id)
             (log/infof "Skipping update, automatic Field value updates are disabled for Database %d." database-id)))))))
 
 (task/defjob UpdateFieldValues
   "Update field values"
-  {:saved-class "metabase.sync.task.sync_databases.UpdateFieldValues"
-   :concurrent? false}
+  {:saved-class    "metabase.sync.task.sync_databases.UpdateFieldValues"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (update-field-values! job-context))
 
@@ -202,13 +206,12 @@
                 counter)
                ([counter db]
                 (try
-                  (sync.db/update-database! (u/the-id db)
-                                            (sync.schedules/schedule-map->cron-strings
-                                             ;; TODO (edpaget): this can go away after this patch is deployed to cloud
-                                             (if (= sync.schedules/old-sample-metadata-sync-schedule-cron-string
-                                                    (:metadata_sync_schedule db))
-                                               (sync.schedules/default-randomized-schedule {:excluded-minute 43})
-                                               (sync.schedules/default-randomized-schedule))))
+                  (database/update-databases! [(assoc (sync.schedules/schedule-map->cron-strings
+                                                       ;; TODO (edpaget): this can go away after this patch is deployed to cloud
+                                                       (if (= sync.schedules/old-sample-metadata-sync-schedule-cron-string
+                                                              (:metadata_sync_schedule db))
+                                                         (sync.schedules/default-randomized-schedule {:excluded-minute 43})
+                                                         (sync.schedules/default-randomized-schedule))) :id (u/the-id db))])
                   (inc counter)
                   (catch Exception e
                     (log/warnf "Error updating database %d for randomized schedules: %s" (u/the-id db) (ex-message e))

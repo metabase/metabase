@@ -15,6 +15,10 @@
   &[data-disabled="true"] {
     color: var(--mb-color-text-disabled);
     opacity: 1;
+
+    .itemSection[data-position="right"] {
+      color: inherit;
+    }
   }
 
   &:hover:not([data-disabled="true"]) {
@@ -35,14 +39,15 @@
   }
 
   &[data-position="right"] {
-    color: var(--mb-color-text-disabled);
+    color: var(--mb-color-text-secondary);
     margin-left: var(--mantine-spacing-lg);
   }
 }
 
 .label {
-  color: var(--mb-color-text-disabled);
+  color: var(--mb-color-text-secondary);
   font-size: var(--mantine-font-size-sm);
+  font-weight: 500;
   line-height: var(--mantine-line-height);
   padding: var(--mantine-spacing-xxs) var(--mantine-spacing-sm);
 }

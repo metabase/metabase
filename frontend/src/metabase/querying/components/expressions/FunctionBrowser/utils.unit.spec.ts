@@ -1,9 +1,8 @@
-import { createMockMetadata } from "__support__/metadata";
 import { getHelpText } from "metabase/querying/expressions";
 import type * as Lib from "metabase-lib";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
-import { getFilteredClauses } from "./utils";
+import { getFilteredClauses, getSummary } from "./utils";
 
 function setup({
   filter = "",
@@ -36,18 +35,14 @@ function setup({
       "window-functions/offset",
     ],
   });
-  const metadata = createMockMetadata({ databases: [sampleDatabase] });
-  const database = metadata.database(sampleDatabase.id);
-  if (!database) {
-    throw new Error("Error in test: sample database not found");
-  }
+  const database = sampleDatabase;
 
   const results = getFilteredClauses({
     filter,
     expressionMode,
     database,
   });
-  return { results, database, metadata };
+  return { results, database };
 }
 
 describe("getFilteredClauses", () => {
@@ -140,5 +135,41 @@ describe("getFilteredClauses", () => {
 
     // The array should be sorted
     expect(results[0].clauses[0]).toEqual(getHelpText("case", database));
+  });
+
+  it("should list aggregations and non-aggregation functions in a custom aggregation (metabase#62987)", () => {
+    const { results } = setup({ expressionMode: "aggregation" });
+    const displayNames = results.flatMap((group) =>
+      group.clauses.map((clause) => clause.displayName),
+    );
+
+    expect(displayNames).toContain("CountIf");
+    expect(displayNames).toContain("notEmpty");
+  });
+});
+
+describe("getSummary", () => {
+  it("should return the first paragraph of a description", () => {
+    expect(
+      getSummary(
+        "Rounds a decimal number down.\n\nFor example, `floor(1.99)`.",
+      ),
+    ).toBe("Rounds a decimal number down.");
+  });
+
+  it("should return a description without examples unchanged", () => {
+    expect(getSummary("Returns `true` if the column is null.")).toBe(
+      "Returns `true` if the column is null.",
+    );
+  });
+
+  it("should leave out the example of a real clause", () => {
+    const database = createSampleDatabase();
+    const description = getHelpText("lower", database)?.description ?? "";
+
+    expect(description).toContain("\n\n");
+    expect(getSummary(description)).toBe(
+      "Returns the string of text in all lower case.",
+    );
   });
 });

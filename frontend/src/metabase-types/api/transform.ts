@@ -6,7 +6,7 @@ import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type { DatasetQuery, DateTimeAbsoluteUnit, JoinStrategy } from "./query";
 import type { ScheduleDisplayType } from "./settings";
 import type { SortDirection } from "./sorting";
-import type { ConcreteTableId, SchemaName, Table } from "./table";
+import type { SchemaName, Table, TableId } from "./table";
 import type { UserId, UserInfo } from "./user";
 import type { CardDisplayType } from "./visualization";
 
@@ -41,9 +41,9 @@ export type Transform = {
   source_readable: boolean;
   can_read?: boolean;
   can_write?: boolean;
-  can_execute?: boolean;
+  can_run?: boolean;
 
-  source_database_id?: DatabaseId | null;
+  source_database_id?: DatabaseId;
 
   // true when transform was deleted but still referenced by runs
   deleted?: boolean;
@@ -78,7 +78,7 @@ export type SuggestedTransform = Partial<Pick<Transform, "id">> &
 
 export type PythonTransformTableEntry = {
   alias: string;
-  table_id: ConcreteTableId;
+  table_id: TableId;
   schema?: SchemaName | null;
   database_id: DatabaseId;
 };
@@ -256,6 +256,7 @@ export type TransformTag = {
   created_at: string;
   updated_at: string;
   can_run: boolean;
+  can_write?: boolean;
 };
 
 export type TransformJob = {
@@ -272,6 +273,8 @@ export type TransformJob = {
   tag_ids?: TransformTagId[];
   last_run?: TransformRun | null;
   next_run?: { start_time: string } | null;
+  can_run?: boolean;
+  can_write?: boolean;
 };
 
 export type CreateTransformRequest = {
@@ -295,6 +298,11 @@ export type UpdateTransformRequest = {
   collection_id?: number | null;
   owner_user_id?: UserId | null;
   owner_email?: string | null;
+};
+
+export type DeleteTransformsFolderRequest = {
+  id: CollectionId;
+  "delete-tables"?: boolean;
 };
 
 export type CreateTransformJobRequest = {
@@ -326,6 +334,11 @@ export type UpdateTransformTagRequest = {
 
 export type RunTransformResponse = {
   run_id: TransformRunId;
+  message?: string;
+};
+
+export type RunTransformJobResponse = {
+  job_run_id: TransformJobRunId | null;
   message?: string;
 };
 
@@ -466,6 +479,7 @@ export type TestPythonTransformResponse = {
 export type PythonLibrary = {
   path: string;
   source: string;
+  can_write?: boolean;
 };
 
 export type GetPythonLibraryRequest = {
@@ -512,7 +526,7 @@ export type InspectorSummary = {
 };
 
 export type InspectorSource = {
-  table_id?: ConcreteTableId;
+  table_id?: TableId;
   table_name: string;
   schema?: SchemaName;
   db_id?: DatabaseId;
@@ -522,7 +536,7 @@ export type InspectorSource = {
 };
 
 export type InspectorTarget = {
-  table_id: ConcreteTableId;
+  table_id: TableId;
   table_name: string;
   schema?: SchemaName;
   row_count?: number;
@@ -590,7 +604,7 @@ export type InspectorCardDisplayType = CardDisplayType | "hidden";
 type InspectorCardMetadata = {
   card_type: "join_step" | "table_count" | "base_count";
   dedup_key: Array<string | number>;
-  table_id?: ConcreteTableId;
+  table_id?: TableId;
   join_step?: number;
   join_alias?: string;
   join_strategy?: JoinStrategy;

@@ -4,9 +4,18 @@
    [honey.sql :as sql]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as app-db]
-   [metabase.app-db.honeysql-guard :as honeysql-guard]
    [metabase.test :as mt]
    [metabase.util.honey-sql-2 :as h2x]))
+
+(deftest ^:parallel assert-map-or-nil!-test
+  (testing "a map or nil passes through unchanged"
+    (is (= {:where [:= :id 1]} (h2x/assert-map-or-nil! {:where [:= :id 1]})))
+    (is (nil? (h2x/assert-map-or-nil! nil))))
+  (testing "anything else, such as a string or a number, throws"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Expected a Honey SQL map"
+                          (h2x/assert-map-or-nil! "DELETE FROM core_user")))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Expected a Honey SQL map"
+                          (h2x/assert-map-or-nil! 1)))))
 
 (deftest ^:parallel inline-Ratio-test
   (testing ":inline behavior for clojure.lang.Ratio should make sense (#28354)"
@@ -26,9 +35,25 @@
   (testing `::h2x/percentile-cont
     (is (= ["PERCENTILE_CONT(0.9) within group (order by a)"]
            (sql/format-expr [::h2x/percentile-cont :a 0.9]))))
+  (testing `::h2x/percentile-disc
+    (is (= ["PERCENTILE_DISC(0.9) within group (order by a)"]
+           (sql/format-expr [::h2x/percentile-disc :a 0.9]))))
+  (testing `::h2x/percentile-within-group
+    (is (= ["APPROXIMATE PERCENTILE_DISC(0.9) within group (order by a)"]
+           (sql/format-expr [::h2x/percentile-within-group "APPROXIMATE PERCENTILE_DISC" :a 0.9])))
+    (testing "the function name goes into the SQL as it is, so only words are allowed"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid function name"
+                            (sql/format-expr [::h2x/percentile-within-group "PERCENTILE_DISC(1); --" :a 0.9])))))
   (testing `::h2x/at-time-zone
     (is (= ["(a AT TIME ZONE 'US/Pacific')"]
            (sql/format-expr [::h2x/at-time-zone :a "US/Pacific"])))))
+
+(deftest ^:parallel percentile-params-in-sql-order-test
+  (testing "the percentile's parameters come before the ORDER BY expression's, as in the SQL"
+    (is (= ["PERCENTILE_CONT(? / ?) within group (order by a + ?)" 1 2 3]
+           (sql/format-expr [::h2x/percentile-cont [:+ :a 3] [:/ 1 2]])))
+    (is (= ["PERCENTILE_DISC(? / ?) within group (order by a + ?)" 1 2 3]
+           (sql/format-expr [::h2x/percentile-disc [:+ :a 3] [:/ 1 2]])))))
 
 (deftest ^:parallel postgres-interval-test
   (testing `::h2x/postgres-interval
@@ -364,30 +389,6 @@
   (is (=  ["count"]
           (h2x/identifier->components
            (h2x/identifier :field-alias :count)))))
-
-(deftest ^:parallel like-pattern-test
-  (are [s expected] (= expected (second (h2x/like-pattern s)))
-    "plain"   "plain"
-    "a%b_c"   "a!%b!_c"
-    "a!b"     "a!!b"
-    "%%%%"    "!%!%!%!%")
-  (testing "no unescaped LIKE metacharacter survives from the input"
-    (doseq [input ["a%b%c%d" "a_b_c_d" "%%%%%%%%" "!%!_" "plain"]]
-      (is (empty? (re-seq #"(?<!!)[%_]" (second (h2x/like-pattern input)))) (pr-str input))))
-  (testing "wrap is applied to the escaped string and the ESCAPE character is named explicitly"
-    (is (= ["SELECT * FROM t WHERE name LIKE ? ESCAPE '!'" "a!%b%"]
-           (sql/format {:select [:*] :from [:t]
-                        :where  [:like :name (h2x/like-pattern "a%b" #(str % "%"))]}))))
-  (testing "like-substring lowercases, escapes and wraps in %"
-    (is (= ["SELECT * FROM t WHERE LOWER(name) LIKE ? ESCAPE '!'" "%a!%b!_c%"]
-           (sql/format {:select [:*] :from [:t]
-                        :where  [:like [:lower :name] (h2x/like-substring "A%b_C")]}))))
-  (testing "like-prefix"
-    (is (= ["SELECT * FROM t WHERE LOWER(name) LIKE ? ESCAPE '!'" "a!%b%"]
-           (sql/format {:select [:*] :from [:t]
-                        :where  [:like [:lower :name] (h2x/like-prefix "A%b")]}))))
-  (testing "passes the app-DB HoneySQL guard"
-    (is (honeysql-guard/safe-syntax? {:select [:*] :from [:t] :where [:like :name (h2x/like-substring "a%b")]}))))
 
 (deftest ^:parallel h2x-timestamp-diff-test
   (testing (str "metabase.util.honey-sql-2 is shared by Funny SQL (the app DB) and Honey SQL (warehouses, pgvector), "

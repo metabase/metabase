@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import {
   type PayloadAction,
   createAction,
@@ -96,20 +97,6 @@ const isNavbarOpen = handleActions(
   true,
 );
 
-export const OPEN_DIAGNOSTICS = "metabase/app/OPEN_DIAGNOSTIC_MODAL";
-export const CLOSE_DIAGNOSTICS = "metabase/app/CLOSE_DIAGNOSTIC_MODAL";
-
-export const openDiagnostics = createAction(OPEN_DIAGNOSTICS);
-export const closeDiagnostics = createAction(CLOSE_DIAGNOSTICS);
-
-const isErrorDiagnosticsOpen = handleActions(
-  {
-    [OPEN_DIAGNOSTICS]: () => true,
-    [CLOSE_DIAGNOSTICS]: () => false,
-  },
-  false,
-);
-
 export const SET_DETAIL_VIEW = "metabase/app/SET_DETAIL_VIEW";
 
 export const setDetailView = createAction<DetailViewState | null>(
@@ -155,6 +142,5 @@ export default combineReducers({
     }
     return true;
   },
-  isErrorDiagnosticsOpen,
   tempStorage: tempStorageSlice.reducer,
 });

@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.transforms-inspector.context-test
+(ns metabase-enterprise.transforms-inspector.context-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.transforms-inspector.context :as context]
@@ -122,11 +122,7 @@
 (defn- native-orders-query
   "Build a native-only MBQL 5 query selecting from the orders table."
   []
-  {:lib/type     :mbql/query
-   :lib/metadata (mt/metadata-provider)
-   :database     (mt/id)
-   :stages       [{:lib/type :mbql.stage/native
-                   :native   "SELECT * FROM ORDERS"}]})
+  (lib/native-query (mt/metadata-provider) "SELECT * FROM ORDERS"))
 
 (deftest extract-sources-mbql-test
   (testing "MBQL: extracts source table from simple query"
@@ -140,7 +136,7 @@
         (is (string? (:table-name s)))
         (is (= (mt/id) (:db-id s)))))))
 
-(deftest extract-sources-mbql-with-joins-test
+(deftest ^:parallel ^:mb/driver-tests extract-sources-mbql-with-joins-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "MBQL: extracts multiple source tables from joined query"
       (let [transform {:source {:type :query :query (joined-orders-products-query)}
@@ -163,11 +159,8 @@
 (deftest extract-sources-native-with-joins-test
   (testing "Native: extracts multiple source tables from SQL with JOIN"
     (let [transform {:source {:type :query
-                              :query {:lib/type     :mbql/query
-                                      :lib/metadata (mt/metadata-provider)
-                                      :database     (mt/id)
-                                      :stages       [{:lib/type :mbql.stage/native
-                                                      :native   "SELECT * FROM ORDERS JOIN PRODUCTS ON ORDERS.PRODUCT_ID = PRODUCTS.ID"}]}}
+                              :query (lib/native-query (mt/metadata-provider)
+                                                       "SELECT * FROM ORDERS JOIN PRODUCTS ON ORDERS.PRODUCT_ID = PRODUCTS.ID")}
                      :name   "test"}
           sources   (context/extract-sources transform)
           table-ids (set (map :table-id sources))]
@@ -179,7 +172,8 @@
   (testing "Python: extracts source tables from source-tables vec"
     (let [transform {:source {:type           :python
                               :source-tables  [{:alias "orders" :table_id (mt/id :orders)}]
-                              :source-database (mt/id)}
+                              :source-database (mt/id)
+                              :body           "pass"}
                      :name   "test"}
           sources   (context/extract-sources transform)]
       (is (seq sources))
@@ -191,7 +185,8 @@
     (let [transform {:source {:type           :python
                               :source-tables  [{:alias "orders"   :table_id (mt/id :orders)}
                                                {:alias "products" :table_id (mt/id :products)}]
-                              :source-database (mt/id)}
+                              :source-database (mt/id)
+                              :body           "pass"}
                      :name   "test"}
           sources   (context/extract-sources transform)
           table-ids (set (map :table-id sources))]
@@ -226,7 +221,7 @@
       (is (nil? (:target ctx)))
       (is (false? (:has-column-matches? ctx))))))
 
-(deftest build-context-with-joins-test
+(deftest ^:parallel ^:mb/driver-tests build-context-with-joins-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "build-context extracts join structure from MBQL query with LEFT JOIN"
       (let [transform {:id     1
@@ -246,11 +241,11 @@
         (testing "multiple source tables detected"
           (is (>= (count (:sources ctx)) 2)))))))
 
-(deftest build-context-column-matches-test
+(deftest ^:parallel ^:mb/driver-tests build-context-column-matches-test
   (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
     (testing "build-context populates column-matches when target exists"
       ;; Use products table as a fake target to avoid running a transform
-      (let [products-table (t2/select-one :model/Table (mt/id :products))
+      (let [products-table (t2/select-one :model/Table :id (mt/id :products))
             transform {:id     1
                        :source {:type :query
                                 :query (joined-orders-products-query)}

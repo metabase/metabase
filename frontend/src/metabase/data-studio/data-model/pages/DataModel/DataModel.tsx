@@ -13,7 +13,6 @@ import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/Da
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { useHasTokenFeature } from "metabase/common/hooks";
-import { hasLibraryCollection } from "metabase/data-studio/common/utils";
 import { isCypressActive } from "metabase/env";
 import {
   FieldSection,
@@ -23,7 +22,6 @@ import {
   type PreviewType,
 } from "metabase/metadata/components";
 import { getTableMetadataQuery } from "metabase/metadata/pages/shared/utils";
-import { getRawTableFieldId } from "metabase/metadata/utils/field";
 import {
   PLUGIN_FEATURE_LEVEL_PERMISSIONS,
   PLUGIN_LIBRARY,
@@ -113,15 +111,13 @@ function DataModelContent() {
 
   const hasLibraryFeature = useHasTokenFeature("library");
   const { data: libraryCollection, isLoading: isLoadingLibrary } =
-    PLUGIN_LIBRARY.useGetLibraryCollectionQuery(undefined, {
-      skip: !hasLibraryFeature,
-    });
+    PLUGIN_LIBRARY.useGetLibraryQuery({ skip: !hasLibraryFeature });
 
   const [previewType, setPreviewType] = useState<PreviewType>("table");
   const isLoading = isLoadingDatabases || isLoadingTables || isLoadingLibrary;
   const error = databasesError ?? tableError;
 
-  const hasLibrary = hasLibraryCollection(libraryCollection);
+  const hasLibrary = libraryCollection != null;
   const canPublish = hasLibraryFeature;
 
   const [onUpdateCallback, setOnUpdateCallback] = useState<
@@ -343,7 +339,7 @@ function DataModelContent() {
                        * Make sure internal component state is reset when changing fields.
                        * This is to avoid state mix-up with optimistic updates.
                        */
-                      key={getRawTableFieldId(field)}
+                      key={field.id}
                       field={field}
                       parent={parentField}
                       table={table}

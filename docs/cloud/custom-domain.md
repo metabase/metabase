@@ -1,5 +1,6 @@
 ---
 title: "Changing your domain name"
+summary: Serve your Metabase from your own domain name instead of metabaseapp.com.
 version: latest
 has_magic_breadcrumbs: true
 show_category_breadcrumb: true
@@ -57,14 +58,14 @@ You'll still be able to access your original, automatically provisioned domain (
 - **White-labeling polish**: If you're white labeling Metabase, a custom domain adds another bit of polish that abstracts Metabase away from the experience you deliver to your customers.
 - **Consistency**: you may have several internal tools that follow a pattern, e.g., crm.yourcompany.com, ops.yourcompany.com, etc., and you want something like stats.yourcompany.com for your Metabase.
 
-## Change the name of your Metabase (your DNS alias)
+## Change the name of your Metabase (your instance URL)
 
-To change your DNS alias:
+To change your instance URL:
 
 1. Log in to your Metabase [Store account](https://store.metabase.com).
 2. Navigate to **Instances**.
-3. Find the **DNS Alias** section.
-4. Enter your new alias.
+3. Find the **Instance URL** section.
+4. Enter your new instance URL.
 5. Click **Update**.
 
 ## Custom SMTP server

@@ -10,11 +10,11 @@ import { Notebook } from "metabase/querying/notebook/components/Notebook";
 import type { QueryModalType } from "metabase/redux/store";
 import { useSetting } from "metabase/settings";
 import { Box } from "metabase/ui";
+import type * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
 import type {
+  BaseRecentCollectionItem,
   NativeQuerySnippet,
-  RecentCollectionItem,
 } from "metabase-types/api";
 
 import type {
@@ -23,6 +23,7 @@ import type {
 } from "../../../types";
 
 import S from "./QueryEditorBody.module.css";
+import { RefreshButton } from "./RefreshButton";
 
 const DEFAULT_EDITOR_HEIGHT = 550;
 const NATIVE_HEADER_HEIGHT = 55;
@@ -56,9 +57,11 @@ type QueryEditorBodyProps = {
   isShowingSnippetSidebar: boolean;
   isShowingTemplateTagsSidebar: boolean;
   shouldDisableDatabase?: (database: QueryEditorDatabasePickerItem) => boolean;
-  shouldDisableItem?: (item: OmniPickerItem | RecentCollectionItem) => boolean;
+  shouldDisableItem?: (
+    item: OmniPickerItem | BaseRecentCollectionItem,
+  ) => boolean;
   getItemTooltip?: (
-    item: OmniPickerItem | RecentCollectionItem,
+    item: OmniPickerItem | BaseRecentCollectionItem,
   ) => string | undefined;
   shouldShowLibrary?: boolean;
   onBlur?: () => void;
@@ -158,16 +161,11 @@ export function QueryEditorBody({
     return Promise.resolve();
   };
 
-  const handleNativeQueryChange = (newNativeQuery: NativeQuery) => {
-    onChange(newNativeQuery.question());
+  const handleNativeQueryChange = (newQuery: Lib.Query) => {
+    onChange(question.setQuery(newQuery));
   };
 
   if (isNative) {
-    const query = question.legacyNativeQuery();
-    if (!query) {
-      return null;
-    }
-
     return (
       <NativeQueryEditor
         className={cx(S.nativeQueryEditor, {
@@ -175,7 +173,6 @@ export function QueryEditorBody({
         })}
         availableHeight={availableHeight}
         question={question}
-        query={query}
         placeholder="SELECT * FROM TABLE_NAME"
         isInitiallyOpen
         isNativeEditorOpen
@@ -192,7 +189,7 @@ export function QueryEditorBody({
         cancelQuery={onCancelQuery}
         databaseIsDisabled={shouldDisableDatabase}
         databaseDisabledTooltip={databaseDisabledTooltip}
-        setDatasetQuery={handleNativeQueryChange}
+        setQuery={handleNativeQueryChange}
         toggleDataReference={onToggleDataReference}
         toggleSnippetSidebar={onToggleSnippetSidebar}
         toggleTemplateTagsEditor={onToggleTemplateTagsSidebar}
@@ -243,6 +240,15 @@ export function QueryEditorBody({
           runQuestionQuery={onRunQuery}
           dataPickerOptions={dataPickerOptions}
         />
+        {!readOnly && !hideRunButton && isRunnable && !isResultDirty ? (
+          <Box p="md" pos="absolute" right={0} bottom={0}>
+            <RefreshButton
+              isRunning={isRunning}
+              runQuery={onRunQuery}
+              cancelQuery={onCancelQuery}
+            />
+          </Box>
+        ) : null}
       </Box>
     </ResizableBox>
   );

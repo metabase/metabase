@@ -12,13 +12,12 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::prose-mirror-node.attrs
-  "The `attrs` of a ProseMirror node in a comment: the ones this code reads by name, and whatever else the editor put
-  there. Every key, declared or not, is a string, so the map never mixes keyword and string keys."
-  (ms/string-keyed-object
-   ["model"    {:optional true} [:maybe :string]]
-   ["entityId" {:optional true} [:maybe [:or :int :string]]]
-   ["label"    {:optional true} [:maybe :string]]
-   ["level"    {:optional true} [:maybe :int]]))
+  "The `attrs` of a ProseMirror node in a comment: the ones this code reads by name, and whatever else the editor put there."
+  [:map {:closed false, :description "ProseMirror node attrs"}
+   [:model    {:optional true} [:maybe :string]]
+   [:entityId {:optional true} [:maybe [:or :int :string]]]
+   [:label    {:optional true} [:maybe :string]]
+   [:level    {:optional true} [:maybe :int]]])
 
 (mr/def ::prose-mirror-node
   "One node of the ProseMirror/TipTap document a comment is written in, in the shape ProseMirror's `Node.toJSON`
@@ -36,23 +35,9 @@
   "The `:content` column of a Comment, decoded: the ProseMirror document the comment was written in."
   ::prose-mirror-node)
 
-(mr/def ::prose-mirror-node.json-attrs
-  "The `attrs` of a ProseMirror node as decoded JSON, before normalization stringifies its keys: the keys belong to the
-  editor's node type and may be keywords or strings."
-  [:map {:closed false, ::mr/deliberately-open true, :description "ProseMirror node attrs"}])
-
-(mr/def ::prose-mirror-node.json
-  "A ProseMirror node as decoded JSON, before normalization stringifies the keys of its `attrs`."
-  [:map {:closed true}
-   [:type                     :string]
-   [:attrs   {:optional true} [:maybe [:ref ::prose-mirror-node.json-attrs]]]
-   [:content {:optional true} [:sequential [:ref ::prose-mirror-node.json]]]
-   [:marks   {:optional true} [:sequential [:ref ::prose-mirror-node.json]]]
-   [:text    {:optional true} :string]])
-
 (mu/defn normalize-content :- [:maybe ::comment.content]
   "Normalize a comment's content on its way in from the API or out of the application database."
-  [content :- [:maybe ::prose-mirror-node.json]]
+  [content :- [:maybe ::comment.content]]
   (some->> content (lib/normalize ::comment.content)))
 
 (mr/def ::comment.highlight
@@ -74,35 +59,56 @@
    [:highlighted           {:optional true} [:maybe ::comment.highlight]]
    [:highlight_label       {:optional true} [:maybe [:string {:max 1000}]]]])
 
+(def ^:private comment-properties
+  "The schema of each property of a Comment."
+  {:id                ms/PositiveInt
+   :target_type       [:or :keyword :string]
+   :target_id         ms/PositiveInt
+   :creator_id        ::lib.schema.id/user
+   :content           ::comment.content
+   :child_target_id   :string
+   :parent_comment_id ms/PositiveInt
+   :context           ::comment.context
+   :is_resolved       :boolean
+   :created_at        ms/TemporalInstant
+   :updated_at        ms/TemporalInstant
+   :deleted_at        ms/TemporalInstant
+   :content_html      :string})
+
 (mr/def ::comment
   "A Comment as selected from the app DB: every column of `:comment`."
-  [:merge
-   ::comment.update
-   [:map {:closed true}
-    [:id                ms/PositiveInt]]])
+  (mu/map-of
+   comment-properties
+   {:required [:id]
+    :optional [:target_type :target_id :creator_id :content :child_target_id :parent_comment_id :context
+               :is_resolved :created_at :updated_at :deleted_at :content_html]}))
 
 (mr/def ::comment.update
-  "What an update (or insert) of a Comment accepts: every column of `:comment` except `id`, all optional."
-  [:map {:closed true}
-   [:parent_comment_id {:optional true} [:maybe ms/PositiveInt]]
-   [:target_type       {:optional true} [:maybe [:or :keyword :string]]]
-   [:target_id         {:optional true} [:maybe ms/PositiveInt]]
-   [:child_target_id   {:optional true} [:maybe :string]]
-   [:creator_id        {:optional true} [:maybe ::lib.schema.id/user]]
-   [:content           {:optional true} [:maybe ::comment.content]]
-   [:is_resolved       {:optional true} [:maybe :boolean]]
-   [:created_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:deleted_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:content_html      {:optional true} [:maybe :string]]
-   [:context           {:optional true} [:maybe ::comment.context]]])
+  "A Comment by its `id` with the columns to change, each optional."
+  ::comment)
+
+(mr/def ::comment.create
+  "What a caller gives to create a Comment: the columns of an update without the `:id`, and the target, creator and
+  content."
+  (mu/map-of
+   comment-properties
+   {:required [:target_type :target_id :creator_id :content]
+    :optional [:child_target_id :parent_comment_id :context]}))
+
+(def ^:private comment-reaction-properties
+  "The schema of each property of a CommentReaction."
+  {:id         ms/PositiveInt
+   :comment_id ms/PositiveInt
+   :user_id    ::lib.schema.id/user
+   :emoji      :string
+   :created_at ms/TemporalInstant})
 
 (mr/def ::comment-reaction
   "A CommentReaction as selected from the app DB: every column of `:comment_reaction`."
-  [:merge
-   ::comment-reaction.update
-   [:map {:closed true}
-    [:id         ms/PositiveInt]]])
+  (mu/map-of
+   comment-reaction-properties
+   {:required [:id]
+    :optional [:comment_id :user_id :emoji :created_at]}))
 
 ;; The `emoji` of a reaction: a string of 1 to 10 Unicode code points.
 ;;
@@ -124,9 +130,12 @@
    (deferred-tru "Emoji must be 1 to 10 Unicode code points.")))
 
 (mr/def ::comment-reaction.update
-  "What an update (or insert) of a CommentReaction accepts: every column of `:comment_reaction` except `id`, all optional."
-  [:map {:closed true}
-   [:comment_id {:optional true} [:maybe ms/PositiveInt]]
-   [:user_id    {:optional true} [:maybe ::lib.schema.id/user]]
-   [:emoji      {:optional true} [:maybe :string]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]])
+  "A CommentReaction by its `id` with the columns to change, each optional."
+  ::comment-reaction)
+
+(mr/def ::comment-reaction.create
+  "What a caller gives to create a CommentReaction: the columns of an update without the `:id`, and the comment, user and
+  emoji."
+  (mu/map-of
+   comment-reaction-properties
+   {:required [:comment_id :user_id :emoji]}))

@@ -1,4 +1,45 @@
-import { buildAutoReleaseSkipMessage } from "./slack";
+import type { ChatPostMessageArguments } from "@slack/web-api";
+
+import {
+  buildAutoReleaseSkipMessage,
+  formatJobResults,
+  sendPreReleaseMessage,
+} from "./slack";
+
+const mockPostMessage = jest
+  .fn<Promise<{ ts: string }>, [ChatPostMessageArguments]>()
+  .mockResolvedValue({ ts: "123.456" });
+
+jest.mock("@slack/web-api", () => ({
+  WebClient: class {
+    conversations = {
+      list: async () => ({ channels: [{ name: "releases", id: "C123" }] }),
+    };
+    chat = {
+      postMessage: (args: ChatPostMessageArguments) => mockPostMessage(args),
+    };
+  },
+}));
+
+it("announces a release without a GitHub milestone lookup", async () => {
+  await sendPreReleaseMessage({
+    owner: "metabase",
+    repo: "metabase",
+    version: "v0.65.9",
+    runId: "12345",
+    releaseSha: "abc1234",
+    channelName: "releases",
+    userName: "release-operator",
+  });
+
+  expect(mockPostMessage).toHaveBeenCalledWith({
+    channel: "C123",
+    text: [
+      ":rocket: *65.9 Release* :rocket:",
+      "<https://github.com/metabase/metabase/commit/abc1234|_:merged: Release Commit_> - <https://github.com/metabase/metabase/actions/runs/12345|_🏗️ CI Build_> - started from metabase/metabase by @release-operator",
+    ].join("\n"),
+  });
+});
 
 describe("buildAutoReleaseSkipMessage", () => {
   const baseArgs = {
@@ -106,5 +147,44 @@ describe("buildAutoReleaseSkipMessage", () => {
 
     expect(message).toContain("v53");
     expect(message).not.toContain("v54");
+  });
+});
+
+describe("formatJobResults", () => {
+  it("lists failed and cancelled jobs", () => {
+    const needs = JSON.stringify({
+      "check-version": { result: "success", outputs: {} },
+      "push-tags": { result: "failure", outputs: {} },
+      "containerize-ee": { result: "cancelled", outputs: {} },
+      "add-extra-tags": { result: "failure", outputs: {} },
+      "publish-version-info": { result: "skipped", outputs: {} },
+    });
+
+    expect(formatJobResults(needs)).toBe(
+      "Failed: `push-tags`, `add-extra-tags`. Cancelled: `containerize-ee`",
+    );
+  });
+
+  it("lists only failed jobs when none are cancelled", () => {
+    const needs = JSON.stringify({
+      "copy-to-s3": { result: "failure" },
+      "push-git-tags": { result: "success" },
+    });
+
+    expect(formatJobResults(needs)).toBe("Failed: `copy-to-s3`");
+  });
+
+  it("returns an empty string when no job failed or was cancelled", () => {
+    expect(formatJobResults(JSON.stringify({ a: { result: "success" } }))).toBe(
+      "",
+    );
+    expect(formatJobResults("{}")).toBe("");
+  });
+
+  it("returns an empty string for missing or invalid input", () => {
+    expect(formatJobResults()).toBe("");
+    expect(formatJobResults("")).toBe("");
+    expect(formatJobResults("not json")).toBe("");
+    expect(formatJobResults("null")).toBe("");
   });
 });

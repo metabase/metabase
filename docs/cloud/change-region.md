@@ -1,5 +1,6 @@
 ---
 title: "Changing which region your Metabase is hosted in"
+summary: Move your Metabase Cloud instance to a different region, including the downtime to plan for and the IP allowlist and CNAME changes to make afterward.
 version: latest
 has_magic_breadcrumbs: true
 show_category_breadcrumb: true
@@ -32,8 +33,11 @@ To change which region your Metabase is hosted in:
 3. In the instance you want to change, click **Settings**.
 4. Find the **Hosting region** section.
 5. Select the region you want:
-    - US West (Oregon)
-    - Europe (Frankfurt)
+   - US East (N. Virginia)
+   - Europe (Frankfurt)
+   - Asia Pacific (Singapore)
+   - South America (São Paulo)
+   - Asia Pacific (Sydney)
 6. Click **Change region**.
 
 ## Add the relevant IP addresses to your whitelist

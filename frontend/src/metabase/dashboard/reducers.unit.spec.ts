@@ -1,6 +1,15 @@
 import { createMockStoreDashboard } from "__support__/state";
-import { INITIALIZE } from "metabase/redux/dashboard";
-import { createMockDashboard } from "metabase-types/api/mocks";
+import { INITIALIZE, initialize, reset } from "metabase/redux/dashboard";
+import { LOCATION_CHANGE } from "metabase/router";
+import type {
+  DashCardVisualizationSettings,
+  DashboardId,
+} from "metabase-types/api";
+import {
+  createMockCard,
+  createMockDashboard,
+  createMockDashboardCard,
+} from "metabase-types/api/mocks";
 
 import {
   ADD_DASHCARD_IDS_TO_LOADING_QUEUE,
@@ -14,13 +23,17 @@ import {
   fetchCardDataAction,
   fetchDashboard,
   markTimelineEventsShown,
+  onReplaceAllDashCardVisualizationSettings,
+  onUpdateDashCardColumnSettings,
+  onUpdateDashCardVisualizationSettings,
   selectTimelineEvents,
   setDashCardTimelineEventsEnabled,
   setDashCardTimelineEventsVisibility,
+  setPrefetchedDashboard,
 } from "./actions";
 import { SIDEBAR_NAME } from "./constants";
 import { dashboardReducers as reducer } from "./reducers";
-import { timelineEvents } from "./reducers-typed";
+import { linkTargets, timelineEvents } from "./reducers-typed";
 
 const TEST_DASHBOARD = createMockDashboard();
 
@@ -41,6 +54,7 @@ describe("dashboard reducers", () => {
       linkTargets: { questions: {}, dashboards: {} },
       isAddParameterPopoverOpen: false,
       isNavigatingBackToDashboard: false,
+      prefetchedDashboard: null,
       editingDashboard: null,
       loadingDashCards: {
         loadingIds: [],
@@ -551,6 +565,250 @@ describe("dashboard reducers", () => {
     it("forgets the tracking when another dashboard is opened", () => {
       const state = reducer(trackedState(), { type: INITIALIZE });
       expect(state.timelineEvents.hasTrackedEventsShown).toBe(false);
+    });
+  });
+
+  describe("prefetchedDashboard", () => {
+    const dashboard = createMockDashboard({
+      id: 5,
+      name: "E-commerce insights",
+    });
+    const handedOverState = () =>
+      reducer(undefined, setPrefetchedDashboard(dashboard));
+    const locationChange = (pathname: string) => ({
+      type: LOCATION_CHANGE,
+      payload: { pathname, search: "", hash: "", state: undefined, key: "t" },
+    });
+
+    it("holds the dashboard that was handed over", () => {
+      const state = handedOverState();
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+    });
+
+    it.each([
+      { name: "resets its state", action: reset() },
+      { name: "initializes", action: initialize() },
+    ])("keeps it when the dashboard page $name", ({ action }) => {
+      const state = reducer(handedOverState(), action);
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+    });
+
+    it("keeps it through the navigation that opens the dashboard page, whatever address the router reports", () => {
+      const state = reducer(
+        handedOverState(),
+        locationChange("/metabase/dashboard/5"),
+      );
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+    });
+
+    it("forgets it at the navigation after the one that opens the page", () => {
+      const openedState = reducer(
+        handedOverState(),
+        locationChange("/dashboard/5/no-such-page"),
+      );
+      const state = reducer(openedState, locationChange("/dashboard/5"));
+      expect(state.prefetchedDashboard).toBeNull();
+    });
+
+    describe("at the end of a load", () => {
+      const loadArg = (dashId: DashboardId) => ({ dashId, queryParams: {} });
+      const loadEnds = (dashId: DashboardId) => {
+        const loadedDashboard = createMockDashboard({
+          id: dashId,
+          name: "Orders overview",
+        });
+        return [
+          {
+            name: "succeeds",
+            action: fetchDashboard.fulfilled(
+              {
+                entities: {},
+                linkTargets: { questions: {}, dashboards: {} },
+                dashboard: loadedDashboard,
+                dashboardId: dashId,
+                parameterValues: {},
+                preserveParameters: false,
+              },
+              "load-request",
+              loadArg(dashId),
+            ),
+          },
+          {
+            name: "fails",
+            action: fetchDashboard.rejected(
+              new Error("Not found"),
+              "load-request",
+              loadArg(dashId),
+            ),
+          },
+        ];
+      };
+
+      it.each(loadEnds(7))(
+        "keeps it when a load of another dashboard $name",
+        ({ action }) => {
+          const state = reducer(handedOverState(), action);
+          expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+        },
+      );
+
+      it.each(loadEnds(dashboard.id))(
+        "forgets it when a load of the handed-over dashboard $name",
+        ({ action }) => {
+          const state = reducer(handedOverState(), action);
+          expect(state.prefetchedDashboard).toBeNull();
+        },
+      );
+    });
+  });
+
+  describe("linkTargets", () => {
+    const LINK_TARGETS = {
+      questions: { 7: createMockCard({ id: 7 }) },
+      dashboards: {},
+    };
+
+    it("keeps link targets after reset, so cached dashboard reuses them", () => {
+      expect(linkTargets(LINK_TARGETS, reset())).toBe(LINK_TARGETS);
+    });
+
+    it("keeps link targets when dashboard is initialized from cache", () => {
+      expect(linkTargets(LINK_TARGETS, initialize({ clearCache: false }))).toBe(
+        LINK_TARGETS,
+      );
+    });
+
+    it("clears link targets when another dashboard is opened", () => {
+      expect(linkTargets(LINK_TARGETS, initialize())).toEqual({
+        questions: {},
+        dashboards: {},
+      });
+    });
+  });
+
+  describe("dashcard visualization settings", () => {
+    const DASHCARD_ID = 5;
+
+    const setupState = (
+      visualization_settings: DashCardVisualizationSettings | null | undefined,
+    ) => {
+      const dashcard = {
+        ...createMockDashboardCard({ id: DASHCARD_ID }),
+        // The persisted value can be null although the type only allows undefined
+        visualization_settings: visualization_settings as
+          | DashCardVisualizationSettings
+          | undefined,
+      };
+      return { ...initState, dashcards: { [DASHCARD_ID]: dashcard } };
+    };
+
+    describe("UPDATE_DASHCARD_VISUALIZATION_SETTINGS", () => {
+      it("merges into existing settings and marks the dashcard dirty", () => {
+        const state = reducer(
+          setupState({ "card.title": "Old", "card.description": "Keep" }),
+          onUpdateDashCardVisualizationSettings(DASHCARD_ID, {
+            "card.title": "New",
+          }),
+        );
+
+        expect(state.dashcards[DASHCARD_ID]?.visualization_settings).toEqual({
+          "card.title": "New",
+          "card.description": "Keep",
+        });
+        expect(state.dashcards[DASHCARD_ID]?.isDirty).toBe(true);
+      });
+
+      it.each([null, undefined])(
+        "creates visualization_settings when it is %s",
+        (initial) => {
+          const state = reducer(
+            setupState(initial),
+            onUpdateDashCardVisualizationSettings(DASHCARD_ID, {
+              "card.title": "New",
+            }),
+          );
+
+          expect(state.dashcards[DASHCARD_ID]?.visualization_settings).toEqual({
+            "card.title": "New",
+          });
+          expect(state.dashcards[DASHCARD_ID]?.isDirty).toBe(true);
+        },
+      );
+
+      it("leaves state unchanged for a missing dashcard id", () => {
+        const initial = setupState({ "card.title": "Old" });
+        const state = reducer(
+          initial,
+          onUpdateDashCardVisualizationSettings(999, { "card.title": "New" }),
+        );
+
+        expect(state.dashcards).toBe(initial.dashcards);
+      });
+    });
+
+    describe("UPDATE_DASHCARD_VISUALIZATION_SETTINGS_FOR_COLUMN", () => {
+      it("creates column_settings when missing", () => {
+        const state = reducer(
+          setupState({}),
+          onUpdateDashCardColumnSettings(DASHCARD_ID, "COUNT", {
+            number_style: "percent",
+          }),
+        );
+
+        expect(state.dashcards[DASHCARD_ID]?.visualization_settings).toEqual({
+          column_settings: { COUNT: { number_style: "percent" } },
+        });
+        expect(state.dashcards[DASHCARD_ID]?.isDirty).toBe(true);
+      });
+
+      it("merges settings per column", () => {
+        const state = reducer(
+          setupState({
+            column_settings: {
+              COUNT: { number_style: "percent", decimals: 2 },
+              TOTAL: { decimals: 1 },
+            },
+          }),
+          onUpdateDashCardColumnSettings(DASHCARD_ID, "COUNT", {
+            decimals: 3,
+          }),
+        );
+
+        expect(state.dashcards[DASHCARD_ID]?.visualization_settings).toEqual({
+          column_settings: {
+            COUNT: { number_style: "percent", decimals: 3 },
+            TOTAL: { decimals: 1 },
+          },
+        });
+      });
+    });
+
+    describe("REPLACE_ALL_DASHCARD_VISUALIZATION_SETTINGS", () => {
+      it("replaces the settings and marks the dashcard dirty", () => {
+        const state = reducer(
+          setupState({ "card.title": "Old", "card.description": "Gone" }),
+          onReplaceAllDashCardVisualizationSettings(DASHCARD_ID, {
+            "card.title": "New",
+          }),
+        );
+
+        expect(state.dashcards[DASHCARD_ID]?.visualization_settings).toEqual({
+          "card.title": "New",
+        });
+        expect(state.dashcards[DASHCARD_ID]?.isDirty).toBe(true);
+      });
+
+      it("leaves state unchanged for a missing dashcard id", () => {
+        const initial = setupState({ "card.title": "Old" });
+        const state = reducer(
+          initial,
+          onReplaceAllDashCardVisualizationSettings(999, {
+            "card.title": "New",
+          }),
+        );
+
+        expect(state.dashcards).toBe(initial.dashcards);
+      });
     });
   });
 });

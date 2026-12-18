@@ -7,7 +7,11 @@ export const BROKEN_GROUP_TYPES: DependencyGroupType[] = [
   "table",
   "question",
   "model",
+  "metric",
   "transform",
+  "segment",
+  "measure",
+  "action",
 ];
 
 export const BROKEN_DEPENDENTS_GROUP_TYPES: DependencyGroupType[] = [
@@ -17,6 +21,13 @@ export const BROKEN_DEPENDENTS_GROUP_TYPES: DependencyGroupType[] = [
   "segment",
   "measure",
   "transform",
+  "transform-test",
+  "question-test",
+  "model-test",
+  "metric-test",
+  "segment-test",
+  "measure-test",
+  "action-test",
 ];
 
 export const BROKEN_DEPENDENTS_SORT_COLUMNS: DependencySortColumn[] = [
@@ -33,4 +44,5 @@ export const UNREFERENCED_GROUP_TYPES: DependencyGroupType[] = [
   "segment",
   "measure",
   "snippet",
+  "test-fixture",
 ];

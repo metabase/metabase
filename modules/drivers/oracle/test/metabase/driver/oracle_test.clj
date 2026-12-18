@@ -16,6 +16,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -43,9 +44,13 @@
    [metabase.util.log :as log]
    [metabase.util.log.capture :as log.capture]
    [metabase.util.malli :as mu]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.time LocalDateTime)))
+   (java.io ByteArrayOutputStream FileInputStream)
+   (java.security KeyStore)
+   (java.time LocalDateTime)
+   (java.util Base64)))
 
 (set! *warn-on-reflection* true)
 
@@ -129,6 +134,12 @@
                               {:host "tcps://evil.example.com", :sid "ORCL"}]
                              ["a host carrying descriptor syntax"
                               {:host "h)(PORT=1521))(ADDRESS=(HOST=evil", :sid "ORCL", :ssl true}]
+                             ["a host list with a URL in it"
+                              {:host "h1,config-https://evil.example.com/c", :sid "ORCL"}]
+                             ["a host list with descriptor syntax in it"
+                              {:host "h1,h2)(PORT=1521))(ADDRESS=(HOST=evil", :sid "ORCL", :ssl true}]
+                             ["a host list with an empty entry"
+                              {:host "h1,,h2", :sid "ORCL"}]
                              ["a SID that closes the CONNECT_DATA clause and adds an address"
                               {:host "h", :sid "x))(ADDRESS=(PROTOCOL=tcp)(HOST=evil)(PORT=80)", :ssl true}]
                              ["a service name that closes the CONNECT_DATA clause and adds an address"
@@ -164,6 +175,8 @@
                              ["an IPv4 literal" {:host "10.0.0.4", :sid "ORCL"}]
                              ["an IPv6 literal" {:host "[2001:db8::1]", :sid "ORCL"}]
                              ["an underscore in the hostname" {:host "my_db.internal", :sid "ORCL"}]
+                             ["a comma-separated list of hosts"
+                              {:host "db1.example.com, 10.0.0.4,[2001:db8::1]", :service-name "svc"}]
                              ["a missing host"  {:sid "ORCL"}]
                              ["a blank host"    {:host "", :sid "ORCL"}]
                              ["a qualified service name"
@@ -190,6 +203,18 @@
                (:subname (sql-jdbc.conn/connection-details->spec
                           :oracle
                           {:host "h", :port "1521", :sid "ORCL", :ssl true}))))))
+    (testing "a list of hosts"
+      (testing "keeps the hosts in order, without the spaces around the commas"
+        (is (= "@db1,db2:1521/svc"
+               (:subname (sql-jdbc.conn/connection-details->spec
+                          :oracle
+                          {:host "db1 , db2", :port 1521, :service-name "svc"})))))
+      (testing "gives one SSL address for each host, in order"
+        (is (= (str "@(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=db1)(PORT=2484))"
+                    "(ADDRESS=(PROTOCOL=tcps)(HOST=db2)(PORT=2484))(CONNECT_DATA=(SERVICE_NAME=svc)))")
+               (:subname (sql-jdbc.conn/connection-details->spec
+                          :oracle
+                          {:host "db1,db2", :port 2484, :service-name "svc", :ssl true}))))))
     (testing "a blank detail names nowhere, so the defaults apply rather than an empty string reaching the descriptor"
       (is (= "@(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=localhost)(PORT=1521))(CONNECT_DATA=(SID=ORCL)))"
              (mu/disable-enforcement
@@ -269,7 +294,7 @@
     ;; fetch or a local file read. `(NONE)` is the driver's spelling for "no providers at all".
     (is (= "(NONE)" (System/getProperty "oracle.jdbc.configurationProviders")))))
 
-(deftest connection-properties-test
+(deftest ^:parallel connection-properties-test
   (testing "Connection properties should be returned properly (including transformation of secret types)"
     (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
       (let [expected [{:type :group
@@ -378,10 +403,19 @@
                        (throw e))
                      (some-> (.getCause e) recur))))))))))
 
-(deftest timezone-id-test
+(deftest host-list-failover-test
+  (mt/test-driver :oracle
+    (testing "a host list connects through the next host when the first host does not resolve"
+      (let [details (update (:details (mt/db)) :host #(str "db-down.invalid," %))]
+        (is (driver/can-connect? :oracle details))
+        (mt/with-temp-vals-in-db :model/Database (mt/id) {:details details}
+          (is (= [[1M]]
+                 (mt/rows (qp/process-query (lib/native-query (mt/metadata-provider) "SELECT 1 FROM dual"))))))))))
+
+(deftest ^:parallel timezone-id-test
   (mt/test-driver :oracle
     (is (= (t/zone-id "Z")
-           (-> (driver/db-default-timezone :oracle (mt/db))
+           (-> (driver/db-default-timezone :oracle (lib.metadata/database (mt/metadata-provider)))
                t/zone-id
                .normalized)))))
 
@@ -417,51 +451,53 @@
   (testing "Don't try to generate queries with SELECT (...) AS source, Oracle hates `AS`"
     ;; TODO -- seems WACK that we actually have to create objects for this to work and can't just stick them in the QP
     ;; store.
-    (qp.store/with-metadata-provider (lib.tu/mock-metadata-provider
-                                      {:database {:id     1
-                                                  :name   "db"
-                                                  :engine :oracle}
-                                       :tables   [{:id     1
-                                                   :db-id  1
-                                                   :schema "public"
-                                                   :name   "table"}]
-                                       :fields   [{:id            1
-                                                   :table-id      1
-                                                   :name          "field"
-                                                   :display-name  "Field"
-                                                   :database-type "char"
-                                                   :base-type     :type/Text}]})
-      (let [hsql (sql.qp/mbql->honeysql :oracle
-                                        {:database 1
-                                         :type     :query
-                                         :query {:source-query {:source-table 1
-                                                                :expressions  {"s" [:substring [:field 1 nil] 2]}
-                                                                :fields       [[:field 1 nil]
-                                                                               [:expression "s"]]}
-                                                 :fields       [[:field "s" {:base-type :type/Text}]]
-                                                 :limit        3}})]
-        (testing (format "Honey SQL =\n%s" (u/pprint-to-str hsql))
-          (is (= [["SELECT"
-                   "  *"
-                   "FROM"
-                   "  ("
-                   "    SELECT"
-                   "      \"__mb_source\".\"s\" \"s\""
-                   "    FROM"
-                   "      ("
-                   "        SELECT"
-                   "          \"public\".\"table\".\"field\" \"field\","
-                   "          SUBSTR(\"public\".\"table\".\"field\", 2) \"s\""
-                   "        FROM"
-                   "          \"public\".\"table\""
-                   "      ) \"__mb_source\""
-                   "  )"
-                   "WHERE"
-                   "  rownum <= 3"]]
-                 (-> (sql.qp/format-honeysql :oracle hsql)
-                     vec
-                     (update 0 (partial driver/prettify-native-form :oracle))
-                     (update 0 str/split-lines)))))))))
+    (let [mp    (lib.tu/mock-metadata-provider
+                 {:database {:id     1
+                             :name   "db"
+                             :engine :oracle}
+                  :tables   [{:id     1
+                              :db-id  1
+                              :schema "public"
+                              :name   "table"}]
+                  :fields   [{:id            1
+                              :table-id      1
+                              :name          "field"
+                              :display-name  "Field"
+                              :database-type "char"
+                              :base-type     :type/Text}]})
+          query (as-> (lib/query mp (lib.metadata/table mp 1)) query
+                  (lib/expression query "s" (lib/expression-clause :substring [(lib.metadata/field mp 1) 2] nil))
+                  (lib/with-fields query [(lib.metadata/field mp 1)
+                                          (lib/expression-ref query "s")])
+                  (lib/append-stage query)
+                  (lib/with-fields query [(lib.tu.notebook/find-col-with-spec
+                                           query (lib/fieldable-columns query) {} {:display-name "s"})])
+                  (lib/limit query 3))]
+      (qp.store/with-metadata-provider mp
+        (let [hsql (sql.qp/mbql->honeysql :oracle query)]
+          (testing (format "Honey SQL =\n%s" (u/pprint-to-str hsql))
+            (is (= [["WITH \"__mb_stage_0\" AS ("
+                     "  SELECT"
+                     "    \"public\".\"table\".\"field\" \"field\","
+                     "    SUBSTR(\"public\".\"table\".\"field\", 2) \"s\""
+                     "  FROM"
+                     "    \"public\".\"table\""
+                     ")"
+                     "SELECT"
+                     "  *"
+                     "FROM"
+                     "  ("
+                     "    SELECT"
+                     "      \"__mb_source\".\"s\" \"s\""
+                     "    FROM"
+                     "      \"__mb_stage_0\" \"__mb_source\""
+                     "  )"
+                     "WHERE"
+                     "  rownum <= 3"]]
+                   (-> (sql.qp/format-honeysql :oracle hsql)
+                       vec
+                       (update 0 (partial driver/prettify-native-form :oracle))
+                       (update 0 str/split-lines))))))))))
 
 (deftest return-clobs-as-text-test
   (mt/test-driver :oracle
@@ -471,34 +507,36 @@
             execute! (fn [format-string & args]
                        (jdbc/execute! spec (apply format format-string args)))
             pk-type  (sql.tx/pk-sql-type :oracle)]
-        (mt/with-temp [:model/Database db {:engine  :oracle
-                                           :name    "clobs-test-db"
-                                           :details (tx/dbdef->connection-details
-                                                     :oracle
-                                                     :server
-                                                     (tx/get-dataset-definition defs/test-data))}]
-          (mt/with-db db
-            (with-temp-user [username]
-              (execute! "CREATE TABLE \"%s\".\"messages\" (\"id\" %s, \"message\" CLOB)"            username pk-type)
-              (execute! "INSERT INTO \"%s\".\"messages\" (\"id\", \"message\") VALUES (1, 'Hello')" username)
-              (execute! "INSERT INTO \"%s\".\"messages\" (\"id\", \"message\") VALUES (2, NULL)"    username)
-              (binding [oracle.tx/*override-describe-database-to-filter-by-db-name?* false]
-                (sync/sync-database! (mt/db) {:scan :schema}))
-              (let [table    (t2/select-one :model/Table :schema username, :name "messages", :db_id (mt/id))
-                    id-field (t2/select-one :model/Field :table_id (u/the-id table), :name "id")]
-                (testing "The CLOB is synced as a text field"
-                  (let [base-type (t2/select-one-fn :base_type :model/Field :table_id (u/the-id table), :name "message")]
-                    ;; type/OracleCLOB is important for skipping fingerprinting and field values scanning #44109
-                    (is (= :type/OracleCLOB base-type))
-                    (is (isa? base-type :type/Text))))
-                (is (= [[1M "Hello"]
-                        [2M nil]]
-                       (mt/rows
-                        (qp/process-query
-                         {:database (mt/id)
-                          :type     :query
-                          :query    {:source-table (u/the-id table)
-                                     :order-by     [[:asc [:field (u/the-id id-field) nil]]]}}))))))))))))
+        (mt/with-model-cleanup [:model/Database :model/Secret]
+          (let [[db] (database/create-databases! [{:engine   :oracle
+                                                   :name     "clobs-test-db"
+                                                   :details  (tx/dbdef->connection-details
+                                                              :oracle
+                                                              :server
+                                                              (tx/get-dataset-definition defs/test-data))
+                                                   :settings {:database-source-dataset-name "test-data"}}])]
+            (mt/with-db db
+              (with-temp-user [username]
+                (execute! "CREATE TABLE \"%s\".\"messages\" (\"id\" %s, \"message\" CLOB)"            username pk-type)
+                (execute! "INSERT INTO \"%s\".\"messages\" (\"id\", \"message\") VALUES (1, 'Hello')" username)
+                (execute! "INSERT INTO \"%s\".\"messages\" (\"id\", \"message\") VALUES (2, NULL)"    username)
+                (binding [oracle.tx/*override-describe-database-to-filter-by-db-name?* false]
+                  (sync/sync-database! (mt/id) {:scan :schema}))
+                (let [table    (t2/select-one :model/Table :schema username, :name "messages", :db_id (mt/id))
+                      id-field (t2/select-one :model/Field :table_id (u/the-id table), :name "id")]
+                  (testing "The CLOB is synced as a text field"
+                    (let [base-type (t2/select-one-fn :base_type :model/Field :table_id (u/the-id table), :name "message")]
+                      ;; type/OracleCLOB is important for skipping fingerprinting and field values scanning #44109
+                      (is (= :type/OracleCLOB base-type))
+                      (is (isa? base-type :type/Text))))
+                  (is (= [[1M "Hello"]
+                          [2M nil]]
+                         (mt/rows
+                          (qp/process-query
+                           {:database (mt/id)
+                            :type     :query
+                            :query    {:source-table (u/the-id table)
+                                       :order-by     [[:asc [:field (u/the-id id-field) nil]]]}})))))))))))))
 
 (deftest handle-slashes-test
   (mt/test-driver :oracle
@@ -584,7 +622,8 @@
       (mt/with-env-keys-renamed-by #(str/replace-first % "mb-oracle-ssl-test" "mb-oracle-test")
         ;; need to get a fresh instance of details to pick up env key changes
         (let [ssl-details  (#'oracle.tx/connection-details)
-              orig-user-id api/*current-user-id*]
+              orig-user-id api/*current-user-id*
+              source-db-id (mt/id)]
           (testing "Oracle can-connect? with SSL connection"
             (is (driver/can-connect? :oracle ssl-details)))
           (testing "Sync works with SSL connection"
@@ -605,29 +644,31 @@
                                               (dissoc :ssl-truststore-path))
                                           "SSL with Truststore Upload"]]]
                 (testing (str " " variant)
-                  (mt/with-temp [:model/Database database {:engine  :oracle,
-                                                           :name    (format (str variant " version of %d") (mt/id)),
-                                                           :details details}]
-                    (mt/with-db database
-                      (testing " can sync correctly"
-                        (sync/sync-database! database {:scan :schema})
-                        ;; should be four tables from test-data
-                        (is (= 8 (t2/count :model/Table :db_id (u/the-id database) :name [:like "test_data%"])))
-                        (binding [api/*current-user-id* orig-user-id ; restore original user-id to avoid perm errors
-                                  ;; we also need to rebind this dynamic var so that we can pretend "test-data" is
-                                  ;; actually the name of the database, and not some variation on the :name specified
-                                  ;; above, so that the table names resolve correctly in the generated query we can't
-                                  ;; simply call this new temp database "test-data", because then it will no longer be
-                                  ;; unique compared to the "real" "test-data" DB associated with the non-SSL (default)
-                                  ;; database, and the logic within metabase.test.data.interface/metabase-instance would
-                                  ;; be wrong (since we would end up with two :oracle Databases both named "test-data",
-                                  ;; violating its assumptions, in case the app DB ends up in an inconsistent state)
-                                  tx/*database-name-override* "test-data"
-                                  ;; Only run the embedded test with the :oracle driver. For example, run it with :h2
-                                  ;; results in errors because of column name formatting.
-                                  te/*test-drivers* (constantly #{:oracle})] ; codespell:ignore te
-                          (testing " and execute a query correctly"
-                            (qp-test.order-by-test/order-by-test))))))))))))
+                  (mt/with-model-cleanup [:model/Database :model/Secret]
+                    (let [[database] (database/create-databases! [{:engine   :oracle
+                                                                   :name     (format (str variant " version of %d") source-db-id)
+                                                                   :details  details
+                                                                   :settings {:database-source-dataset-name "test-data"}}])]
+                      (mt/with-db database
+                        (testing " can sync correctly"
+                          (sync/sync-database! (:id database) {:scan :schema})
+                          ;; should be four tables from test-data
+                          (is (= 8 (t2/count :model/Table :db_id (u/the-id database) :name [:like "test_data%"])))
+                          (binding [api/*current-user-id* orig-user-id ; restore original user-id to avoid perm errors
+                                    ;; we also need to rebind this dynamic var so that we can pretend "test-data" is
+                                    ;; actually the name of the database, and not some variation on the :name specified
+                                    ;; above, so that the table names resolve correctly in the generated query we can't
+                                    ;; simply call this new temp database "test-data", because then it will no longer be
+                                    ;; unique compared to the "real" "test-data" DB associated with the non-SSL (default)
+                                    ;; database, and the logic within metabase.test.data.interface/metabase-instance would
+                                    ;; be wrong (since we would end up with two :oracle Databases both named "test-data",
+                                    ;; violating its assumptions, in case the app DB ends up in an inconsistent state)
+                                    tx/*database-name-override* "test-data"
+                                    ;; Only run the embedded test with the :oracle driver. For example, run it with :h2
+                                    ;; results in errors because of column name formatting.
+                                    te/*test-drivers* (constantly #{:oracle})] ; codespell:ignore te
+                            (testing " and execute a query correctly"
+                              (qp-test.order-by-test/order-by-test)))))))))))))
       (log/warn (u/format-color 'yellow
                                 "Skipping %s because %s env var is not set"
                                 "oracle-connect-with-ssl-test"
@@ -684,7 +725,7 @@
             sql        (format "SELECT CAST(TIMESTAMP '%s' AS TIMESTAMP WITH LOCAL TIME ZONE) AS timestamp_tz FROM dual" test-date)
             query      (-> (mt/native-query {:query sql})
                            (assoc-in [:middleware :format-rows?] false))
-            spec       #(sql-jdbc.conn/db->pooled-connection-spec (mt/db))
+            spec       #(sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
             old-format (-> (jdbc/query (spec) "SELECT value FROM NLS_SESSION_PARAMETERS WHERE PARAMETER = 'NLS_TIMESTAMP_TZ_FORMAT'")
                            ffirst
                            val)
@@ -759,7 +800,7 @@
                 (m/find-first (comp #{"created_at"} :name)
                               (mt/cols (qp/process-query query)))))))))
 
-(deftest date-filter-variable
+(deftest ^:parallel date-filter-variable
   (testing "Date filter variables work against date-times"
     (mt/test-driver
       :oracle
@@ -783,7 +824,7 @@
                    (mt/rows
                     (qp/process-query query-with-params))))))))))
 
-(deftest inline-local-date-time-test
+(deftest ^:parallel inline-local-date-time-test
   (mt/test-driver
     :oracle
     (let [mp (mt/metadata-provider)
@@ -808,7 +849,7 @@
             (is (str/includes? (get-in results [:data :native_form]) y))
             (is (= [[1000]] (mt/formatted-rows [int] results)))))))))
 
-(deftest native-relative-dates-against-date-test
+(deftest ^:parallel native-relative-dates-against-date-test
   (testing "Relate date times against native queries use appropriate parameter types"
     (mt/test-driver
       :oracle
@@ -832,7 +873,7 @@
             (is (= 2 (count parameters)))
             (is (= [LocalDateTime LocalDateTime] (map type parameters)))))))))
 
-(deftest nest-window-functions-test
+(deftest ^:parallel nest-window-functions-test
   (mt/test-driver
     :oracle
     (let [mp (mt/metadata-provider)
@@ -851,10 +892,10 @@
                                 (lib/breakout products-category))]
       (is (= 20 (count (mt/rows (qp/process-query query))))))))
 
-(deftest table-privileges-test
+(deftest ^:parallel table-privileges-test
   (mt/test-driver :oracle
     (testing "`current-user-table-privileges` returns correct structure and privileges"
-      (let [conn-spec   (sql-jdbc.conn/db->pooled-connection-spec (mt/db))
+      (let [conn-spec   (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
             privileges  (sql-jdbc.sync/current-user-table-privileges :oracle conn-spec)]
         (is (seq privileges) "Should return at least one table")
         (doseq [priv privileges]
@@ -942,3 +983,95 @@
         (is (= [[1345 "Alice Connelly"]]
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
+
+(deftest table-row-count-estimates-test
+  (mt/test-driver :oracle
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          venues   (t2/select-one :model/Table :id (mt/id :venues))
+          describe #(into [] (:tables (driver/describe-database :oracle database)))
+          find     (fn [tables] (m/find-first (comp #{(:name venues)} :name) tables))]
+      (testing "describe-database gives venues its row count estimate, from the statistics in ALL_TABLES"
+        (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec database)
+                       ;; quoted, since DBMS_STATS makes an unquoted name upper case
+                       ["BEGIN DBMS_STATS.GATHER_TABLE_STATS(?, ?); END;"
+                        (str \" (:schema venues) \") (str \" (:name venues) \")])
+        (is (= 100 (:estimated_row_count (find (describe))))))
+      (testing "when the estimates cannot be read, the tables come without them"
+        (mt/with-dynamic-fn-redefs [oracle/query-row-count-estimates (fn [_driver _conn] (throw (ex-info "no estimates" {})))]
+          (let [tables (describe)]
+            (is (seq tables))
+            (is (not-any? #(contains? % :estimated_row_count) tables))))))))
+
+(deftest row-count-estimates-left-out-tables-test
+  (mt/test-driver :oracle
+    (let [database  (lib.metadata/database (mt/metadata-provider))
+          spec      (sql-jdbc.conn/db->pooled-connection-spec database)
+          owner     (:schema (t2/select-one :model/Table :id (mt/id :venues)))
+          temporary "ROW_COUNT_ESTIMATES_TEMPORARY"
+          estimates #(sql-jdbc.execute/do-with-connection-with-options
+                      :oracle database nil
+                      (fn [conn] (#'oracle/query-row-count-estimates :oracle conn)))]
+      (testing "The tables of the excluded system schemas are left out"
+        (testing "premise: SYS has tables with statistics"
+          (is (seq (jdbc/query spec ["SELECT table_name FROM all_tables WHERE owner = 'SYS' AND num_rows > 0"]))))
+        (is (not-any? (set (sql-jdbc.sync/excluded-schemas :oracle)) (map first (keys (estimates))))))
+      (testing "Temporary tables are left out"
+        (jdbc/execute! spec [(format "CREATE GLOBAL TEMPORARY TABLE \"%s\".\"%s\" (x NUMBER) ON COMMIT PRESERVE ROWS"
+                                     owner temporary)])
+        (try
+          ;; shared statistics, which ALL_TABLES shows to every session; quoted, since DBMS_STATS makes an unquoted
+          ;; name upper case
+          (jdbc/execute! spec ["BEGIN DBMS_STATS.SET_TABLE_PREFS(?, ?, 'GLOBAL_TEMP_TABLE_STATS', 'SHARED'); END;"
+                               (str \" owner \") (str \" temporary \")])
+          (jdbc/execute! spec ["BEGIN DBMS_STATS.SET_TABLE_STATS(?, ?, numrows => 10); END;"
+                               (str \" owner \") (str \" temporary \")])
+          (testing "premise: the temporary table has statistics"
+            (is (seq (jdbc/query spec ["SELECT 1 FROM all_tables WHERE owner = ? AND table_name = ? AND num_rows = 10"
+                                       owner temporary]))))
+          (is (not (contains? (estimates) [owner temporary])))
+          (finally
+            (jdbc/execute! spec [(format "DROP TABLE \"%s\".\"%s\"" owner temporary)])))))))
+
+(deftest row-count-estimates-query-time-limit-test
+  (let [options (atom nil)]
+    (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [opts]] (reset! options opts) [])]
+      (#'oracle/query-row-count-estimates :oracle nil))
+    (testing "The query is sent with a 15 second limit"
+      (is (= 15 (:timeout @options))))))
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "Oracle declares row count estimates"
+    (is (true? (driver/database-supports? :oracle :metadata/table-row-count-estimates nil)))))
+
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql {:engine :oracle}
+                                        (assoc sql.qp-test-util/standard-percentile-sql
+                                               :continuous-median "MEDIAN(\"PUBLIC\".\"VENUES\".\"PRICE\")")))
+
+(defn- keystore-data-uri [^String type ^String password]
+  (let [store (doto (KeyStore/getInstance type)
+                (.load nil nil))
+        out   (ByteArrayOutputStream.)]
+    (.store store out (.toCharArray password))
+    (str "data:application/octet-stream;base64," (.encodeToString (Base64/getEncoder) (.toByteArray out)))))
+
+(defn- open-keystore [^String type path ^String password]
+  (with-open [in (FileInputStream. (str path))]
+    (doto (KeyStore/getInstance type)
+      (.load in (.toCharArray password)))))
+
+(deftest ^:parallel uploaded-jks-keystore-and-truststore-open-test
+  (testing "uploaded JKS keystores and truststores are decoded and open with the detected type (#28129)"
+    (let [spec (sql-jdbc.conn/connection-details->spec
+                :oracle
+                {:host "h", :port 1521, :sid "ORCL", :ssl true
+                 :ssl-use-keystore              true
+                 :ssl-keystore-options          "uploaded"
+                 :ssl-keystore-value            (keystore-data-uri "JKS" "pw")
+                 :ssl-keystore-password-value   "pw"
+                 :ssl-use-truststore            true
+                 :ssl-truststore-options        "uploaded"
+                 :ssl-truststore-value          (keystore-data-uri "JKS" "pw")
+                 :ssl-truststore-password-value "pw"})]
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.keyStoreType spec) (:javax.net.ssl.keyStore spec) "pw")))
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.trustStoreType spec) (:javax.net.ssl.trustStore spec) "pw"))))))

@@ -15,9 +15,10 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.api-dataset-test]}}}}}}
   (:require
    [clojure.test :refer :all]
-   [metabase.lib.convert :as lib.convert]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -655,7 +656,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Venue Count"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [response (dataset-request {:expression [:measure {:lib/uuid "a"} (:id measure)]})]
@@ -670,7 +670,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/sum price-col)))]
       (mt/with-temp [:model/Measure measure {:name       "Total Price"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [response (dataset-request {:expression [:measure {:lib/uuid "a"} (:id measure)]})]
@@ -685,7 +684,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/avg (lib/case [[(lib/>= rating-col 4) 1]] 0))))]
       (mt/with-temp [:model/Measure measure {:name       "High Rating Ratio"
-                                             :table_id   (mt/id :products)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [response (dataset-request {:expression [:measure {:lib/uuid "a"} (:id measure)]})]
@@ -715,7 +713,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Venue Count"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [hydrated  (hydrate-measure (:id measure))
@@ -733,7 +730,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Venue Count"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [hydrated  (hydrate-measure (:id measure))
@@ -751,7 +747,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Checkin Count"
-                                             :table_id   (mt/id :checkins)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [hydrated (hydrate-measure (:id measure))
@@ -769,7 +764,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Venue Count"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [hydrated (hydrate-measure (:id measure))
@@ -787,7 +781,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Venue Count"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [hydrated  (hydrate-measure (:id measure))
@@ -841,7 +834,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Protected Measure"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-no-data-perms-for-all-users!
           (is (= "You don't have permissions to do that."
@@ -864,7 +856,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Accessible Measure"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         (mt/with-full-data-perms-for-all-users!
           (let [response (dataset-request {:expression [:measure {:lib/uuid "a"} (:id measure)]})]
@@ -892,7 +883,6 @@
           mbql5-query    (-> (lib/query mp table-metadata)
                              (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Protected Measure"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-query}]
         ;; crowberto is admin and can bypass data perms
         (let [response (mt/user-http-request :crowberto :post 202 "metric/dataset"
@@ -1203,11 +1193,13 @@
 
 (deftest dataset-source-card-count-test
   (testing "POST /api/metric/dataset with metric based on a model (source-card)"
-    (mt/with-temp [:model/Card model  {:name          "Orders Model"
-                                       :type          :model
-                                       :dataset_query (mt/mbql-query orders)}
+    (mt/with-temp [:model/Card model  (mt/card-with-metadata {:name          "Orders Model"
+                                                              :type          :model
+                                                              :table_id      (mt/id :orders)
+                                                              :dataset_query (mt/mbql-query orders)})
                    :model/Card metric {:name          "Model Count Metric"
                                        :type          :metric
+                                       :table_id      (mt/id :orders)
                                        :dataset_query {:database (mt/id)
                                                        :type     :query
                                                        :query    {:source-table (str "card__" (:id model))
@@ -1220,11 +1212,13 @@
 
 (deftest dataset-source-card-with-filter-test
   (testing "POST /api/metric/dataset with source-card metric and dimension filter"
-    (mt/with-temp [:model/Card model  {:name          "Orders Model"
-                                       :type          :model
-                                       :dataset_query (mt/mbql-query orders)}
+    (mt/with-temp [:model/Card model  (mt/card-with-metadata {:name          "Orders Model"
+                                                              :type          :model
+                                                              :table_id      (mt/id :orders)
+                                                              :dataset_query (mt/mbql-query orders)})
                    :model/Card metric {:name          "Model Count Metric"
                                        :type          :metric
+                                       :table_id      (mt/id :orders)
                                        :dataset_query {:database (mt/id)
                                                        :type     :query
                                                        :query    {:source-table (str "card__" (:id model))
@@ -1240,11 +1234,13 @@
 
 (deftest dataset-source-card-with-projection-test
   (testing "POST /api/metric/dataset with source-card metric and dimension breakout"
-    (mt/with-temp [:model/Card model  {:name          "Orders Model"
-                                       :type          :model
-                                       :dataset_query (mt/mbql-query orders)}
+    (mt/with-temp [:model/Card model  (mt/card-with-metadata {:name          "Orders Model"
+                                                              :type          :model
+                                                              :table_id      (mt/id :orders)
+                                                              :dataset_query (mt/mbql-query orders)})
                    :model/Card metric {:name          "Model Count Metric"
                                        :type          :metric
+                                       :table_id      (mt/id :orders)
                                        :dataset_query {:database (mt/id)
                                                        :type     :query
                                                        :query    {:source-table (str "card__" (:id model))
@@ -1261,13 +1257,15 @@
 
 (deftest dataset-source-card-expression-dimension-projection-test
   (testing "POST /api/metric/dataset with source-card metric, projecting on a custom column dimension"
-    (mt/with-temp [:model/Card model  {:name          "Orders Model with Expression"
-                                       :type          :model
-                                       :dataset_query (mt/mbql-query orders
-                                                        {:expressions {"Discount Plus One"
-                                                                       [:+ $discount 1]}})}
+    (mt/with-temp [:model/Card model  (mt/card-with-metadata {:name          "Orders Model with Expression"
+                                                              :type          :model
+                                                              :table_id      (mt/id :orders)
+                                                              :dataset_query (mt/mbql-query orders
+                                                                               {:expressions {"Discount Plus One"
+                                                                                              [:+ $discount 1]}})})
                    :model/Card metric {:name          "Model Count Metric"
                                        :type          :metric
+                                       :table_id      (mt/id :orders)
                                        :dataset_query {:database (mt/id)
                                                        :type     :query
                                                        :query    {:source-table (str "card__" (:id model))
@@ -1297,10 +1295,8 @@
                                               :type          :metric
                                               :dataset_query (-> (lib/query mp orders)
                                                                  (lib/aggregate (lib/count)))}
-                       :model/Segment {sid :id} {:table_id   (mt/id :orders)
-                                                 :definition {:source-table (mt/id :orders)
-                                                              :filter       (lib.convert/->legacy-MBQL
-                                                                             (lib/> total 100))}}]
+                       :model/Segment {sid :id} {:definition (-> (lib/query mp orders)
+                                                                 (lib/filter (lib/> total 100)))}]
           (let [hydrated    (hydrate-metric (:id metric))
                 total-dim   (find-dimension-by-name hydrated "TOTAL")]
             (is (some? total-dim))
@@ -1312,3 +1308,70 @@
                                                                             :filter   [:segment {} sid]}]}))]
               (is (pos? via-filter))
               (is (= via-filter via-segment)))))))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                   Requests that use no dimension                                                |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- counting-dimension-pairs
+  "Calls `thunk` with the calls of [[lib-metric.dimension.jvm/compute-dimension-pairs]] counted, returning
+  `[result call-count]`. Every dimension list of a metric is computed with that function: its default list, and what
+  its curated list resolves to."
+  [thunk]
+  (let [calls (atom 0)
+        orig  (mt/original-fn #'lib-metric.dimension.jvm/compute-dimension-pairs)]
+    (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                (fn [& args]
+                                  (swap! calls inc)
+                                  (apply orig args))]
+      [(thunk) @calls])))
+
+(defn- venues-metric-query
+  "A query of VENUES with the one aggregation that `aggregation` makes of the PRICE column."
+  [aggregation]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (aggregation (lib.metadata/field mp (mt/id :venues :price)))))))
+
+(deftest dataset-request-without-dimensions-computes-no-dimension-list-test
+  (testing "POST /api/metric/dataset with no filters and no projections uses no dimension, so it computes the
+            dimension list of none of its metrics"
+    (mt/with-temp [:model/Card blank   {:name          "Not curated"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query (fn [_price] (lib/count)))}
+                   :model/Card curated {:name          "Curated"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query #(lib/sum %))}
+                   :model/Card earlier {:name          "List converted from the earlier format"
+                                        :type          :metric
+                                        :dataset_query (venues-metric-query #(lib/max %))}]
+      (metrics.tu/store-default-dimensions! (:id curated))
+      (metrics.tu/store-every-reachable-dimension! (:id earlier))
+      (doseq [[label metric expected] [["a metric with no curated dimensions" blank 100]
+                                       ["a metric with curated dimensions" curated 203]
+                                       ["a metric with a list converted from the earlier format" earlier 4]]]
+        (testing label
+          (let [[response calls] (counting-dimension-pairs
+                                  #(dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]}))]
+            (is (= "completed" (:status response)))
+            (is (= expected (first-result response)))
+            (is (zero? calls)))
+          (testing "while a request with a projection computes it"
+            (let [price            (find-dimension-by-name (hydrate-metric (:id metric)) "PRICE")
+                  [response calls] (counting-dimension-pairs
+                                    #(dataset-request
+                                      {:expression  [:metric {:lib/uuid "a"} (:id metric)]
+                                       :projections [{:type       :metric
+                                                      :id         (:id metric)
+                                                      :lib/uuid   "a"
+                                                      :projection [[:dimension {} (:id price)]]}]}))]
+              (is (= "completed" (:status response)))
+              (is (pos? calls))))))
+      (testing "an expression of several metrics computes none either"
+        (let [[response calls] (counting-dimension-pairs
+                                #(dataset-request {:expression [:- {}
+                                                                [:metric {:lib/uuid "a"} (:id curated)]
+                                                                [:metric {:lib/uuid "b"} (:id blank)]]}))]
+          (is (= "completed" (:status response)))
+          (is (= 103 (first-result response)))
+          (is (zero? calls)))))))

@@ -28,13 +28,12 @@
    [clojure.string :as str]
    [malli.core :as mc]
    [malli.transform :as mtx]
+   [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.lib.schema :as lib.schema]
-   [metabase.models.serialization.resolve :as serdes.resolve]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.humanize :as mu.humanize]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.match :as match]
-   [metabase.util.performance :as perf]))
+   [metabase.util.match :as match]))
 
 (set! *warn-on-reflection* true)
 
@@ -60,7 +59,8 @@
   so the post-decode shape matches the all-strings invariant the repair pipeline relies on. FK
   path segments and option values that already arrive as strings pass through unchanged."
   [x]
-  (perf/postwalk #(if (keyword? %) (keyword->repr-string %) %) x))
+  (match/replace-all x
+    #'keyword? (keyword->repr-string &match)))
 
 ;;; ============================================================
 ;;; Up-front validation against ::lib.schema/external-query
@@ -75,7 +75,7 @@
   accept the JSON shape directly. Throws with `:error :invalid-external-query` and a humanized
   explanation when the input shape is structurally invalid even after decoding.
 
-  NOTE: kept as a building block; the agent boundary uses [[assert-known-stage-keys!]] instead
+  NOTE: kept as a building block; the agent boundary uses [[normalize-stage-keys]] instead
   because the lib schema's stage shape is not a closed map (typo'd stage keys would silently
   pass) and the humanized output here references function predicates in a form that isn't
   LLM-actionable."
@@ -102,20 +102,14 @@
     "filters" "aggregation" "breakout" "expressions" "fields" "joins"
     "order-by" "limit"})
 
-(defn assert-known-stage-keys!
-  "Boundary check: every stage in the portable query must carry only known top-level keys.
-  `lib.schema.mbql-stage/mbql` is not a closed map, so a typo'd key (e.g. `aggreagation` vs
-  `aggregation`) would otherwise be silently dropped at resolve / lib.normalize time and the
-  LLM would never learn that its intent was discarded. This check catches the common typo
-  class with a clean `:agent-error?` diagnostic that names the offending key.
+(defn- normalize-stage-key [stage-key]
+  (let [trimmed (when (string? stage-key) (str/trim stage-key))]
+    (if (contains? known-stage-keys trimmed) trimmed stage-key)))
 
-  Operates on the string-keyed portable form produced by [[external-query->portable]]."
-  [portable-query]
-  (when (and (map? portable-query) (vector? (get portable-query "stages")))
-    (doseq [[stage-idx stage] (map-indexed vector (get portable-query "stages"))
-            :when (map? stage)
-            :let [unknown (remove known-stage-keys (keys stage))]
-            :when (seq unknown)]
+(defn- normalize-stage [stage-idx stage]
+  (let [originals (group-by normalize-stage-key (keys stage))]
+    ;; The MBQL stage schema admits extra keys that query normalization can drop silently.
+    (when-let [unknown (seq (remove known-stage-keys (keys originals)))]
       (throw (ex-info (tru "Stage {0} has unknown key(s): {1}. Valid stage keys are: {2}."
                            stage-idx
                            (pr-str (vec unknown))
@@ -125,7 +119,35 @@
                        :agent-error?  true
                        :stage-index   stage-idx
                        :unknown-keys  (vec unknown)
-                       :response/keys #{:unknown-keys}})))))
+                       :response/keys #{:unknown-keys}})))
+    (reduce-kv (fn [stage canonical original-keys]
+                 (when (next original-keys)
+                   (throw (ex-info (tru "Stage {0} has conflicting keys {1}. Keep only {2} with the intended value."
+                                        stage-idx (pr-str original-keys) (pr-str canonical))
+                                   {:status-code      400
+                                    :error            :conflicting-stage-keys
+                                    :agent-error?     true
+                                    :stage-index      stage-idx
+                                    :conflicting-keys original-keys
+                                    :response/keys    #{:conflicting-keys}})))
+                 (let [original (first original-keys)]
+                   (if (= canonical original)
+                     stage
+                     (-> stage (assoc canonical (get stage original)) (dissoc original)))))
+               stage
+               originals)))
+
+(defn normalize-stage-keys
+  "Trim whitespace around known top-level stage keys in a string-keyed portable query.
+  Throw an agent input error for unknown keys or keys that resolve to the same name."
+  [portable-query]
+  (if (and (map? portable-query) (vector? (get portable-query "stages")))
+    (update portable-query "stages"
+            (fn [stages]
+              (mapv (fn [stage-idx stage]
+                      (if (map? stage) (normalize-stage stage-idx stage) stage))
+                    (range) stages)))
+    portable-query))
 
 ;;; ============================================================
 ;;; Repair-pipeline schema (string-keyed portable form)
@@ -161,17 +183,19 @@
 
 (defn- numeric-id-when-allowed?
   "A numeric id in a source slot, valid only on a surface that accepts numeric ids (checked at
-  validation time via [[metabase.models.serialization.resolve/*numeric-ids-allowed?*]], so the
+  validation time via [[repr.resolve/*numeric-ids-allowed?*]], so the
   same schema serves both surfaces)."
   [x]
-  (and (pos-int? x) serdes.resolve/*numeric-ids-allowed?*))
+  (and (pos-int? x) repr.resolve/*numeric-ids-allowed?*))
 
 (def ^:private registry
   {::table-fk [:and vector?
-               [:fn {:error/message "table FK must be [db-name, schema-or-null, table-name]"}
+               [:fn {:error/message (str "table FK must be [db-name, schema, table-name], "
+                                         "with null as the schema only in a database without schemas")}
                 table-fk?]]
    ::field-fk [:and vector?
-               [:fn {:error/message "field FK must be [db-name, schema-or-null, table-name, field-name, …]"}
+               [:fn {:error/message (str "field FK must be [db-name, schema, table-name, field-name, …], "
+                                         "with null as the schema only in a database without schemas")}
                 field-fk?]]
    ::options  [:and map?
                [:fn {:error/message "options must always be a map (use `{}` if empty)"}

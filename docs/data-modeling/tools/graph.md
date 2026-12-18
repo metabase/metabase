@@ -12,7 +12,7 @@ _Data Studio > Dependency graph_
 
 {% include plans-blockquote.html feature="Dependency graph" %}
 
-![Dependency graph](../images/dependency-graph.png)
+![Dependency graph](https://cdn.metabase.com/docs/35650761fb060650d4a63ee856c98d503151e5fb50d43393c96b3fd45b37dc1b/dependency-graph.png)
 
 The dependency graph provides a visual representation of how your Metabase content is connected. You can use it to follow how data flows through your Metabase to better understand the impact of any changes you make.
 
@@ -29,6 +29,7 @@ The dependency graph tracks the relationships between Metabase entities:
 - [Metrics](../../data-modeling/semantic-layer/metrics.md)
 - [Dashboards](../../dashboards/introduction.md)
 - [Documents](../../documents/introduction.md)
+- [Data apps](../../data-apps/start.md)
 
 Dependency graph will also show the dependencies of Metabase entities on the tables that serve as data sources for those entities.
 
@@ -43,7 +44,7 @@ To open the full dependency graph:
 
 This opens a canvas view where you can search for and visualize the dependencies of any item across your entire Metabase instance.
 
-You can also view an item's dependencies from its page in Data Studio. Published tables, metrics, snippets, segments, measures, and transforms have a **Dependencies** tab. For tables in **Connected data**, click the **Dependency graph** button on the table's **Details** tab.
+You can also view an item's dependencies from its page in Data Studio. Published tables, metrics, snippets, segments, measures, transforms, and [data actions](../data-actions.md) have a **Dependencies** tab. For tables in **Connected data**, click the **Dependency graph** button on the table's **Details** tab.
 
 ## What the dependency graph shows
 

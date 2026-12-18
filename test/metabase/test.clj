@@ -168,7 +168,8 @@
  [metabase.util.log.capture
   with-log-messages-for-level]
  [mdb.test-util
-  with-app-db-timezone-id!]
+  with-app-db-timezone-id!
+  with-partition-size]
  [metabase.model-persistence.test-util
   with-persistence-enabled!]
  [metabase.request.core
@@ -242,10 +243,7 @@
   with-temp-defaults]
  [tu
   boolean-ids-and-timestamps
-  call-with-map-params
-  call-with-paused-query
   discard-setting-changes
-  doall-recursive
   file->bytes
   file-path->bytes
   bytes->base64-data-uri
@@ -257,7 +255,6 @@
   metric-value
   obj->json->obj
   ordered-subset?
-  postwalk-pred
   round-all-decimals
   scheduler-current-tasks
   secret-value-equals?
@@ -276,10 +273,10 @@
   with-non-admin-groups-no-root-collection-perms
   with-non-admin-groups-no-collection-perms
   with-all-users-data-perms-graph!
-  with-anaphora
   with-prometheus-system!
   with-random-premium-token!
   with-temp-env-var-value!
+  with-temp-system-property!
   with-temp-dir
   with-temp-file
   with-temp-scheduler!

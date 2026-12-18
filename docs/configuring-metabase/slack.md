@@ -1,5 +1,6 @@
 ---
 title: Set up Slack
+summary: Connect Metabase to Slack to send alerts and dashboard subscriptions to your channels, and to ask Metabot questions from Slack.
 redirect_from:
   - /docs/latest/administration-guide/09-setting-up-slack
 ---
@@ -111,7 +112,7 @@ To check or edit your OAuth settings:
 
 > Natural language questions in Slack require [Metabot](../ai/metabot.md).
 
-![Natural language questions in Slack](../ai/images/metabot-slack.png)
+![Natural language questions in Slack](https://cdn.metabase.com/docs/30c02e3de9f5717f49354311ef71fc3c17432c5e1542f7e6ba5cbcebf58eff80/metabot-slack.png)
 
 Once you've connected Slack, you can let people chat with [Metabot](../ai/metabot.md) directly in Slack channels. For more on what Metabot can do in Slack, see [Metabot in Slack](../ai/metabot-slack.md).
 
@@ -133,6 +134,17 @@ Once you've connected Slack, you can let people chat with [Metabot](../ai/metabo
 5. Toggle **Let people chat with Metabot** to enable or disable Metabot in Slack.
 
 To remove the Metabot Slack configuration, click **Remove** at the bottom of the section.
+
+## Configure Slack with environment variables
+
+On self-hosted Metabases, you can also set these settings with [environment variables](./environment-variables.md).
+
+| Setting                                                       | Environment variable                                                                          |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [Slack bot user OAuth token](#configure-your-app-in-metabase) | [`MB_SLACK_APP_TOKEN`](./environment-variables.md#mb_slack_app_token)                         |
+| [Client ID](#set-up-metabot-in-slack)                         | [`MB_SLACK_CONNECT_CLIENT_ID`](./environment-variables.md#mb_slack_connect_client_id)         |
+| [Client Secret](#set-up-metabot-in-slack)                     | [`MB_SLACK_CONNECT_CLIENT_SECRET`](./environment-variables.md#mb_slack_connect_client_secret) |
+| [Let people chat with Metabot](#set-up-metabot-in-slack)      | [`MB_SLACK_CONNECT_ENABLED`](./environment-variables.md#mb_slack_connect_enabled)             |
 
 ## Further reading
 

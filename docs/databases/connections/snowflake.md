@@ -1,5 +1,6 @@
 ---
 title: Snowflake
+summary: Connect Metabase to Snowflake, including key-pair and other authentication methods and every connection setting.
 redirect_from:
   - /docs/latest/administration-guide/databases/snowflake
 ---
@@ -43,13 +44,13 @@ Connect with a host name.
 
 You can get your host name by going to Admin > Accounts. The Account name will be under Accounts. Click on the account you want to use, and click on the link icon to copy the host URL: that's your host name. In the image below, Metabot is discreetly covering sensitive info. The "Copy account URL" link on the right is what you're looking for:
 
-![Snowflake copy account URL](../images/snowflake-copy-account-url.png)
+![Snowflake copy account URL](https://cdn.metabase.com/docs/46e26170467e096f42ec3ab71874a2c5bf4f61f06b4e6f84ed963b56e0a720f9/snowflake-copy-account-url.png)
 
 Learn more about [Account Identifiers in Snowflake](https://docs.snowflake.com/en/user-guide/admin-account-identifier).
 
 ### Username
 
-The database username for the account that you want to use to connect to your database. You can set up multiple connections to the same database using different user accounts to connect to the same database, each with different sets of [privileges](../users-roles-privileges.md).
+The username Metabase uses to connect to your database. Create a dedicated database user for Metabase with read-only access to the schemas and tables you want to analyze. For write operations like uploads, actions, or transforms, use a separate [writable connection](../writable-connection.md). For instructions, see [Database users, roles, and privileges](../users-roles-privileges.md). You can set up multiple connections to the same database using different user accounts, each with different sets of privileges.
 
 On your app.snowflake.com account page, you can find Users and roles under Admin > Users & Roles.
 
@@ -59,13 +60,14 @@ Pick how Metabase authenticates to Snowflake:
 
 - **RSA key pair** — key-based auth.
 - **Workload Identity Federation** — keyless auth using a token from an OIDC provider, AWS, Azure, or Google Cloud.
+- **OAuth 2.0 (client credentials)** — auth with an access token from your identity provider.
 - **Username & password** — Snowflake blocks password authentication for service users by October 2026.
 
 The fields that appear below depend on which method you pick.
 
 ### Password
 
-The password for the username that you use to connect to the database. Snowflake blocks password authentication for service users by October 2026; use RSA key pair or Workload Identity Federation instead.
+The password for the username that you use to connect to the database. Snowflake blocks password authentication for service users by October 2026; use RSA key pair, Workload Identity Federation, or OAuth instead.
 
 ### RSA private key (PEM)
 
@@ -93,6 +95,26 @@ A JWT you paste into Metabase. Convenient for a one-off test. Metabase does not 
 Path to a file on the Metabase server that contains the JWT (for example, a Kubernetes projected service-account token at `/var/run/secrets/tokens/oidc-token`). The Snowflake driver re-reads this file per connection, so tokens rotated in place — the standard Kubernetes pattern — flow through without any change in Metabase.
 
 If both the pasted token and the file path are set, the file path wins.
+
+### OAuth 2.0 (client credentials)
+
+Connect with an access token from your identity provider. You'll first need to set up [External OAuth](https://docs.snowflake.com/en/user-guide/oauth-ext-overview) in Snowflake.
+
+#### OAuth client ID
+
+The client ID that your identity provider issued for Snowflake access.
+
+#### OAuth client secret
+
+The client secret that your identity provider issued with the client ID.
+
+#### OAuth token request URL
+
+Your identity provider's token endpoint, for example `https://your-idp.example.com/oauth2/v1/token`.
+
+#### OAuth scope (optional)
+
+Space-separated scopes, for example `session:role:ANALYST`. Leave blank to use the role from the **Role** field.
 
 ### Warehouse
 
@@ -169,10 +191,6 @@ A fingerprinting query examines the first 10,000 rows from each column and uses 
 ## Writable connection
 
 Set up an additional connection used for write operations. See [Writable connections](../writable-connection.md).
-
-## Model features
-
-There aren't (yet) any model features available for Snowflake.
 
 ## Database routing
 

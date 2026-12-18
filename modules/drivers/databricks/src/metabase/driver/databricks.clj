@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [honey.sql :as sql]
    [java-time.api :as t]
+   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
@@ -17,26 +18,29 @@
    [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sync :as driver.s]
+   [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.performance :refer [not-empty]]
    [ring.util.codec :as codec])
   (:import
-   [java.sql
+   (java.sql
     Connection
     PreparedStatement
     ResultSet
     ResultSetMetaData
     Statement
-    Types]
-   [java.time
+    Types)
+   (java.time
     LocalDate
     LocalDateTime
     LocalTime
     OffsetDateTime
     OffsetTime
-    ZonedDateTime]))
+    ZonedDateTime)))
 
 (set! *warn-on-reflection* true)
 
@@ -52,19 +56,21 @@
   ["ProxyPort" "CFProxyPort" "UseProxy" "UseCFProxy" "UseSystemProxy" "ProxyIgnoreList" "OAuth2RedirectUrlPort"
    "EnableOIDCDiscovery" "OAuthDiscoveryMode"])
 
-(doseq [[feature supported?] {:basic-aggregations              true
-                              :binning                         true
-                              :database-routing                true
-                              :describe-fields                 true
-                              :expression-aggregations         true
-                              :expression-literals             true
-                              :expressions                     true
-                              :multi-level-schema              true
-                              :native-parameters               true
-                              :nested-queries                  true
-                              :set-timezone                    true
-                              :standard-deviation-aggregations true
-                              :test/jvm-timezone-setting       false}]
+(doseq [[feature supported?] {:basic-aggregations               true
+                              :binning                          true
+                              :database-routing                 true
+                              :describe-fields                  true
+                              :expression-aggregations          true
+                              :expression-literals              true
+                              :expressions                      true
+                              :multi-level-schema               true
+                              :native-parameters                true
+                              :nested-queries                   true
+                              :percentile-aggregations/discrete true
+                              :set-timezone                     true
+                              :stage-ctes                       true
+                              :standard-deviation-aggregations  true
+                              :test/jvm-timezone-setting        false}]
   (defmethod driver/database-supports? [:databricks feature] [_driver _feature _db] supported?))
 
 (defmethod sql-jdbc.sync/database-type->base-type :databricks
@@ -77,10 +83,17 @@
 
 (defmethod driver/disallowed-connection-parameters :databricks
   [driver]
-  ;; enable Unity Catalog volume operations, which read and write arbitrary local files. `StagingAllowedLocalPaths` is
-  ;; the older spelling of the same setting, and the client still honors it
   (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
-        ["VolumeOperationAllowedLocalPaths" "StagingAllowedLocalPaths"]))
+        [;; Lets volume `PUT` and `GET` read and write local files
+         "VolumeOperationAllowedLocalPaths"
+         ;; Older spelling of `VolumeOperationAllowedLocalPaths`, which the client still honors
+         "StagingAllowedLocalPaths"
+         ;; Reads Google credentials from a local file
+         "GoogleCredentialsFile"
+         ;; Reads a private key from a local file
+         "Auth_JWT_Key_File"
+         ;; Writes the driver log to a chosen local directory
+         "LogPath"]))
 
 (defn- catalog-present?
   [jdbc-spec catalog]
@@ -113,10 +126,6 @@
 (defn- split-catalog+schema
   [schema]
   (str/split schema #"\."))
-
-(defmethod sql.qp/use-ctes-for-stages? :databricks
-  [_driver]
-  true)
 
 (defmethod sql.qp/->honeysql [:databricks ::h2x/identifier]
   [_driver [tag identifier-type components :as _identifier]]
@@ -279,8 +288,70 @@
   (when (string? (not-empty additional-options))
     (str/replace-first additional-options #"^(?!;)" ";")))
 
+(defn- infer-auth-mode
+  [{:keys [auth-mode use-m2m]}]
+  (or auth-mode
+      (if use-m2m "m2m" "pat")))
+
+(defn- normalize-details [details]
+  (when details
+    (cond-> details
+      (not (contains? details :auth-mode))
+      (assoc :auth-mode (infer-auth-mode details)))))
+
+(defmethod driver/normalize-db-details :databricks
+  [_driver database]
+  (-> database
+      (m/update-existing :details normalize-details)
+      (m/update-existing :write_data_details normalize-details)))
+
+(defmethod driver/db-details-to-test-and-migrate :databricks
+  [_driver {:keys [auth-mode] :as details}]
+  (when (nil? auth-mode)
+    [(assoc details :auth-mode (infer-auth-mode details))]))
+
+(def ^:private hosted-allowed-wif-providers
+  ;; OIDC is the only WIF mode on Metabase Cloud where the identity is admin-supplied. AWS/AZURE
+  ;; pull an attestation from the Metabase Cloud host, which would authenticate as Metabase Cloud.
+  #{"OIDC"})
+
+(defn- wif-jdbc-properties
+  [{:keys [wif-provider wif-token wif-token-file-path wif-client-id wif-audience]}]
+  (when (and (driver-api/is-hosted?)
+             (not (contains? hosted-allowed-wif-providers wif-provider)))
+    (throw (ex-info (tru (str "Workload identity federation with the {0} provider is not available "
+                              "on Metabase Cloud. Use OIDC with an explicit token.")
+                         wif-provider)
+                    {:wif-provider wif-provider})))
+  (let [token     (case wif-provider
+                    "OIDC" (cond
+                             (not (str/blank? wif-token-file-path))
+                             (str/trim (slurp (driver-api/ensure-readable-path! wif-token-file-path)))
+
+                             (not (str/blank? wif-token))
+                             wif-token)
+                    "GCP"  (driver.u/wif-ambient-token-http wif-provider wif-audience)
+                    (throw (ex-info (format "Unsupported WIF provider: %s" (pr-str wif-provider))
+                                    {:wif-provider wif-provider})))
+        expiry-ms (u/ignore-exceptions (some-> token driver.u/jwt-expiry-ms))]
+    (cond-> {:AuthMech         11
+             :Auth_Flow        0
+             :Auth_AccessToken token}
+      (not (str/blank? wif-client-id)) (assoc :Identity_Federation_Client_Id wif-client-id)
+      expiry-ms                        (assoc :password-expiry-timestamp expiry-ms))))
+
+(defn- use-thrift-client
+  "The `UseThriftClient` value in `additional-options`, or 0."
+  [additional-options]
+  (or (some->> additional-options
+               (re-find #"(?:^|;)UseThriftClient=(\d+)")
+               second
+               parse-long)
+      0))
+
 (defmethod sql-jdbc.conn/connection-details->spec :databricks
-  [_driver {:keys [catalog host http-path use-m2m token client-id oauth-secret log-level additional-options] :as _details}]
+  [_driver {:keys [catalog host http-path token client-id oauth-secret log-level additional-options]
+            :as details}]
   (assert (string? (not-empty catalog)) "Catalog is mandatory.")
   (let [base-spec
         {:classname      "com.databricks.client.jdbc.Driver"
@@ -293,24 +364,19 @@
          :HttpPath       http-path
          :UserAgentEntry (format "Metabase/%s" (:tag driver-api/mb-version-info))
          :UseNativeQuery 1
-         :UseThriftClient (if-let [[_ use-thrift] (and additional-options
-                                                       (re-matches #"UseThriftClient=(.*)"
-                                                                   additional-options))]
-                            (parse-long use-thrift)
-                            0)}]
+         :UseThriftClient (use-thrift-client additional-options)}]
     (merge base-spec
            (when log-level
              {:LogLevel log-level})
-           (if use-m2m
-             ;; M2M OAuth
-             {:AuthMech 11
-              :Auth_Flow 1
-              :OAuth2ClientId client-id
-              :OAuth2Secret oauth-secret}
-             ;; PAT authentication
-             {:AuthMech 3
-              :uid "token"
-              :pwd token}))))
+           (case (infer-auth-mode details)
+             "wif" (wif-jdbc-properties details)
+             "m2m" {:AuthMech        11
+                    :Auth_Flow       1
+                    :OAuth2ClientId  client-id
+                    :OAuth2Secret    oauth-secret}
+             "pat" {:AuthMech 3
+                    :uid      "token"
+                    :pwd      token}))))
 
 (defmethod sql.qp/quote-style :databricks
   [_driver]
@@ -522,6 +588,22 @@
 (defmethod sql.qp/->honeysql [:databricks ::sql.qp/cast-to-text]
   [driver [_ _opts expr]]
   (sql.qp/->honeysql driver [::sql.qp/cast {} expr "string"]))
+
+;; `:hive-like` compiles percentiles to `percentile(x, p)`, which interpolates. Databricks Runtime 11.3+ also has the
+;; SQL-standard `percentile_disc`, which returns an actual value from the column. It returns that value as a DOUBLE,
+;; whatever the type of the column, so a BIGINT above 2^53 or a DECIMAL with more than about 15 significant digits
+;; comes back rounded.
+(defmethod sql.qp/->honeysql [:databricks :percentile]
+  [driver [_ _opts field p :as clause]]
+  (case (lib/percentile-type clause)
+    :discrete   [::h2x/percentile-disc (sql.qp/->honeysql driver field) (sql.qp/->honeysql driver p)]
+    :continuous ((get-method sql.qp/->honeysql [:hive-like :percentile]) driver clause)))
+
+(defmethod sql.qp/->honeysql [:databricks :median]
+  [driver [_ opts field :as clause]]
+  (case (lib/percentile-type clause)
+    :discrete   (sql.qp/->honeysql driver [:percentile opts field 0.5])
+    :continuous ((get-method sql.qp/->honeysql [:hive-like :median]) driver clause)))
 
 (defmethod sql-jdbc/impl-table-known-to-not-exist? :databricks
   [_ e]

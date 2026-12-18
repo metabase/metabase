@@ -1,20 +1,25 @@
 import { act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import type * as ReactModule from "react";
 
 import {
   setupCurrentUserEndpoint,
+  setupDashboardByEntityIdEndpoint,
   setupDashboardQuestionCandidatesEndpoint,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
 import { renderRoutes, renderWithProviders, screen } from "__support__/ui";
 import { setup as setupAccountPassword } from "metabase/account/password/containers/UserPasswordApp/tests/setup";
 import { getUser } from "metabase/current-user";
+import type * as DashboardSelectors from "metabase/dashboard/selectors";
 import { PLUGIN_AUDIT, reinitialize } from "metabase/plugins";
+import type * as Redux from "metabase/redux";
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
 import type { User } from "metabase-types/api";
-import { createMockUser } from "metabase-types/api/mocks";
+import { createMockDashboard, createMockUser } from "metabase-types/api/mocks";
+import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
 
 import { LegacyBrowseRedirect, getRoutes } from "./routes";
 
@@ -75,6 +80,45 @@ jest.mock("metabase/collections/components/CollectionLanding", () => {
   return { __esModule: true, default: () => <Outlet /> };
 });
 
+jest.mock("metabase/dashboard/containers/DashboardApp/DashboardApp", () => {
+  const { useState } = jest.requireActual<typeof ReactModule>("react");
+  const { useSelector } = jest.requireActual<typeof Redux>("metabase/redux");
+  const { getPrefetchedDashboard } = jest.requireActual<
+    typeof DashboardSelectors
+  >("metabase/dashboard/selectors");
+
+  return {
+    /** Names the dashboard that was handed over when the page first rendered, which is the one the real page loads. */
+    DashboardApp: () => {
+      const prefetchedDashboard = useSelector(getPrefetchedDashboard);
+      const [handedOverDashboard] = useState(prefetchedDashboard);
+
+      return (
+        <>
+          <div>dashboard app</div>
+          {handedOverDashboard && (
+            <div>handed over: {handedOverDashboard.name}</div>
+          )}
+        </>
+      );
+    },
+  };
+});
+
+let mockRenderRealQueryBuilder = false;
+
+jest.mock("metabase/query_builder/containers/QueryBuilder", () => ({
+  QueryBuilder: () => {
+    if (mockRenderRealQueryBuilder) {
+      const { QueryBuilder } = jest.requireActual(
+        "metabase/query_builder/containers/QueryBuilder",
+      );
+      return <QueryBuilder />;
+    }
+    return <div>query builder</div>;
+  },
+}));
+
 function setupAppRoutes({
   initialRoute,
   user = createMockUser({ is_superuser: true }),
@@ -82,11 +126,11 @@ function setupAppRoutes({
   initialRoute: string;
   user?: ReturnType<typeof createMockUser>;
 }) {
-  const { router } = renderRoutes(getRoutes, {
+  const { router, store } = renderRoutes(getRoutes, {
     initialRoute,
     storeInitialState: { currentUser: user },
   });
-  return { router };
+  return { router, store };
 }
 
 describe("application routes", () => {
@@ -314,5 +358,53 @@ describe("collection modal routes", () => {
       await screen.findByText("Move questions into their dashboards?"),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+});
+
+describe("dashboard entity-id deep links", () => {
+  it("opens the dashboard page through the app's routes, with the dashboard handed over", async () => {
+    const dashboard = createMockDashboard({
+      id: 1,
+      name: "E-commerce insights",
+      entity_id: createMockEntityId("xBLdW9FsgRuB2HGhWiBa_"),
+    });
+    setupDashboardByEntityIdEndpoint(dashboard);
+    const { router } = setupAppRoutes({
+      initialRoute: `/dashboard/entity/${dashboard.entity_id}`,
+    });
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(`/dashboard/${dashboard.id}`),
+    );
+    expect(await screen.findByText("dashboard app")).toBeInTheDocument();
+    expect(
+      screen.getByText(`handed over: ${dashboard.name}`),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("question entity-id deep links", () => {
+  const WRONG_CARD_URL = "path:/api/card/12";
+
+  afterEach(() => {
+    mockRenderRealQueryBuilder = false;
+  });
+
+  it("reports a 404 without requesting /api/card/12 when the entity id starts with 12", async () => {
+    // the real query builder would request the card if the route took the
+    // entity id for a question slug
+    mockRenderRealQueryBuilder = true;
+    const entityId = "12".padEnd(21, "x");
+    fetchMock.get(WRONG_CARD_URL, 404);
+    fetchMock.get(`path:/api/card/${entityId}`, 404);
+    const { router, store } = setupAppRoutes({
+      initialRoute: `/question/entity/${entityId}`,
+    });
+
+    await waitFor(() =>
+      expect(store.getState().app.errorPage).toMatchObject({ status: 404 }),
+    );
+    expect(router?.location.pathname).toBe(`/question/entity/${entityId}`);
+    expect(fetchMock.callHistory.calls(WRONG_CARD_URL)).toHaveLength(0);
   });
 });

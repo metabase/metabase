@@ -70,7 +70,9 @@ const FullSearchCTA = ({
         <span>
           {promptSearchEverything
             ? t`Search everything`
-            : t`View and filter all ${searchResults.total} results`}
+            : searchResults.total_capped
+              ? t`View and filter results`
+              : t`View and filter all ${searchResults.total} results`}
         </span>
         <Icon name="chevronright" size={12} />
       </Group>
@@ -209,7 +211,7 @@ function PaletteEmptyState() {
       <Text c="text-secondary" fw={700} mt="xxl">
         {t`No recent items`}
       </Text>
-      <Text c="text-disabled" size="sm" mt="xxs" ta="center">
+      <Text c="text-secondary" size="sm" mt="xxs" ta="center">
         {t`Items you've recently viewed will appear here.`}
       </Text>
     </Stack>

@@ -4,7 +4,6 @@ all_changed:
   - "**"
 
 default: &default
-  - "locales/**"
   - "bin/**/!(*.md)"
 
 workflows: &workflows
@@ -68,6 +67,9 @@ frontend_specs: &frontend_specs
   - "frontend/**/*.unit.*"
   - "enterprise/frontend/**/*.unit.*"
   - "metaplow/**/*.unit.*"
+  # The e2e gate does not run jest, so these unit specs and the reporter they cover are gated here.
+  - "e2e/**/*.unit.*"
+  - "e2e/support/ci_conductor.ts"
   - "jest.config.js"
   - "jest.base.conf.js"
   - "jest.esm-packages.js"
@@ -75,6 +77,13 @@ frontend_specs: &frontend_specs
 
 release_source: &release_sources
   - "release/**"
+
+ui_package:
+  - "frontend/fonts/Lato/**"
+  - "LICENSE-AGPL.txt"
+  - "frontend/src/metabase/ui/**"
+  - "frontend/ui-package/**"
+  - "patches/@mantine+core+*.patch"
 
 frontend_all: &frontend_all
   - *frontend_ci
@@ -110,6 +119,8 @@ frontend_loki_infra: &frontend_loki_infra
   - "frontend/src/metabase/css/**/*.css"
   # Storybook serves resources/frontend_client as static files, and the stories bundle the app's SVGs.
   - "resources/frontend_client/**"
+  # The bundled fonts every story renders with.
+  - "frontend/fonts/**"
   - "frontend/**/*.svg"
   - "enterprise/frontend/**/*.svg"
 
@@ -180,6 +191,36 @@ backend_all: &backend_all
   - *backend_sources
   - *backend_specs
 
+# Shared backend dependency manifests: bumps here may change JDBC or DB client packages, so PRs
+# touching them run all DB versions across app-db, semantic-search, and driver suites.
+backend_deps: &backend_deps
+  - "deps.edn"
+  - "modules/drivers/deps.edn"
+  - "modules/embedder/deps.edn"
+
+driver_all_versions:
+  - *backend_deps
+  - "src/metabase/driver.clj"
+  - "src/metabase/driver/**"
+  - "modules/drivers/**"
+  - "test/metabase/driver/{h2,mysql,postgres,sqlite}_test.clj"
+  - "test/metabase/driver/{h2,mysql,postgres,sqlite}/**"
+  - "test/metabase/test/data/{h2,mysql,postgres,sqlite}.clj"
+
+cljfmt_config:
+  - ".cljfmt.edn"
+  - "cljfmt.edn"
+  - ".cljfmt.clj"
+  - "cljfmt.clj"
+  - "bb.edn"
+  - "**/.gitattributes"
+  - "mage/src/mage/cljfmt.clj"
+  - "mage/src/mage/cljfmt_check.clj"
+  - "mage/test/mage/cljfmt_check_integration.clj"
+  - "bin/mage"
+  - "bin/mage.bb"
+  - ".github/workflows/backend.yml"
+
 # Project checks have narrower triggers than the backend matrix.
 # Changes to their shared CI entry points exercise every suite; otherwise each
 # suite follows only the files that can affect its result.
@@ -196,7 +237,7 @@ project_tests_infra: &project_tests_infra
   - "mage/src/mage/shell.clj"
   - "mage/src/mage/util.clj"
 
-project_backend_checks:
+project_backend_checks: &project_backend_checks
   - *project_tests_infra
   - "{src,test,enterprise,dev,bin,mage}/**/*.{clj,cljc,cljs}"
   - "modules/**/*.clj"
@@ -212,17 +253,57 @@ project_backend_checks:
   - "dev/resources/dev/modules_config_test/**"
 
 # Only the ratchet check reads the budgets, so a diff that touches nothing else runs that suite alone.
-project_ratchet_checks:
+project_ratchet_checks: &project_ratchet_checks
   - ".clj-kondo/ratchets.edn"
   - ".clj-kondo/ratchets-test.edn"
   - ".clj-kondo/config/modules/ratchets.edn"
 
-project_migration_checks:
+# Inputs of the generated CODEOWNERS block.
+# Mage Tests also run for these files and catch a change that stops mage.modules from loading.
+project_codeowners_checks: &project_codeowners_checks
+  - *project_tests_infra
+  - ".clj-kondo/config/modules/config.edn"
+  - ".clj-kondo/src/hooks/common/modules.clj"
+  - ".github/CODEOWNERS"
+  - ".github/team.json"
+  - "mage/src/mage/modules.clj"
+
+project_migration_checks: &project_migration_checks
   - *project_tests_infra
   - "bin/lint-migrations-file/**"
   - "resources/migrations/**/*.{yaml,yml}"
   - "src/metabase/app_db/custom_migrations.clj"
   - "src/metabase/app_db/custom_migrations/**"
+
+mage_tests:
+  - *project_backend_checks
+  - *project_codeowners_checks
+  - *project_ratchet_checks
+  - *project_migration_checks
+  - "mage/**"
+  - "mise.toml"
+  - "bin/merge-kondo-ratchets"
+
+# What decides the app DB a migration run produces, plus the snapshot pins and the code that loads them.
+# app-db.yml compares snapshot-plus-replay against a full replay on every app DB when one of these changes.
+# Custom migrations and the Liquibase setup are listed because changing them leaves every changeset checksum as it
+# was, so Liquibase alone would not notice the snapshot no longer matches.
+app_db_snapshot:
+  - ".github/workflows/publish-app-db-snapshots.yml"
+  - "bin/app-db-snapshots/**"
+  - ".github/workflows/app-db.yml"
+  - "resources/migrations/**"
+  - "resources/liquibase*.yaml"
+  - "src/metabase/app_db/custom_migrations.clj"
+  - "src/metabase/app_db/custom_migrations/**"
+  - "src/metabase/app_db/liquibase.clj"
+  - "src/metabase/app_db/liquibase/**"
+  - "test_resources/app_db_snapshots/**"
+  - "test/metabase/app_db/snapshot_test_util.clj"
+  - "test/metabase/app_db/snapshot_test_util/**"
+  - "test/metabase/app_db/snapshot_test.clj"
+  - "test/metabase/app_db/schema_migrations_test/impl.clj"
+  - "test/metabase/app_db/test_util.clj"
 
 sources: &sources
   - *shared_sources
@@ -266,6 +347,7 @@ embedding_sdk_host_sample_apps: &embedding_sdk_host_sample_apps
   - *frontend_sources
   - *backend_sources
   - *shared_e2e
+  - ".github/actions/run-host-app-e2e/**"
   - "e2e/embedding-sdk-host-apps/**"
   - "e2e/test-host-app/**/*.cy.*.{js,ts}"
 
@@ -293,7 +375,7 @@ e2e_infra: &e2e_infra
   - "e2e/**/!(*.cy.spec.@(js|jsx|ts|tsx))"
   - "frontend/build/**"
   - "patches/**"
-  - ".github/scripts/build-e2e-matrix.js"
+  - ".github/scripts/build-e2e-matrix.ts"
   - ".github/file-paths.yaml"
 
 e2e_all: &e2e_all
@@ -331,6 +413,13 @@ build_embedding_sdk_package:
   - *embedding_sdk_host_sample_apps
   - *embedding_documentation
   - *frontend_sources
+  - "enterprise/frontend/src/embedding-sdk-package/*-api-extractor.json"
+
+cross_version: &cross_version
+  - "cross-version/**"
+  - ".github/workflows/cross-version.yml"
+  - ".github/scripts/build-cross-version-matrix.js"
+  - "release/src/cross-version-helpers.ts"
 
 # The uberjar only exists to feed e2e, the SDK suites that boot a Metabase instance, bundle-size and
 # containerize, so it is worth building exactly when one of them might run. The SDK's type checks run
@@ -342,10 +431,25 @@ build_uberjar:
   - *embedding_sdk_components
   - *embedding_sdk_host_sample_apps
   - *workflows
+  - *cross_version
 
 yaml:
   - "**/*.yml"
   - "**/*.yaml"
+
+migrations:
+  - ".github/file-paths.yaml"
+  - ".github/workflows/lint.yml"
+  - ".github/workflows/migrations.yml"
+  - "bb.edn"
+  - "bin/mage"
+  - "bin/mage.bb"
+  - "bin/check-clojure-cli.sh"
+  - "bin/check-migration-versions"
+  - "bin/clear-outdated-cpcaches.sh"
+  - "bin/pre-lint-migrations-file.sh"
+  - "bin/lint-migrations-file/src/**"
+  - "resources/migrations/**"
 
 codeql:
   - ".github/workflows/lint.yml"
@@ -354,6 +458,7 @@ codeql:
 
 i18n:
   - *default
+  - "locales/**"
   - ".github/actions/prepare-frontend/**"
   - ".github/actions/prepare-backend/**"
   - ".github/workflows/lint.yml"
@@ -366,6 +471,7 @@ cljs:
   - "shadow-cljs.edn"
 
 build_scripts:
+  - "bin/app-db-snapshots/**"
   - ".github/actions/prepare-backend/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/build-scripts.yml"
@@ -394,20 +500,22 @@ embedder_plugin:
   - "src/metabase/search/embeddings/startup.clj"
   - "test/metabase/search/embeddings/embedder_plugin_artifact_test.clj"
 
-serialization_baseline:
-  - ".github/workflows/serialization.yml"
-  - "test_resources/serialization_baseline/**"
-
-openapi:
-  - ".github/workflows/lint.yml"
-  - "src/metabase/api/**"
-  - "src/metabase/api_routes/**"
-  - "src/metabase/*_rest/api.clj"
-  - "src/metabase/**/rest/api.clj"
-  - "src/metabase/**/rest/api/*.clj"
-  - "src/metabase/**/api.clj"
-  - "src/metabase/**/api/*.clj"
-  - "enterprise/backend/src/metabase_enterprise/**/api.clj"
-  - "enterprise/backend/src/metabase_enterprise/**/api/*.clj"
-  - "resources/openapi/**"
+api_contracts:
+  - ".nvmrc"
+  - ".github/scripts/cache-keys.sh"
+  - "shadow-cljs.edn"
+  - ".github/actions/prepare-*/**"
+  - "patches/**"
+  - ".github/file-paths.yaml"
+  - ".github/workflows/api-contracts.yml"
+  - "frontend/**"
+  - "enterprise/frontend/**"
+  - "src/**"
+  - "enterprise/backend/src/**"
+  - "**/deps.edn"
+  - "resources/data_readers.clj"
+  - "resources/locales.clj"
+  - "resources/version.properties"
+  - "tsconfig*.json"
   - "package.json"
+  - "bun.lock"

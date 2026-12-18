@@ -1,7 +1,6 @@
 (ns metabase.server.streaming-response
   (:require
    [clojure.core.async :as a]
-   [clojure.walk :as walk]
    [compojure.response]
    [metabase.api.common.internal]
    [metabase.server.protocols :as server.protocols]
@@ -12,11 +11,13 @@
    [metabase.util.async :as async.u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.match :as match]
    [potemkin.types :as p.types]
    [pretty.core :as pretty]
    [ring.util.jakarta.servlet :as servlet]
    [ring.util.response :as response])
   (:import
+   (com.fasterxml.jackson.core JsonGenerator)
    (jakarta.servlet AsyncContext AsyncEvent AsyncListener)
    (jakarta.servlet.http HttpServletResponse)
    (java.io BufferedWriter OutputStream OutputStreamWriter)
@@ -111,16 +112,6 @@
                 (committed?))
     (.setStatus ^HttpServletResponse *response* (int code))))
 
-(defn set-header!
-  "Set a header on the HTTP response. No-op if the response is already committed
-   or the async context has already been completed (response may be recycled).
-   Raises if called outside a `streaming-response` context."
-  [name value]
-  (assert-response-bound!)
-  (when-not (or (async-context-completed?)
-                (committed?))
-    (.setHeader ^HttpServletResponse *response* (str name) (str value))))
-
 (defn set-content-type!
   "Set the Content-Type on the HTTP response. No-op if the response is already committed
    or the async context has already been completed (response may be recycled).
@@ -141,11 +132,7 @@
   (let [obj (cond-> obj
               response-fn response-fn)]
     (-> (if (not= :api export-format)
-          (walk/prewalk (fn [x]
-                          (if (map? x)
-                            (apply dissoc x [:json_query :preprocessed])
-                            x))
-                        obj)
+          (match/replace-all obj #'map? (dissoc &match :json_query :preprocessed))
           obj)
         (dissoc :export-format)
         (cond-> (server.settings/hide-stacktraces) (dissoc :stacktrace :trace :via)))))
@@ -251,6 +238,18 @@
                        (u/format-milliseconds server.settings/*thread-interrupt-escalation-timeout-ms*))
             (.cancel fut true)))))))
 
+(defn- close-output-stream!
+  "Close `os` unless the async context is already completed, when the response may be recycled. Logs errors instead of
+  throwing them."
+  [^OutputStream os ^AtomicBoolean completed?]
+  (when-not (.get completed?)
+    (try
+      (.close os)
+      (catch EofException _
+        (log/trace "Client went away before the streaming response output stream was closed"))
+      (catch Throwable e
+        (log/errorf "Error closing streaming response output stream: %s" (ex-message e))))))
+
 (defn- do-f-async
   "Runs `f` asynchronously on the `:executor` in `options` (the shared streaming response `thread-pool` when nil),
   returning immediately. When `f` finishes, completes (i.e., closes) Jetty `async-context`. `completed?` is an `AtomicBoolean`
@@ -272,6 +271,9 @@
                      ;; Clear the interrupted flag to prevent the thread from
                      ;; carrying stale interrupted state to the next task.
                      (Thread/interrupted)
+                     ;; Closing writes the trailer of the `GZIPOutputStream` from [[output-stream-delay]];
+                     ;; completing the async context only closes the servlet stream it wraps.
+                     (close-output-stream! os completed?)
                      (a/>!! finished-chan (if (a/poll! canceled-chan)
                                             :canceled
                                             :completed))
@@ -286,9 +288,10 @@
 
 ;; `ring.middleware.gzip` doesn't work on our StreamingResponse class.
 (defn- should-gzip-response?
-  "Does the client accept GZIP-encoded responses?"
-  [{{:strs [accept-encoding]} :headers}]
-  (some->> accept-encoding (re-find #"gzip|\*")))
+  "Does the client accept GZIP-encoded responses, and is `content-type` not gzip already?"
+  [{{:strs [accept-encoding]} :headers} content-type]
+  (and (not= "application/gzip" content-type)
+       (some->> accept-encoding (re-find #"gzip|\*"))))
 
 (defn- output-stream-delay [gzip? ^HttpServletResponse response]
   (if gzip?
@@ -419,7 +422,7 @@
       (when async-timeout-ms
         (.setTimeout async-context async-timeout-ms))
       (.setStatus response (or status 202))
-      (let [gzip?   (should-gzip-response? request-map)
+      (let [gzip?   (should-gzip-response? request-map content-type)
             headers (cond-> (assoc (merge headers (:headers response-map))
                                    "Content-Type" content-type
                                    ;; Very important: connections which serve streaming responses SHOULD NOT be reused
@@ -468,7 +471,7 @@
   ;; sync responses only (in some cases?)
   compojure.response/Renderable
   (render [this request]
-    (render this (should-gzip-response? request)))
+    (render this (should-gzip-response? request (:content-type options))))
 
   ;; async responses only
   compojure.response/Sendable
@@ -533,6 +536,48 @@
   {:pre [(= (count bindings) 2)]}
   `(-streaming-response (bound-fn [~(vary-meta os-binding assoc :tag 'java.io.OutputStream) ~canceled-chan-binding] ~@body)
                         ~options))
+
+(defn- write-json-array!
+  "Stream `reducible-rows` to `os` as a JSON array, stopping early if `canceled-chan` yields a value."
+  [^OutputStream os canceled-chan reducible-rows]
+  (let [writer            (BufferedWriter. (OutputStreamWriter. os StandardCharsets/UTF_8))
+        ^JsonGenerator jg (json/create-generator writer)]
+    (.writeStartArray jg)
+    ;; Skip closing `jg` on error or cancel so Jackson does not write a closing `]`.
+    (let [result (reduce (fn [_ row]
+                           (if (and canceled-chan (a/poll! canceled-chan))
+                             (reduced ::canceled)
+                             (do
+                               (json/generate jg row json/default-date-format nil nil)
+                               nil)))
+                         nil
+                         reducible-rows)]
+      (if (= result ::canceled)
+        (when (and *response* (committed?))
+          (abort-connection!))
+        (doto jg
+          (.writeEndArray)
+          (.flush)
+          (.close))))))
+
+(defn json-array-response
+  "Create a [[StreamingResponse]] that streams `reducible-rows` as a JSON array (`application/json; charset=utf-8`,
+  default status 200). Optional `options` are merged into the [[streaming-response]] options (including `:status`,
+  which defaults to 200). An `ex-info` thrown with an integer `:status-code` in its data is written with that status."
+  ([reducible-rows]
+   (json-array-response {} reducible-rows))
+  ([options reducible-rows]
+   (streaming-response (merge {:content-type "application/json; charset=utf-8"
+                               :status       200}
+                              options)
+                       [os canceled-chan]
+     (try
+       (write-json-array! os canceled-chan reducible-rows)
+       (catch clojure.lang.ExceptionInfo e
+         (let [status-code (:status-code (ex-data e))]
+           (if (int? status-code)
+             (write-error! os e nil status-code)
+             (throw e))))))))
 
 (defn with-error-response-fn
   "Make a streaming `response` pass any error its body writes -- a formatted error map, or the `Throwable->map` of an

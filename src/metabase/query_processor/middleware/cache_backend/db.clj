@@ -1,16 +1,27 @@
-(ns metabase.query-processor.middleware.cache-backend.db
+(ns ^{:instrument/args true} metabase.query-processor.middleware.cache-backend.db
   (:require
    [java-time.api :as t]
-   [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.query-processor.db :as query-processor.db]
+   [metabase.cache.models.query-cache :as query-cache]
+   [metabase.lib.schema :as lib.schema]
+   [metabase.premium-features.core :refer [defenterprise-schema]]
    [metabase.query-processor.middleware.cache-backend.interface :as i]
    [metabase.util.date-2 :as u.date]
    [metabase.util.encryption :as encryption]
-   [metabase.util.log :as log])
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   ;; the QueryCache table belongs to this backend; the QP rule is about reading metadata
+   ^{:clj-kondo/ignore [:discouraged-namespace]}
+   [toucan2.core :as t2])
   (:import
    (java.io ByteArrayInputStream)))
 
 (set! *warn-on-reflection* true)
+
+(mu/defn- cache-entry
+  "`row-fn` applied to the results and updated-at of the QueryCache entry for `query-hash`, or nil."
+  [row-fn     :- fn?
+   query-hash :- bytes?]
+  (t2/select-one-fn row-fn [:model/QueryCache :results :updated_at] :query_hash query-hash))
 
 (defn- ms-ago [n]
   (u.date/add (t/offset-date-time) :millisecond (- n)))
@@ -32,7 +43,7 @@
   [{:keys [results]}]
   results)
 
-(defn select-latest-cache-entry
+(mu/defn select-latest-cache-entry
   "The most recent cache entry for `query-hash` *regardless of TTL* (`query_hash` is the PK, so there's at most one):
   `{:results <raw bytes>, :updated-at <timestamp>}`, or nil if there's no entry. The caller compares `:updated-at`
   against the strategy's freshness boundary to decide whether to serve the entry, serve it stale while refreshing, or
@@ -41,16 +52,16 @@
   Reads the `results` blob *inside* the query reduction (via `select-one-fn`): an H2 `JdbcBlob` is only valid while
   its result set is open, so materializing the row first and reading the blob afterwards throws \"object is already
   closed\"."
-  [query-hash]
-  (query-processor.db/cache-entry (fn [row]
-                                    {:results    (results-as-bytes row)
-                                     :updated-at (:updated_at row)})
-                                  query-hash))
+  [query-hash :- bytes?]
+  (cache-entry (fn [row]
+                 {:results    (results-as-bytes row)
+                  :updated-at (:updated_at row)})
+               query-hash))
 
-(defn invalidated-at-ttl
+(mu/defn invalidated-at-ttl
   "Freshness boundary for a `:ttl` strategy: cache entries with `updated_at` older than this are stale. Returns nil when
   the strategy is missing `:avg-execution-ms` (so a TTL can't be computed and nothing should be served from cache)."
-  [strategy]
+  [strategy :- ::lib.schema/cache-strategy]
   (when-let [avg-execution-ms (:avg-execution-ms strategy)]
     ;; `:multiplier` can be fractional, so round to whole milliseconds (`ms-ago`/`u.date/add` want an integer)
     (let [boundary (ms-ago (long (* (:multiplier strategy) avg-execution-ms)))]
@@ -58,12 +69,13 @@
         (t/max boundary invalidated-at)
         boundary))))
 
-(defenterprise strategy->invalidated-at
+(defenterprise-schema strategy->invalidated-at :- [:maybe [:fn {:error/message "a java.time value"}
+                                                           #(instance? java.time.temporal.Temporal %)]]
   "Freshness boundary timestamp for `strategy`: cache entries with `updated_at` strictly older than this are stale and
   must be refreshed. Returns nil when nothing can be served from cache for this strategy (e.g. on OSS for a non-`:ttl`
   strategy). EE overrides this to also handle `:duration` and `:schedule`."
   metabase-enterprise.cache.strategies
-  [strategy]
+  [strategy :- ::lib.schema/cache-strategy]
   (when (= :ttl (:type strategy))
     (invalidated-at-ttl strategy)))
 
@@ -72,7 +84,7 @@
   Any timestamp older than every realistic lease cutoff works."
   (t/offset-date-time "1970-01-01T00:00Z"))
 
-(defn try-acquire-refresh-lease!
+(mu/defn try-acquire-refresh-lease! :- :boolean
   "Atomically claim, across processes, the right to recompute the expired entry for `query-hash`, via a conditional
   UPDATE on `refresh_started_at`. Returns true iff this process won the lease (and so should recompute); false means
   another process is already refreshing it (and we should serve stale instead). A lease older than `lease-ms` is
@@ -84,17 +96,18 @@
   the hook does not run -- so `updated_at` is left alone. That is intentional: `updated_at` means \"when the results
   blob was last written\", read that way by [[cache-fresh?]], [[purge-old-cache-entries!]], and the EE refresh
   scheduler; bumping it here would let a crashed refresh silently extend the row's freshness (#76856)."
-  [query-hash lease-ms]
-  (pos? (query-processor.db/claim-cache-refresh-lease! query-hash lease-free-sentinel (ms-ago lease-ms) (t/offset-date-time))))
+  [query-hash :- bytes?
+   lease-ms   :- :int]
+  (pos? (query-cache/claim-refresh-lease! query-hash lease-free-sentinel (ms-ago lease-ms) (t/offset-date-time))))
 
-(defn delete-entry!
+(mu/defn delete-entry!
   "Delete the cache entry for `query-hash`, if one exists. Deleting the row also releases any held refresh lease, so
   after a refresh fails to save new results the outdated blob is neither served stale to lease losers nor treated as
   fresh for the rest of its window. Never throws: this runs during query result reduction, and a failed cleanup
   shouldn't fail a query that already ran successfully."
-  [^bytes query-hash]
+  [^bytes query-hash :- bytes?]
   (try
-    (query-processor.db/delete-cache-entry! query-hash)
+    (query-cache/delete-query-caches! [query-hash])
     (catch Throwable e
       (log/errorf "Error deleting outdated cache entry: %s" (ex-message e))))
   nil)
@@ -105,7 +118,7 @@
   {:pre [(number? max-age-seconds)]}
   (log/trace "Purging old cache entries.")
   (try
-    (query-processor.db/delete-cache-entries-updated-before! (seconds-ago max-age-seconds))
+    (query-cache/delete-query-caches-for-cleanup! (seconds-ago max-age-seconds))
     (catch Throwable e
       (log/errorf "Error purging old cache entries: %s" (ex-message e))))
   nil)
@@ -118,7 +131,7 @@
   (let [final-results (encryption/maybe-encrypt-for-stream results)
         timestamp     (t/offset-date-time)]
     (try
-      (query-processor.db/upsert-cache-entry! query-hash timestamp final-results)
+      (query-cache/upsert-query-cache! query-hash timestamp final-results)
       (catch Throwable e
         (log/errorf "Error saving query results to cache: %s" (ex-message e))))
     nil))

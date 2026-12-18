@@ -157,11 +157,11 @@
         (testing "an existing user gets a token with provisioning off"
           (mt/with-temporary-setting-values [jwt-user-provisioning-enabled? false]
             (is (=? {:access_token string?} (token! email)))))
-        (t2/update! :model/User user-id {:is_active false})
+        (t2/update! :model/User :id user-id {:is_active false})
         (testing "a deactivated user is refused with provisioning off, and reactivated with it on"
           (is (=? {:error "invalid_grant"} (refused)))
           (is (=? {:access_token string?} (token! email)))
-          (is (true? (t2/select-one-fn :is_active :model/User user-id))))))))
+          (is (true? (t2/select-one-fn :is_active :model/User :id user-id))))))))
 
 (deftest exchange-non-personal-user-test
   (testing "a JWT naming an API key's user or the internal user is refused, and leaves that user as it was"
@@ -174,8 +174,8 @@
                                                            {:request-options {:headers {"x-api-key"
                                                                                         (:unmasked_key api-key)}}}))
               state    (fn [user-id]
-                         [(t2/select-one :core_user :id user-id)
-                          (t2/select :auth_identity :user_id user-id {:order-by [:id]})])]
+                         [(t2/select-one (t2/table-name :model/User) :id user-id)
+                          (t2/select (t2/table-name :model/AuthIdentity) :user_id user-id {:order-by [:id]})])]
           (doseq [{:keys [id email]} [key-user
                                       (t2/select-one [:model/User :id :email] :id config/internal-mb-user-id)]]
             (testing email
@@ -377,6 +377,6 @@
                                                                                       (str "Bearer " access-token)}}})))))
       (testing "deactivating the user revokes the token"
         (is (some? (mcp-session access-token)))
-        (t2/update! :model/User (t2/select-one-pk :model/User :email email) {:is_active false})
+        (t2/update! :model/User :id (t2/select-one-pk :model/User :email email) {:is_active false})
         (is (=? {:error {:message "Invalid bearer token"}}
                 (:body (mcp-request 401 access-token nil "initialize" {:capabilities {}}))))))))

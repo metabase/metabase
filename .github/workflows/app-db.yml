@@ -2,6 +2,12 @@ name: App DB Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-app-db
@@ -18,15 +24,23 @@ env:
   PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: app-db.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all
+      filters: backend_all app_db_snapshot backend_deps
 
   app-db-matrix:
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
@@ -34,15 +48,22 @@ jobs:
       mysql: ${{ steps.versions.outputs.mysql }}
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
+      mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
     steps:
       - name: Select versions and shards to test
         id: versions
         uses: actions/github-script@v9
         env:
           RUN_ALL: ${{ needs.gate.outputs.force-run }}
+          MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
         with:
           script: | # js
-            const runAll = process.env.RUN_ALL === 'true';
+            const matchedFilters = JSON.parse(process.env.MATCHED_FILTERS || '[]');
+            // Run all DB versions on master/release/ci:run-all and when shared backend deps change (e.g. JDBC bumps).
+            const runAll = process.env.RUN_ALL === 'true' || matchedFilters.includes('backend_deps');
+            // The app DB snapshot drift comparison replays the whole changelog twice, so the migrations shard turns
+            // it on only when something that decides the migrated DB changed (see metabase.app-db.snapshot-test).
+            const snapshotDrift = matchedFilters.includes('app_db_snapshot');
 
             const versions = {
               mariadb: [
@@ -114,30 +135,43 @@ jobs:
               {
                 name: 'EE App DB Tests (Part 1)', // migrations shard
                 'build-static-viz': true,
+                'snapshot-drift': snapshotDrift ? 'true' : 'false',
                 'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
               },
-              {
-                name: 'EE App DB Tests (Part 2)',
-                'build-static-viz': true,
-                'test-args': `:only '"test"' :partition/total 2 :partition/index 0 :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
-              },
-              {
-                name: 'EE App DB Tests (Part 3)',
-                'build-static-viz': true,
-                'test-args': `:only '"test"' :partition/total 2 :partition/index 1 :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
-              },
             ];
+            // Everything else in `test`, in parts of equal test count: Part 2, Part 3 and Part 4. With two parts,
+            // each ran about 10,400 tests and the slowest took the whole 40 minutes of its job.
+            const partitions = 3;
+            for (let index = 0; index < partitions; index++) {
+              shards.push({
+                name: `EE App DB Tests (Part ${index + 2})`,
+                'build-static-viz': true,
+                'test-args': `:only '"test"' :partition/total ${partitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
+              });
+            }
             core.setOutput('shards', JSON.stringify(shards));
 
+            // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
+            // drift comparison also runs the migrations shard there.
+            const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
+            const legacyTimestampServer = versions.mariadb.find((version) => version.name === 'MariaDB 10.6');
+            const mariadbExtra = snapshotDrift && !runAll
+              ? [{ version: legacyTimestampServer, job: migrationsShard }]
+              : [];
+            core.info(`mariadb extra: ${mariadbExtra.map(({ version, job }) => `${version.name} ${job.name}`).join(', ')}`);
+            core.setOutput('mariadb-extra', JSON.stringify(mariadbExtra));
+
   be-tests-mariadb:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb) }}
         job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        # one extra version and shard pairing, outside the cross product above
+        include: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb-extra) }}
 
     services:
       mysql:
@@ -152,6 +186,8 @@ jobs:
           MARIADB_DATABASE: mb_test
     env:
       CI: 'true'
+      # true only in the migrations shard, and only when an app_db_snapshot path changed
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift || 'false' }}
       DRIVERS: mysql
       MB_DB_TYPE: mysql
       MB_DB_HOST: localhost
@@ -179,7 +215,7 @@ jobs:
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -190,9 +226,9 @@ jobs:
           test-args: ${{ matrix.job.test-args }}
 
   be-tests-mysql:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 40
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -212,6 +248,8 @@ jobs:
           MYSQL_DATABASE: mb_test
     env:
       CI: 'true'
+      # true only in the migrations shard, and only when an app_db_snapshot path changed
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift || 'false' }}
       DRIVERS: mysql
       MB_DB_TYPE: mysql
       MB_DB_HOST: localhost
@@ -248,8 +286,8 @@ jobs:
     steps: *app-db-test-steps
 
   be-tests-postgres:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-postgres'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -259,6 +297,8 @@ jobs:
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     env:
       CI: 'true'
+      # true only in the migrations shard, and only when an app_db_snapshot path changed
+      MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift || 'false' }}
       DRIVERS: postgres
       MB_DB_TYPE: postgres
       MB_DB_PORT: 5432
@@ -280,9 +320,12 @@ jobs:
     services:
       postgres:
         image: ${{ matrix.version.image }}
+        # disposable CI database: RAM-backed PGDATA avoids migration fsyncs across PG 14 and PG 18+
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust

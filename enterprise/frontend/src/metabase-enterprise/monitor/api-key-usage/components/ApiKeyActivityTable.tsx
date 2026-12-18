@@ -18,12 +18,12 @@ import {
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
-import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAdhocBreakoutQuery";
 import type { ApiKeyUsageFilters } from "metabase-enterprise/monitor/api-key-usage/query-utils";
 import {
   apiKeyMatchesScope,
   buildKeyActivityQuery,
 } from "metabase-enterprise/monitor/api-key-usage/query-utils";
+import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import type {
   CardMetadata,
   MetadataProvider,
@@ -238,6 +238,7 @@ function ApiKeyActivityTableInner({
         ) : (
           <TreeTable
             instance={treeTableInstance}
+            static
             hierarchical={false}
             ariaLabel={t`API keys`}
             emptyState={<MonitorEmptyState label={t`No key activity`} />}

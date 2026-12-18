@@ -103,7 +103,7 @@
 
 (deftest ^:parallel nested-module-team-attribution-test
   (testing "nested modules inherit their nearest configured team"
-    (is (= "Querying Platform" (log/ns->team* 'metabase.lib.schema.expression)))
+    (is (= "Querying" (log/ns->team* 'metabase.lib.schema.expression)))
     (is (= "UX West" (log/ns->team* 'metabase-enterprise.analytics.stats))))
   (testing "nested modules can override their ancestor's team"
     (is (= "Metabot" (log/ns->team* 'metabase.agent-lib.core))))
@@ -112,3 +112,28 @@
                           "metabase.lib.schema" 'lib.schema}]
       (is (= 'lib.schema
              (#'log/module-for-ns prefix->module 'metabase.lib.schema-test))))))
+
+(deftest ^:parallel metabase-context-test
+  (testing "it keeps only the entries with the mb- prefix, and removes only the prefix"
+    (is (= {"db-id" "1", "mb-twice" "2"}
+           (log/metabase-context {"mb-db-id" "1", "mb-mb-twice" "2", "trace_id" "abc", "not-mb-key" "x"}))))
+  (testing "it accepts a context with no entry"
+    (is (= {} (log/metabase-context {})))))
+
+(deftest bound-context-fn-test
+  (let [executor    (java.util.concurrent.Executors/newSingleThreadExecutor)
+        get-context #(select-keys (to-map (ThreadContext/getImmutableContext)) ["mb-db-id" "mb-own"])
+        on-thread   (fn [^Callable f] (.get (.submit executor f)))]
+    (try
+      (let [f (log/with-thread-context {:db-id 1}
+                (log/bound-context-fn get-context))]
+        (testing "the function runs on another thread with the log context of the thread that made it"
+          (is (= {"mb-db-id" "1"} (on-thread f))))
+        (testing "the next task on that thread does not have this log context"
+          (is (= {} (on-thread get-context))))
+        (testing "the function puts back the log context that its thread had"
+          (is (= [{"mb-db-id" "1"} {"mb-own" "x"}]
+                 (on-thread #(log/with-thread-context {:own "x"}
+                               [(f) (get-context)]))))))
+      (finally
+        (.shutdownNow executor)))))

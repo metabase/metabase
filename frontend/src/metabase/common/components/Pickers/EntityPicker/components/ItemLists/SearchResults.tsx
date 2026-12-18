@@ -7,7 +7,7 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { VirtualizedList } from "metabase/common/components/VirtualizedList";
 import { NoObjectError } from "metabase/common/components/errors/NoObjectError";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_LIBRARY, PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION, PLUGIN_LIBRARY } from "metabase/plugins";
 import {
   Box,
   Ellipsified,
@@ -104,8 +104,10 @@ export const SearchResults = ({
               label={
                 <Flex align="center">
                   <Ellipsified maw="21rem">{item.name} </Ellipsified>
-                  <PLUGIN_MODERATION.ModerationStatusIcon
-                    status={"moderated_status" in item && item.moderated_status}
+                  <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
+                    status={
+                      "moderated_status" in item ? item.moderated_status : null
+                    }
                     filled
                     size={14}
                     ml="0.5rem"
@@ -233,7 +235,7 @@ export function SearchScopeSelector() {
   const { setSearchScope, options: pickerOptions } = useOmniPickerContext();
   const searchScope = useCurrentSearchScope();
 
-  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryCollection();
+  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryQuery();
 
   const lastCollection = useGetLastCollection();
 
@@ -244,7 +246,7 @@ export function SearchScopeSelector() {
       : null,
     lastCollection
       ? {
-          label: truncateName(lastCollection.name, 20),
+          label: lastCollection.name,
           value: String(lastCollection.id),
         }
       : null,
@@ -266,6 +268,7 @@ export function SearchScopeSelector() {
     >
       <Text>{t`Where to search:`}</Text>
       <SegmentedControl
+        labelMaxWidth="20ch"
         value={searchScope ? String(searchScope) : "all"}
         // Unjustified type cast. FIXME
         onChange={(newValue) => setSearchScope(newValue as SearchScope)}
@@ -274,10 +277,3 @@ export function SearchScopeSelector() {
     </Flex>
   );
 }
-
-const truncateName = (name: string, maxLength: number) => {
-  if (name.length <= maxLength) {
-    return name;
-  }
-  return name.slice(0, maxLength - 1) + "…";
-};

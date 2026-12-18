@@ -1,5 +1,6 @@
 ---
 title: "AI in Metabase"
+summary: Set up and control AI in Metabase, including Metabot in the app and in Slack, AI providers, usage limits, and the MCP server for AI clients.
 ---
 
 # AI in Metabase
@@ -34,7 +35,7 @@ Add standing instructions for Metabot's tools.
 
 ## [Agent API](./agent-api.md)
 
-A REST API for building headless, agentic BI applications on top of Metabase's semantic layer.
+A deprecated REST API for building headless, agentic BI applications on top of Metabase's semantic layer. Use the MCP server instead.
 
 ## [MCP server](./mcp.md)
 

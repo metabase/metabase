@@ -186,6 +186,13 @@ export type NotificationTickSendEntry = {
   channels: NotificationChannelSendEntry[];
 };
 
+export type SendNotificationStatus = "sent" | "skipped";
+
+export type SendNotificationResponse = {
+  status: SendNotificationStatus;
+  skip_reason?: string | null;
+};
+
 export type AdminNotificationSortColumn =
   | "id"
   | "last_send"
@@ -259,4 +266,9 @@ export type UnsubscribeRequest = {
 export type UnsubscribeResponse = {
   status?: string;
   title: string;
+  undo_token: string;
 };
+
+export type UndoUnsubscribeRequest = { undo_token: string };
+
+export type UndoUnsubscribeResponse = Omit<UnsubscribeResponse, "undo_token">;

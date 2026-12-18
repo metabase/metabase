@@ -1,0 +1,167 @@
+name: Card question
+entity_id: denormalized_00000007
+creator_id: user@example.com
+display: table
+embedding_params: {}
+parameters: []
+parameter_mappings: []
+dataset_query:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    breakout:
+    - - field
+      - base-type: type/DateTime
+        case-sensitive: false
+        database-type: text
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        display-name: text
+        effective-type: type/DateTime
+        include-current: false
+        inherited-temporal-unit: day
+        join-alias: text
+        name: text
+        original-temporal-unit: day
+        source-field:
+        - Fixture Database
+        - text
+        - text
+        - text
+        source-field-join-alias: text
+        source-field-name: text
+        temporal-unit: day
+        lib/expression-name: text
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        lib/source-name: text
+      - text
+    expressions:
+    - - absolute-datetime
+      - base-type: type/DateTime
+        case-sensitive: false
+        database-type: text
+        default:
+        - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        display-name: text
+        effective-type: type/DateTime
+        include-current: false
+        inherited-temporal-unit: day
+        join-alias: text
+        name: text
+        source-field:
+        - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+        lib/source-name: text
+      - '2024-01-02'
+      - default
+    fields:
+    - - aggregation
+      - {}
+      - 00000000-0000-4000-8000-000000000001
+    filters:
+    - '2024-01-02T03:04:05Z'
+    joins:
+    - alias: Join 9
+      conditions:
+      - - =
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+      stages:
+      - native: text
+        lib/type: mbql.stage/native
+      lib/type: mbql/join
+    order-by:
+    - - desc
+      - {}
+      - - aggregation
+        - {}
+        - 00000000-0000-4000-8000-000000000001
+    page:
+      items: 1
+      page: 1
+    pivot:
+      columns: []
+      rows: []
+    source-card: card_0000000000000000
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+result_metadata:
+- name: text
+  settings:
+    card.title: null
+    click_behavior: null
+    column_settings: null
+    funnel.dimension: null
+    funnel.metric: null
+    funnel.rows: null
+    link: null
+    map.latitude_column: null
+    map.longitude_column: null
+    map.region: null
+    pie.percent_visibility: null
+    pivot.condense_duplicate_totals: null
+    pivot.show_column_totals: null
+    pivot.show_row_totals: null
+    pivot_table.collapsed_rows: null
+    pivot_table.column_split: null
+    scalar.field: null
+    scalar.segments: null
+    table.cell_column: null
+    table.column_formatting: null
+    table.column_widths: null
+    table.columns: null
+    table.pivot: null
+    table.pivot_column: null
+    unexpected: true
+- name: text
+- name: text
+- name: text
+  settings:
+    card_id: null
+    database: null
+    field: null
+    source-table: null
+- display_name: null
+  fk_target_field_id: null
+  id: null
+  name: text
+  visibility_type: null
+- name: text
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

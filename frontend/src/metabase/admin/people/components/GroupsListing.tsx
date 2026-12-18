@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { useDisclosure } from "@mantine/hooks";
 import { useState } from "react";
 import { jt, t } from "ttag";
@@ -25,8 +26,10 @@ import {
   Icon,
   Input,
   Menu,
+  Text,
   UnstyledButton,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { KEYCODE_ENTER } from "metabase/utils/keyboard";
 import type { ApiKey, GroupInfo } from "metabase-types/api";
 
@@ -98,16 +101,18 @@ function DeleteGroupModal({
         ? t`Are you sure you want remove this group and its API key?`
         : t`Are you sure you want remove this group and its API keys?`;
 
-  const message = hasApiKeys
-    ? jt`All members of this group will lose any permissions settings they have based on this group, and its related API keys will be deleted. You can ${(
-        <Link
-          key="link"
-          to="/admin/settings/authentication/api-keys"
-          variant="brand"
-        >{t`move the API keys to another group`}</Link>
-      )}.`
-    : t`Are you sure? All members of this group will lose any permissions settings they have based on this group.
-              This can't be undone.`;
+  const message = hasApiKeys ? (
+    <Text c="text-secondary">{jt`All members of this group will lose any permissions settings they have based on this group, and its related API keys will be deleted. You can ${(
+      <Link
+        key="link"
+        to="/admin/settings/authentication/api-keys"
+        variant="brand"
+      >{t`move the API keys to another group`}</Link>
+    )}.`}</Text>
+  ) : (
+    t`Are you sure? All members of this group will lose any permissions settings they have based on this group.
+              This can't be undone.`
+  );
 
   const confirmButtonText =
     apiKeysCount === 0
@@ -148,7 +153,7 @@ function ActionsPopover({
       <Menu shadow="sm" width={200} position="bottom-end">
         <Menu.Target>
           <UnstyledButton aria-label={`group-action-button`}>
-            <Icon c="text-disabled" name="ellipsis" />
+            <Icon c="text-secondary" name="ellipsis" />
           </UnstyledButton>
         </Menu.Target>
         <Menu.Dropdown>
@@ -305,7 +310,7 @@ const ApiKeyCount = ({ apiKeys }: { apiKeys: ApiKey[] }) => {
     return null;
   }
   return (
-    <Box component="span" c="text-disabled">
+    <Box component="span" c="text-secondary">
       {apiKeys.length === 1
         ? t` (includes 1 API key)`
         : t` (includes ${apiKeys.length} API keys)`}
@@ -528,7 +533,11 @@ export const GroupsListing = (props: GroupsListingProps) => {
       }
       description={
         props.description ??
-        t`You can use groups to control your users' access to your data. Put users in groups and then go to the Permissions section to control each group's access. The Administrators and All Users groups are special default groups that can't be removed.`
+        jt`You can use groups to control your users' access to your data. Put users in groups and then ${(
+          <Link key="permissions" to={Urls.adminPermissions()} variant="brand">
+            {t`go to the Permissions section`}
+          </Link>
+        )} to control each group's access. The Administrators and All Users groups are special default groups that can't be removed.`
       }
     >
       <GroupsTable

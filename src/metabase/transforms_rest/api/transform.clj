@@ -4,6 +4,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.request.core :as request]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms-rest.api.transform-dag-run :as transforms.dag-run]
@@ -11,10 +12,15 @@
    [metabase.transforms-rest.api.transform-tag]
    [metabase.transforms-rest.api.util :as transforms-rest.api.u]
    [metabase.transforms-rest.db :as transforms-rest.db]
+   [metabase.transforms-rest.schema :as transforms-rest.schema]
    [metabase.transforms.core :as transforms.core]
+   [metabase.transforms.models.transform :as transform]
+   [metabase.transforms.models.transform-run-cancelation :as transform-run-cancelation]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.util :as transforms.u]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru LocalizedString]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2])
@@ -29,9 +35,6 @@
 (mr/def ::transform-source ::transforms.schema/transform-source)
 
 (mr/def ::transform-target ::transforms.schema/transform-target)
-
-(mr/def ::run-trigger
-  [:enum "none" "global-schedule"])
 
 (def ^:private CreatorResponse
   [:map {:closed true}
@@ -67,7 +70,7 @@
    [:message [:maybe :string]]
    [:user_id [:maybe pos-int?]]
    [:transform_name {:optional true} [:maybe :string]]
-   [:transform_entity_id {:optional true} [:maybe :string]]
+   [:transform_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:job_run_id {:optional true} [:maybe pos-int?]]
    [:dag_run_id {:optional true} [:maybe pos-int?]]
    [:checkpoint_filter_field_id {:optional true} [:maybe pos-int?]]
@@ -86,7 +89,7 @@
    [:source_type :keyword]
    [:source_database_id {:optional true} [:maybe pos-int?]]
    [:source_readable {:optional true} [:maybe :boolean]]
-   [:entity_id [:maybe :string]]
+   [:entity_id [:maybe ms/NanoIdString]]
    [:created_at :any]
    [:updated_at :any]
    [:creator_id pos-int?]
@@ -104,7 +107,7 @@
    [:last_checkpoint_value {:optional true} [:maybe :string]]
    [:can_read {:optional true} :boolean]
    [:can_write {:optional true} :boolean]
-   [:can_execute {:optional true} :boolean]
+   [:can_run {:optional true} :boolean]
    ;; Index methods requestable on the target table (driver capability); nil when unsupported. Set only by GET /:id.
    ;; Referenced by registry keyword (not a require) to avoid a transforms-rest -> driver module dependency; the schema
    ;; is registered by `metabase.driver`, which is loaded well before any response is coerced.
@@ -122,7 +125,7 @@
    [:message [:maybe :string]]
    [:user_id [:maybe pos-int?]]
    [:transform_name {:optional true} [:maybe :string]]
-   [:transform_entity_id {:optional true} [:maybe :string]]
+   [:transform_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:job_run_id {:optional true} [:maybe pos-int?]]
    [:dag_run_id {:optional true} [:maybe pos-int?]]
    [:checkpoint_filter_field_id {:optional true} [:maybe pos-int?]]
@@ -160,7 +163,7 @@
     [:last-run-statuses {:optional true} [:maybe (ms/QueryVectorOf [:enum "started" "succeeded" "failed" "timeout"])]]
     [:tag-ids {:optional true} [:maybe (ms/QueryVectorOf ms/IntGreaterThanOrEqualToZero)]]
     [:database-id {:optional true} [:maybe ms/PositiveInt]]]]
-  (transforms.core/get-transforms query-params))
+  (map #(update % :last_run transforms-base.u/present-run) (transforms.core/get-transforms query-params)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -174,26 +177,24 @@
             [:description {:optional true} [:maybe :string]]
             [:source ::transforms.schema/transform-source]
             [:target ::transforms.schema/transform-target]
-            [:run_trigger {:optional true} ::run-trigger]
+            [:run_trigger {:optional true} ::transforms.schema/run-trigger]
             [:tag_ids {:optional true} [:sequential ms/PositiveInt]]
             [:collection_id {:optional true} [:maybe ms/PositiveInt]]
             [:owner_user_id {:optional true} [:maybe ms/PositiveInt]]
             [:owner_email {:optional true} [:maybe :string]]]]
-  (transforms.core/check-feature-enabled! body)
+  (transforms.core/check-feature-enabled! (transforms.u/->definition body))
   (api/create-check :model/Transform body)
-  (transforms.core/check-database-feature body)
-  (transforms.core/validate-incremental-column-type! body)
-  (api/check (not (transforms-base.u/target-table-exists? body))
-             409
-             (deferred-tru "A table with that name already exists."))
   (-> (transforms.core/create-transform! body)
       transforms.u/add-source-readable))
 
 (api.macros/defendpoint :get "/:id" :- TransformResponse
-  "Get a specific transform."
+  "Get a specific transform. `id` is a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (transforms.core/get-transform id))
+                    [:id ms/IdOrEntityId]]]
+  (let [transform (transforms.core/get-transform (eid-translation/->id-or-404 :model/Transform id))]
+    (-> transform
+        (u/update-some :last_run transforms-base.u/present-run)
+        (assoc :requestable_indexes (transforms.core/requestable-indexes (transforms.u/->definition transform))))))
 
 (api.macros/defendpoint :get "/:id/dependencies" :- [:sequential TransformResponse]
   "Get the dependencies of a specific transform."
@@ -204,7 +205,7 @@
         {graph :dependencies} (transforms.core/transform-ordering #{id} (vals id->transform))
         dep-ids         (get graph id)
         dependencies    (map id->transform dep-ids)]
-    (->> (t2/hydrate dependencies :creator :owner :can_read :can_write :can_execute)
+    (->> (t2/hydrate dependencies :creator :owner :can_read :can_write :can_run)
          transforms.u/add-source-readable)))
 
 (api.macros/defendpoint :get "/run" :- [:map {:closed true}
@@ -213,6 +214,7 @@
                                         [:offset :int]
                                         [:total :int]]
   "Get transform runs based on a set of filter params."
+  {:paging [:limit :offset]}
   [_route-params
    query-params :-
    [:map {:closed true}
@@ -263,20 +265,20 @@
 
   `types` selects which kinds to include (all by default); `transform-ids` narrows to runs that ran
   any of the given transforms. The remaining filters work as in `GET /run`."
+  {:paging [:limit :offset]}
   [_route-params
    query-params :-
    [:map {:closed true}
-    [:types {:optional true} [:maybe (ms/QueryVectorOf [:enum "job" "dag" "transform"])]]
+    [:types {:optional true} [:maybe (ms/QueryVectorOf (ms/enum-decode-keyword [:job :dag :transform]))]]
     [:statuses {:optional true} [:maybe (ms/QueryVectorOf [:enum "started" "succeeded" "failed" "timeout" "canceled" "canceling"])]]
     [:run-methods {:optional true} [:maybe (ms/QueryVectorOf [:enum "manual" "cron"])]]
     [:start-time {:optional true} [:maybe ms/NonBlankString]]
     [:end-time {:optional true} [:maybe ms/NonBlankString]]
     [:transform-ids {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
-    [:sort-column {:optional true} [:maybe [:enum "start_time" "end_time"]]]
-    [:sort-direction {:optional true} [:maybe [:enum "asc" "desc"]]]]]
+    [:sort-column {:optional true} [:maybe (ms/enum-decode-keyword [:start_time :end_time])]]
+    [:sort-direction {:optional true} [:maybe (ms/enum-decode-keyword [:asc :desc])]]]]
   (api/check-data-studio-access)
   (-> (transforms.core/paged-run-summaries (assoc query-params
-                                                  :types  (map keyword (:types query-params))
                                                   :offset (request/offset)
                                                   :limit  (request/limit)))
       (update :data transforms.core/present-run-summaries)))
@@ -291,28 +293,29 @@
       transforms-base.u/present-run))
 
 (api.macros/defendpoint :put "/:id" :- TransformResponse
-  "Update a transform."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+  "Update a transform. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]
    _query-params
    body :- [:map {:closed true}
             [:name {:optional true} :string]
             [:description {:optional true} [:maybe :string]]
             [:source {:optional true} ::transforms.schema/transform-source]
             [:target {:optional true} ::transforms.schema/transform-target]
-            [:run_trigger {:optional true} ::run-trigger]
+            [:run_trigger {:optional true} ::transforms.schema/run-trigger]
             [:tag_ids {:optional true} [:sequential ms/PositiveInt]]
             [:collection_id {:optional true} [:maybe ms/PositiveInt]]
             [:owner_user_id {:optional true} [:maybe ms/PositiveInt]]
             [:owner_email {:optional true} [:maybe :string]]]]
-  (api/write-check :model/Transform id)
-  (transforms.core/update-transform! id body))
+  (let [id (eid-translation/->id-or-404 :model/Transform id-or-entity-id)]
+    (api/write-check :model/Transform id)
+    (transforms.core/update-transform! id body)))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
-  "Delete a transform."
+  "Delete a transform. `id` is a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (transforms.core/delete-transform! (api/write-check :model/Transform id)))
+                    [:id ms/IdOrEntityId]]]
+  (transforms.core/delete-transform! (api/write-check :model/Transform (eid-translation/->id-or-404 :model/Transform id))))
 
 (api.macros/defendpoint :delete "/:id/table" :- :nil
   "Delete a transform's output table."
@@ -322,40 +325,68 @@
   (transforms-base.u/delete-target-table-by-id! id)
   nil)
 
-(api.macros/defendpoint :post "/:id/cancel" :- :nil
-  "Cancel the current run for a given transform."
+(api.macros/defendpoint :delete "/collection/:id" :- :nil
+  "Delete a transforms folder, its subfolders and every transform in them. With `delete-tables`, also drop their
+  output tables."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (let [transform (api/write-check :model/Transform id)
+                    [:id ms/PositiveInt]]
+   {:keys [delete-tables]} :- [:map {:closed true}
+                               [:delete-tables {:default false} [:maybe ms/BooleanValue]]]]
+  (transforms.core/delete-transforms-folder! (api/write-check :model/Collection id) (boolean delete-tables)))
+
+(defn- check-can-run
+  "Returns `transform`. Throws a 403 unless its `:can_run` is true for the current user."
+  [transform]
+  (api/check-403 (:can_run (t2/hydrate transform :can_run)))
+  transform)
+
+(api.macros/defendpoint :post "/:id/cancel" :- :nil
+  "Cancel the current run for a given transform.
+
+  A cancel is a request, which the process that executes the run acts on. With `force`, the run is finished at once,
+  with no wait for that process. That is for a run whose process is gone, which nothing else finishes on an instance
+  that runs with its scheduler disabled; until it is finished, the transform can not run again. Only a superuser may
+  force: a forced run that a live process still executes is marked canceled while its work goes on."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   {:keys [force]} :- [:map {:closed true}
+                       [:force {:default false} [:maybe ms/BooleanValue]]]]
+  (let [transform (check-can-run (api/read-check :model/Transform id))
         run       (api/check-404 (transforms.core/running-run-for-transform-id id))]
-    (transforms.core/mark-cancel-started-run! (:id run))
-    (when (transforms-base.u/python-transform? transform)
-      ;; The cancelation row was just inserted with DB `current_timestamp`; `now` is within a
-      ;; few ms of that and fine for the latency histogram, and avoids the perf/complexity cost of
-      ;; getting the exact timestamp back out of the DB.
-      (transforms.core/cancel-run! run (OffsetDateTime/now))))
+    (if force
+      (do
+        (api/check-superuser)
+        (transforms.core/force-cancel-run! run))
+      (do
+        (transform-run-cancelation/mark-cancel-started-run! (:id run))
+        (when (transforms-base.u/python-transform? transform)
+          ;; The cancelation row was just inserted with DB `current_timestamp`; `now` is within a
+          ;; few ms of that and fine for the latency histogram, and avoids the perf/complexity cost of
+          ;; getting the exact timestamp back out of the DB.
+          (transforms.core/cancel-run! run (OffsetDateTime/now))))))
   nil)
 
 (api.macros/defendpoint :post "/:id/reset-checkpoint" :- :nil
   "Reset the stored checkpoint for an incremental transform."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
-  (api/write-check :model/Transform id)
-  (transforms-rest.db/reset-checkpoint! id)
+  (check-can-run (api/read-check :model/Transform id))
+  (transform/update-transforms! [{:id id :last_checkpoint_value nil}])
   nil)
 
-(defn- check-feature-and-lock!
+(mu/defn- check-feature-and-lock! :- :nil
   "Check that the transform's premium features are enabled and that transforms are not locked by the
   trial quota."
-  [transform]
-  (transforms.core/check-feature-enabled! transform)
-  (api/check (not (transforms.core/transform-locked? transform))
+  [transform :- ::transforms.schema/transform]
+  (transforms.core/check-feature-enabled! (transforms.u/->definition transform))
+  (api/check (not (transforms.core/transform-locked? (transforms.u/->definition transform)))
              [402 {:message    (deferred-tru "Transforms are temporarily locked because the trial quota has been reached.")
-                   :error-code "metabase_transforms_locked"}]))
+                   :error-code "metabase_transforms_locked"}])
+  nil)
 
-(defn run-transform!
+(mu/defn run-transform! :- ::transforms-rest.schema/async-run-response
   "Run a transform. Returns a 202 response with run_id.
    The transform must already be fetched and validated."
-  [transform]
+  [transform :- ::transforms.schema/transform]
   (check-feature-and-lock! transform)
   (transforms-rest.api.u/async-run-response
    (deferred-tru "Transform run started")
@@ -373,7 +404,7 @@
   "Run a transform."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (run-transform! (api/read-check :model/Transform id)))
+  (run-transform! (check-can-run (api/read-check :model/Transform id))))
 
 (api.macros/defendpoint :post "/:id/run-dag" :- [:map
                                                  [:status [:= 202]]
@@ -392,7 +423,7 @@
    _query-params
    {:keys [direction]} :- [:map {:closed true}
                            [:direction (ms/enum-decode-keyword transforms.dag-run/dag-directions)]]]
-  (check-feature-and-lock! (api/write-check :model/Transform id))
+  (check-feature-and-lock! (check-can-run (api/read-check :model/Transform id)))
   (transforms-rest.api.u/async-run-response
    (deferred-tru "DAG run started")
    :dag_run_id

@@ -1,7 +1,9 @@
 import { version as reactVersion, useEffect } from "react";
 
-// Raise this when the SDK bundle starts to need a newer React major.
-const MINIMUM_SUPPORTED_REACT_MAJOR_VERSION = 18;
+// Raise these when the SDK bundle starts to need a newer React. Mantine 9 uses
+// useEffectEvent and Activity, which React 19.2 added.
+const MINIMUM_SUPPORTED_REACT_MAJOR_VERSION = 19;
+const MINIMUM_SUPPORTED_REACT_VERSION = "19.2";
 
 export function getHostReactMajorVersion(): number | null {
   const majorVersion = parseInt(reactVersion, 10);
@@ -17,13 +19,27 @@ export function isHostReactVersionSupported(): boolean {
 
   return (
     majorVersion === null ||
-    majorVersion >= MINIMUM_SUPPORTED_REACT_MAJOR_VERSION
+    (majorVersion >= MINIMUM_SUPPORTED_REACT_MAJOR_VERSION &&
+      !isDeprecatedReactVersion(getHostReactVersion()))
   );
 }
 
+export function getHostReactVersion(): string {
+  return reactVersion ?? "unknown";
+}
+
+// 19.2.0 prereleases, like the canary Next 15 bundles, lack what Mantine 9 needs.
+export function isDeprecatedReactVersion(version: string): boolean {
+  return /^(18\.|19\.([01]\.|2\.0-))/.test(version);
+}
+
 export function getUnsupportedReactVersionMessage(): string {
+  const version = getHostReactVersion();
+  const nextHint = version.includes("-")
+    ? " If it uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary."
+    : "";
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown on an unsupported host React version
-  return `The Metabase modular embedding SDK requires React ${MINIMUM_SUPPORTED_REACT_MAJOR_VERSION} or newer, but this application is running React ${getHostReactMajorVersion()}. Upgrade your application to React ${MINIMUM_SUPPORTED_REACT_MAJOR_VERSION} to display embedded content.`;
+  return `The Metabase modular embedding SDK requires React ${MINIMUM_SUPPORTED_REACT_VERSION} or later, but this application is running React ${version}. Upgrade your application to React ${MINIMUM_SUPPORTED_REACT_VERSION} or later to display embedded content.${nextHint}`;
 }
 
 let hasLoggedUnsupportedReactVersion = false;

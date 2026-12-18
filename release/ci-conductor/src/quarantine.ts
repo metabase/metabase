@@ -186,14 +186,15 @@ export function junitFailuresToFailedTests(
 }
 
 /**
- * Fetch the quarantine list for `suite` from ci-conductor. The reporter POSTs to
+ * Fetch the quarantine list for `suite` in this repo (`GITHUB_REPOSITORY`,
+ * defaulting to metabase/metabase) from ci-conductor. The reporter POSTs to
  * `.../webhooks/failed-tests`; the list lives at `.../api/quarantine` on the same
  * host. Transport errors, timeouts, 429s and 5xx are retried with backoff; a 4xx
  * is the request's own fault and returns straight away. Returns null (not an
  * empty list) when it can't be retrieved, so the caller can tell "nothing
- * quarantined" from "couldn't check". Never throws. Logs the path and suite only
- * — never the host (public repo) or the secret. The retry policy is fixed rather
- * than injectable: the tests drive it on fake timers, so there's nothing to
+ * quarantined" from "couldn't check". Never throws. Logs the path, suite and
+ * repo only — never the host (public repo) or the secret. The retry policy is fixed rather
+ * than injectable: the tests stub `fetchWithRetry`, so there's nothing to
  * shorten for them.
  */
 export async function fetchQuarantine(opts: {
@@ -203,7 +204,11 @@ export async function fetchQuarantine(opts: {
 }): Promise<QuarantineList | null> {
   const { baseUrl, suite, secret } = opts;
   const base = baseUrl.replace(/\/+$/, "");
-  const url = `${base}/api/quarantine?suite=${encodeURIComponent(suite)}`;
+  // ci-conductor serves several repos, so the list is scoped by repo as well as
+  // suite. `||` so a blank GITHUB_REPOSITORY (local runs) still names this repo.
+  const repo = process.env.GITHUB_REPOSITORY || "metabase/metabase";
+  const query = `suite=${encodeURIComponent(suite)}&repo=${encodeURIComponent(repo)}`;
+  const url = `${base}/api/quarantine?${query}`;
   const headers: Record<string, string> = secret
     ? { "x-internal-secret": secret }
     : {};
@@ -219,7 +224,7 @@ export async function fetchQuarantine(opts: {
       shouldRetry: (res) => {
         if (!res.ok) {
           log(
-            `🛑 GET /api/quarantine?suite=${suite} → ${res.status} ${res.statusText}`,
+            `🛑 GET /api/quarantine?suite=${suite}&repo=${repo} → ${res.status} ${res.statusText}`,
           );
         }
         // A 4xx (bad secret, unknown suite) answers the same way every time.

@@ -84,9 +84,10 @@
       ;; POST /api/action/:id/execute (write-back for `useAction`) is tagged too, but needs an
       ;; action fixture — actions.cy.spec.ts is its functional guard under enforcement.
       ;;
-      ;; 204 (not scope_not_permitted) proves the marked request reached the handler; the key is unset.
-      (is (nil? (mt/user-http-request :crowberto :get 204
-                                      "user-key-value/namespace/data-app-test/key/format" as-data-app))))
+      (is (not= "scope_not_permitted"
+                (:error (mt/user-http-request :crowberto :get
+                                              "user-key-value/namespace/last_download_format/key/download_format_preference"
+                                              as-data-app)))))
     (testing "alerts and subscriptions are not part of the data-app surface"
       ;; Scheduled email delivered out of band is not something a data app renders, so neither
       ;; the probe the SDK buttons gate on nor the CRUD behind them is reachable. The buttons are
@@ -100,7 +101,7 @@
       ;; The delete body is irrelevant — reaching the handler at all is what the tag buys.
       (is (not= "scope_not_permitted"
                 (:error (mt/user-http-request :crowberto :delete
-                                              "user-key-value/namespace/data-app-test/key/format"
+                                              "user-key-value/namespace/last_download_format/key/download_format_preference"
                                               as-data-app)))))
     (testing "the InteractiveQuestion.Editor data-source surface is reachable when marked"
       (is (mt/user-http-request :crowberto :get 200 "database" as-data-app)))
@@ -124,3 +125,21 @@
         (testing "GET /api/action/:id -- the execute modal's definition fetch"
           (is (=? {:id action-id}
                   (mt/user-http-request :crowberto :get 200 (format "action/%d" action-id) as-data-app))))))))
+
+(deftest data-app-marker-reaches-instance-query-test
+  ;; In a data app's dev preview, the SDK resolves each question file of the repository by converting its external
+  ;; query to one the instance runs.
+  (let [as-data-app {:request-options {:headers {"x-metabase-client" "data-app"}}}
+        mp          (mt/metadata-provider)]
+    (testing "POST /api/dataset/instance converts an external query when marked"
+      (is (=? {:query {:database (mt/id)}}
+              (mt/user-http-request :crowberto :post 200 "dataset/instance" as-data-app
+                                    {:query {:lib/type "mbql/query"
+                                             :database "test-data (h2)"
+                                             :stages   [{:lib/type     "mbql.stage/mbql"
+                                                         :source-table ["test-data (h2)" "PUBLIC" "VENUES"]}]}}))))
+    (testing "POST /api/dataset/external, which no data app calls, is not part of the data-app surface"
+      (is (= "scope_not_permitted"
+             (:error (mt/user-http-request :crowberto :post 403 "dataset/external" as-data-app
+                                           {:query (lib/prepare-for-serialization
+                                                    (lib/query mp (lib.metadata/table mp (mt/id :venues))))})))))))

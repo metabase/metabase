@@ -1,5 +1,4 @@
 import { createSelector } from "@reduxjs/toolkit";
-import { getIn } from "icepick";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -23,14 +22,21 @@ import {
 } from "metabase/permissions";
 import { PLUGIN_TENANTS } from "metabase/plugins";
 import type { ExpandedCollection, State } from "metabase/redux/store";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
 import type {
   CollectionId,
   CollectionPermissions,
-  DataPermissionValue,
   Group as GroupType,
 } from "metabase-types/api";
-import { DataPermission, DataPermissionType } from "metabase-types/api";
+import {
+  DataPermission,
+  DataPermissionType,
+  DataPermissionValue,
+} from "metabase-types/api";
 
 export const tenantSpecificCollectionsQuery = {
   "exclude-other-user-collections": true,
@@ -62,8 +68,11 @@ export const getCurrentTenantSpecificCollectionId = (
     : parseInt(String(props.params.collectionId));
 };
 
-const getTenantSpecificRootCollectionTreeItem = () => {
-  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION);
+const getTenantSpecificRootCollectionTreeItem = (opts: {
+  isRemoteSyncEnabled: boolean;
+  isRemoteSyncMarkOfficial: boolean;
+}) => {
+  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, opts);
   return {
     ...ROOT_COLLECTION,
     name: t`Root tenant collection`,
@@ -79,10 +88,18 @@ const getTenantSpecificCollections = (state: State) => {
   return queryState?.data ?? [];
 };
 
-const getTenantSpecificCollectionsTree = () => {
-  // Only show the single "Root tenant collection" in the sidebar
-  return [getTenantSpecificRootCollectionTreeItem()];
-};
+const getTenantSpecificCollectionsTree = createSelector(
+  [getIsRemoteSyncEnabled, getIsRemoteSyncMarkOfficial],
+  (isRemoteSyncEnabled, isRemoteSyncMarkOfficial) => {
+    // Only show the single "Root tenant collection" in the sidebar
+    return [
+      getTenantSpecificRootCollectionTreeItem({
+        isRemoteSyncEnabled,
+        isRemoteSyncMarkOfficial,
+      }),
+    ];
+  },
+);
 
 export const getTenantSpecificCollectionsSidebar = createSelector(
   getTenantSpecificCollectionsTree,
@@ -130,7 +147,10 @@ const getTenantSpecificCollectionPermission = (
   permissions: CollectionPermissions,
   groupId: number,
   collectionId: CollectionId,
-) => getIn(permissions, [groupId, collectionId]) || "none";
+): DataPermissionValue =>
+  // Collection permission levels ("write", "read", "none") are a subset of
+  // the values the permission editor models with `DataPermissionValue`.
+  (permissions[groupId]?.[collectionId] || "none") as DataPermissionValue;
 
 export const getTenantSpecificCollectionsPermissionEditor = createSelector(
   getTenantSpecificCollectionsPermissions,
@@ -158,7 +178,7 @@ export const getTenantSpecificCollectionsPermissionEditor = createSelector(
               defaultGroup.id,
               collection.id,
             )
-          : "none";
+          : DataPermissionValue.NONE;
 
         if (!defaultGroup) {
           return null;
@@ -257,11 +277,15 @@ function getTenantSpecificCollectionWarning(
     ),
   );
   if (
-    collectionPerm === "none" &&
-    (descendentPerms.has("read") || descendentPerms.has("write"))
+    collectionPerm === DataPermissionValue.NONE &&
+    (descendentPerms.has(DataPermissionValue.READ) ||
+      descendentPerms.has(DataPermissionValue.WRITE))
   ) {
     return t`This group has permission to view at least one subcollection of this collection.`;
-  } else if (collectionPerm === "read" && descendentPerms.has("write")) {
+  } else if (
+    collectionPerm === DataPermissionValue.READ &&
+    descendentPerms.has(DataPermissionValue.WRITE)
+  ) {
     return t`This group has permission to edit at least one subcollection of this collection.`;
   }
 }

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { t } from "ttag";
 
 import {
@@ -51,7 +52,7 @@ function ActionButtonView({
       className={S.actionButton}
       p={0}
       h={isFullHeight ? "100%" : undefined}
-      bd={focus ? "2px solid var(--mb-color-input-focus)" : undefined}
+      bd={focus ? "2px solid var(--mb-color-border-brand)" : undefined}
       variant={buttonVariant}
       color={color}
       disabled={!!disabled}

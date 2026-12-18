@@ -19,7 +19,7 @@ import {
 
 import { ActivityTimelineCard } from "./ActivityTimelineCard";
 
-const DASHBOARD_ID = 10;
+const CARD_ID = 10;
 
 const CREATED = createMockRevision({
   id: 1,
@@ -50,24 +50,28 @@ type SetupOpts = {
   revisions?: Revision[];
   moderationReviews?: ModerationReview[];
   canWrite?: boolean;
+  isSyncedContentOfficial?: boolean;
 };
 
 function setup({
   revisions = [RENAMED, CREATED],
   moderationReviews = [],
   canWrite = true,
+  isSyncedContentOfficial = false,
 }: SetupOpts = {}) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ content_verification: true }),
+    "git-sync-enabled": isSyncedContentOfficial,
+    "git-sync-mark-official": isSyncedContentOfficial,
   });
-  setupEnterpriseOnlyPlugin("moderation");
-  setupEntityRevisionsEndpoint("dashboard", DASHBOARD_ID, revisions);
+  setupEnterpriseOnlyPlugin("content_verification");
+  setupEntityRevisionsEndpoint("card", CARD_ID, revisions);
   setupRevertRevisionEndpoint(CREATED);
 
   renderWithProviders(
     <ActivityTimelineCard
-      entity="dashboard"
-      id={DASHBOARD_ID}
+      entity="card"
+      id={CARD_ID}
       moderationReviews={moderationReviews}
       canWrite={canWrite}
       data-testid="history-list"
@@ -97,6 +101,14 @@ describe("ActivityTimelineCard", () => {
     expect(events[2]).toHaveTextContent("You created this");
   });
 
+  it("hides moderation events when synced content is official", async () => {
+    setup({ moderationReviews: [VERIFIED], isSyncedContentOfficial: true });
+
+    const events = await findEvents();
+    expect(events).toHaveLength(2);
+    expect(screen.queryByText(/verified this/)).not.toBeInTheDocument();
+  });
+
   it("reverts to an older revision of the entity", async () => {
     setup();
 
@@ -110,8 +122,8 @@ describe("ActivityTimelineCard", () => {
     );
     const call = fetchMock.callHistory.lastCall("path:/api/revision/revert");
     expect(await call?.request?.json()).toEqual({
-      entity: "dashboard",
-      id: DASHBOARD_ID,
+      entity: "card",
+      id: CARD_ID,
       revision_id: CREATED.id,
     });
   });

@@ -15,8 +15,10 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as ingestion]
+   [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
    [metabase.search.task.search-index :as task.search-index]
+   [metabase.settings.core :as setting]
    [metabase.task.core :as task]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -127,11 +129,7 @@
     {:message (search/init-index! {:force-reset? true})}
     (throw (ex-info "Search index is not supported for this installation." {:status-code 501}))))
 
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :post "/force-reindex"
+(api.macros/defendpoint :post "/force-reindex" :- [:map {:closed true} [:message :string]]
   "This will trigger an immediate reindexing, if we are using search index."
   []
   (api/check-superuser)
@@ -188,13 +186,11 @@
 (api.macros/defendpoint :put "/weights"
   "Update the current weights being used to rank the search results"
   [_route-params
-   overrides :- (ms/string-keyed-object
-                 ["context"       {:default :default} :keyword]
-                 ["search_engine" {:optional true} [:maybe :string]])]
+   overrides :- ::search.schema/weights.overrides]
   ;; remove cookie
   ;; normalize so overrides are stored under the same key search reads them from
-  (let [context   (search.config/normalized-context (get overrides "context"))
-        overrides (-> overrides (dissoc "search_engine" "context") (update-keys keyword) (update-vals parse-double))]
+  (let [context   (search.config/normalized-context (:context overrides))
+        overrides (-> overrides (dissoc :search_engine :context) (update-vals parse-double))]
     (when (seq overrides)
       (set-weights! context overrides))
     (search.config/weights {:context context})))
@@ -219,21 +215,20 @@
    [:filter_items_in_personal_collection {:optional true} [:maybe [:enum "all" "only" "only-mine" "exclude" "exclude-others"]]]
    [:created_at                          {:optional true} [:maybe ms/NonBlankString]]
    [:created_by                          {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
-   [:display_type                        {:optional true} [:maybe (ms/QueryVectorOf ms/NonBlankString)]]
    [:last_edited_at                      {:optional true} [:maybe ms/NonBlankString]]
    [:last_edited_by                      {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
-   [:model_ancestors                     {:default false} [:maybe :boolean]]
    [:search_engine                       {:optional true} [:maybe string?]]
-   [:vector_search_strategy              {:optional true} [:maybe (into [:enum] (map name) search.config/vector-search-strategies)]]
+   [:vector_search_strategy              {:optional true, :openapi/hidden true} [:maybe (into [:enum] (map name) search.config/vector-search-strategies)]]
    ;; bounded to pgvector's GUC ranges so out-of-range values get a 400 instead of erroring the
    ;; SET LOCAL mid-transaction (a 500)
-   [:vector_search_ef_search             {:optional true} [:maybe [:int {:min 1 :max 1000}]]]
-   [:vector_search_max_scan_tuples       {:optional true} [:maybe [:int {:min 1 :max 2147483647}]]]
-   [:vector_search_explain               {:optional true} [:maybe :boolean]]
+   [:vector_search_ef_search             {:optional true, :openapi/hidden true} [:maybe [:int {:min 1 :max 1000}]]]
+   [:vector_search_max_scan_tuples       {:optional true, :openapi/hidden true} [:maybe [:int {:min 1 :max 2147483647}]]]
+   [:vector_search_explain               {:optional true, :openapi/hidden true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
    [:verified                            {:optional true} [:maybe true?]]
-   [:ids                                 {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
+   [:curated                             {:optional true} [:maybe true?]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
+   [:include_model_counts                {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
    [:include_metadata                    {:default false} [:maybe :boolean]]])
 
@@ -241,62 +236,71 @@
   (conj search-request-schema
         [:expected_result_type                   search/SearchableModel]
         [:expected_result_id                     ms/PositiveInt]
-        [:for_user_id          {:optional true} [:maybe ms/PositiveInt]]))
+        [:for_user_id          {:optional true} [:maybe ms/PositiveInt]]
+        [:vector_selection     {:optional true} [:enum "cutoff" "floor"]]
+        [:vector_k             {:optional true} ms/PositiveInt]))
+
+(def ^:private http-only-params
+  #{:expected_result_type :expected_result_id :for_user_id})
+
+(def ^:private http-param-exceptions
+  {:q                           [:search-string]
+   :archived                    [:archived?]
+   :collection                  [:filters :collection-id]
+   :table_db_id                 [:filters :database-id]
+   :created_by                  [:filters :creator-id]
+   :last_edited_by              [:filters :last-editor-id]
+   :search_native_query         [:search-native-query]
+   :calculate_available_models  [:calculate-available-models?]
+   :include_model_counts        [:model-counts?]
+   :include_dashboard_questions [:include-dashboard-questions?]
+   :include_metadata            [:include-metadata?]
+   :vector_search_explain       [:vector-search :explain?]})
+
+(defn- http-param->context-path [param]
+  (or (http-param-exceptions param)
+      (let [k (keyword (str/replace (name param) "_" "-"))]
+        (cond
+          (str/starts-with? (name k) "vector-search-")
+          [:vector-search (keyword (subs (name k) (count "vector-search-")))]
+          (contains? search.config/filters k) [:filters k]
+          :else [k]))))
+
+(defn- http-param-value [path value]
+  (cond
+    (= path [:search-string]) (some-> value str/trim not-empty)
+    (= path [:models]) (not-empty (set value))
+    (= path [:vector-search :strategy]) (some-> value keyword)
+    (= path [:vector-selection]) (some-> value keyword)
+    (and (= :filters (first path))
+         (contains? #{:metabase.search.filter/list :metabase.search.filter/id-list}
+                    (get-in search.config/filters [(second path) :type]))) (set value)
+    :else value))
 
 (defn- params->search-context
-  "Build a search context from the raw `GET /api/search` query params. Shared by the search and debug endpoints."
-  [{:keys                               [q context archived models verified ids]
-    calculate-available-models          :calculate_available_models
-    collection                          :collection
-    created-at                          :created_at
-    created-by                          :created_by
-    filter-items-in-personal-collection :filter_items_in_personal_collection
-    display-type                        :display_type
-    include-dashboard-questions         :include_dashboard_questions
-    last-edited-at                      :last_edited_at
-    last-edited-by                      :last_edited_by
-    model-ancestors                     :model_ancestors
-    search-engine                       :search_engine
-    vector-search-strategy              :vector_search_strategy
-    vector-search-ef-search             :vector_search_ef_search
-    vector-search-max-scan-tuples       :vector_search_max_scan_tuples
-    vector-search-explain               :vector_search_explain
-    search-native-query                 :search_native_query
-    table-db-id                         :table_db_id
-    include-metadata                    :include_metadata}]
+  "Build a search context from decoded search or debug query parameters."
+  [params]
   (search/search-context
-   {:archived                            archived
-    :collection                          collection
-    :context                             context
-    :created-at                          created-at
-    :created-by                          (set created-by)
-    :current-user-id                     api/*current-user-id*
-    :is-impersonated-user?               (perms/impersonated-user?)
-    :is-sandboxed-user?                  (perms/sandboxed-user?)
-    :is-routed-user?                     (perms/routed-user?)
-    :is-superuser?                       api/*is-superuser?*
-    :current-user-perms                  @api/*current-user-permissions-set*
-    :filter-items-in-personal-collection filter-items-in-personal-collection
-    :last-edited-at                      last-edited-at
-    :last-edited-by                      (set last-edited-by)
-    :limit                               (request/limit)
-    :model-ancestors?                    model-ancestors
-    :models                              (not-empty (set models))
-    :offset                              (request/offset)
-    :search-engine                       search-engine
-    :vector-search-strategy              vector-search-strategy
-    :vector-search-ef-search             vector-search-ef-search
-    :vector-search-max-scan-tuples       vector-search-max-scan-tuples
-    :vector-search-explain?              vector-search-explain
-    :search-native-query                 search-native-query
-    :search-string                       (some-> q str/trim not-empty)
-    :table-db-id                         table-db-id
-    :verified                            verified
-    :ids                                 (set ids)
-    :calculate-available-models?         calculate-available-models
-    :include-dashboard-questions?        include-dashboard-questions
-    :include-metadata?                   include-metadata
-    :display-type                        (set display-type)}))
+   (reduce-kv (fn [options param value]
+                (if (http-only-params param)
+                  options
+                  (let [path (http-param->context-path param)]
+                    (assoc-in options path (http-param-value path value)))))
+              {:current-user-id       api/*current-user-id*
+               :is-superuser?         api/*is-superuser?*
+               :is-impersonated-user? (perms/impersonated-user?)
+               :is-sandboxed-user?    (perms/sandboxed-user?)
+               :is-routed-user?       (perms/routed-user?)
+               :limit-int             (request/limit)
+               :offset-int            (request/offset)}
+              params)))
+
+(defn- check-removed-parameters! [query-params]
+  ;; Endpoint decoding drops undeclared keys. Check the original request to avoid returning unfiltered results.
+  (doseq [param ["ids" "display_type"]
+          :when (contains? query-params param)]
+    (throw (ex-info (tru "The search parameter {0} is no longer supported. Remove it from your request." param)
+                    {:status-code 400}))))
 
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
@@ -305,11 +309,15 @@
   For the list of supported models, check [[metabase.search.config/all-models]].
 
   `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.
-  It defaults to `api`, the value for programmatic callers.
+  It defaults to `api`, the value for programmatic callers. The `type-filter` context ignores paging and
+  `models` and returns the matching types in `available_models`, with an empty `data` array.
+  When `total_capped` is true, the total and any per-type counts are lower bounds.
 
   Filters:
   - `archived`: set to true to search archived items only, default is false
   - `table_db_id`: search for tables, cards, and models of a certain DB
+  - `include_model_counts`: include per-type counts in `model_counts`. A capped search can also return
+    `available_models` for types outside the ranked results.
   - `models`: only search for items of specific models. If not provided, search for all models
   - `filter_items_in_personal_collection`: only search for items in personal collections
   - `created_at`: search for items created at a specific timestamp
@@ -317,42 +325,41 @@
   - `last_edited_at`: search for items last edited at a specific timestamp
   - `last_edited_by`: search for items last edited by a specific user
   - `search_native_query`: set to true to search the content of native queries
-  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search, default),
-    `brute-force` (exact filter-first search), or `hnsw-iterative-relaxed` / `hnsw-iterative-strict`
-    (index-backed iterative scans with inline filters); ignored by other engines
-  - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)
-  - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)
-  - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)
-  - `verified`: set to true to search for verified items only (requires Content Management or Official Collections premium feature)
-  - `ids`: search for items with those ids, works iff single value passed to `models`
-  - `display_type`: search for cards/models with specific display types
+  - `verified`: set to true to search for verified items only (requires the Content verification premium feature).
+    Matches no items while Git sync marks synced content as official.
+  - `curated`: set to true to search for Library content and the official content in effect. When Git sync marks
+    synced content as official, synced collections supply the official content. Otherwise, verified items and
+    Official collections do. Published tables qualify only at the `final` data layer. The in-place engine omits
+    Library cards and dashboards.
 
-  Note that not all item types support all filters, and the results will include only models that support the provided
-  filters. For example:
-
-  - The `created-by` filter supports dashboards, models, actions, and cards.
-  - The `verified` filter supports models and cards.
-
-  A search query that has both filters applied will only return models and cards."
-  {:scope api-scope/data-app}
+  Supported item types vary by filter."
+  {:paging [:limit :offset]
+   :scope api-scope/data-app}
   [_route-params
-   query-params :- search-request-schema]
-  (api/check-valid-page-params (request/limit) (request/offset))
-  ;; tuning/diagnostic knobs are admin-only: explain re-executes the vector scan and counts the whole index
-  ;; table per request, and the scan-budget knobs let a request inflate its own cost
-  (when (or (:vector_search_ef_search query-params)
-            (:vector_search_max_scan_tuples query-params)
-            (some? (:vector_search_explain query-params)))
-    (api/check-superuser))
-  (try
-    (u/prog1 (search/search (params->search-context query-params))
-      (analytics/inc! :metabase-search/response-ok)
-      (analytics/observe! :metabase-search/response-results (:total <>)))
-    (catch Exception e
-      (let [status-code (:status-code (ex-data e))]
-        (when (or (not status-code) (= 5 (quot status-code 100)))
-          (analytics/inc! :metabase-search/response-error)))
-      (throw e))))
+   query-params :- search-request-schema
+   _body-params :- nil
+   raw-request]
+  (search/with-operation :api
+    (fn []
+      (check-removed-parameters! (:query-params raw-request))
+      (api/check-valid-page-params (request/limit) (request/offset))
+      ;; tuning/diagnostic knobs are admin-only: explain re-executes the vector scan and counts the whole index
+      ;; table per request, and the scan-budget knobs let a request inflate its own cost
+      (when (some #(str/starts-with? (name %) "vector_search_") (keys query-params))
+        (api/check-superuser))
+      (try
+        (let [types? (= :type-filter (:context query-params))
+              params (cond-> query-params types? (dissoc :models))
+              ctx    (assoc (params->search-context params) :telemetry-caller :api)]
+          (u/prog1 (if types? (search/available-models ctx) (search/search ctx))
+            (analytics/inc! :metabase-search/response-ok)
+            (when-not types?
+              (analytics/observe! :metabase-search/response-results (:total <>)))))
+        (catch Exception e
+          (let [status-code (:status-code (ex-data e))]
+            (when (or (not status-code) (= 5 (quot status-code 100)))
+              (analytics/inc! :metabase-search/response-error)))
+          (throw e))))))
 
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
@@ -362,21 +369,40 @@
   returns `{:type ..., :details ...}` for the first stage that drops the item: `not-searchable`,
   `missing-from-index`, `not-permitted`, `filtered`, `not-matching`, or the terminal `matched` / `ranked-out`.
 
+  - `vector_selection`: use `floor` to diagnose a semantic search that retains weak hits.
+  - `vector_k`: minimum number of vector hits to keep under `floor`, when enough hits are available.
+  With `context=metabot`, this endpoint uses Metabot's configured vector settings to diagnose one query and one page.
+  On development and test instances with testing routes available, replay a full Metabot search tool call by passing
+  its arguments to `POST /api/testing/metabot/retrieve` with `debug` set to `true`.
+
   - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run
     as that user, so a `not-permitted` result means *they* can't see the item.
 
   Not supported for `indexed-entity` (its id is compound)."
+  {:paging [:limit :offset]}
   [_route-params
    {expected-result-type :expected_result_type
     expected-result-id   :expected_result_id
     for-user-id          :for_user_id
-    :as                  query-params} :- search-debug-request-schema]
+    vector-selection     :vector_selection
+    vector-k             :vector_k
+    :as                  query-params} :- search-debug-request-schema
+   _body-params :- nil
+   raw-request]
   (api/check-superuser)
+  (check-removed-parameters! (:query-params raw-request))
   (api/check-valid-page-params (request/limit) (request/offset))
   (when (= "indexed-entity" expected-result-type)
     (throw (ex-info (tru "Search debug is not supported for the indexed-entity model.") {:status-code 400})))
-  (letfn [(diagnose [] (search/diagnose (params->search-context query-params)
-                                        expected-result-type expected-result-id))]
+  (letfn [(diagnose []
+            (let [metabot? (and (= :metabot (:context query-params))
+                                (setting/registered? :metabot-search-vector-selection))
+                  rule     (or (keyword vector-selection) (when metabot? (setting/get :metabot-search-vector-selection)))
+                  k        (or vector-k (when (and metabot? (= :floor rule)) (setting/get :metabot-search-vector-k)))]
+              (search/diagnose (params->search-context (cond-> query-params
+                                                         rule (assoc :vector_selection rule)
+                                                         k    (assoc :vector_k k)))
+                               expected-result-type expected-result-id)))]
     (if (and for-user-id (not= for-user-id api/*current-user-id*))
       ;; Build the context and run every permission/visibility check from the target user's perspective.
       (do (api/check-404 (search.db/user-exists? for-user-id))

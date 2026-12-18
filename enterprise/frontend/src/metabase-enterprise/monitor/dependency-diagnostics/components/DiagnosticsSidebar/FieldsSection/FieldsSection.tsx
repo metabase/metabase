@@ -13,11 +13,12 @@ import {
   Title,
 } from "metabase/ui";
 import {
+  type DependencyNodeField,
   getNodeFields,
   getNodeFieldsLabel,
 } from "metabase-enterprise/dependencies/utils";
 import * as Lib from "metabase-lib";
-import type { DependencyNode, Field } from "metabase-types/api";
+import type { DependencyNode } from "metabase-types/api";
 
 import S from "./FieldsSection.module.css";
 
@@ -34,7 +35,7 @@ export function FieldsSection({ node }: FieldsSectionProps) {
   return (
     <Stack role="region" aria-label={t`Fields`}>
       <Group gap="sm" wrap="nowrap">
-        <Badge color="brand" size="sm">
+        <Badge color="brand" size="lg">
           {fields.length}
         </Badge>
         <Title order={5}>{getNodeFieldsLabel(fields.length)}</Title>
@@ -51,7 +52,7 @@ export function FieldsSection({ node }: FieldsSectionProps) {
 }
 
 type FieldListItemProps = {
-  field: Field;
+  field: DependencyNodeField;
 };
 
 function FieldListItem({ field }: FieldListItemProps) {

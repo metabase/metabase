@@ -1,6 +1,6 @@
 import {
   Tooltip as MantineTooltip,
-  type TooltipProps,
+  type TooltipProps as MantineTooltipProps,
   useProps,
 } from "@mantine/core";
 import {
@@ -11,8 +11,16 @@ import {
   useMemo,
 } from "react";
 
-import { useIsTransitionOpen } from "./use-is-transition-open";
 import { useTooltipEventIsolation } from "./use-tooltip-event-isolation";
+import { useTooltipVisibility } from "./use-tooltip-visibility";
+
+export type TooltipProps = MantineTooltipProps & {
+  /**
+   * Shows the tooltip only while no other tooltip is open. For a tooltip on a
+   * container whose content has tooltips of its own.
+   */
+  yieldToOthers?: boolean;
+};
 
 const TooltipPortalTargetContext = createContext<HTMLElement | null>(null);
 
@@ -29,11 +37,16 @@ export function TooltipPortalTargetProvider({
 
 const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
   function TooltipImpl(props, ref) {
-    const { label, portalProps, transitionProps, mod, ...rest } = useProps(
-      "Tooltip",
-      {},
-      props,
-    );
+    const {
+      label,
+      portalProps,
+      transitionProps,
+      mod,
+      yieldToOthers = false,
+      disabled,
+      opened,
+      ...rest
+    } = useProps("Tooltip", {}, props);
     const contextTarget = useContext(TooltipPortalTargetContext);
     const callerPortalTarget = props.portalProps?.target;
     const resolvedPortalProps = useMemo(
@@ -44,11 +57,15 @@ const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
       [contextTarget, callerPortalTarget, portalProps],
     );
 
-    const isControlled = rest.opened !== undefined;
-    const { isOpen, transitionProps: resolvedTransitionProps } =
-      useIsTransitionOpen(transitionProps);
-
-    const isHoverable = isOpen && !isControlled;
+    const {
+      isHoverable,
+      isReplaced,
+      isEnteringInstantly,
+      transitionProps: resolvedTransitionProps,
+    } = useTooltipVisibility(transitionProps, {
+      isControlled: opened !== undefined,
+      yieldsToOthers: yieldToOthers,
+    });
 
     const { tooltipProps, labelProps } = useTooltipEventIsolation(rest);
 
@@ -56,12 +73,19 @@ const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
       <MantineTooltip
         {...rest}
         {...tooltipProps}
-        // The delay only gives the pointer time to reach the tooltip. Mantine
-        // still opens a disabled one invisibly, and while open it takes the
-        // Escape key, so it shouldn't linger.
-        closeDelay={rest.disabled ? 0 : rest.closeDelay}
+        // Mantine's `disabled` stops tracking hover and focus, so a tooltip
+        // enabled under a resting pointer wouldn't open until it re-entered.
+        // Holding it closed keeps the tracking, and its Escape handling stays off.
+        opened={disabled ? false : opened}
         label={<div {...labelProps}>{label}</div>}
-        mod={[{ hoverable: isHoverable }, mod]}
+        mod={[
+          {
+            hoverable: isHoverable,
+            replaced: isReplaced,
+            "entering-instantly": isEnteringInstantly,
+          },
+          mod,
+        ]}
         portalProps={resolvedPortalProps}
         transitionProps={resolvedTransitionProps}
         ref={ref}

@@ -21,10 +21,11 @@ type TreeNodeCssVariables = CSSProperties & {
   "--tree-depth": number;
 };
 
-type TreeNodeRootProps = FlexProps & {
-  isSelected: boolean;
-  depth: number;
-};
+type TreeNodeRootProps = BoxProps &
+  ElementProps<"li"> & {
+    isSelected: boolean;
+    depth: number;
+  };
 
 const TreeNodeRoot = React.forwardRef<HTMLLIElement, TreeNodeRootProps>(
   function TreeNodeRoot(
@@ -34,7 +35,7 @@ const TreeNodeRoot = React.forwardRef<HTMLLIElement, TreeNodeRootProps>(
     const vars: TreeNodeCssVariables = { "--tree-depth": depth };
 
     return (
-      <Flex
+      <Box
         component="li"
         ref={ref}
         className={cx(
@@ -44,7 +45,6 @@ const TreeNodeRoot = React.forwardRef<HTMLLIElement, TreeNodeRootProps>(
           className,
         )}
         style={style ? [vars, style] : vars}
-        align="center"
         pr="sm"
         fw={700}
         {...props}
@@ -85,22 +85,18 @@ function ExpandToggleIcon({
 
 type NameContainerProps = BoxProps & ElementProps<"div">;
 
-// The sidebar wraps it in a Tooltip, which needs the ref
-const NameContainer = React.forwardRef<HTMLDivElement, NameContainerProps>(
-  function NameContainer({ className, ...props }, ref) {
-    return (
-      <Box
-        ref={ref}
-        className={cx(S.name, className)}
-        flex={1}
-        py="sm"
-        pr="sm"
-        pl="xxs"
-        {...props}
-      />
-    );
-  },
-);
+function NameContainer({ className, ...props }: NameContainerProps) {
+  return (
+    <Box
+      className={cx(S.name, className)}
+      flex={1}
+      py="sm"
+      pr="sm"
+      pl="xxs"
+      {...props}
+    />
+  );
+}
 
 type IconContainerProps = FlexProps & {
   transparent?: boolean;
@@ -122,7 +118,6 @@ const BaseTreeNode = React.forwardRef<HTMLLIElement, TreeNodeProps>(
       hasChildren,
       onSelect,
       onToggleExpand,
-      rightSection,
       ...props
     }: TreeNodeProps,
     ref,
@@ -181,7 +176,6 @@ const BaseTreeNode = React.forwardRef<HTMLLIElement, TreeNodeProps>(
           </IconContainer>
         )}
         <NameContainer data-testid="tree-item-name">{name}</NameContainer>
-        {rightSection?.(item)}
       </TreeNodeRoot>
     );
   },

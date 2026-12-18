@@ -3,8 +3,6 @@
    [compojure.route :as route]
    [metabase.actions-rest.api]
    [metabase.activity-feed.api]
-   [metabase.agent-api.api]
-   [metabase.agent-api.query-guards :as agent-api.query-guards]
    [metabase.ai-tracing.api]
    [metabase.analytics.api]
    [metabase.analytics.api.metaplow-proxy]
@@ -27,24 +25,27 @@
    [metabase.dashboards-rest.api]
    [metabase.data-studio.api]
    [metabase.documents.api]
+   [metabase.dynamic-goals.api]
    [metabase.eid-translation.api]
    [metabase.embedding-hub.api]
    [metabase.embedding-rest.api]
    [metabase.explorations.api]
    [metabase.frontend-errors.api]
-   [metabase.geojson.api]
+   [metabase.geojson.rest.api]
    [metabase.glossary.api]
    [metabase.health-inspector.api]
    [metabase.indexed-entities.api]
    [metabase.indexes-rest.api]
    [metabase.llm.api]
-   [metabase.logger.api]
+   [metabase.logger.rest.api]
    [metabase.login-history.api]
    [metabase.mcp.callback-api]
    [metabase.mcp.core :as mcp]
+   [metabase.mcp.query-guards :as mcp.query-guards]
    [metabase.mcp.v2.api]
    [metabase.measures.api]
    [metabase.metabot.api]
+   [metabase.metabot.core :as metabot]
    [metabase.metrics.api]
    [metabase.model-persistence.api]
    [metabase.native-query-snippets.api]
@@ -57,6 +58,7 @@
    [metabase.pulse.api]
    [metabase.queries-rest.api]
    [metabase.query-processor.api]
+   [metabase.request.core :as request]
    [metabase.revisions.api]
    [metabase.search.api]
    [metabase.segments.rest.api]
@@ -84,7 +86,6 @@
 
 (comment metabase.actions-rest.api/keep-me
          metabase.activity-feed.api/keep-me
-         metabase.agent-api.api/keep-me
          metabase.ai-tracing.api/keep-me
          metabase.analytics.api/keep-me
          metabase.analytics.api.metaplow-proxy/keep-me
@@ -100,14 +101,15 @@
          metabase.dashboards-rest.api/keep-me
          metabase.data-studio.api/keep-me
          metabase.documents.api/keep-me
+         metabase.dynamic-goals.api/keep-me
          metabase.eid-translation.api/keep-me
          metabase.explorations.api/keep-me
          metabase.frontend-errors.api/keep-me
-         metabase.geojson.api/keep-me
+         metabase.geojson.rest.api/keep-me
          metabase.glossary.api/keep-me
          metabase.indexed-entities.api/keep-me
          metabase.indexes-rest.api/keep-me
-         metabase.logger.api/keep-me
+         metabase.logger.rest.api/keep-me
          metabase.login-history.api/keep-me
          metabase.mcp.callback-api/keep-me
          metabase.mcp.v2.api/keep-me
@@ -176,6 +178,17 @@
 (def ^:private ^{:arglists '([handler])} +sanitize-streaming-errors
   (routes.common/wrap-middleware-for-open-api-spec-generation sanitize-streaming-errors))
 
+(defn- without-current-user
+  "Middleware that runs `handler` with no current user, keeping only the request's locale: guest embeds and public links
+  are authorized by their signed token or public UUID, never by the visitor's session."
+  [handler]
+  (fn [request respond raise]
+    (request/do-with-current-user (select-keys request [:user-locale])
+                                  #(handler request respond raise))))
+
+(def ^:private ^{:arglists '([handler])} +without-current-user
+  (routes.common/wrap-middleware-for-open-api-spec-generation without-current-user))
+
 (defn- +auth                    [handler] (routes.common/+auth                    (->handler handler)))
 (defn- +message-only-exceptions [handler] (routes.common/+message-only-exceptions (+sanitize-streaming-errors (->handler handler))))
 (defn- +public-exceptions       [handler] (routes.common/+public-exceptions       (+sanitize-streaming-errors (->handler handler))))
@@ -193,7 +206,6 @@
 (def ^:private route-map
   {"/action"               (+auth 'metabase.actions-rest.api)
    "/activity"             (+auth 'metabase.activity-feed.api)
-   "/agent"                (metabase.agent-api.api/+agent-api-enabled metabase.agent-api.api/routes)
    "/alert"                (+auth metabase.pulse.api/alert-routes)
    "/analytics"            (+auth 'metabase.analytics.api)
    "/analytics-proxy"      (+public-exceptions metabase.analytics.api.proxy/routes)
@@ -218,15 +230,19 @@
    ;; policy to stop a user denied `execute_sql`. The spec-generation
    ;; wrapper keeps the guard transparent to [[metabase.api.open-api/open-api-spec]] — a bare middleware fn here
    ;; fails openapi.json generation for the whole /api tree.
+   ;; The query of a chart in a Metabot reply names its conversation and message in request headers;
+   ;; `+query-run-link` checks them for the run's QueryExecution.
    "/dataset"              (+auth ((routes.common/wrap-middleware-for-open-api-spec-generation
-                                    (partial agent-api.query-guards/+refuse-unscoped-native-sql
-                                             #'mcp/check-execute-sql-allowed!))
+                                    (comp (partial mcp.query-guards/+refuse-unscoped-native-sql
+                                                   #'mcp/check-execute-sql-allowed!)
+                                          metabot/+query-run-link))
                                    (api.macros/ns-handler 'metabase.query-processor.api)))
    "/docs"                 (metabase.api.docs/make-routes #'routes)
    "/document"             (+auth metabase.documents.api/routes)
+   "/dynamic-goal"         (+auth 'metabase.dynamic-goals.api)
    "/eid-translation"      (+auth 'metabase.eid-translation.api)
    "/email"                (+auth metabase.channel.rest.api/email-routes)
-   "/embed"                (+message-only-exceptions metabase.embedding-rest.api/embedding-routes)
+   "/embed"                (+message-only-exceptions (+without-current-user metabase.embedding-rest.api/embedding-routes))
    "/embed-mcp"            (+auth metabase.mcp.callback-api/routes)
    "/embed-theme"          (+auth metabase.embedding-rest.api/theme-routes)
    "/embedding-hub"        metabase.embedding-hub.api/routes
@@ -235,14 +251,14 @@
    "/exploration"          (+auth metabase.explorations.api/routes)
    "/field"                (+auth metabase.warehouse-schema-rest.api/field-routes)
    "/frontend-errors"      metabase.frontend-errors.api/routes
-   "/geojson"              'metabase.geojson.api
+   "/geojson"              'metabase.geojson.rest.api
    "/glossary"             (+auth 'metabase.glossary.api)
    "/google"               (+auth metabase.sso.api/google-auth-routes)
    "/health-inspector"     (+auth 'metabase.health-inspector.api)
    "/index"                (+auth 'metabase.indexes-rest.api)
    "/ldap"                 (+auth metabase.sso.api/ldap-routes)
    "/llm"                  (+auth metabase.llm.api/routes)
-   "/logger"               (+auth 'metabase.logger.api)
+   "/logger"               (+auth 'metabase.logger.rest.api)
    "/login-history"        (+auth 'metabase.login-history.api)
    ;; `/mcp` is a legacy alias of the canonical `/metabase-mcp` below, kept for back-compat with
    ;; existing clients. See [[metabase.mcp.paths/endpoint-paths]].
@@ -262,7 +278,8 @@
    "/persist"              (+auth 'metabase.model-persistence.api)
    "/premium-features"     (+auth metabase.premium-features.rest.api/routes)
    "/preview_embed"        (+auth metabase.embedding-rest.api/preview-embedding-routes)
-   "/public"               (+public-exceptions metabase.public-sharing-rest.api/routes)
+   "/public"               (+public-exceptions (+without-current-user metabase.public-sharing-rest.api/routes))
+   "/public-link-refusal"  (+auth metabase.public-sharing-rest.api/refusal-routes)
    "/pulse"                metabase.pulse.api/pulse-routes
    "/revision"             (+auth 'metabase.revisions.api)
    "/search"               (+auth metabase.search.api/routes)
@@ -284,7 +301,8 @@
    "/upload"               (+auth 'metabase.upload.api)
    "/user"                 (+auth 'metabase.users-rest.api)
    "/user-key-value"       (+auth 'metabase.user-key-value.api)
-   "/util"                 'metabase.api.util})
+   "/util"                 'metabase.api.util
+   "/warehouse"            (+auth metabase.sync.api/warehouse-routes)})
 ;;; ↑↑↑ KEEP THIS SORTED OR ELSE ↑↑↑
 
 ;;; !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -298,6 +316,9 @@
   "Ring routes for API endpoints."
   ;; EE routes defined in [[metabase-enterprise.api-routes.routes/routes]] always get the first chance to handle a
   ;; request, if they exist. If they don't exist, this handler returns `nil` which means we will try the next handler.
+  ;; This could be a zero-arity `defenterprise` that returns the EE routes, with `pass-thru-handler` as its OSS
+  ;; body, which would take this namespace off the OSS-to-EE allowlist in `metabase.core.modules-test`. The EE body
+  ;; would have to return the var `#'routes`, not its value, or REPL reloads of the EE routes stop reaching this table.
   (handlers/routes
    (if (and config/ee-available? (not *compile-files*))
      (requiring-resolve 'metabase-enterprise.api-routes.routes/routes)

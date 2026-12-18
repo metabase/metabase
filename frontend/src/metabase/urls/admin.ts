@@ -10,6 +10,10 @@ import type {
   TableId,
 } from "metabase-types/api";
 
+export function admin() {
+  return "/admin";
+}
+
 export const isInternalUser = (user: Pick<BaseUser, "tenant_id">) =>
   user.tenant_id == null;
 
@@ -31,6 +35,10 @@ export function resetPassword(user: BaseUser) {
   return isInternalUser(user)
     ? `/admin/people/${user.id}/reset`
     : `${getTenantsBasePath()}/people/${user.id}/reset`;
+}
+
+export function forcePasswordResetForEveryone() {
+  return `/admin/people/force-reset`;
 }
 
 export function newUserSuccess(user: BaseUser) {
@@ -57,6 +65,10 @@ export function unsubscribeUser(user: Pick<BaseUser, "id" | "tenant_id">) {
     : `${getTenantsBasePath()}/people/${user.id}/unsubscribe`;
 }
 
+export function adminTenantGroup(groupId: GroupId) {
+  return `${getTenantsBasePath()}/groups/${groupId}`;
+}
+
 export function adminGroup(groupId: GroupId) {
   return `/admin/people/groups/${groupId}`;
 }
@@ -81,10 +93,6 @@ export function editDatabase(databaseId: DatabaseId) {
 
 export function editDatabaseWritableConnection(databaseId: DatabaseId) {
   return `/admin/databases/${databaseId}/write-data`;
-}
-
-export function editDatabaseAdminConnection(databaseId: DatabaseId) {
-  return `/admin/databases/${databaseId}/admin`;
 }
 
 type DataModelParams = {
@@ -156,12 +164,24 @@ export function generalSettings() {
   return `/admin/settings/${SETTINGS_INDEX_SLUG}`;
 }
 
+export const authenticationSettings = () => "/admin/settings/authentication";
+
+export const updatesSettings = () => "/admin/settings/updates";
+
 export function domainsSettings() {
   return "/admin/settings/domains";
 }
 
 export function uploadsSettings() {
   return "/admin/settings/uploads";
+}
+
+export function remoteSyncSettings() {
+  return "/admin/settings/git-sync";
+}
+
+export function publicSharingSettings() {
+  return "/admin/settings/public-sharing";
 }
 
 export function adminLicense() {

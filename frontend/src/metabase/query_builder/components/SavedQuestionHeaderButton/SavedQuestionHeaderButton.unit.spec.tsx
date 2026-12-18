@@ -98,14 +98,17 @@ describe("SavedQuestionHeaderButton", () => {
   });
 
   describe("when the question has a latest moderation review", () => {
-    const question = new Question({
-      name: "foo",
-      moderation_reviews: [
-        { status: null },
-        { most_recent: true, status: "verified" },
-      ],
-      collection: createMockCollection(),
-    });
+    const question = new Question(
+      {
+        name: "foo",
+        moderation_reviews: [
+          { status: null },
+          { most_recent: true, status: "verified" },
+        ],
+        collection: createMockCollection(),
+      },
+      createMockMetadata(),
+    );
 
     it("should have an additional icon to signify the question's moderation status", () => {
       setup({
@@ -113,7 +116,7 @@ describe("SavedQuestionHeaderButton", () => {
         tokenFeatures: {
           content_verification: true,
         },
-        enterprisePlugins: ["content_verification", "moderation"],
+        enterprisePlugins: ["content_verification"],
       });
       expect(getIcon("verified")).toBeInTheDocument();
     });
@@ -135,7 +138,7 @@ describe("SavedQuestionHeaderButton", () => {
       setup({
         question,
         tokenFeatures: { audit_app: true },
-        enterprisePlugins: ["collections", "audit_app"],
+        enterprisePlugins: ["official_collections", "audit_app"],
       });
       expect(getIcon("audit")).toBeInTheDocument();
     });

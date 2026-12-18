@@ -3,6 +3,7 @@ import type {
   TestBreakoutWithNameSpec,
   TestExpressionSpec,
   TestNamedAggregationSpec,
+  TestOperatorSpec,
   TestStageSpec,
   TestStageWithSourceSpec,
 } from "metabase-types/api";
@@ -12,6 +13,7 @@ import type {
   MeasureSchema,
   MetricSchema,
   QuestionSchema,
+  SchemaColumn,
   SegmentSchema,
   TableSchema,
 } from "./schema";
@@ -20,6 +22,8 @@ export type TableQueryInput = Omit<TestStageWithSourceSpec, "source"> & {
   source: TableSchema;
   limit?: number;
   enabled?: boolean;
+  /** The entity ID of the question a data app runs in production. */
+  entityId?: string;
 };
 
 /**
@@ -40,7 +44,15 @@ export type QuestionQueryInput = DynamicQueryInput & {
   source: QuestionSchema;
 };
 
-export type QueryInput = TableQueryInput | QuestionQueryInput;
+export type QuestionDefinitionInput = {
+  entityId: string;
+  columns?: Record<string, SchemaColumn>;
+  enabled?: boolean;
+};
+
+export type SourceQueryInput = TableQueryInput | QuestionQueryInput;
+
+export type QueryInput = SourceQueryInput | QuestionDefinitionInput;
 
 export const isTableInput = (input: unknown): input is TableQueryInput =>
   isObject(input) && "source" in input && isTableReference(input.source);
@@ -84,8 +96,32 @@ export const isQuestionReference = (value: unknown): value is QuestionSchema =>
   value.type === "card" &&
   (typeof value.id === "number" || typeof value.entityId === "string");
 
+export const isQuestionDefinition = (
+  input: unknown,
+): input is QuestionDefinitionInput =>
+  isObject(input) && typeof input.entityId === "string" && !("source" in input);
+
 export const isQueryInput = (input: unknown): input is QueryInput =>
-  isTableInput(input) || isQuestionInput(input);
+  isTableInput(input) || isQuestionInput(input) || isQuestionDefinition(input);
+
+const isOperator = (value: unknown): value is TestOperatorSpec =>
+  isObject(value) &&
+  value.type === "operator" &&
+  typeof value.operator === "string";
+
+export const isAggregationSpec = (
+  value: unknown,
+): value is TestAggregationSpec =>
+  isOperator(value) ||
+  isNamedAggregation(value) ||
+  isMetricReference(value) ||
+  isMeasureReference(value);
+
+export const isCountAggregation = (aggregation: TestAggregationSpec) =>
+  !isNamedAggregation(aggregation) &&
+  aggregation.type === "operator" &&
+  aggregation.operator === "count" &&
+  aggregation.args?.length === 0;
 
 export const isUnaryOperator = (operator: string) =>
   operator === "is-empty" ||

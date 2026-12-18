@@ -2,18 +2,29 @@ import fetchMock from "fetch-mock";
 import _ from "underscore";
 
 import { shouldSchemaBePassedAsQueryParam } from "metabase/api";
-import { SAVED_QUESTIONS_DATABASE } from "metabase/databases/constants";
 import { isTypePK } from "metabase-lib/v1/types/utils/isa";
 import type {
+  AutocompleteSuggestion,
   Database,
+  DatabaseAnonymousReach,
   DatabaseId,
   DatabaseUsageInfo,
   Engine,
+  GetDatabaseHealthResponse,
+  GetDatabaseSettingsAvailableResponse,
   SchemaName,
 } from "metabase-types/api";
 
 import { PERMISSION_ERROR } from "./constants";
 import { setupTableEndpoints } from "./table";
+import { parseObjectRequestBody } from "./util";
+
+export function setupGetDatabaseEndpoint(
+  db: Database,
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.get(`path:/api/database/${db.id}`, db, { delay });
+}
 
 export function setupDatabaseEndpoints(db: Database) {
   fetchMock.get(`path:/api/database/${db.id}`, db);
@@ -41,6 +52,19 @@ export function setupDatabaseEndpoints(db: Database) {
   setupUpdateDatabaseEndpoint(db);
 }
 
+export function setupDatabaseAutocompleteSuggestionsEndpoint({
+  databaseId,
+  suggestions,
+}: {
+  databaseId: DatabaseId;
+  suggestions: AutocompleteSuggestion[];
+}) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/autocomplete_suggestions`,
+    suggestions,
+  );
+}
+
 export function setupDatabaseMetadataEndpoint(db: Database) {
   fetchMock.get(`path:/api/database/${db.id}/metadata`, db, {
     name: `database-${db.id}-metadata`,
@@ -60,15 +84,104 @@ export function setupUpdateDatabaseEndpoint(db: Database) {
   });
 }
 
+/** A request error with the message that the backend sends. */
+type DatabaseRequestError = { status: number; message: string };
+
+const isRequestError = (
+  value: Database | DatabaseRequestError,
+): value is DatabaseRequestError => "message" in value;
+
+/**
+ * Serves the database from a store that only the PUT handler changes: PUT
+ * stores the database that `updateDatabase` builds from the stored database
+ * and the request body, or answers with the error that it returns.
+ */
+export function setupDatabaseStoreEndpoints(
+  database: Database,
+  {
+    updateDatabase,
+  }: {
+    updateDatabase: (
+      storedDatabase: Database,
+      body: Record<string, unknown>,
+    ) => Database | DatabaseRequestError;
+  },
+) {
+  let storedDatabase = database;
+  fetchMock.get(`path:/api/database/${database.id}`, () => storedDatabase);
+  fetchMock.put(`path:/api/database/${database.id}`, (call) => {
+    const result = updateDatabase(storedDatabase, parseObjectRequestBody(call));
+    if (isRequestError(result)) {
+      return { status: result.status, body: { message: result.message } };
+    }
+    storedDatabase = result;
+    return storedDatabase;
+  });
+
+  return {
+    /** The database as the store keeps it now. */
+    getDatabase: () => storedDatabase,
+  };
+}
+
+/**
+ * Answers `GET /api/database/:id/healthcheck` with the health or the error
+ * that `getResponse` returns for the `connection-type` of the request.
+ */
+export function setupDatabaseHealthEndpoint(
+  databaseId: DatabaseId,
+  getResponse: (
+    connectionType: string | null,
+  ) => GetDatabaseHealthResponse | DatabaseRequestError,
+) {
+  fetchMock.get(`path:/api/database/${databaseId}/healthcheck`, ({ url }) => {
+    const response = getResponse(
+      new URL(url).searchParams.get("connection-type"),
+    );
+    // A top-level `status` is the HTTP status for fetch-mock, so the health
+    // goes in `body`
+    return typeof response.status === "number"
+      ? { status: response.status, body: { message: response.message } }
+      : { body: response };
+  });
+}
+
+export function setupDatabaseSettingsAvailableEndpoint(
+  databaseId: DatabaseId,
+  response: GetDatabaseSettingsAvailableResponse = { settings: {} },
+) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/settings-available`,
+    response,
+  );
+}
+
 export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
   fetchMock.put(`path:/api/database/${databaseId}`, { status: 500 });
 }
 
+export function setupDeleteDatabaseEndpointError({
+  databaseId,
+  status,
+  body,
+  delay = 0,
+}: {
+  databaseId: DatabaseId;
+  status: number;
+  body: Record<string, unknown>;
+  delay?: number;
+}) {
+  fetchMock.delete(
+    `path:/api/database/${databaseId}`,
+    { status, body },
+    { delay },
+  );
+}
+
 export function setupDatabaseNotFoundEndpoint(databaseId: DatabaseId) {
-  fetchMock.get(`path:/api/database/${databaseId}`, {
-    status: 404,
-    body: "Not found.",
-  });
+  const notFound = { status: 404, body: "Not found." };
+  fetchMock.get(`path:/api/database/${databaseId}`, notFound);
+  fetchMock.get(`path:/api/database/${databaseId}/schemas`, notFound);
 }
 
 export function setupCreateDatabaseEndpointError({
@@ -98,6 +211,13 @@ export function setupDatabaseUsageInfoEndpoint(
   fetchMock.get(`path:/api/database/${db.id}/usage_info`, usageInfo);
 }
 
+export function setupDatabaseAnonymousReachEndpoint(
+  db: Database,
+  anonymousReach: DatabaseAnonymousReach | Promise<DatabaseAnonymousReach>,
+) {
+  fetchMock.get(`path:/api/database/${db.id}/anonymous-reach`, anonymousReach);
+}
+
 export function setupEnginesEndpoint(engines: Record<string, Engine>) {
   fetchMock.get("path:/api/setting/engines", engines);
 }
@@ -124,23 +244,15 @@ export function setupDatabaseListEndpointError({
   );
 }
 
-export function setupDatabasesEndpoints(
-  databases: Database[],
-  { hasSavedQuestions = true } = {},
-  query: object = { saved: true },
-) {
-  const databasesWithSavedQuestions = hasSavedQuestions
-    ? [...databases, SAVED_QUESTIONS_DATABASE]
-    : databases;
-  fetchMock.get({
-    url: "path:/api/database",
-    query,
-    response: {
-      data: databasesWithSavedQuestions,
-      total: databasesWithSavedQuestions.length,
-    },
-    name: "database-list-with-query",
-  });
+export function setupDatabasesEndpoints(databases: Database[], query?: object) {
+  if (query) {
+    fetchMock.get({
+      url: "path:/api/database",
+      query,
+      response: { data: databases, total: databases.length },
+      name: "database-list-with-query",
+    });
+  }
   setupDatabaseListEndpoint(databases);
   fetchMock.post(
     "path:/api/database",
@@ -172,17 +284,44 @@ export const setupSchemaEndpoints = (db: Database) => {
   });
 };
 
+export const setupSchemaTablesNotFoundEndpoint = (
+  databaseId: DatabaseId,
+  schema: SchemaName,
+) => {
+  const isQueryParam = shouldSchemaBePassedAsQueryParam(schema);
+  fetchMock.get({
+    url: isQueryParam
+      ? `path:/api/database/${databaseId}/schema/`
+      : `path:/api/database/${databaseId}/schema/${encodeURIComponent(schema)}`,
+    ...(isQueryParam && { query: { schema } }),
+    response: { status: 404, body: "Not found." },
+    name: `database-${databaseId}-schema-${schema}`,
+  });
+};
+
 export const setupListDatabaseSchemasEndpoint = (
   databaseId: DatabaseId,
   schemaNames: SchemaName[],
+  {
+    responseGate,
+  }: {
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
 ) => {
-  fetchMock.get(`path:/api/database/${databaseId}/schemas`, schemaNames);
+  fetchMock.get(`path:/api/database/${databaseId}/schemas`, async () => {
+    await responseGate;
+    return schemaNames;
+  });
 };
 
 export function setupDatabaseIdFieldsEndpoints({
   database: { id, tables = [] },
+  delay,
 }: {
   database: Database;
+  /** Holds the response for this many milliseconds */
+  delay?: number;
 }) {
   const fields = tables.flatMap((table) =>
     (table.fields ?? [])
@@ -195,6 +334,7 @@ export function setupDatabaseIdFieldsEndpoints({
 
   fetchMock.get(`path:/api/database/${id}/idfields`, fields, {
     name,
+    delay,
   });
 }
 
@@ -222,4 +362,14 @@ export function setupDatabaseDismissSpinnerEndpoint(db: Database) {
   fetchMock.post(`path:/api/database/${db.id}/dismiss_spinner`, {
     status: 204,
   });
+}
+
+export function setupListSyncableDatabaseSchemasEndpoint(
+  databaseId: DatabaseId,
+  schemaNames: SchemaName[],
+) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/syncable_schemas`,
+    schemaNames,
+  );
 }

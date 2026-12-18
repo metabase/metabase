@@ -298,6 +298,29 @@
    {{:query {"FILTER" ["starts_with" 10 "ABC" {"case_sensitive" true}]}}
     {:query {:filter [:starts-with [:field 10 nil] "ABC" {:case-sensitive true}]}}}))
 
+(deftest ^:parallel normalize-filter-temporal-unit-test
+  (normalize-tests
+   "string units in absolute-datetime, time, during and temporal-extract clauses should get normalized (#85072)"
+   {{:query {"FILTER" ["between" ["field" 10 nil]
+                       ["absolute-datetime" "2019-03-01" "day"]
+                       ["absolute-datetime" "2019-03-31T10:00:00" "hour"]]}}
+    {:query {:filter [:between [:field 10 nil]
+                      [:absolute-datetime "2019-03-01" :day]
+                      [:absolute-datetime "2019-03-31T10:00:00" :hour]]}}
+
+    {:query {"FILTER" ["<" ["field" 10 nil] ["time" "08:00:00" "minute"]]}}
+    {:query {:filter [:< [:field 10 nil] [:time "08:00:00" :minute]]}}
+
+    {:query {"FILTER" ["and"
+                       ["during" ["field" 10 nil] "2019-03-01" "month"]
+                       ["=" ["field" 11 nil] "x"]]}}
+    {:query {:filter [:and
+                      [:during [:field 10 nil] "2019-03-01" :month]
+                      [:= [:field 11 nil] "x"]]}}
+
+    {:query {"FILTER" ["=" ["temporal-extract" ["field" 10 nil] "day-of-week"] 1]}}
+    {:query {:filter [:= [:temporal-extract [:field 10 nil] :day-of-week] 1]}}}))
+
 (deftest ^:parallel normalize-parmaeters-test
   (normalize-tests
    "make sure we're not running around trying to normalize the type in native query params"
@@ -348,13 +371,13 @@
               "template_tags" {"checkin_date" {:name         "checkin_date"
                                                :display-name "Checkin Date"
                                                :type         :dimension
-                                               :dimension    [:field 14 nil]}}}}
+                                               :field-id     14}}}}
     {:type   :native
      :native {:query         "SELECT COUNT(*) FROM \"PUBLIC\".\"CHECKINS\" WHERE {{checkin_date}}"
               :template-tags {"checkin_date" {:name         "checkin_date"
                                               :display-name "Checkin Date"
                                               :type         :dimension
-                                              :dimension    [:field 14 nil]
+                                              :field-id     14
                                               :widget-type  :category}}}}}))
 
 (deftest ^:parallel normalize-template-tags-test-2
@@ -364,24 +387,24 @@
      {"checkin_date" {:name         "checkin_date"
                       :display_name "looks/like-a-keyword"
                       :type         :dimension
-                      :dimension    [:field 14 nil]}})
+                      :field-id     14}})
     (query-with-template-tags
      {"checkin_date" {:name         "checkin_date"
                       :display-name "looks/like-a-keyword"
                       :type         :dimension
-                      :dimension    [:field 14 nil]
+                      :field-id     14
                       :widget-type  :category}})
 
     (query-with-template-tags
      {:checkin_date {:name         :checkin_date
                      :display-name "Checkin Date"
                      :type         :dimension
-                     :dimension    [:field 14 nil]}})
+                     :field-id     14}})
     (query-with-template-tags
      {"checkin_date" {:name         "checkin_date"
                       :display-name "Checkin Date"
                       :type         :dimension
-                      :dimension    [:field 14 nil]
+                      :field-id     14
                       :widget-type  :category}})}))
 
 (deftest ^:parallel normalize-template-tags-test-3
@@ -390,24 +413,24 @@
    {(query-with-template-tags
      {"checkin_date" {:display_name "Checkin Date"
                       :type         :dimension
-                      :dimension    [:field 14 nil]}})
+                      :field-id     14}})
     (query-with-template-tags
      {"checkin_date" {:name         "checkin_date"
                       :display-name "Checkin Date"
                       :type         :dimension
-                      :dimension    [:field 14 nil]
+                      :field-id     14
                       :widget-type  :category}})
 
     (query-with-template-tags
      {"checkin_date" {:name         "something_else"
                       :display_name "Checkin Date"
                       :type         :dimension
-                      :dimension    [:field 14 nil]}})
+                      :field-id     14}})
     (query-with-template-tags
      {"checkin_date" {:name         "checkin_date"
                       :display-name "Checkin Date"
                       :type         :dimension
-                      :dimension    [:field 14 nil]
+                      :field-id     14
                       :widget-type  :category}})}))
 
 (deftest ^:parallel normalize-template-tags-test-4
@@ -422,7 +445,7 @@
      {"names_list" {:name         "names_list"
                     :display-name "Names List"
                     :type         :dimension
-                    :dimension    [:field 49 nil]
+                    :field-id     49
                     :widget-type  :category}})}))
 
 (deftest ^:parallel normalize-template-tags-test-5
@@ -439,12 +462,11 @@
                     :display-name "Names List"
                     :type         :dimension
                     :widget-type  :string/=
-                    :dimension    [:field 49 nil]}})}))
+                    :field-id     49}})}))
 
 (deftest ^:parallel normalize-template-tags-test-6
   (normalize-tests
    "`:dimension` should get normalized"
-   ;; doesn't get converted to `:field` here because that happens during the canonicalization step.
    {(query-with-template-tags
      {"checkin_date" {:name         "checkin_date"
                       :display_name "Checkin Date"
@@ -454,7 +476,7 @@
      {"checkin_date" {:name         "checkin_date"
                       :display-name "Checkin Date"
                       :type         :dimension
-                      :dimension    [:field 14 nil]
+                      :field-id     14
                       :widget-type  :category}})}))
 
 (deftest ^:parallel normalize-template-tags-test-7
@@ -465,14 +487,14 @@
                       :display-name "Checkin Date"
                       :type         :dimension
                       :widget-type  :string/=
-                      :dimension    [:field 1 nil]
+                      :field-id     1
                       :default      ["a" "b"]}})
     (query-with-template-tags
      {"checkin_date" {:name         "checkin_date"
                       :display-name "Checkin Date"
                       :type         :dimension
                       :widget-type  :string/=
-                      :dimension    [:field 1 nil]
+                      :field-id     1
                       :default      ["a" "b"]}})}))
 
 (deftest ^:parallel normalize-template-tags-test-8
@@ -1287,7 +1309,7 @@
                                                        :display-name "Names List"
                                                        :type         :dimension
                                                        :widget-type  :category
-                                                       :dimension    [:field 49 nil]}}}
+                                                       :field-id     49}}}
             :parameters [{:type   :text
                           :target [:dimension [:template-tag "names_list"]]
                           :value  ["BBQ" "Bakery" "Bar"]}]}
@@ -1370,7 +1392,7 @@
                                              :name "name"
                                              :display-name "Name"
                                              :type :dimension
-                                             :dimension [:field 14 nil]  ;; field normalized
+                                             :field-id  14  ;; field normalized
                                              :widget-type :string/=      ;; widget-type normalize
                                              :default ["Hudson Borer"]}} ;; default values not keyworded
                      :query "select * from PEOPLE where {{name}}"}
@@ -1381,7 +1403,7 @@
                                               :name "name"
                                               :display-name "Name"
                                               :type "dimension"
-                                              :dimension ["field" 14 nil]
+                                              :field-id  14
                                               :widget-type "string/="
                                               :default ["Hudson Borer"]}}
                       :query "select * from PEOPLE where {{name}}"}

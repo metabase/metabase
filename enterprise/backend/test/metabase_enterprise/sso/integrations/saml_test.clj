@@ -25,7 +25,7 @@
    [toucan2.core :as t2])
   (:import
    (java.io ByteArrayInputStream)
-   (java.net URL)
+   (java.net URI)
    (java.nio.charset StandardCharsets)
    (java.util.zip Inflater InflaterInputStream)
    (org.apache.commons.io IOUtils)
@@ -64,11 +64,6 @@
 (def ^:private default-idp-cert           (slurp "test_resources/sso/auth0-public-idp.cert"))
 (def ^:private slo-idp-cert               (slurp "test_resources/sso/idp.cert"))
 
-(def call-with-default-saml-config!
-  "Execute a function with default SAML configuration set up.
-   Delegates to [[sso.test-setup/call-with-default-saml-config!]]."
-  sso.test-setup/call-with-default-saml-config!)
-
 (defmacro with-default-saml-config! [& body]
   `(sso.test-setup/call-with-default-saml-config!
     (fn []
@@ -83,12 +78,6 @@
   ^String [^bytes some-bytes]
   (when some-bytes
     (String. some-bytes "UTF-8")))
-
-(def call-with-login-attributes-cleared!
-  "If login_attributes remain after these tests run, depending on the order that the tests run, lots of tests will
-  fail as the login_attributes data from this tests is unexpected in those other tests.
-  Delegates to [[sso.test-setup/call-with-login-attributes-cleared!]]."
-  sso.test-setup/call-with-login-attributes-cleared!)
 
 (defmacro with-saml-default-setup!
   "Set up default SAML configuration for tests.
@@ -167,7 +156,7 @@
   (assert (string? uri-str))
   (into
    {}
-   (for [^BasicNameValuePair pair (-> (URL. uri-str) .getQuery (URLEncodedUtils/parse StandardCharsets/UTF_8))]
+   (for [^BasicNameValuePair pair (-> (URI. uri-str) .getRawQuery (URLEncodedUtils/parse StandardCharsets/UTF_8))]
      [(keyword (.getName pair)) (.getValue pair)])))
 
 (deftest ^:parallel uri->params-map-test
@@ -316,10 +305,10 @@
 (defn- embedding-relay-state-key!
   "Persist a relay-state entry like the embedding GET flow does, returning its RelayState key."
   [origin]
-  (relay-state/persist! {:id           (relay-state/generate-key)
-                         :continue-url (str (system/site-url) "/auth/sso")
-                         :origin       origin
-                         :embedding?   true}))
+  (relay-state/create-sso-relay-state! {:id           (relay-state/generate-key)
+                                        :continue-url (str (system/site-url) "/auth/sso")
+                                        :origin       origin
+                                        :embedding?   true}))
 
 (defn- some-saml-attributes [user-nickname]
   {"http://schemas.auth0.com/identities/default/provider"   "auth0"
@@ -534,6 +523,7 @@
                                                  {:request-options {:redirect-strategy :none}}
                                                  :redirect redirect-url)]
                  (testing (format "\n%s should not redirect" redirect-url)
+                   ;; The rejection is returned as a plain-text body, so the whole body is the message.
                    (is (= "Invalid redirect URL" get-response))))))))))))
 
 (deftest login-create-account-test
@@ -544,7 +534,7 @@
          (fn []
            (with-saml-default-setup!
              (try
-               (is (not (t2/exists? :model/User :%lower.email "newuser@metabase.com")))
+               (is (not (t2/exists? :model/User {:where [:= [:lower :email] "newuser@metabase.com"]})))
                (let [req-options (saml-post-request-options (new-user-saml-test-response)
                                                             default-redirect-uri)]
                  (is (successful-login? (client/client-real-response :post 302 "/auth/sso" req-options))))
@@ -568,7 +558,7 @@
                  (is (= (some-saml-attributes "newuser")
                         (saml-login-attributes "newuser@metabase.com"))))
                (finally
-                 (t2/delete! :model/User :%lower.email "newuser@metabase.com"))))))))))
+                 (t2/delete! :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}))))))))))
 
 (deftest login-update-account-test
   (testing "A new 'Unknown' name account will be created for a SAML user with no configured first or last name"
@@ -577,7 +567,7 @@
        (fn []
          (with-saml-default-setup!
            (try
-             (is (not (t2/exists? :model/User :%lower.email "newuser@metabase.com")))
+             (is (not (t2/exists? :model/User {:where [:= [:lower :email] "newuser@metabase.com"]})))
              ;; login with a user with no givenname or surname attributes
              (let [req-options (saml-post-request-options (new-user-no-names-saml-test-response)
                                                           default-redirect-uri)]
@@ -609,7 +599,7 @@
                        (->> (mt/boolean-ids-and-timestamps (t2/select :model/User :email "newuser@metabase.com"))
                             (map #(dissoc % :last_login))))))
              (finally
-               (t2/delete! :model/User :%lower.email "newuser@metabase.com")))))))))
+               (t2/delete! :model/User {:where [:= [:lower :email] "newuser@metabase.com"]})))))))))
 
 (deftest existing-user-reactivated-if-provisioning-is-on
   (testing "An existing user will be reactivated upon login"
@@ -618,20 +608,20 @@
        (fn []
          (with-saml-default-setup!
            (try
-             (is (not (t2/exists? :model/User :%lower.email "newuser@metabase.com")))
+             (is (not (t2/exists? :model/User {:where [:= [:lower :email] "newuser@metabase.com"]})))
              ;; login once to create the user
              (let [req-options (saml-post-request-options (new-user-no-names-saml-test-response)
                                                           default-redirect-uri)]
                (is (successful-login? (client/client-real-response :post 302 "/auth/sso" req-options))))
              ;; deactivate the user
-             (t2/update! :model/User :%lower.email "newuser@metabase.com" {:is_active false})
+             (t2/update! :model/User :id (t2/select-one-pk :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}) {:is_active false})
              (testing "We can reactivate a user with a new login"
                (let [req-options (saml-post-request-options (new-user-no-names-saml-test-response)
                                                             default-redirect-uri)]
                  (is (successful-login? (client/client-real-response :post 302 "/auth/sso" req-options)))
                  (is (t2/select-one-fn :is_active [:model/User :is_active] :email "newuser@metabase.com"))))
              ;; deactivate the user again
-             (t2/update! :model/User :%lower.email "newuser@metabase.com" {:is_active false})
+             (t2/update! :model/User :id (t2/select-one-pk :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}) {:is_active false})
              (testing "We can't reactivate the user if user provisioning is disabled."
                ;; with-redefs (cross-thread): /auth/sso runs on Jetty workers that don't inherit *local-redefs*
                ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
@@ -644,7 +634,7 @@
                    (is (client/client-real-response :post 401 "/auth/sso" req-options))
                    (is (not (t2/select-one-fn :is_active [:model/User :is_active] :email "newuser@metabase.com"))))))
              (finally
-               (t2/delete! :model/User :%lower.email "newuser@metabase.com")))))))))
+               (t2/delete! :model/User {:where [:= [:lower :email] "newuser@metabase.com"]})))))))))
 
 (defn- group-memberships [user-or-id]
   (when-let [group-ids (seq (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (u/the-id user-or-id)))]
@@ -662,7 +652,7 @@
                                                 saml-attribute-group "GroupMembership"]
                (try
                  ;; user doesn't exist until SAML request
-                 (is (not (t2/select-one-pk :model/User :%lower.email "newuser@metabase.com")))
+                 (is (not (t2/select-one-pk :model/User {:where [:= [:lower :email] "newuser@metabase.com"]})))
                  (let [req-options (saml-post-request-options (new-user-with-single-group-saml-test-response)
                                                               default-redirect-uri)
                        response    (client/client-real-response :post 302 "/auth/sso" req-options)]
@@ -671,7 +661,7 @@
                             ":metabase-enterprise.sso.integrations.saml-test/group-1"}
                           (group-memberships (t2/select-one-pk :model/User :email "newuser@metabase.com")))))
                  (finally
-                   (t2/delete! :model/User :%lower.email "newuser@metabase.com")))))))))))
+                   (t2/delete! :model/User {:where [:= [:lower :email] "newuser@metabase.com"]})))))))))))
 
 (deftest login-should-sync-multiple-group-membership
   (testing "saml group sync works when there are multiple groups, which gets interpreted as a list of strings"
@@ -688,7 +678,7 @@
                                                   saml-attribute-group "GroupMembership"]
                  (try
                    (testing "user doesn't exist until SAML request"
-                     (is (not (t2/select-one-pk :model/User :%lower.email "newuser@metabase.com"))))
+                     (is (not (t2/select-one-pk :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}))))
                    (let [req-options (saml-post-request-options (new-user-with-groups-saml-test-response)
                                                                 default-redirect-uri)
                          response    (client/client-real-response :post 302 "/auth/sso" req-options)]
@@ -698,7 +688,7 @@
                               ":metabase-enterprise.sso.integrations.saml-test/group-2"}
                             (group-memberships (t2/select-one-pk :model/User :email "newuser@metabase.com")))))
                    (finally
-                     (t2/delete! :model/User :%lower.email "newuser@metabase.com"))))))))))))
+                     (t2/delete! :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}))))))))))))
 
 (deftest login-should-sync-multiple-group-membership-2
   (testing "saml group sync works when there are multiple groups, which gets interpreted as a list of strings"
@@ -715,7 +705,7 @@
                                                   saml-attribute-group "GroupMembership"]
                  (try
                    (testing "user doesn't exist until SAML request"
-                     (is (not (t2/select-one-pk :model/User :%lower.email "newuser@metabase.com"))))
+                     (is (not (t2/select-one-pk :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}))))
                    (let [req-options (saml-post-request-options (new-user-with-groups-in-separate-attribute-nodes-saml-test-response)
                                                                 default-redirect-uri)
                          response    (client/client-real-response :post 302 "/auth/sso" req-options)]
@@ -725,7 +715,7 @@
                               ":metabase-enterprise.sso.integrations.saml-test/group-2"}
                             (group-memberships (t2/select-one-pk :model/User :email "newuser@metabase.com")))))
                    (finally
-                     (t2/delete! :model/User :%lower.email "newuser@metabase.com"))))))))))))
+                     (t2/delete! :model/User {:where [:= [:lower :email] "newuser@metabase.com"]}))))))))))))
 
 (deftest relay-state-e2e-test
   (testing "Redirect URL (RelayState) should work correctly end-to-end (#13666)"
@@ -1058,7 +1048,7 @@
                                              saml-attribute-tenant "tenant"]
             (do-with-some-validators-disabled!
              (fn []
-               (mt/with-model-cleanup [:model/User :model/Collection :model/Tenant]
+               (mt/with-model-cleanup [:model/User :model/Tenant :model/Collection]
                  (let [req-options (saml-post-request-options (new-user-with-tenant-saml-test-response)
                                                               default-redirect-uri)
                        response    (client/client-real-response :post 302 "/auth/sso" req-options)]

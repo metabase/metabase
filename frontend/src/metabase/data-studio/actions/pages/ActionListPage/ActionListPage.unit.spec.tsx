@@ -5,8 +5,10 @@ import {
   setupActionsEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
+  setupCollectionPermissionsGraphEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupGroupsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -17,7 +19,12 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
-import type { Database, WritebackAction } from "metabase-types/api";
+import { newDataStudioAction, viewDatabases } from "metabase/urls";
+import type {
+  Database,
+  EnterpriseSettings,
+  WritebackAction,
+} from "metabase-types/api";
 import {
   createMockCollection,
   createMockDatabase,
@@ -32,7 +39,7 @@ type SetupOpts = {
   databases?: Database[];
   actions?: WritebackAction[];
   isAdmin?: boolean;
-  hasLibrary?: boolean;
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const ACTIONS_DATABASE = createMockDatabase({
@@ -44,7 +51,7 @@ function setup({
   databases = [ACTIONS_DATABASE],
   actions = [],
   isAdmin = true,
-  hasLibrary = false,
+  remoteSyncType,
 }: SetupOpts) {
   setupDatabasesEndpoints(databases);
   setupActionsEndpoints(actions);
@@ -58,18 +65,23 @@ function setup({
     ],
   });
 
-  if (hasLibrary) {
-    setupEnterpriseOnlyPlugin("library");
+  const state = createMockState({
+    settings: mockSettings({
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
+      "token-features": createMockTokenFeatures({
+        remote_sync: remoteSyncType != null,
+      }),
+    }),
+    currentUser: createMockUser({ is_superuser: isAdmin }),
+  });
+  if (remoteSyncType != null) {
+    setupEnterpriseOnlyPlugin("remote_sync");
   }
 
   renderWithProviders(<Route path="/" element={<ActionListPage />} />, {
     withRouter: true,
-    storeInitialState: createMockState({
-      currentUser: createMockUser({ is_superuser: isAdmin }),
-      settings: mockSettings({
-        "token-features": createMockTokenFeatures({ library: hasLibrary }),
-      }),
-    }),
+    storeInitialState: state,
   });
 }
 
@@ -93,6 +105,35 @@ describe("ActionListPage", () => {
     expect(
       within(screen.getByTestId("library-page")).queryByText("Data actions"),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows an empty state with a link to a new action in place of the table when there are no actions", async () => {
+    setup({});
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No actions yet")).toBeInTheDocument();
+    expect(
+      within(emptyState).getByText("Queries that change data"),
+    ).toBeInTheDocument();
+    expect(
+      within(emptyState).getByRole("link", { name: "New action" }),
+    ).toHaveAttribute("href", newDataStudioAction());
+    expect(
+      screen.queryByRole("columnheader", { name: "Name" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Select all" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer anything from the empty state in remote sync read-only mode", async () => {
+    setup({ remoteSyncType: "read-only" });
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(
+      within(emptyState).getByText("Queries that change data"),
+    ).toBeInTheDocument();
+    expect(within(emptyState).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("offers new actions and collections with native write on an actions-enabled database", async () => {
@@ -119,18 +160,22 @@ describe("ActionListPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not offer non-admins to create anything", async () => {
+  it("tells non-admins that only admins can create actions, and offers them nothing", async () => {
     setup({ isAdmin: false });
 
+    const emptyState = await screen.findByTestId("entity-empty-state");
     expect(
-      await screen.findByText("Queries that change data"),
+      within(emptyState).getByText(
+        "Actions are queries that change data. Only admins can create them.",
+      ),
     ).toBeInTheDocument();
+    expect(within(emptyState).queryByRole("link")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /New/ }),
     ).not.toBeInTheDocument();
   });
 
-  it("does not offer to create anything without an actions-enabled database, but still links to the archive", async () => {
+  it("sends admins to the databases to turn on data actions without an actions-enabled database, and still links to the archive", async () => {
     setup({
       databases: [
         createMockDatabase({
@@ -140,9 +185,15 @@ describe("ActionListPage", () => {
       ],
     });
 
+    const emptyState = await screen.findByTestId("entity-empty-state");
     expect(
-      await screen.findByText("Queries that change data"),
+      within(emptyState).getByText(
+        "Actions are queries that change data. To create one, first turn on data actions for a database in its settings.",
+      ),
     ).toBeInTheDocument();
+    expect(
+      within(emptyState).getByRole("link", { name: "Go to databases" }),
+    ).toHaveAttribute("href", viewDatabases());
     expect(
       screen.queryByRole("button", { name: /New/ }),
     ).not.toBeInTheDocument();
@@ -158,8 +209,30 @@ describe("ActionListPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not offer changing the permissions of data actions", async () => {
-    setup({ hasLibrary: true });
+  it.each([undefined, "read-only"] as const)(
+    "opens the permissions of the data actions root from the page menu with remote sync %s",
+    async (remoteSyncType) => {
+      setupGroupsEndpoint([]);
+      setupCollectionPermissionsGraphEndpoint({ revision: 1, groups: {} });
+      setup({ remoteSyncType });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Data action options" }),
+      );
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: /Change permissions/ }),
+      );
+
+      expect(
+        await within(screen.getByRole("dialog")).findByRole("heading", {
+          name: "Permissions for Root",
+        }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("does not offer non-admins to change the permissions of data actions", async () => {
+    setup({ isAdmin: false });
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Data action options" }),

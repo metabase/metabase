@@ -21,11 +21,12 @@
    ;; qp.setup is the code that initializes the ambient store for the legacy pipeline
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.settings.core :as setting]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu])
   (:import
-   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor ThreadFactory TimeUnit)
+   (java.util.concurrent ScheduledFuture ScheduledThreadPoolExecutor TimeUnit)
    (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
@@ -151,13 +152,12 @@
 
       :else
       ;; `:database` here is whatever the user submitted, so a destination at this point is a direct
-      ;; request to query one; reject it before building a provider. Legitimate routing never passes
+      ;; request to query one; reject it before running anything. Legitimate routing never passes
       ;; through this branch: when a router query is routed to a destination, that swap happens later,
       ;; in the execution middleware, binding its own metadata provider.
-      (do
-        (database-routing/check-allowed-access! (:database query))
-        (qp.store/with-metadata-provider (:database query)
-          (f (maybe-attach-metadata-provider-to-query query)))))))
+      (qp.store/with-metadata-provider (:database query)
+        (database-routing/check-allowed-access! (lib.metadata/database (qp.store/metadata-provider)))
+        (f (maybe-attach-metadata-provider-to-query query))))))
 
 (mu/defn- do-with-driver :- fn?
   [f :- fn?]
@@ -199,15 +199,22 @@
         (setting/with-database db
           (f query))))))
 
+(mu/defn- do-with-database-log-context :- fn?
+  "Puts the id and the name of the database of the query in the log context, so each event that the query logs on
+  this thread names it. That includes the query error that
+  [[metabase.query-processor.middleware.catch-exceptions/catch-exceptions]] logs."
+  [f :- fn?]
+  (fn [query]
+    (if (= (query-type query) :internal)
+      (f query)
+      (driver.u/with-database-log-context (lib.metadata/database (qp.store/metadata-provider))
+        (f query)))))
+
 (defonce ^:private query-timeout-executor
   ;; one daemon thread for the whole JVM; the scheduled work is a single non-blocking `a/put!`.
   ;; `setRemoveOnCancelPolicy` makes cancelled tasks leave the queue immediately instead of at their deadline.
   (delay
-    (doto (ScheduledThreadPoolExecutor. 1
-                                        (reify ThreadFactory
-                                          (newThread [_ r]
-                                            (doto (Thread. ^Runnable r "query-timeout-scheduler")
-                                              (.setDaemon true)))))
+    (doto (ScheduledThreadPoolExecutor. 1 (u/thread-factory "query-timeout-scheduler"))
       (.setRemoveOnCancelPolicy true))))
 
 (defn- schedule-query-timeout-cancel!
@@ -268,6 +275,7 @@
     (middleware (f query)) => (f query)"
   [#'do-with-canceled-chan
    #'do-with-database-local-settings
+   #'do-with-database-log-context
    #'do-with-driver
    #'do-with-metadata-provider
    #'do-with-resolved-database])

@@ -8,6 +8,7 @@ export {
   median,
   metric,
   min,
+  percentile,
   sum,
 } from "./aggregation-helpers";
 export { breakout, filter, orderBy } from "./query-helpers";
@@ -15,13 +16,17 @@ export { useMetabaseQuery } from "./use-metabase-query";
 export { useMetabaseQueryObject } from "./use-metabase-query-object";
 export type {
   DefinedQuery,
-  MetabaseLocalFieldReference,
+  LegacyQuestionSource,
   MetabaseBreakout,
   MetabaseDynamicColumn,
   MetabaseDynamicQuery,
+  MetabaseLocalFieldReference,
   MetabaseOrderBy,
-  MetabaseQueryOptions,
   MetabaseOrderByDirection,
+  MetabaseQueryColumn,
+  MetabaseQueryDefinition,
+  MetabaseQueryOptions,
+  MetabaseQueryRow,
   UseMetabaseQueryResult,
 } from "./types";
 export type { UseMetabaseQueryObjectResult } from "./use-metabase-query-object";

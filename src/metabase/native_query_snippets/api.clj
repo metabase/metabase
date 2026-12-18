@@ -2,10 +2,10 @@
   "Native query snippet (/api/native-query-snippet) endpoints."
   (:require
    [clojure.data :as data]
-   [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.collections.core :as collections]
+   [metabase.collections.models.collection :as collection]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.models.interface :as mi]
    [metabase.native-query-snippets.db :as native-query-snippets.db]
    [metabase.native-query-snippets.models.native-query-snippet :as native-query-snippet]
@@ -23,7 +23,7 @@
    (list-native-query-snippets false))
   ([archived :- ms/BooleanValue]
    (let [snippets (native-query-snippets.db/snippets-by-archived archived)]
-     (t2/hydrate (filter mi/can-read? snippets) :can_write :creator :is_remote_synced))))
+     (t2/hydrate (mi/readable snippets) :can_write :creator :is_remote_synced))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -31,7 +31,6 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
   "Fetch all snippets"
-  {:scope api-scope/data-app}
   [_route-params
    {:keys [archived]} :- [:map {:closed true}
                           [:archived {:default false} [:maybe ms/BooleanValue]]]]
@@ -51,10 +50,10 @@
 ;; resolve snippet names while rendering a native question, whereas fetching one by id is the
 ;; Data Studio snippet editor (`useGetSnippetQuery`), which a data app does not render.
 (api.macros/defendpoint :get "/:id"
-  "Fetch native query snippet with ID."
+  "Fetch native query snippet with ID, a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (get-native-query-snippet id))
+                    [:id ms/IdOrEntityId]]]
+  (get-native-query-snippet (eid-translation/->id-or-404 :model/NativeQuerySnippet id)))
 
 (defn- check-snippet-name-is-unique [snippet-name]
   (when (native-query-snippets.db/snippet-name-exists? snippet-name)
@@ -81,7 +80,8 @@
                  :name          name
                  :collection_id collection_id}]
     (api/create-check :model/NativeQuerySnippet snippet)
-    (api/check-500 (native-query-snippets.db/insert-snippet! snippet))))
+    (collection/content-parent collection_id)
+    (first (native-query-snippet/create-snippets! [snippet]))))
 
 (defn- check-perms-and-update-snippet!
   "Check whether current user has write permissions, then update NativeQuerySnippet with values in `body`.  Returns
@@ -94,11 +94,11 @@
         [changes]   (data/diff body-fields snippet)]
     (when (seq changes)
       (api/update-check snippet changes)
+      (when (contains? changes :collection_id)
+        (collection/content-parent (:collection_id changes)))
       (when-let [new-name (:name changes)]
         (check-snippet-name-is-unique new-name))
-      (t2/with-transaction [_conn]
-        (native-query-snippets.db/update-snippet! id changes)
-        (collections/check-for-remote-sync-update snippet)))
+      (native-query-snippet/update-snippets! [(assoc changes :id id)] nil))
     (get-native-query-snippet id)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -106,9 +106,9 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
-  "Update an existing `NativeQuerySnippet`."
+  "Update an existing `NativeQuerySnippet`. `id` is a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+                    [:id ms/IdOrEntityId]]
    _query-params
    body :- [:map {:closed true}
             [:archived      {:optional true} [:maybe :boolean]]
@@ -116,4 +116,4 @@
             [:description   {:optional true} [:maybe :string]]
             [:name          {:optional true} [:maybe native-query-snippet/NativeQuerySnippetName]]
             [:collection_id {:optional true} [:maybe ms/PositiveInt]]]]
-  (check-perms-and-update-snippet! id body))
+  (check-perms-and-update-snippet! (eid-translation/->id-or-404 :model/NativeQuerySnippet id) body))

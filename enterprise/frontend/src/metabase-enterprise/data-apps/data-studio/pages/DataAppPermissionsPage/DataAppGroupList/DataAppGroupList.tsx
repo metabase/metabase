@@ -3,21 +3,18 @@ import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { getGroupNameLocalized } from "metabase/common/utils/groups";
+import { useSetting } from "metabase/settings";
 import {
   Card,
-  Ellipsified,
   Flex,
   TreeTable,
-  type TreeTableColumnDef,
   TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { useGetDataAppGroupsQuery } from "metabase-enterprise/api";
-import type { DataApp, DataAppGroup, GroupId } from "metabase-types/api";
+import type { DataApp, GroupId } from "metabase-types/api";
 
-import { DataAppGroupDataAccess } from "./DataAppGroupDataAccess";
-import { DataAppGroupMenu } from "./DataAppGroupMenu";
+import { getColumns } from "./utils";
 
 type DataAppGroupListProps = {
   app: DataApp;
@@ -30,45 +27,16 @@ export function DataAppGroupList({
   selectedGroupId,
   onSelectGroup,
 }: DataAppGroupListProps) {
+  const isTenantsEnabled = useSetting("use-tenants");
   const {
     data: groups = [],
     isLoading,
     error,
-  } = useGetDataAppGroupsQuery(app.name);
+  } = useGetDataAppGroupsQuery(app.slug);
 
-  const columns = useMemo<TreeTableColumnDef<DataAppGroup>[]>(
-    () => [
-      {
-        id: "name",
-        accessorFn: (group) => getGroupNameLocalized(group),
-        header: t`Group name`,
-        minWidth: 200,
-        cell: ({ row }) => (
-          <Ellipsified>{getGroupNameLocalized(row.original)}</Ellipsified>
-        ),
-      },
-      {
-        id: "member_count",
-        accessorKey: "member_count",
-        header: t`Members`,
-        minWidth: 120,
-      },
-      {
-        id: "data_access",
-        header: t`Data access`,
-        minWidth: 200,
-        cell: ({ row }) => (
-          <DataAppGroupDataAccess app={app} group={row.original} />
-        ),
-      },
-      {
-        id: "actions",
-        header: "",
-        width: 48,
-        cell: ({ row }) => <DataAppGroupMenu app={app} group={row.original} />,
-      },
-    ],
-    [app],
+  const columns = useMemo(
+    () => getColumns({ app, isTenantsEnabled }),
+    [app, isTenantsEnabled],
   );
 
   const treeTableInstance = useTreeTableInstance({
@@ -87,7 +55,13 @@ export function DataAppGroupList({
     <Flex direction="column" flex={1} mih={0}>
       <Card withBorder p={0}>
         {isLoading ? (
-          <TreeTableSkeleton columnWidths={[0.4, 0.2, 0.35, 0.05]} />
+          <TreeTableSkeleton
+            columnWidths={
+              isTenantsEnabled
+                ? [0.35, 0.2, 0.3, 0.1, 0.05]
+                : [0.4, 0.2, 0.35, 0.05]
+            }
+          />
         ) : (
           <TreeTable
             instance={treeTableInstance}

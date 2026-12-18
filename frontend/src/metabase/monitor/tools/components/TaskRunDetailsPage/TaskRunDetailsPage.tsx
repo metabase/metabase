@@ -133,7 +133,7 @@ export const TaskRunDetailsPage = () => {
                     <tr>
                       <td colSpan={2}>
                         <Flex
-                          c="text-disabled"
+                          c="text-secondary"
                           justify="center"
                         >{t`No tasks`}</Flex>
                       </td>
@@ -148,7 +148,7 @@ export const TaskRunDetailsPage = () => {
                     >
                       <td className={CS.textBold}>{task.task}</td>
                       <td>
-                        <TaskStatusBadge task={task} />
+                        <TaskStatusBadge task={task} size="md" />
                       </td>
                     </tr>
                   ))}

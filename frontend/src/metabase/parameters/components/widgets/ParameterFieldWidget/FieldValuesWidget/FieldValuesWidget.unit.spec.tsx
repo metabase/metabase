@@ -1,21 +1,29 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupParameterValuesEndpoints } from "__support__/server-mocks";
+import {
+  setupDashboardParameterSearchEndpoint,
+  setupDashboardParameterValuesEndpoint,
+  setupParameterSearchValuesEndpoint,
+  setupParameterValuesEndpoints,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
+import { delay } from "__support__/utils";
+import { reset } from "metabase/redux/dashboard";
 import {
   createMockParameter,
   createMockParameterValues,
 } from "metabase-types/api/mocks";
+import { ORDERS } from "metabase-types/api/mocks/presets";
 
 import {
   FieldValuesWidget,
   type IFieldValuesWidgetProps,
 } from "./FieldValuesWidget";
-import { state } from "./testMocks.spec";
+import { getField, state } from "./testMocks.spec";
 
 const setup = (props: Partial<IFieldValuesWidgetProps> = {}) => {
   const onChange = jest.fn();
-  renderWithProviders(
+  const { store } = renderWithProviders(
     <FieldValuesWidget
       value={[]}
       fields={[]}
@@ -25,7 +33,7 @@ const setup = (props: Partial<IFieldValuesWidgetProps> = {}) => {
     />,
     { storeInitialState: state },
   );
-  return { onChange };
+  return { onChange, store };
 };
 
 describe("FieldValuesWidget", () => {
@@ -81,6 +89,106 @@ describe("FieldValuesWidget", () => {
 
       expect(onChange).toHaveBeenLastCalledWith([42]);
     });
+
+    it("should keep the full precision of a big integer for an id parameter", async () => {
+      const { onChange } = setup({
+        multi: true,
+        placeholder: "Value",
+        fields: [getField(ORDERS.ID)],
+        parameter: createMockParameter({
+          type: "id",
+          values_query_type: "none",
+        }),
+      });
+
+      await userEvent.type(
+        await screen.findByRole("combobox"),
+        "9223372036854775807{enter}",
+      );
+
+      expect(onChange).toHaveBeenLastCalledWith(["9223372036854775807"]);
+    });
+  });
+
+  describe("search mode", () => {
+    it("should restore initial options when search input is cleared", async () => {
+      setupParameterValuesEndpoints(
+        createMockParameterValues({
+          values: [["Gizmo"], ["Widget"]],
+          has_more_values: true,
+        }),
+      );
+      setupParameterSearchValuesEndpoint(
+        "Ga",
+        createMockParameterValues({ values: [["Gadget"]] }),
+      );
+      setup({
+        multi: true,
+        placeholder: "Value",
+        parameter: createMockParameter({
+          values_source_type: "card",
+          values_source_config: { card_id: 1, value_field: ["field", 1, null] },
+          values_query_type: "list",
+        }),
+      });
+
+      const input = await screen.findByRole("combobox");
+      await userEvent.click(input);
+      expect(await screen.findByText("Gizmo")).toBeInTheDocument();
+      await userEvent.type(input, "Ga");
+      expect(await screen.findByText("Gadget")).toBeInTheDocument();
+      expect(screen.queryByText("Gizmo")).not.toBeInTheDocument();
+      await userEvent.clear(input);
+
+      expect(await screen.findByText("Gizmo")).toBeInTheDocument();
+    });
+
+    it("should search query typed after search input is cleared when values cache was emptied", async () => {
+      const parameter = createMockParameter({
+        values_source_type: "card",
+        values_source_config: { card_id: 1, value_field: ["field", 1, null] },
+        values_query_type: "list",
+      });
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: 1,
+        parameterId: parameter.id,
+        parameterValues: createMockParameterValues({
+          values: [["Gizmo"], ["Widget"]],
+          has_more_values: true,
+        }),
+        delay: 1000,
+      });
+      setupDashboardParameterSearchEndpoint({
+        dashboardId: 1,
+        parameterId: parameter.id,
+        parameterValues: createMockParameterValues({
+          values: [["Gadget"], ["Gizmo"], ["Widget"]],
+        }),
+      });
+      const { store } = setup({
+        multi: true,
+        placeholder: "Value",
+        dashboardId: 1,
+        parameter,
+        parameters: [parameter],
+      });
+
+      const input = await screen.findByRole("combobox");
+      await userEvent.click(input);
+      expect(
+        await screen.findByText("Gizmo", undefined, { timeout: 2000 }),
+      ).toBeInTheDocument();
+      await userEvent.type(input, "Ga");
+      expect(await screen.findByText("Gadget")).toBeInTheDocument();
+      store.dispatch(reset());
+      await userEvent.clear(input);
+      await delay(700);
+      await userEvent.paste("Gad");
+
+      expect(
+        await screen.findByText("Gadget", undefined, { timeout: 2000 }),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("single-select", () => {
@@ -107,23 +215,22 @@ describe("FieldValuesWidget", () => {
     });
 
     it("should accept the top matching option when pressing enter", async () => {
-      setupParameterValuesEndpoints(
-        createMockParameterValues({ values: [["Gadget"], ["Gizmo"]] }),
+      setupParameterSearchValuesEndpoint(
+        "Ga",
+        createMockParameterValues({ values: [["Gadget"]] }),
       );
       const { onChange } = setup({
         placeholder: "Value",
-        disableList: true,
         parameter: createMockParameter({
           values_source_type: "static-list",
           values_source_config: { values: [["Gadget"], ["Gizmo"]] },
-          values_query_type: "list",
+          values_query_type: "search",
         }),
       });
 
       const input = screen.getByPlaceholderText("Value");
-      await userEvent.click(input);
-      expect(await screen.findByText("Gadget")).toBeInTheDocument();
       await userEvent.type(input, "Ga");
+      expect(await screen.findByText("Gadget")).toBeInTheDocument();
       await userEvent.keyboard("{enter}");
 
       expect(onChange).toHaveBeenLastCalledWith(["Gadget"]);
@@ -137,21 +244,21 @@ describe("FieldValuesWidget", () => {
     ];
 
     it("should commit the underlying value, not the label, when clicking a remapped option", async () => {
-      setupParameterValuesEndpoints(
+      setupParameterSearchValuesEndpoint(
+        "Ga",
         createMockParameterValues({ values: REMAPPED_VALUES }),
       );
       const { onChange } = setup({
         placeholder: "Value",
-        disableList: true,
         parameter: createMockParameter({
           values_source_type: "static-list",
           values_source_config: { values: REMAPPED_VALUES },
-          values_query_type: "list",
+          values_query_type: "search",
         }),
       });
 
       const input = screen.getByPlaceholderText("Value");
-      await userEvent.click(input);
+      await userEvent.type(input, "Ga");
       await userEvent.click(await screen.findByText("Gadget"));
 
       // Mantine's Autocomplete commits option.label on submit; the widget must
@@ -160,22 +267,22 @@ describe("FieldValuesWidget", () => {
     });
 
     it("should not clear a numeric filter when clicking a remapped option", async () => {
-      setupParameterValuesEndpoints(
+      setupParameterSearchValuesEndpoint(
+        "Ga",
         createMockParameterValues({ values: REMAPPED_VALUES }),
       );
       const { onChange } = setup({
         placeholder: "Value",
-        disableList: true,
         parameter: createMockParameter({
           type: "number/=",
           values_source_type: "static-list",
           values_source_config: { values: REMAPPED_VALUES },
-          values_query_type: "list",
+          values_query_type: "search",
         }),
       });
 
       const input = screen.getByPlaceholderText("Value");
-      await userEvent.click(input);
+      await userEvent.type(input, "Ga");
       await userEvent.click(await screen.findByText("Gadget"));
 
       // Committing the label "Gadget" fails numeric parsing and clears the

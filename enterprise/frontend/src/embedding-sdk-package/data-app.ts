@@ -13,11 +13,11 @@ defineGlobalDependencies();
 export {
   DataAppRouter,
   type DataAppRouterProps,
-} from "./components/public/DataAppRouter";
+} from "./data-apps/public/components/DataAppRouter";
 export {
   DataAppLink,
   type DataAppLinkProps,
-} from "./components/public/DataAppLink";
+} from "./data-apps/public/components/DataAppLink";
 export { DateRangeCalendar } from "./components/public/DateRangeCalendar";
 export { DateRangePopover } from "./components/public/DateRangePopover";
 export type {
@@ -38,9 +38,13 @@ export type {
 } from "embedding-sdk-bundle/lib/format-date-range";
 export { copy } from "./lib/public/copy";
 export {
+  exportToPdf,
+  type ExportToPdfOptions,
+} from "./lib/public/export-to-pdf";
+export {
   useDataAppLocation,
   type UseDataAppLocationResult,
-} from "./hooks/public/use-data-app-location";
+} from "./data-apps/public/hooks/use-data-app-location";
 export { defineQuery } from "./hooks/public/use-metabase-query/define-query";
 export { defineAction } from "./hooks/public/use-action/define-action";
 export { useDataAppAction as useAction } from "./hooks/public/use-action";
@@ -54,21 +58,29 @@ export {
 } from "./hooks/public/use-metabase-query";
 export type {
   DefinedQuery,
+  LegacyQuestionSource,
   MetabaseLocalFieldReference,
   MetabaseBreakout,
   MetabaseDynamicColumn,
   MetabaseDynamicQuery,
   MetabaseOrderBy,
+  MetabaseQueryColumn,
+  MetabaseQueryDefinition,
   MetabaseQueryOptions,
   MetabaseQueryObject,
   MetabaseOrderByDirection,
   UseMetabaseQueryObjectResult,
+  MetabaseQueryRow,
   UseMetabaseQueryResult,
 } from "./hooks/public/use-metabase-query";
 export type {
-  ActionKindFromDataAppSchema,
-  ActionParametersFromDataAppSchema,
+  ActionDefinition,
+  ActionKindFromDefinition,
+  ActionParameterDefinition,
+  ActionParametersFromDefinition,
   DefinedAction,
+  ImplicitActionDefinition,
+  TableActionDefinition,
 } from "./hooks/public/use-action";
 export type {
   DataAppFactory,

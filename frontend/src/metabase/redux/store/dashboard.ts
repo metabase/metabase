@@ -6,7 +6,6 @@ import type {
   Dashboard,
   DashboardCard,
   DashboardId,
-  DashboardSubscription,
   DashboardTab,
   DashboardTabId,
   ParameterId,
@@ -62,22 +61,11 @@ export interface EventsSidebarState extends BaseSidebarState {
   props: EventsSidebarProps;
 }
 
-type SharingSidebarProps = {
-  dashcardId?: DashCardId;
-  subscriptionId?: DashboardSubscription["id"];
-};
-
-export interface SharingSidebarState extends BaseSidebarState {
-  name: "sharing";
-  props: SharingSidebarProps;
-}
-
 export type DashboardSidebarState =
   | BaseSidebarState
   | ClickBehaviorSidebarState
   | EditParameterSidebarState
-  | EventsSidebarState
-  | SharingSidebarState;
+  | EventsSidebarState;
 
 export type TimelineEventsSelection = {
   dashcardId?: DashCardId;
@@ -160,6 +148,12 @@ export interface DashboardState {
   editingDashboard: Dashboard | null;
   isAddParameterPopoverOpen: boolean;
   isNavigatingBackToDashboard: boolean;
+  /** A dashboard loaded right before its page opens, which the page's load uses instead of requesting it again. */
+  prefetchedDashboard: {
+    dashboard: Dashboard;
+    /** True until the navigation that opens the page has happened. */
+    isNavigationPending: boolean;
+  } | null;
 
   slowCards: Record<DashCardId, boolean>;
 

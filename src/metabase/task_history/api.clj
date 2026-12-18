@@ -9,6 +9,7 @@
    [metabase.task-history.db :as task-history.db]
    [metabase.task-history.models.task-history :as task-history]
    [metabase.task-history.models.task-run :as task-run]
+   [metabase.task-history.schema :as task-history.schema]
    [metabase.task.core :as task]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
@@ -21,6 +22,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
   "Fetch a list of recent tasks stored as Task History"
+  {:paging [:limit :offset]}
   [_
    params :- [:maybe task-history/FilterAndSortParams]]
   (perms/check-has-application-permission :monitoring)
@@ -52,15 +54,11 @@
 ;;; TODO -- this is not necessarily a 'task history' thing and maybe belongs in the `task` module's API rather than
 ;;; here... maybe a problem for another day.
 ;;
-;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
-;; use our API + we will need it when we make auto-TypeScript-signature generation happen
-;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
-(api.macros/defendpoint :get "/unique-tasks"
+(api.macros/defendpoint :get "/unique-tasks" :- [:vector string?]
   "Returns possibly empty vector of unique task names in alphabetical order. It is expected that number of unique
   tasks is small, hence no need for pagination. If that changes this endpoint and function that powers it should
   reflect that."
-  [] :- [:vector string?]
+  []
   (perms/check-has-application-permission :monitoring)
   (task-history/unique-tasks))
 
@@ -70,8 +68,8 @@
 
 (mr/def ::RunFilterParams
   [:map {:closed true}
-   [:run-type    {:optional true} (into [:enum] (map name task-run/run-types))]
-   [:entity-type {:optional true} (into [:enum] (map name task-run/entity-types))]
+   [:run-type    {:optional true} (into [:enum] (map name task-history.schema/run-types))]
+   [:entity-type {:optional true} (into [:enum] (map name task-history.schema/entity-types))]
    [:entity-id   {:optional true} ms/PositiveInt]
    [:status      {:optional true} [:enum "started" "success" "failed" "abandoned"]]
    [:started-at  {:optional true} ms/NonBlankString]])
@@ -88,8 +86,8 @@
 (mr/def ::TaskRun
   [:map
    [:id          ms/PositiveInt]
-   [:run_type    (into [:enum] task-run/run-types)]
-   [:entity_type (into [:enum] task-run/entity-types)]
+   [:run_type    (into [:enum] task-history.schema/run-types)]
+   [:entity_type (into [:enum] task-history.schema/entity-types)]
    [:entity_id   ms/PositiveInt]
    [:started_at  :any]
    [:ended_at    [:maybe :any]]
@@ -125,29 +123,9 @@
 
 (mr/def ::RunEntity
   [:map
-   [:entity_type (into [:enum] task-run/entity-types)]
+   [:entity_type (into [:enum] task-history.schema/entity-types)]
    [:entity_id   ms/PositiveInt]
    [:entity_name {:optional true} [:maybe :string]]])
-
-(def ^:private entity-type->names-fn
-  {:database  task-history.db/database-names-by-id
-   :card      task-history.db/card-names-by-id
-   :dashboard task-history.db/dashboard-names-by-id})
-
-(defn- hydrate-entity-names
-  "Hydrate entity names based on entity_type and entity_id."
-  [runs]
-  (if (empty? runs)
-    runs
-    (let [grouped    (group-by :entity_type runs)
-          name-lookup (into {}
-                            (mapcat (fn [[entity-type names-fn]]
-                                      (when-let [entity-runs (grouped entity-type)]
-                                        (let [ids   (map :entity_id entity-runs)
-                                              names (names-fn ids)]
-                                          (map (fn [[id name]] [[entity-type id] name]) names))))
-                                    entity-type->names-fn))]
-      (map #(assoc % :entity_name (get name-lookup [(:entity_type %) (:entity_id %)])) runs))))
 
 (defn- hydrate-task-counts
   "Add task_count, success_count, failed_count to runs."
@@ -199,6 +177,7 @@
 
 (api.macros/defendpoint :get "/runs" :- ::TaskRunsResponse
   "List task runs with optional filters. Returns runs with hydrated entity names and task counts."
+  {:paging [:limit :offset]}
   [_
    {:keys [sort-column sort-direction] :as params} :- [:maybe [:merge ::RunFilterParams ::RunSortParams]]]
   (perms/check-has-application-permission :monitoring)
@@ -209,7 +188,7 @@
     {:total  (task-history.db/task-run-count filters)
      :limit  limit
      :offset offset
-     :data   (-> runs hydrate-entity-names hydrate-task-counts)}))
+     :data   (-> runs task-run/with-entity-names hydrate-task-counts)}))
 
 (api.macros/defendpoint :get "/runs/:id" :- ::TaskRunWithTasks
   "Get a single task run with all its child tasks."
@@ -218,7 +197,7 @@
   (let [run   (api/check-404 (task-history.db/task-run id))
         tasks (task-history.db/tasks-for-run id)]
     (-> [run]
-        hydrate-entity-names
+        task-run/with-entity-names
         hydrate-task-counts
         first
         (assoc :tasks tasks))))
@@ -227,10 +206,9 @@
   "Get distinct entities that have task runs for a given run type. Used for populating entity filter picker."
   [_
    params :- [:map {:closed true}
-              [:run-type   (into [:enum] (map name task-run/run-types))]
+              [:run-type   (into [:enum] (map name task-history.schema/run-types))]
               [:started-at ms/NonBlankString]]]
   (perms/check-has-application-permission :monitoring)
   (let [[start end] (timestamp-range (:started-at params))]
     (->> (task-history.db/distinct-run-entities (:run-type params) start end)
-         (map #(update % :entity_type keyword))
-         hydrate-entity-names)))
+         task-run/with-entity-names)))

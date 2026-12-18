@@ -4,13 +4,13 @@
    [buddy.core.nonce :as nonce]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting :refer [defsetting]]
-   [metabase.sso.core :as sso]
+   [metabase.sso.settings :as sso.settings]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.password :as u.password]))
 
 (defsetting enable-password-login
   (deferred-tru "Allow logging in by email and password.")
-  :visibility :public
+  :visibility :admin-write-public-read
   :type       :boolean
   :default    true
   :feature    :disable-password-login
@@ -20,7 +20,7 @@
                 ;; otherwise this always returns true.
                 (let [v (setting/get-value-of-type :boolean :enable-password-login)]
                   (if (and (some? v)
-                           (sso/sso-enabled?))
+                           (sso.settings/sso-enabled?))
                     v
                     true))))
 
@@ -34,7 +34,7 @@
 (defsetting session-cookies
   (deferred-tru "When set, enforces the use of session cookies for all users which expire when the browser is closed.")
   :type       :boolean
-  :visibility :public
+  :visibility :admin-write-public-read
   :default    false
   :audit      :getter
   :doc "The user login session will always expire after the amount of time defined in MAX_SESSION_AGE (by default 2 weeks).

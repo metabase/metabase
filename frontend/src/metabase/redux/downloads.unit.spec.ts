@@ -1,5 +1,11 @@
 import { setupBasename } from "__support__/basename";
+import { createMockMetadata } from "__support__/metadata";
 import { mockIsEmbeddingSdk } from "metabase/embedding-sdk/mocks/config-mock";
+import * as embeddingConfig from "metabase/embedding/config";
+import {
+  overrideRequests,
+  rewriteEmbedPreviewUrl,
+} from "metabase/embedding/lib/override-requests-for-embeds";
 import Question from "metabase-lib/v1/Question";
 import type { EntityToken } from "metabase-types/api/entity";
 import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
@@ -58,7 +64,10 @@ describe("getDatasetResponse", () => {
 describe("getDatasetParams - embed question (token-based)", () => {
   // Unjustified type cast. FIXME
   const TOKEN = "fake.jwt.token" as EntityToken;
-  const question = new Question(createMockCard({ id: 1 }), undefined);
+  const question = new Question(
+    createMockCard({ id: 1 }),
+    createMockMetadata(),
+  );
   const result = createMockDataset();
 
   const setLocationSearch = (search: string) => {
@@ -68,6 +77,38 @@ describe("getDatasetParams - embed question (token-based)", () => {
   afterEach(() => {
     jest.restoreAllMocks();
     setLocationSearch("");
+  });
+
+  it.each(["guest", "static"] as const)(
+    "downloads %s preview questions through the authenticated endpoint",
+    async (embedType) => {
+      jest.spyOn(embeddingConfig, "isEmbedPreview").mockReturnValue(true);
+      await mockIsEmbeddingSdk(embedType === "guest");
+      const params = getDatasetParams({
+        type: "csv",
+        question,
+        result,
+        token: TOKEN,
+      });
+      const request = { method: "GET", url: params.url, data: {} } as const;
+      const transformed = await overrideRequests({ ...request, embedType });
+      expect(
+        await rewriteEmbedPreviewUrl({ ...request, ...transformed }),
+      ).toEqual({ url: `/api/preview_embed/card/${TOKEN}/query/csv` });
+    },
+  );
+
+  it("keeps public question downloads on the embed URL", () => {
+    jest.spyOn(embeddingConfig, "isEmbedPreview").mockReturnValue(false);
+    expect(
+      getDatasetParams({
+        type: "csv",
+        question,
+        result,
+        token: TOKEN,
+        params: {},
+      }).url,
+    ).toBe(`/embed/question/${TOKEN}.csv`);
   });
 
   it("uses caller-provided params for guest embeds (EMB-1549)", async () => {
@@ -126,7 +167,10 @@ describe("getDatasetParams - embed question (token-based)", () => {
 
 describe("getDatasetParams - public question (uuid-based)", () => {
   const PUBLIC_UUID = "11111111-2222-3333-4444-555555555555";
-  const question = new Question(createMockCard({ id: 1 }), undefined);
+  const question = new Question(
+    createMockCard({ id: 1 }),
+    createMockMetadata(),
+  );
   const result = createMockDataset();
 
   it("forwards format_rows and pivot_results to the public question endpoint (#75545)", () => {
@@ -154,6 +198,24 @@ describe("getDatasetParams - public question (uuid-based)", () => {
 
     const url = new URLSearchParams(downloadParams.params);
     expect(url.get("csv_include_bom")).toBe("true");
+  });
+});
+
+describe("getDatasetParams - ad-hoc question", () => {
+  it("sends the question display so the export can match the visualization (metabase#70909)", () => {
+    const question = new Question(
+      createMockCard({ id: undefined, display: "object" }),
+      createMockMetadata(),
+    );
+
+    const downloadParams = getDatasetParams({
+      type: "csv",
+      question,
+      result: createMockDataset(),
+    });
+
+    expect(downloadParams.url).toBe("/api/dataset/csv");
+    expect(downloadParams.body).toMatchObject({ display: "object" });
   });
 });
 
@@ -185,7 +247,7 @@ describe("getChartFileName", () => {
   });
 
   const createMockQuestion = (name?: string) => {
-    return new Question(createMockCard({ name }), undefined);
+    return new Question(createMockCard({ name }), createMockMetadata());
   };
 
   const namedQuestion = createMockQuestion("Test Question");

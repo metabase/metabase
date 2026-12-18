@@ -26,7 +26,8 @@
 
 (task/defjob SendMeteringEvents
   "Send metering events for billing purposes"
-  {:saved-class "metabase.premium_features.task.send_metering.SendMeteringEvents"}
+  {:saved-class "metabase.premium_features.task.send_metering.SendMeteringEvents"
+   :worktree-scope :main}
   [_]
   (log/debug "Running metering events task")
   (token-check/send-metering-events!))

@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
@@ -51,7 +52,7 @@
       (is (str/includes? xml "type=\"integer\""))
       (is (str/includes? xml "database_type=\"INTEGER\""))
       (is (str/includes? xml "## Description"))
-      (is (str/includes? xml "The user identifier"))))
+      (is (str/includes? xml "\"The user identifier\""))))
   (testing "handles missing optional attributes with defaults"
     (let [field {:field_id "f1" :name "test"}
           xml (llm-shape/field->xml field)]
@@ -76,6 +77,13 @@
           xml (llm-shape/field->xml field)]
       (is (not (str/includes? xml "fk_target_fully_qualified_name"))))))
 
+(deftest ^:parallel resource-description-quoting-test
+  (let [entity   {:type :database :id 1 :name "Finance" :description "Revenue & expenses\nAnnual totals"}
+        expected "\"Revenue &amp; expenses\\nAnnual totals\""]
+    (is (str/includes? (llm-shape/metabot-entity->xml entity) expected))
+    (is (str/includes? (llm-shape/metabot-list->xml {:list-type :databases :items [entity] :total 1 :page 1 :pages 1})
+                       expected))))
+
 (deftest ^:parallel collection->xml-test
   (testing "formats collection with name"
     (let [collection {:name "Finance" :description "Finance reports" :authority_level "official"}
@@ -83,7 +91,10 @@
       (is (str/includes? xml "<collection"))
       (is (str/includes? xml "name=\"Finance\""))
       (is (str/includes? xml "authority_level=\"official\""))
-      (is (str/includes? xml "<description>Finance reports</description>"))))
+      (is (str/includes? xml "<description>\"Finance reports\"</description>"))))
+  (testing "quotes multiline descriptions and preserves XML text"
+    (let [xml (llm-shape/collection->xml {:name "Finance" :description "Revenue & expenses\nProfit < budget"})]
+      (is (str/includes? xml "<description>\"Revenue &amp; expenses\\nProfit &lt; budget\"</description>"))))
   (testing "uses default name for nil"
     (let [collection {:name nil}
           xml (llm-shape/collection->xml collection)]
@@ -108,6 +119,9 @@
       (is (str/includes? xml "### Dimensions"))
       (is (str/includes? xml "The following dimensions can be used for filter- or group-by operations"))
       (is (str/includes? xml "metabase://metric/42/dimensions/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical dimension"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/includes? xml "The metric is stored in the following collection"))
       (is (str/includes? xml "Default Time Dimension Field: date"))
       (is (str/ends-with? (str/trim xml) "</metric>"))))
@@ -138,7 +152,10 @@
         (is (str/includes? xml "NAME"))
         ;; the pasteable form carries the join-alias; a bare `[db,schema,table,field]` here would
         ;; dead-end on :no-fk-path (BOT-1612)
-        (is (str/includes? xml "[\"field\",{\"join-alias\":\"Campaign\"},[\"Sample\",\"PUBLIC\",\"CAMPAIGNS\",\"NAME\"]]"))))))
+        (is (str/includes? xml "[\"field\",{\"join-alias\":\"Campaign\"},[\"Sample\",\"PUBLIC\",\"CAMPAIGNS\",\"NAME\"]]")))
+      (testing "the Reference header tells the LLM to copy a full field clause as is, not to wrap it"
+        (is (str/includes? xml (str "Reference (copy as is if it starts with [\"field\"; "
+                                    "else put it in a field clause)")))))))
 
 (deftest ^:parallel format-metric-dimensions-table-test
   (testing "dimensions carry their source table + a copy-paste portable FK, disambiguating
@@ -185,7 +202,7 @@
     (let [xml (llm-shape/field-metadata->xml
                {:field_id 1 :value_metadata {:field_values ["x"]}})]
       (is (not (str/includes? xml "Source table:")))
-      (is (not (str/includes? xml "Reference (copy")))))
+      (is (not (str/includes? xml "Reference (")))))
   (testing "XML structural chars in a portable-FK segment are escaped (the template uses |safe)"
     (let [xml (llm-shape/field-metadata->xml
                {:field_id 1
@@ -316,6 +333,9 @@
       (is (str/includes? xml "Foreign key fields from related tables"))
       (is (str/includes? xml "<related-table"))
       (is (str/includes? xml "metabase://table/10/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/ends-with? (str/trim xml) "</table>"))))
   (testing "includes measures and segments when present"
     (let [table {:id 10
@@ -364,6 +384,9 @@
       (is (str/includes? xml "### Fields"))
       (is (str/includes? xml "The following fields are available in this model"))
       (is (str/includes? xml "metabase://model/5/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       ;; Python closes with </model>
       (is (str/ends-with? (str/trim xml) "</model>")))))
 
@@ -453,6 +476,17 @@
       (is (str/includes? xml "type=\"notebook\""))
       (is (not (str/includes? xml "<query_results>"))))))
 
+(deftest ^:parallel markdown-table-cells-stay-in-their-column-test
+  (testing "a pipe in a column name cannot split the markdown row"
+    (is (str/includes? (llm-shape/query-result->xml {:result_columns [{:name "a|b", :type "text"}]})
+                       "| a\\|b |")))
+  (testing "a pipe or line break in a glossary term or definition cannot split the markdown row"
+    (let [xml (llm-shape/user->xml {:id       1
+                                    :name     "Ann"
+                                    :email    "a@example.com"
+                                    :glossary {"A|B" "x|y\nz"}})]
+      (is (str/includes? xml "| A\\|B | x\\|y z |")))))
+
 (deftest ^:parallel chart->xml-test
   (testing "formats chart (simplified version)"
     (let [chart {:chart-id "ch-abc-123"
@@ -494,7 +528,7 @@
       (is (str/includes? xml "id=\"100\""))
       (is (str/includes? xml "is_verified=\"true\""))
       (is (str/includes? xml "<name>Revenue Report</name>"))
-      (is (str/includes? xml "<description>Monthly revenue breakdown</description>"))
+      (is (str/includes? xml "<description>\"Monthly revenue breakdown\"</description>"))
       (is (str/includes? xml "The question is stored in the following collection"))
       (is (str/ends-with? (str/trim xml) "</metabase_question>"))))
   (testing "includes display_type when present"
@@ -535,6 +569,26 @@
       (is (not (str/includes? xml-missing "<query>")))
       (is (not (str/includes? xml-empty "<query>"))))))
 
+(deftest ^:parallel question->xml-fields-test
+  (testing "renders the result columns under ### Fields when :fields is provided"
+    ;; Native aliases and aggregates have no Field row, so their ids are strings.
+    (let [xml (llm-shape/question->xml
+               {:id     203
+                :name   "Q"
+                :fields [{:field_id 7 :name "CATEGORY" :display_name "Category"
+                          :type :type/Text :database_type "VARCHAR"}
+                         {:field_id "count" :name "count" :display_name "Count"
+                          :type :type/Integer :database_type "BIGINT"}]})]
+      (is (str/includes? xml "### Fields"))
+      (is (str/includes? xml "The following fields are returned by this question"))
+      (is (str/includes? xml "<field id=\"7\" name=\"CATEGORY\" display_name=\"Category\""))
+      (is (str/includes? xml "<field id=\"count\" name=\"count\" display_name=\"Count\""))))
+  (testing "omits the fields section when :fields is missing or empty"
+    (let [xml-missing (llm-shape/question->xml {:id 204 :name "Q"})
+          xml-empty   (llm-shape/question->xml {:id 205 :name "Q" :fields []})]
+      (is (not (str/includes? xml-missing "### Fields")))
+      (is (not (str/includes? xml-empty "### Fields"))))))
+
 (deftest ^:parallel dashboard->xml-test
   (testing "formats dashboard matching Python"
     (let [dashboard {:id 50
@@ -549,7 +603,7 @@
       (is (str/includes? xml "id=\"50\""))
       (is (str/includes? xml "is_verified=\"true\""))
       (is (str/includes? xml "<name>Sales Dashboard</name>"))
-      (is (str/includes? xml "<description>Overview of sales metrics</description>"))
+      (is (str/includes? xml "<description>\"Overview of sales metrics\"</description>"))
       (is (str/includes? xml "The dashboard is stored in the following collection"))
       (is (str/includes? xml "<tabs>"))
       (is (str/includes? xml "<tab id=\"0\">"))
@@ -572,6 +626,28 @@
                                                                               :name (str ascii "😀")
                                                                               :type :string/=}]})]
       (is (str/includes? xml (str "name=\"" ascii "...\""))))))
+
+(deftest ^:parallel dashboard->xml-caps-filter-defaults-test
+  (let [default-attr (fn [default]
+                       (second (re-find #" default=\"([^\"]*)\""
+                                        (llm-shape/dashboard->xml {:id 52 :name "Defaults"
+                                                                   :parameters [{:id "p1" :name "Region"
+                                                                                 :type :string/= :default default}]}))))]
+    (testing "a short default is written in full"
+      (is (= "past30days" (default-attr "past30days")))
+      (is (= "[1,2]" (default-attr [1 2]))))
+    (testing "a default with many values lists the first 10 and says how many were left out"
+      (is (= "[0,1,2,3,4,5,6,7,8,9] (+4990 more)" (default-attr (range 5000)))))
+    (testing "a long default is cut"
+      (is (= (str (apply str (repeat 500 "x")) "...") (default-attr (apply str (repeat 5000 "x"))))))
+    (testing "a list of long values is cut as well as capped"
+      (is (= (str (subs (str "[&quot;" (apply str (repeat 600 "y"))) 0 505) "... (+1 more)")
+             (default-attr (repeat 11 (apply str (repeat 600 "y")))))))
+    (testing "a cut list doesn't end in half an escape"
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\\y")])))
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\u0001")]))))))
 
 (deftest ^:parallel user->xml-test
   (testing "formats user matching Python"
@@ -605,6 +681,16 @@
       (is (str/includes? xml "Total revenue calculation"))
       (is (str/includes? xml "Collection: Finance"))
       (is (str/ends-with? (str/trim xml) "</metric>")))))
+
+(deftest ^:parallel search-result->xml-library-membership-test
+  (let [result {:id 100, :type :metric, :name "Deliveries"}]
+    (testing "Library membership renders true and false"
+      (are [in-library expected]
+           (str/includes? (llm-shape/search-result->xml (assoc result :in_library in-library)) expected)
+        true  "is_in_library=\"true\""
+        false "is_in_library=\"false\""))
+    (testing "Unknown membership omits the attribute"
+      (is (not (str/includes? (llm-shape/search-result->xml result) "is_in_library="))))))
 
 (deftest ^:parallel metric->xml-source-test
   (testing "a metric's source renders as exactly one of base-table / source-card"
@@ -791,6 +877,15 @@
                        :pages     1})
                      "can_write=\"false\"")))
 
+(deftest ^:parallel sql-unavailable-on-the-audit-database-test
+  (doseq [[database-id unavailable?] [[audit/audit-db-id true] [1 false]]
+          [element ->xml entity] [["table" llm-shape/table->xml {:id 10 :name "v_users"}]
+                                  ["model" llm-shape/model->xml {:id 6 :name "People"}]
+                                  ["search result" llm-shape/search-result->xml {:id 6 :type :model :name "People"}]]
+          :let [xml (->xml (assoc entity :database_id database-id))]]
+    (testing (str element " in database " database-id)
+      (is (= unavailable? (str/includes? xml "sql_unavailable=\"true\""))))))
+
 (deftest ^:parallel search-results->xml-test
   (testing "formats multiple search results"
     (let [results [{:id 1 :type :metric :name "Metric 1"}
@@ -821,9 +916,20 @@
     (let [metadata {:field_values []}
           xml (llm-shape/field-values-metadata->xml metadata)]
       (is (str/includes? xml "This field hasn't been sampled yet"))))
-  (testing "a pipe in a sample value is escaped so it can't break the table"
-    (let [xml (llm-shape/field-values-metadata->xml {:field_values ["a|b"]})]
-      (is (str/includes? xml "a\\|b"))))
+  (testing "sample values remain distinct and fit on one table line"
+    (let [values ["a|b" "line 1\r\nline 2" "line 3\u2028line 4" "line 3 line 4" "para 1\u2029para 2" "line 5\u0085line 6"
+                  "CORP\\jsmith" "Acme  \"Ltd\""]
+          xml    (llm-shape/field-values-metadata->xml {:field_values values})]
+      (is (str/includes? xml "| a\\|b |"))
+      (is (str/includes? xml "| \"line 1\\r\\nline 2\" |"))
+      (testing "Unicode line and paragraph separators are preserved without breaking the table"
+        (is (str/includes? xml "| line 3 line 4 |"))
+        (is (str/includes? xml "| \"line 3\\u2028line 4\" |"))
+        (is (str/includes? xml "| \"para 1\\u2029para 2\" |"))
+        (is (str/includes? xml "| \"line 5\\u0085line 6\" |"))
+        (is (not (re-find #"[\u0085\u2028\u2029]" xml))))
+      (is (str/includes? xml "| CORP\\jsmith |"))
+      (is (str/includes? xml "| Acme  \"Ltd\" |"))))
   (testing "a partial list says how many values the field has, and a complete one doesn't"
     (are [value-metadata note] (= note (re-find #"This list shows [^.]+\."
                                                 (llm-shape/field-values-metadata->xml value-metadata)))
@@ -841,7 +947,22 @@
   (testing "handles nil value_metadata"
     (let [metadata {:field_id "f1" :value_metadata nil}
           xml (llm-shape/field-metadata->xml metadata)]
-      (is (str/includes? xml "No metadata available to display")))))
+      (is (str/includes? xml "No metadata available to display"))))
+  (testing "a computed column without value metadata still shows its reference (a sandboxed user's drill-in)"
+    (let [xml (llm-shape/field-metadata->xml {:field_id       "Double price"
+                                              :reference_name "Double price"
+                                              :value_metadata nil})]
+      (is (str/includes? xml "<field-metadata field_id=\"Double price\">"))
+      (is (str/includes? xml (str "Reference (copy as is if it starts with [\"field\"; "
+                                  "else put it in a field clause): \"Double price\"")))
+      (is (not (str/includes? xml "No metadata available to display")))))
+  (testing "a field that two FK routes reach, without value metadata, still shows its source table and no reference"
+    (let [xml (llm-shape/field-metadata->xml {:field_id       7
+                                              :source_table   ["DB" "PUBLIC" "CATEGORIES"]
+                                              :value_metadata nil})]
+      (is (str/includes? xml "Source table: PUBLIC.CATEGORIES\n"))
+      (is (not (str/includes? xml "Reference")))
+      (is (not (str/includes? xml "No metadata available to display"))))))
 
 (deftest ^:parallel get-metadata-result->xml-test
   (testing "formats metadata with metrics, tables, and models"
@@ -864,7 +985,19 @@
     (let [result {:metrics [] :tables [] :models [] :errors ["Error 1"]}
           xml (llm-shape/get-metadata-result->xml result)]
       (is (str/includes? xml "<errors>"))
-      (is (str/includes? xml "Error 1")))))
+      (is (str/includes? xml "Error 1"))))
+  (testing "names questions as questions, and mentions their <query> only when one has a query"
+    (let [note       "The cards in <questions> are saved questions, not metrics or models."
+          query-note "The <query> of a question shows the table and filters it uses."
+          xml        (fn [questions] (llm-shape/get-metadata-result->xml {:questions questions}))
+          with-query {:id 1 :name "Q1" :query_json {"lib/type" "mbql/query"}}]
+      (doseq [questions [[{:id 2 :name "Q2"}]
+                         [{:id 2 :name "Q2" :query_json {}}]]]
+        (is (str/includes? (xml questions) note))
+        (is (not (str/includes? (xml questions) "<query>")))
+        (is (not (str/includes? (xml questions) query-note))))
+      (is (str/includes? (xml [with-query]) "<query>"))
+      (is (str/includes? (xml [with-query {:id 2 :name "Q2"}]) query-note)))))
 
 (deftest ^:parallel entity->xml-test
   (testing "dispatches to correct formatter based on type"
@@ -1121,6 +1254,29 @@
       (testing "the two renderings are identical: the metric's source does not change the reference form"
         (is (= (re-find #"(?s)\| Field Name \|.*?\n\n" table-xml)
                (re-find #"(?s)\| Field Name \|.*?\n\n" card-xml)))))))
+
+(deftest ^:parallel metric->xml-dimension-prefers-reference-test
+  (testing "A dimension row renders its own Reference and Source table when it carries them"
+    (let [clause ["field"
+                  {"source-field"      ["Sample" "PUBLIC" "VENUES" "CATEGORY_ID"]
+                   "source-field-name" "Peer__CATEGORY_ID"}
+                  ["Sample" "PUBLIC" "CATEGORIES" "NAME"]]
+          xml    (llm-shape/metric->xml
+                  {:id 1 :name "Metric" :database_name "Sample"
+                   :source_card_portable_entity_id "T4wA_GPFwGb6R4FxIDGTo"
+                   :queryable-dimensions [{:name "NAME" :field_id 2 :type "string"
+                                           :table_reference "Peer → Category"
+                                           :portable_fk ["Sample" "PUBLIC" "CATEGORIES" "NAME"]
+                                           :reference clause}
+                                          {:name "NAME_2" :field_id "NAME_2" :type "string"
+                                           :source_table ["Sample" "PUBLIC" "VENUES"]}]})]
+      (testing "`:reference` wins over the portable FK"
+        (is (str/includes? xml (str "| " (json/encode clause) " |")))
+        (is (not (str/includes? xml "| [\"Sample\",\"PUBLIC\",\"CATEGORIES\",\"NAME\"] |"))))
+      (testing "the FK label names the FK column the row comes through"
+        (is (str/includes? xml "| PUBLIC.CATEGORIES (via Peer → Category) |")))
+      (testing "`:source_table` fills Source table for a row without a portable FK"
+        (is (str/includes? xml "| PUBLIC.VENUES | \"NAME_2\" |"))))))
 
 (deftest ^:parallel metric->xml-dimension-reference-omitted-without-portable-fk-test
   (testing "A database field without a portable FK is listed without a reference"

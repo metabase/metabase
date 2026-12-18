@@ -11,7 +11,12 @@ import {
 import { Box, Flex, SimpleGrid } from "metabase/ui";
 import Visualization from "metabase/visualizations/components/Visualization";
 import { registerVisualization } from "metabase/viz-core";
-import type { DatasetColumn, RowValue, Series } from "metabase-types/api";
+import type {
+  DatasetColumn,
+  RowValue,
+  Series,
+  VisualizationSettings,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockSegmentFormatting,
@@ -35,43 +40,85 @@ const COMPACT_CARD_SIZES = [
   { width: 82, height: 126 },
 ];
 
+interface NumberCardProps {
+  name: string;
+  width: number;
+  height: number;
+}
+
+const NumberCard = ({ name, width, height }: NumberCardProps) => (
+  <Box
+    w={width}
+    h={height}
+    style={{
+      borderRadius: 12,
+      border: "1px solid var(--mb-color-border-neutral)",
+    }}
+  >
+    <Visualization
+      rawSeries={[
+        createMockSingleSeries(
+          { name, display: "scalar" },
+          {
+            data: {
+              cols: [NumberColumn({ name: "Count" })],
+              rows: [[1510621.68]],
+            },
+          },
+        ),
+      ]}
+      showTitle
+      width={width}
+    />
+  </Box>
+);
+
 export const CompactSizes = () => (
   <VisualizationWrapper>
     <SimpleGrid cols={5} spacing="lg" p="lg" w={1000}>
-      {[
-        { name: "Revenue", description: null },
-        { name: "Revenue", description: "Total revenue" },
-        { name: "Revenue from all orders", description: "Total revenue" },
-      ].flatMap(({ name, description }) =>
+      {["Revenue", "Revenue from all orders"].flatMap((name) =>
         COMPACT_CARD_SIZES.map(({ width, height }) => (
-          <Box
-            key={`${name}-${description}-${width}-${height}`}
-            w={width}
-            h={height}
-            style={{
-              borderRadius: 12,
-              border: "1px solid var(--mb-color-border-neutral)",
-            }}
-          >
-            <Visualization
-              rawSeries={[
-                createMockSingleSeries(
-                  { name, description, display: "scalar" },
-                  {
-                    data: {
-                      cols: [NumberColumn({ name: "Count" })],
-                      rows: [[1510621.68]],
-                    },
-                  },
-                ),
-              ]}
-              showTitle
-              width={width}
-            />
-          </Box>
+          <NumberCard
+            key={`${name}-${width}-${height}`}
+            name={name}
+            width={width}
+            height={height}
+          />
         )),
       )}
     </SimpleGrid>
+  </VisualizationWrapper>
+);
+
+const TITLE_LINES_CARD_SIZES = [
+  { width: 126, height: 82 },
+  { width: 256, height: 126 },
+  { width: 345, height: 170 },
+  { width: 433, height: 214 },
+];
+
+const TITLE_LINES_NAMES = [
+  "Short title",
+  "A title that needs a second line on most of the cards",
+  "Long title Metabase gives you answers guided by your semantic layer your metrics and business logic whether you ask in the app or anywhere else",
+];
+
+export const TitleLines = () => (
+  <VisualizationWrapper>
+    <Flex direction="column" gap="lg" p="lg">
+      {TITLE_LINES_NAMES.map((name) => (
+        <Flex key={name} gap="lg" align="flex-start">
+          {TITLE_LINES_CARD_SIZES.map(({ width, height }) => (
+            <NumberCard
+              key={`${width}-${height}`}
+              name={name}
+              width={width}
+              height={height}
+            />
+          ))}
+        </Flex>
+      ))}
+    </Flex>
   </VisualizationWrapper>
 );
 
@@ -151,11 +198,19 @@ WithFormattingAndHover.play = async ({
 };
 
 // values the card cannot compact truncate from the end instead of overflowing
-const longValueSeries = (value: RowValue, col: DatasetColumn): Series =>
+const longValueSeries = (
+  value: RowValue,
+  col: DatasetColumn,
+  settings: VisualizationSettings = {},
+): Series =>
   // Unjustified type cast. FIXME
   [
     {
-      card: createMockCard({ name: "Metabase token", display: "scalar" }),
+      card: createMockCard({
+        name: "Metabase token",
+        display: "scalar",
+        visualization_settings: settings,
+      }),
       data: { cols: [col], rows: [[value]] },
     },
   ] as Series;
@@ -170,6 +225,16 @@ const LONG_VALUE_SERIES = [
     DateTimeColumn({ name: "Oldest open PR", unit: "minute" }),
   ),
   longValueSeries(Number.MAX_SAFE_INTEGER, NumberColumn({ name: "Count" })),
+  longValueSeries(Number.MAX_SAFE_INTEGER, NumberColumn({ name: "Count" }), {
+    column_settings: {
+      '["name","Count"]': { suffix: " active users this quarter" },
+    },
+  }),
+  longValueSeries(Number.MAX_SAFE_INTEGER, NumberColumn({ name: "Count" }), {
+    column_settings: {
+      '["name","Count"]': { number_style: "currency", currency: "USD" },
+    },
+  }),
 ];
 
 const LONG_VALUE_CARD_SIZES = [

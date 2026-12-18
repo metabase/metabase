@@ -1,9 +1,11 @@
+import { DataApp } from "embedding-sdk-bundle/components/public/DataApp";
 import { DateRangeCalendar } from "embedding-sdk-bundle/components/public/DateRangeCalendar/DateRangeCalendar";
 import { DateRangePopover } from "embedding-sdk-bundle/components/public/DateRangePopover/DateRangePopover";
 import { useLogVersionInfo } from "embedding-sdk-bundle/hooks/private/use-log-version-info";
 import { createDashboard } from "embedding-sdk-bundle/lib/create-dashboard";
 import { resolveDatasetQuery } from "embedding-sdk-bundle/lib/create-metabase-query";
 import { executeAction } from "embedding-sdk-bundle/lib/execute-action";
+import { exportToPdf } from "embedding-sdk-bundle/lib/export-to-pdf";
 import {
   formatDate,
   formatDateRange,
@@ -46,6 +48,7 @@ export const sdkBundleExports: MetabaseEmbeddingSdkBundleExports = {
   CollectionBrowser,
   CreateDashboardModal,
   CreateQuestion,
+  DataApp,
   DateRangeCalendar,
   DateRangePopover,
   EditableDashboard,
@@ -71,6 +74,7 @@ export const sdkBundleExports: MetabaseEmbeddingSdkBundleExports = {
   queryDataset,
   queryQuestion,
   executeAction,
+  exportToPdf,
   formatDate,
   formatDateRange,
 };

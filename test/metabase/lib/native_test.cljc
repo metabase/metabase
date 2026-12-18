@@ -56,6 +56,11 @@
     #{"#123"} "SELECT * FROM table WHERE {{ #not-this }} AND {{#123}}"
     #{} "{{ #123foo }}"))
 
+(deftest ^:parallel optional-template-tags-keep-sql-order-test
+  (is (= ["first" "second" "third"]
+         (mapv :name (lib.native/recognize-template-tags
+                      "SELECT * FROM orders [[WHERE total > {{first}} AND total < {{second}}]] LIMIT {{third}}")))))
+
 (deftest ^:parallel template-tags-test
   (testing "snippet tags"
     (let [snippet           {:name "foo"
@@ -216,6 +221,57 @@
                   {:native-query-snippets snippets})]
           (is (contains? (into #{} (map :name) (lib.native/extract-template-tags mp query))
                          expected)))))))
+
+(deftest ^:parallel extract-template-tags-keeps-nested-snippet-identity-test
+  (let [mp   (lib.tu/mock-metadata-provider
+              {:native-query-snippets
+               [{:id 1, :name "outer", :content "{{snippet: inner}}"
+                 :template-tags {"snippet: inner" {:name "snippet: inner", :type :snippet, :display-name "Inner"
+                                                   :snippet-name "inner", :snippet-id 2}}}
+                {:id 2, :name "renamed inner", :content "{{original}}"
+                 :template-tags {"original" {:name "original", :type :text, :display-name "Original"}}}
+                {:id 3, :name "inner", :content "{{replacement}}"
+                 :template-tags {"replacement" {:name "replacement", :type :text, :display-name "Replacement"}}}]})
+        tags (lib.native/extract-template-tags mp "SELECT * FROM orders WHERE {{snippet: outer}}")]
+    (is (=? [{:name "snippet: outer", :snippet-id 1}
+             {:name "snippet: inner", :snippet-id 2}
+             {:name "original"}]
+            tags))))
+
+(deftest ^:parallel extract-template-tags-resolves-a-direct-snippet-reference-by-name-test
+  (testing "a snippet the SQL names directly resolves by name, although a nested snippet stored another ID for it"
+    (let [mp (lib.tu/mock-metadata-provider
+              {:native-query-snippets
+               [{:id 1, :name "outer", :content "{{snippet: inner}}"
+                 :template-tags {"snippet: inner" {:name "snippet: inner", :type :snippet, :display-name "Inner"
+                                                   :snippet-name "inner", :snippet-id 2}}}
+                {:id 2, :name "renamed inner", :content "1 = 1"}
+                {:id 3, :name "inner", :content "1 = 0"}]})]
+      (is (=? [{:name "snippet: inner", :snippet-id 3}
+               {:name "snippet: outer", :snippet-id 1}]
+              (lib.native/extract-template-tags
+               mp "SELECT * FROM orders WHERE {{snippet: inner}} AND {{snippet: outer}}"))))))
+
+(deftest ^:parallel extract-template-tags-replaces-a-deleted-snippet-id-test
+  (let [mp (lib.tu/mock-metadata-provider
+            {:native-query-snippets
+             [{:id 1, :name "outer", :content "{{snippet: inner}}"
+               :template-tags {"snippet: inner" {:name "snippet: inner", :type :snippet, :display-name "Inner"
+                                                 :snippet-name "inner", :snippet-id 9}}}
+              {:id 3, :name "inner", :content "{{replacement}}"
+               :template-tags {"replacement" {:name "replacement", :type :text, :display-name "Replacement"}}}]})]
+    (testing "a stored snippet ID whose snippet was deleted resolves by name"
+      (let [existing (mapv #(assoc % :snippet-id 9)
+                           (lib.native/recognize-template-tags "SELECT * FROM orders WHERE {{snippet: inner}}"))]
+        (is (=? [{:name "snippet: inner", :snippet-id 3}
+                 {:name "replacement"}]
+                (lib.native/extract-template-tags
+                 mp "SELECT * FROM orders WHERE {{snippet: inner}} LIMIT 10" existing)))))
+    (testing "a nested snippet ID whose snippet was deleted resolves by name"
+      (is (=? [{:name "snippet: outer", :snippet-id 1}
+               {:name "snippet: inner", :snippet-id 3}
+               {:name "replacement"}]
+              (lib.native/extract-template-tags mp "SELECT * FROM orders WHERE {{snippet: outer}}"))))))
 
 (deftest ^:parallel snippet-inner-tag-dedup-test
   (doseq [[description snippets query expected]
@@ -396,7 +452,7 @@
                  lib/template-tags))))
     (testing "Allows to remove template tag properties"
       (let [template-tags     [{:default      nil
-                                :dimension    [:field {:lib/uuid (str (random-uuid))} 1]
+                                :field-id     1
                                 :display-name "Tag"
                                 :id           "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
                                 :name         "tag"
@@ -506,8 +562,20 @@
                              :name "foo"
                              :widget-type :text
                              :display-name "foo"
-                             :dimension [:field {:lib/uuid (str (random-uuid))} 1]}})
+                             :field-id  1}})
                    :question))
+  (testing "a required tag without a default value does not block running or saving"
+    (let [query (lib/with-template-tags
+                  (lib/native-query meta/metadata-provider "select * {{foo}}")
+                  {"foo" {:type :dimension
+                          :id "1"
+                          :name "foo"
+                          :widget-type :id
+                          :display-name "foo"
+                          :required true
+                          :field-id  1}})]
+      (is (lib/can-run query :question))
+      (is (lib/can-save? query :question))))
   (is (lib/can-run (lib.tu/venues-query) :question))
   (mu/disable-enforcement
     (is (not (lib/can-run (lib/native-query meta/metadata-provider "") :question)))
@@ -593,7 +661,7 @@
     (-> (lib/native-query meta/metadata-provider "select * from venues where {{mytag}}")
         (lib/with-template-tags {"mytag"
                                  {:default nil
-                                  :dimension [:field {:lib/uuid (str (random-uuid))} 1]
+                                  :field-id  1
                                   :display-name "My Tag"
                                   :id "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
                                   :name "mytag"
@@ -604,7 +672,7 @@
   (let [query (-> (lib/native-query meta/metadata-provider "select * from venues where {{mytag}}")
                   (lib/with-template-tags {"mytag"
                                            {:default nil
-                                            :dimension [:field {:lib/uuid (str (random-uuid))} 1]
+                                            :field-id  1
                                             :display-name "My Tag"
                                             :id "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
                                             :name "mytag"
@@ -703,9 +771,7 @@
            :target [:dimension [:template-tag "mytag"]]}]
          (-> (lib/native-query meta/metadata-provider "select * from venues where {{mytag}}")
              (lib/with-template-tags {"mytag"
-                                      {:dimension [:field
-                                                   {:lib/uuid "a9e2b665-cadd-4d25-b1c1-09ca8f1736cf"}
-                                                   (meta/id :products :category)]
+                                      {:field-id  (meta/id :products :category)
                                        :display-name "My Tag"
                                        :id "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
                                        :name "mytag"
@@ -721,9 +787,7 @@
            :target [:dimension [:template-tag "mytag"]]}]
          (-> (lib/native-query meta/metadata-provider "select * from venues where {{mytag}}")
              (lib/with-template-tags {"mytag"
-                                      {:dimension [:field
-                                                   {:lib/uuid "a9e2b665-cadd-4d25-b1c1-09ca8f1736cf"}
-                                                   (meta/id :orders :total)]
+                                      {:field-id  (meta/id :orders :total)
                                        :display-name "My Tag"
                                        :id "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
                                        :name "mytag"
@@ -739,9 +803,7 @@
            :target [:dimension [:template-tag "mytag"]]}]
          (-> (lib/native-query meta/metadata-provider "select * from venues where {{mytag}}")
              (lib/with-template-tags {"mytag"
-                                      {:dimension [:field
-                                                   {:lib/uuid "a9e2b665-cadd-4d25-b1c1-09ca8f1736cf"}
-                                                   (meta/id :orders :created-at)]
+                                      {:field-id  (meta/id :orders :created-at)
                                        :display-name "My Tag"
                                        :id "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
                                        :name "mytag"
@@ -757,9 +819,7 @@
            :target [:dimension [:template-tag "mytag"]]}]
          (-> (lib/native-query meta/metadata-provider "select * from venues where {{mytag}}")
              (lib/with-template-tags {"mytag"
-                                      {:dimension [:field
-                                                   {:lib/uuid "a9e2b665-cadd-4d25-b1c1-09ca8f1736cf"}
-                                                   (meta/id :orders :created-at)]
+                                      {:field-id  (meta/id :orders :created-at)
                                        :display-name "My Tag"
                                        :id "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
                                        :name "mytag"

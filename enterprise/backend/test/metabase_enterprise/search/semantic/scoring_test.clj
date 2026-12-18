@@ -43,8 +43,8 @@
   (memoize/memo-clear! #'semantic.scoring/view-count-percentiles)
   ;; side-step filter-read-permitted for these tests
   (mt/with-dynamic-fn-redefs [semantic.index/filter-read-permitted identity]
-    (semantic.tu/query-index (merge {:search-string search-string
-                                     :search-engine "semantic"
+    (semantic.tu/query-index (merge {:search-string   search-string
+                                     :search-engine   "semantic"
                                      :current-user-id (mt/user->id :rasta)}
                                     raw-ctx))))
 
@@ -287,12 +287,14 @@
          {:model "card" :id 4 :name "lib-tree card library-metrics" :root_collection_type "library-metrics"}
          {:model "card" :id 5 :name "trashed card"                  :root_collection_type "trash"}]
         (let [in-library? (fn [[_ _ nm]] (str/includes? nm "lib-tree"))]
-          (testing "with positive :library weight, library items come first"
+          (testing "with positive library tier, library items come first"
             (is (= [true true true false false]
-                   (map in-library? (semantic.tu/with-weights {:library 1} (search-results* "card"))))))
-          (testing "with negative :library weight, library items come last"
+                   (map in-library? (semantic.tu/with-weights {:official-collection 1 :official-collection/library 1}
+                                      (search-results* "card"))))))
+          (testing "with negative library tier, library items come last"
             (is (= [false false true true true]
-                   (map in-library? (semantic.tu/with-weights {:library -1} (search-results* "card")))))))))))
+                   (map in-library? (semantic.tu/with-weights {:official-collection 1 :official-collection/library -1}
+                                      (search-results* "card")))))))))))
 
 (deftest data-layer-test
   (mt/with-premium-features #{:semantic-search}
@@ -342,6 +344,22 @@
                 ["card" 2 "card verified"]]
                (search-results* "card")))))))
 
+(deftest verified-follows-mark-official-test
+  (with-index-contents!
+    [{:model "card" :id 1 :name "card normal" :verified false}
+     {:model "card" :id 2 :name "card verified" :verified true}]
+    (mt/with-premium-features #{:semantic-search :content-verification :remote-sync}
+      (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git"]
+        (testing "while synced content is official, verification doesn't change the rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official true]
+            (is (= #{1 2} (set (map second (search-results* "card")))))
+            (is (indifferent? :verified "card"))))
+        (testing "while it isn't, verified items have higher rank"
+          (mt/with-temporary-setting-values [git-sync-mark-official false]
+            (is (= [["card" 2 "card verified"]
+                    ["card" 1 "card normal"]]
+                   (search-results :verified "card")))))))))
+
 ;;
 ;; appdb-based scorers
 ;;
@@ -350,39 +368,23 @@
   (mt/with-premium-features #{:semantic-search}
     (let [crowberto (mt/user->id :crowberto)
           rasta     (mt/user->id :rasta)]
-      (mt/with-temp [:model/Card {c1 :id} {}
-                     :model/Card {c2 :id} {}]
-        (testing "bookmarked items are ranker higher"
-          (with-index-contents!
-            [{:model "card" :id c1 :name "card normal"}
-             {:model "card" :id c2 :name "card crowberto loved"}]
-            (mt/with-temp [:model/CardBookmark _ {:card_id c2 :user_id crowberto}
-                           :model/CardBookmark _ {:card_id c1 :user_id rasta}]
-              (is (= [["card" c2 "card crowberto loved"]
-                      ["card" c1 "card normal"]]
-                     (search-results :bookmarked "card" {:current-user-id crowberto})))))))
-      (mt/with-temp [:model/Dashboard {d1 :id} {}
-                     :model/Dashboard {d2 :id} {}]
-        (testing "bookmarked dashboard"
-          (with-index-contents!
-            [{:model "dashboard" :id d1 :name "dashboard normal"}
-             {:model "dashboard" :id d2 :name "dashboard crowberto loved"}]
-            (mt/with-temp [:model/DashboardBookmark _ {:dashboard_id d2 :user_id crowberto}
-                           :model/DashboardBookmark _ {:dashboard_id d1 :user_id rasta}]
-              (is (= [["dashboard" d2 "dashboard crowberto loved"]
-                      ["dashboard" d1 "dashboard normal"]]
-                     (search-results :bookmarked "dashboard" {:current-user-id crowberto})))))))
-      (mt/with-temp [:model/Collection {c1 :id} {}
-                     :model/Collection {c2 :id} {}]
-        (testing "bookmarked collection"
-          (with-index-contents!
-            [{:model "collection" :id c1 :name "collection normal"}
-             {:model "collection" :id c2 :name "collection crowberto loved"}]
-            (mt/with-temp [:model/CollectionBookmark _ {:collection_id c2 :user_id crowberto}
-                           :model/CollectionBookmark _ {:collection_id c1 :user_id rasta}]
-              (is (= [["collection" c2 "collection crowberto loved"]
-                      ["collection" c1 "collection normal"]]
-                     (search-results :bookmarked "collection" {:current-user-id crowberto}))))))))))
+      (doseq [[search-model  model             bookmark-model             fk]
+              [["card"        :model/Card        :model/CardBookmark        :card_id]
+               ["dashboard"   :model/Dashboard   :model/DashboardBookmark   :dashboard_id]
+               ["collection"  :model/Collection  :model/CollectionBookmark  :collection_id]
+               ["document"    :model/Document    :model/DocumentBookmark    :document_id]
+               ["exploration" :model/Exploration :model/ExplorationBookmark :exploration_id]]]
+        (testing (str "a bookmarked " search-model " ranks higher")
+          (mt/with-temp [model {id-1 :id} {}
+                         model {id-2 :id} {}]
+            (with-index-contents!
+              [{:model search-model :id id-1 :name (str search-model " normal")}
+               {:model search-model :id id-2 :name (str search-model " crowberto loved")}]
+              (mt/with-temp [bookmark-model _ {fk id-2, :user_id crowberto}
+                             bookmark-model _ {fk id-1, :user_id rasta}]
+                (is (= [[search-model id-2 (str search-model " crowberto loved")]
+                        [search-model id-1 (str search-model " normal")]]
+                       (search-results :bookmarked search-model {:current-user-id crowberto})))))))))))
 
 (deftest user-recency-test
   (mt/with-premium-features #{:semantic-search}
@@ -428,7 +430,6 @@
            {:model "card" :id 2 :name "never viewed card"}]
           (testing "Transform ranks between recently viewed and never viewed cards"
             (let [results (search-results :user-recency "card" {:current-user-id user-id})]
-              (def results results)
               (is (= [["card" c1 "recently viewed card"]
                       ["transform" 1 "transform no views"]
                       ["card" 2 "never viewed card"]]

@@ -4,6 +4,7 @@ import { t } from "ttag";
 import {
   Button,
   type ButtonProps,
+  type ComboboxProps,
   Flex,
   Group,
   Icon,
@@ -14,6 +15,13 @@ import {
   UnstyledButton,
 } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
+
+/** `comboboxProps` for a Select rendered in a popover, so picking an option doesn't close it */
+export const FILTER_POPOVER_COMBOBOX: Partial<ComboboxProps> = {
+  withinPortal: false,
+  floatingStrategy: "fixed",
+  position: "bottom-start",
+};
 
 type ListFilterPopoverProps = {
   hasActiveFilters: boolean;
@@ -63,9 +71,8 @@ export const ListFilterPopover = ({
       onChange={setOpened}
     >
       <Popover.Target>
-        <Indicator disabled={!hasActiveFilters} size={8} offset={12}>
+        <Indicator disabled={!hasActiveFilters} size={8} offset={9}>
           <Button
-            size="lg"
             leftSection={<Icon name="filter" />}
             aria-label={t`Show filters`}
             onClick={handleTriggerClick}

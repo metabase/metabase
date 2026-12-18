@@ -1,13 +1,13 @@
 import type { Store } from "@reduxjs/toolkit";
 import type { Meta, StoryFn } from "@storybook/react";
 import { userEvent, within } from "@storybook/test";
-import { merge } from "icepick";
-import { type ComponentProps, type ComponentType, useEffect } from "react";
+import type { ComponentProps, ComponentType } from "react";
 
 import { getPublicStore } from "__support__/entities-store";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
+import { createMockDateDecorator } from "__support__/storybook";
 import { MetabaseReduxProvider } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { Box, Popover } from "metabase/ui";
@@ -37,29 +37,7 @@ export default {
   decorators: [ReduxDecorator],
 } as Meta<typeof DatePicker>;
 
-const MOCKED_NOW = new Date("2025-01-01T00:00:00.000Z").getTime();
-const OriginalDate = Date;
-
-const MockedDate: DateConstructor = new Proxy(OriginalDate, {
-  construct: (target, args: unknown[]) =>
-    Reflect.construct(target, args.length ? args : [MOCKED_NOW]),
-  get: (target, property, receiver) =>
-    property === "now"
-      ? () => MOCKED_NOW
-      : Reflect.get(target, property, receiver),
-});
-
-function WithMockDate(StoryFn: ComponentType) {
-  window.Date = MockedDate;
-
-  useEffect(() => {
-    return () => {
-      window.Date = OriginalDate;
-    };
-  }, []);
-
-  return <StoryFn />;
-}
+const WithMockDate = createMockDateDecorator("2025-01-01T00:00:00.000Z");
 
 type CustomStoryProps = {
   snapshotSize?: {
@@ -103,11 +81,10 @@ export const AllOptions = {
     yesterday.classList.add("pseudo-hover");
   },
 };
-export const AllOptionsDarkTheme = merge(AllOptions, {
-  args: {
-    theme: "dark",
-  },
-});
+export const AllOptionsDarkTheme = {
+  ...AllOptions,
+  args: { theme: "dark" },
+};
 
 export const Exclude = {
   render: Template,
@@ -123,11 +100,10 @@ export const Exclude = {
       .classList.add("pseudo-hover");
   },
 };
-export const ExcludeDarkTheme = merge(Exclude, {
-  args: {
-    theme: "dark",
-  },
-});
+export const ExcludeDarkTheme = {
+  ...Exclude,
+  args: { theme: "dark" },
+};
 
 export const ExcludeDayOfWeek = {
   render: Template,
@@ -140,11 +116,10 @@ export const ExcludeDayOfWeek = {
     },
   },
 };
-export const ExcludeDayOfWeekDarkTheme = merge(ExcludeDayOfWeek, {
-  args: {
-    theme: "dark",
-  },
-});
+export const ExcludeDayOfWeekDarkTheme = {
+  ...ExcludeDayOfWeek,
+  args: { ...ExcludeDayOfWeek.args, theme: "dark" },
+};
 
 export const RelativeCurrent = {
   render: Template,
@@ -162,11 +137,10 @@ export const RelativeCurrent = {
     next.classList.add("pseudo-hover");
   },
 };
-export const RelativeCurrentDarkTheme = merge(RelativeCurrent, {
-  args: {
-    theme: "dark",
-  },
-});
+export const RelativeCurrentDarkTheme = {
+  ...RelativeCurrent,
+  args: { ...RelativeCurrent.args, theme: "dark" },
+};
 
 export const RelativePrevious = {
   render: Template,
@@ -187,11 +161,10 @@ export const RelativePrevious = {
   },
   decorators: [WithMockDate],
 };
-export const RelativePreviousDarkTheme = merge(RelativePrevious, {
-  args: {
-    theme: "dark",
-  },
-});
+export const RelativePreviousDarkTheme = {
+  ...RelativePrevious,
+  args: { ...RelativePrevious.args, theme: "dark" },
+};
 
 export const RelativeNext = {
   render: Template,
@@ -208,15 +181,14 @@ export const RelativeNext = {
       name: "Next",
     });
     next.classList.add("pseudo-hover");
-    await userEvent.click(canvas.getByRole("textbox", { name: "Unit" }));
+    await userEvent.click(canvas.getByRole("combobox", { name: "Unit" }));
   },
   decorators: [WithMockDate],
 };
-export const RelativeNextDarkTheme = merge(RelativeNext, {
-  args: {
-    theme: "dark",
-  },
-});
+export const RelativeNextDarkTheme = {
+  ...RelativeNext,
+  args: { ...RelativeNext.args, theme: "dark" },
+};
 
 export const SpecificBetween = {
   render: Template,
@@ -237,8 +209,7 @@ export const SpecificBetween = {
   },
 };
 
-export const SpecificBetweenDarkTheme = merge(SpecificBetween, {
-  args: {
-    theme: "dark",
-  },
-});
+export const SpecificBetweenDarkTheme = {
+  ...SpecificBetween,
+  args: { ...SpecificBetween.args, theme: "dark" },
+};

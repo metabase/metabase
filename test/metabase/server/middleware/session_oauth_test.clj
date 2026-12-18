@@ -8,11 +8,11 @@
    [metabase.initialization-status.core :as init-status]
    [metabase.mcp.http-handler :as mcp.http-handler]
    [metabase.oauth-server.core :as oauth-server]
-   [metabase.oauth-server.events.revoke-on-deactivation] ; for side effects: revokes tokens on deactivation
    [metabase.oauth-server.test-util :as oauth-server.tu]
    [metabase.server.middleware.session :as mw.session]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
+   [metabase.users.models.user :as user]
    [oidc-provider.store :as oidc.store]
    [toucan2.core :as t2]))
 
@@ -146,7 +146,7 @@
             unrestricted would otherwise be an empty set surviving every hop. /oauth/authorize no longer issues
             one, so these are minted straight into the store."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
-      ;; Commit the client row instead of holding `with-temp`'s rollback-only transaction open across the four HTTP
+      ;; Commit the client row instead of holding `with-temp`'s rollback-only transaction open across the two HTTP
       ;; round-trips below. The request runs on a conveyed connectable, so anything in its path that commits
       ;; implicitly -- the app DB creates its search index tables lazily, and DDL commits implicitly on H2 and MySQL
       ;; -- invalidates the savepoint and the scope exit throws instead of rolling back.
@@ -165,11 +165,7 @@
                       (is (nil? (:authenticated-via-oauth? req)))))
                   (testing "a general API endpoint answers 401"
                     (client/client :get 401 "user/current"
-                                   {:request-options {:headers {"authorization" (str "Bearer " token)}}}))
-                  (testing "an agent API endpoint that declares a scope does not serve it"
-                    (client/client :post 401 "agent/v1/search"
-                                   {:request-options {:headers {"authorization" (str "Bearer " token)}}}
-                                   {:term_queries ["orders"]})))))))))))
+                                   {:request-options {:headers {"authorization" (str "Bearer " token)}}})))))))))))
 
 (deftest non-oauth-auth-is-unaffected-by-oauth-fail-closed-test
   (testing "GHY-4542: session and API-key requests carry nil `:token-scopes` and must keep passing the scope
@@ -203,9 +199,11 @@
                            (:id (mt/user-http-request :rasta :get 200 "user/current" options))))))))))))))
 
 (deftest narrow-oauth-token-gets-insufficient-scope-challenge-test
-  (testing "GHY-4542: a narrow OAuth token reaching an agent API endpoint that declares a scope it does not hold gets
-            a 403 carrying the RFC 6750 section 3 `insufficient_scope` challenge, naming the scope that endpoint
-            requires, so the client knows to re-authorize for it"
+  (testing "GHY-4542: a narrow OAuth token reaching an endpoint that declares a scope it does not hold gets a 403
+            carrying the RFC 6750 section 3 `insufficient_scope` challenge, naming the scope that endpoint requires, so
+            the client knows to re-authorize for it. `GET /api/user/current` declares `data-apps:base`. The token
+            holds a scope of the Agent API removed in 0.67: the scope stays on a stored token, and no endpoint
+            accepts it."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (oauth-server.tu/with-oauth-client [client-id]
         (mt/with-model-cleanup [:model/OAuthAccessToken]
@@ -213,10 +211,9 @@
                 _        (save-access-token! token (mt/user->id :rasta) client-id
                                              ["agent:query:execute"] (in-one-hour))
                 response (client/client-full-response
-                          :post 403 "agent/v1/search"
-                          {:request-options {:headers {"authorization" (str "Bearer " token)}}}
-                          {:term_queries ["orders"]})]
-            (is (= (str "Bearer error=\"insufficient_scope\", scope=\"agent:search\", "
+                          :get 403 "user/current"
+                          {:request-options {:headers {"authorization" (str "Bearer " token)}}})]
+            (is (= (str "Bearer error=\"insufficient_scope\", scope=\"data-apps:base\", "
                         "error_description=\"Insufficient scope for this operation.\"")
                    (get-in response [:headers "WWW-Authenticate"])))
             (is (= "unsupported_scope" (get-in response [:body :error])))))))))
@@ -264,10 +261,10 @@
             (save-access-token! token user-id client-id [oauth-server/full-access-scope] (in-one-hour))
             (testing "authenticates before deactivation"
               (is (= user-id (:metabase-user-id (merge-current-user-info (bearer-request token))))))
-            (t2/update! :model/User user-id {:is_active false})
+            (user/update-users! [{:id user-id :is_active false}])
             (testing "after deactivation the token no longer authenticates"
               (is (nil? (:metabase-user-id (merge-current-user-info (bearer-request token))))))
-            (t2/update! :model/User user-id {:is_active true})
+            (user/update-users! [{:id user-id :is_active true}])
             (testing "after reactivation the same token STILL does not authenticate"
               (is (nil? (:metabase-user-id (merge-current-user-info (bearer-request token))))))))))))
 
@@ -291,13 +288,13 @@
             (save-access-token! token user-id client-id [oauth-server/full-access-scope] (in-one-hour))
             (testing "resolves while the user is active"
               (is (= user-id (:user-id (oauth-server/resolve-access-token token)))))
-            (t2/query {:update :core_user :set {:is_active false} :where [:= :id user-id]})
+            (t2/query {:update (t2/table-name :model/User) :set {:is_active false} :where [:= :id user-id]})
             (testing "stops resolving once the user is deactivated"
               (is (nil? (oauth-server/resolve-access-token token)))
               (testing "and the token itself was not revoked — the resolver's gate did the refusing"
                 (is (nil? (t2/select-one-fn :revoked_at :model/OAuthAccessToken :token token)))))
             (finally
-              (t2/query {:update :core_user :set {:is_active true} :where [:= :id user-id]})
+              (t2/query {:update (t2/table-name :model/User) :set {:is_active true} :where [:= :id user-id]})
               (t2/delete! :model/OAuthAccessToken :token token))))))))
 
 (deftest bearer-only-paths-ignore-sessions-and-api-keys-test

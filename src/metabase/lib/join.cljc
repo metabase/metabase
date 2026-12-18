@@ -67,7 +67,7 @@
                                                (with-join-alias field-ref new-alias))
                                              fields))))))
 
-(mu/defn- standard-join-condition? :- :boolean
+(mu/defn standard-join-condition? :- :boolean
   "Whether this join condition is a binary condition with two expressions (LHS and RHS), as you'd produce in the
   frontend using functions like [[join-condition-operators]], [[join-condition-lhs-columns]], and
   [[join-condition-rhs-columns]].
@@ -85,7 +85,7 @@
       _
       false)))
 
-(defn- standard-join-condition-lhs
+(defn standard-join-condition-lhs
   "If `condition` is a [[standard-join-condition?]], return the LHS expression. The LHS expression can be arbitrary and
   not only a `:field` reference. The frontend will only use columns from [[join-condition-lhs-columns]] here."
   [condition]
@@ -93,7 +93,7 @@
     (let [[_operator _opts lhs _rhs] condition]
       lhs)))
 
-(defn- standard-join-condition-rhs
+(defn standard-join-condition-rhs
   "If `condition` is a [[standard-join-condition?]], return the RHS.  The RHS expression can be arbitrary and
   not only a `:field` reference. The frontend will only use columns from [[join-condition-rhs-columns]] here."
   [condition]
@@ -212,21 +212,6 @@
    join-alias   :- ::lib.schema.common/non-blank-string]
   (or (maybe-resolve-join query stage-number join-alias)
       (throw (join-not-found-error query stage-number join-alias))))
-
-;; HACK: This is only necessary to handle broken legacy refs that refer to a :join-alias from another stage.
-;; If such refs can be excluded, this can be dropped. The best approach is likely for conversion from legacy to heal
-;; such a bad ref in advance.
-(mu/defn maybe-resolve-join-across-stages :- [:maybe ::lib.schema.join/join]
-  "Resolves a join with a specific `join-alias`, in the specified stage **and** earlier stages.
-
-  This can heal some bad legacy references which use a `join-alias` for a previous stage even when they should not."
-  [query        :- ::lib.schema/query
-   stage-number :- :int
-   join-alias   :- ::lib.schema.common/non-blank-string]
-  (let [stage-index (lib.util/canonical-stage-index query stage-number)]
-    (some #(maybe-resolve-join query % join-alias)
-          ;; Every stage from the input `stage-number` down to 0.
-          (range stage-index -1 -1))))
 
 (defn- stage-source-display-name
   [query {:keys [source-table source-card], :as _stage}]

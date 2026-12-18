@@ -8,6 +8,7 @@ import {
   setupDatabasesEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
@@ -16,9 +17,9 @@ import {
   createMockState,
 } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
+import { PaletteModals } from "metabase/palette/components/PaletteModals";
 import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
-import { useCommandPaletteBasicActions } from "metabase/palette/hooks/useCommandPaletteBasicActions";
-import { Route, useLocation, useParams } from "metabase/router";
+import { Route, useLocation } from "metabase/router";
 import { parseSearchQuery } from "metabase/utils/browser";
 import type {
   CollectionItem,
@@ -26,14 +27,17 @@ import type {
   RecentItem,
   SearchResult,
   Settings,
+  UserMetabotPermissions,
 } from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItem,
   createMockDatabase,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockTokenFeatures,
   createMockUser,
+  createMockUserMetabotPermissions,
   createMockUserPermissions,
 } from "metabase-types/api/mocks";
 
@@ -47,9 +51,7 @@ const TestComponent = ({
   isLoggedIn: boolean;
 }) => {
   const location = useLocation();
-  const params = useParams();
   const locationQuery = parseSearchQuery(location.search);
-  useCommandPaletteBasicActions({ location, params, isLoggedIn });
   const {
     searchRequestId,
     searchResults,
@@ -70,13 +72,16 @@ const TestComponent = ({
   }, [q, query]);
 
   return (
-    <PaletteResults
-      locationQuery={locationQuery}
-      searchRequestId={searchRequestId}
-      searchResults={searchResults}
-      liveSearchTerm={liveSearchTerm}
-      debouncedSearchTerm={debouncedSearchTerm}
-    />
+    <>
+      <PaletteModals isLoggedIn={isLoggedIn} />
+      <PaletteResults
+        locationQuery={locationQuery}
+        searchRequestId={searchRequestId}
+        searchResults={searchResults}
+        liveSearchTerm={liveSearchTerm}
+        debouncedSearchTerm={debouncedSearchTerm}
+      />
+    </>
   );
 };
 
@@ -109,9 +114,8 @@ const dashboard = createMockCollectionItem({
   description: "Such Bar. Much Wow.",
 });
 
-const recents_1 = createMockRecentCollectionItem({
+const recents_1 = createMockRecentModel({
   ..._.pick(model_1, "id", "name"),
-  model: "dataset",
   moderated_status: "verified",
   parent_collection: {
     id: "root",
@@ -141,6 +145,7 @@ export interface CommonSetupProps {
   isEE?: boolean;
   isAdmin?: boolean;
   databases?: Database[];
+  metabotPermissions?: Partial<UserMetabotPermissions>;
 }
 
 export const commonSetup = ({
@@ -151,8 +156,12 @@ export const commonSetup = ({
   isEE,
   isAdmin = false,
   databases = [DATABASE],
+  metabotPermissions,
 }: CommonSetupProps = {}) => {
   setupDatabasesEndpoints(databases);
+  setupUserMetabotPermissionsEndpoint(
+    createMockUserMetabotPermissions(metabotPermissions),
+  );
   setupSearchEndpoints(searchItems);
   setupRecentViewsEndpoints(recents);
   setupCollectionByIdEndpoint({

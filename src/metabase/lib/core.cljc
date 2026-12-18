@@ -49,9 +49,7 @@
     existing calls when practical. Will be unexported when there are no callers left. Docstrings should suggest an
     alternative to calling these functions.
   - **Deprecated:** Stronger than Leak - the function should be removed altogether, not just unexported."
-  ;; remove and ->> have no lib export yet; excluded so the clojure.core versions can't leak into the API
-  {:clj-kondo/ignore [:unused-excluded-var]}
-  (:refer-clojure :exclude [filter remove replace and or not = < <= > ->> >= not-empty case count distinct max min
+  (:refer-clojure :exclude [filter replace and or not = < <= > >= not-empty case count distinct max min
                             + - * / time abs concat replace ref float])
   (:require
    [metabase.lib.aggregation :as lib.aggregation]
@@ -124,6 +122,8 @@
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator]
    [metabase.lib.validate :as lib.validate]
+   [metabase.lib.visualization :as lib.visualization]
+   [metabase.lib.walk]
    [metabase.lib.walk.util]
    [metabase.util.malli :as mu]
    [metabase.util.namespaces :as shared.ns]))
@@ -558,6 +558,21 @@
     stage-number       :- :int
     aggregation-clause :- ::lib.schema.aggregation/aggregation]
    (lib.aggregation/aggregation-column a-query stage-number aggregation-clause)))
+
+(mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
+  "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
+  absent. It does not check whether the driver supports the type.
+
+  **Code Health:** Healthy."
+  [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
+  (lib.aggregation/percentile-type clause))
+
+(defn discrete-percentile?
+  "Whether `clause` is a `:percentile` or `:median` clause with the `:discrete` percentile type.
+
+  **Code Health:** Healthy."
+  [clause]
+  (lib.aggregation/discrete-percentile? clause))
 
 ;;; These functions all directly construct an aggregation clause suitable for passing to [[aggregate]], taking
 ;;; input column and/or filter clauses as arguments, depending on the operator.
@@ -1170,6 +1185,15 @@
                      [:ref :mbql.clause/field]]]
   (lib.join.util/current-join-alias field-or-join))
 
+(mu/defn maybe-resolve-join :- [:maybe ::lib.schema.join/join]
+  "Resolve the join on `stage-number` of `query` with alias `join-alias`, or nil if there is no such join.
+
+  **Code Health:** Healthy."
+  [query        :- ::lib.schema/query
+   stage-number :- :int
+   join-alias   :- ::lib.schema.common/non-blank-string]
+  (lib.join/maybe-resolve-join query stage-number join-alias))
+
 (mu/defn with-join-alias :- [:or
                              ::lib.schema.metadata/column
                              ::lib.join.util/partial-join
@@ -1195,7 +1219,10 @@
 (shared.ns/import-fns
  [lib.join
   join-fields-to-add-to-parent-stage ;; TODO: Unexport this; it's only used from tests and QP.
-  raw-join-strategy])                ;; TODO: Unexport this; it's only used from tests.
+  raw-join-strategy                  ;; TODO: Unexport this; it's only used from tests.
+  standard-join-condition?
+  standard-join-condition-lhs
+  standard-join-condition-rhs])
 
 ;;; ## Column selection
 ;;; These functions control what subset of the available columns are returned from a given stage of a query. This is
@@ -1413,6 +1440,7 @@
   describe-query ; Tests only
   describe-top-level-key ; Used only by the Toucan models for segments and measures.
   display-info ; Tests and FE only, plus one use in lib-metric that could be replaced?
+  implicitly-joinable-columns ; lib-metric resolves a curated dimension through one foreign key with it.
   metadata ; Opened a thread about this one!
   suggested-name ; Single use in a metrics v1 upgrade thing, and some tests.
   type-of ; Unexport: Friends and tests only
@@ -1447,27 +1475,6 @@
 ;;; [[expression-clause]] is the reverse direction: turning an `ExpressionParts` AST into an MBQL clause suitable to
 ;;; pass to [[expression]] or [[aggregate]].
 
-;;; ## Filter Parts
-;;; In a similar vein to [[expression-parts]], [[filter-parts]] breaks down a filter expression to make it consumable
-;;; without exposing MBQL internals. Filters are simpler than expressions, since they are never nested and have at most
-;;; one column. See [[lib.filter/FilterParts]] for the output format.
-
-(mu/defn filter-parts :- ::lib.filter/filter-parts
-  "Exports an opaque MBQL filter clause as a transparent `::lib.filter/filter-parts` map.
-
-  `a-query` and the target stage are required for context, since the output contains complete column metadata.
-
-  See [[describe-filter-operator]] to get a human-readable, translated description of the filter operator keywords.
-
-  **Code Health:** Healthy. This is deliberately public, including the output format."
-  ([a-query         :- ::lib.schema/query
-    a-filter-clause :- ::lib.schema.expression/boolean]
-   (filter-parts a-query -1 a-filter-clause))
-  ([a-query         :- ::lib.schema/query
-    stage-number    :- :int
-    a-filter-clause :- ::lib.schema.expression/boolean]
-   (lib.filter/filter-parts a-query stage-number a-filter-clause)))
-
 (mu/defn describe-filter-operator :- :string
   "Returns a human-readable, translated display name for a filter operation based on the `operator` keyword.
   (For example, the `:operator` field of a [[filter-parts]] map.)
@@ -1485,6 +1492,8 @@
 ;;; # IGNORE ME!
 ;;; <img src="https://i.redd.it/1b9z1mv805e61.jpg" />
 ;;; *These are the leftovers which are not properly wrapped in user documentation yet.*
+;; re-exported vars keep their deprecated status for callers
+#_{:clj-kondo/ignore [:deprecated-var]}
 (shared.ns/import-fns
  [lib.binning
   available-binning-strategies
@@ -1501,9 +1510,9 @@
  [lib.common
   external-op]
  [lib.convert
-  ->legacy-MBQL
+  ->legacy-MBQL-ref
+  ->legacy-native-query
   ->mbql5
-  legacy-default-join-alias
   without-cleaning]
  [metabase.lib.convert.metadata-to-legacy
   lib-metadata-column->legacy-metadata-column
@@ -1568,7 +1577,8 @@
   current-limit
   disable-default-limit
   limit
-  max-rows-limit]
+  max-rows-limit
+  with-table-sample]
  [metabase.lib.metadata
   ->metadata-provider
   general-cached-value]
@@ -1656,6 +1666,7 @@
   uses-metric?
   uses-segment?
   with-different-table
+  with-parameters
   with-wrapped-native-query
   wrap-native-query-with-mbql]
  [lib.query.test-spec
@@ -1665,7 +1676,8 @@
   field-ref-id
   field-ref-name
   ref
-  with-field-ref-id]
+  with-field-ref-id
+  with-field-ref-name]
  [lib.referenced-columns
   referenced-columns]
  [lib.remove-replace
@@ -1737,7 +1749,11 @@
   missing-table-alias-error
   missing-table-error
   syntax-error
+  test-refusal-error
   validation-exception-error]
+ [metabase.lib.walk
+  walk-clauses
+  walk-stages]
  [metabase.lib.walk.util
   all-field-ids
   all-referenced-entity-ids
@@ -1848,3 +1864,12 @@
 
   **Code Health:** Healthy."
   metabase.lib.parameters.parse.types/no-value)
+
+(shared.ns/import-fns
+ [lib.visualization
+  column-name->column-settings-key
+  column-settings-for-field-id
+  column-settings-for-name
+  field-id->column-settings-key
+  parse-column-settings-key
+  ref->column-settings-key])

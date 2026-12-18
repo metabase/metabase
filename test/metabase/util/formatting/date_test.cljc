@@ -8,12 +8,12 @@
    [metabase.util.log.capture :as log.capture]
    [metabase.util.time :as u.time])
   #?(:clj (:import
-           java.util.Locale)))
+           (java.util Locale))))
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 
 (def ^:private locale
-  #?(:cljs nil :clj (Locale. "en")))
+  #?(:cljs nil :clj (Locale/of "en")))
 
 (def ^:private time-config {:start-of-week :sunday})
 

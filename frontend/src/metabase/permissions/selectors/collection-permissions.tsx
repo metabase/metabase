@@ -1,5 +1,4 @@
 import { createSelector } from "@reduxjs/toolkit";
-import { getIn } from "icepick";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -8,7 +7,7 @@ import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import {
   getCollectionIcon,
   isInstanceAnalyticsCollection,
-  isLibraryCollection,
+  isLibraryRootOrSubCollection,
   nonPersonalOrArchivedCollection,
 } from "metabase/common/collections/utils";
 import {
@@ -17,12 +16,16 @@ import {
   getSpecialGroupType,
   isDefaultGroup,
 } from "metabase/common/utils/groups";
-import { PLUGIN_COLLECTIONS, PLUGIN_TENANTS } from "metabase/plugins";
+import { PLUGIN_TENANTS } from "metabase/plugins";
 import type {
   CollectionTreeItem,
   ExpandedCollection,
   State,
 } from "metabase/redux/store";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
 import {
   type Collection,
@@ -31,7 +34,7 @@ import {
   type CollectionPermissions,
   DataPermission,
   DataPermissionType,
-  type DataPermissionValue,
+  DataPermissionValue,
   type Group as GroupType,
   type SpecialGroupType,
 } from "metabase-types/api";
@@ -77,8 +80,13 @@ export const getCurrentCollectionId = (
     : parseInt(String(props.params.collectionId));
 };
 
-const getRootCollectionTreeItem = () => {
-  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION);
+type CollectionTreeOpts = {
+  isRemoteSyncEnabled: boolean;
+  isRemoteSyncMarkOfficial: boolean;
+};
+
+const getRootCollectionTreeItem = (opts: CollectionTreeOpts) => {
+  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, opts);
   return {
     ...ROOT_COLLECTION,
     icon: rootCollectionIcon.name,
@@ -92,21 +100,26 @@ const getCollections = (state: State) => {
   return (queryState?.data ?? []).filter(nonPersonalOrArchivedCollection);
 };
 
-const getCollectionsTree = createSelector([getCollections], (collections) => {
-  const libraryCollections = collections.filter(isLibraryCollection);
-  const nonLibraryCollections = collections.filter(
-    (collection: Collection) => !isLibraryCollection(collection),
-  );
+const getCollectionsTree = createSelector(
+  [getCollections, getIsRemoteSyncEnabled, getIsRemoteSyncMarkOfficial],
+  (collections, isRemoteSyncEnabled, isRemoteSyncMarkOfficial) => {
+    const opts = { isRemoteSyncEnabled, isRemoteSyncMarkOfficial };
+    const libraryCollections = collections.filter(isLibraryRootOrSubCollection);
+    const nonLibraryCollections = collections.filter(
+      (collection: Collection) => !isLibraryRootOrSubCollection(collection),
+    );
 
-  return [
-    ...buildCollectionTree(libraryCollections),
-    getRootCollectionTreeItem(),
-    ...buildCollectionTree(nonLibraryCollections),
-  ];
-});
+    return [
+      ...buildCollectionTree(libraryCollections, opts),
+      getRootCollectionTreeItem(opts),
+      ...buildCollectionTree(nonLibraryCollections, opts),
+    ];
+  },
+);
 
 export function buildCollectionTree(
   collections: Collection[] | null,
+  opts: CollectionTreeOpts,
 ): CollectionTreeItem[] {
   if (collections == null) {
     return [];
@@ -115,9 +128,9 @@ export function buildCollectionTree(
     return {
       id: collection.id,
       name: collection.name,
-      icon: getCollectionIcon(collection),
+      icon: getCollectionIcon(collection, opts),
       children: collection?.children
-        ? buildCollectionTree(collection.children)
+        ? buildCollectionTree(collection.children, opts)
         : [],
     };
   });
@@ -220,10 +233,61 @@ const getCollectionPermission = (
   permissions: CollectionPermissions,
   groupId: number,
   collectionId: CollectionId,
-) => getIn(permissions, [groupId, collectionId]) || "none";
+): DataPermissionValue =>
+  // Collection permission levels ("write", "read", "none") are a subset of
+  // the values the permission editor models with `DataPermissionValue`.
+  (permissions[groupId]?.[collectionId] || "none") as DataPermissionValue;
 
 const getNamespace = (_state: State, props: CollectionIdProps) =>
   props.namespace;
+
+const ADMIN_ONLY_WRITE_NAMESPACE_HINTS: Partial<
+  Record<NonNullable<CollectionNamespace>, () => string>
+> = {
+  "data-actions": () => Messages.ONLY_ADMINS_CAN_CURATE_DATA_ACTIONS,
+  "data-apps": () => Messages.ONLY_ADMINS_CAN_CURATE_DATA_APPS,
+};
+
+const getAdminOnlyWriteHint = (namespace?: CollectionNamespace) =>
+  namespace != null
+    ? ADMIN_ONLY_WRITE_NAMESPACE_HINTS[namespace]?.()
+    : undefined;
+
+const isAdminOnlyWriteNamespace = (namespace?: CollectionNamespace) =>
+  getAdminOnlyWriteHint(namespace) != null;
+
+type CollectionOptionsOpts = {
+  value: DataPermissionValue;
+  isIACollection: boolean;
+  isAdminOnlyWrite: boolean;
+  isTenantCollection: boolean;
+  isExternal: boolean;
+};
+
+const canCurate = ({
+  value,
+  isIACollection,
+  isAdminOnlyWrite,
+  isTenantCollection,
+  isExternal,
+}: CollectionOptionsOpts) =>
+  !isIACollection &&
+  !(isAdminOnlyWrite && value !== COLLECTION_OPTIONS.write.value) &&
+  !(isTenantCollection && isExternal);
+
+const getCollectionOptions = (opts: CollectionOptionsOpts) =>
+  canCurate(opts)
+    ? [
+        COLLECTION_OPTIONS.write,
+        COLLECTION_OPTIONS.read,
+        COLLECTION_OPTIONS.none,
+      ]
+    : [COLLECTION_OPTIONS.read, COLLECTION_OPTIONS.none];
+
+const getCollectionAccessColumn = (namespace?: CollectionNamespace) => {
+  const hint = getAdminOnlyWriteHint(namespace);
+  return { name: t`Collection access`, ...(hint != null && { hint }) };
+};
 
 const getToggleLabel = (namespace?: CollectionNamespace) =>
   FOLDER_NAMESPACES.includes(namespace ?? null)
@@ -236,7 +300,7 @@ const getCollectionDisabledTooltip = (
   isIACollection: boolean,
 ): string | null => {
   if (groupType === "admin" && isIACollection) {
-    return PLUGIN_COLLECTIONS.getInstanceAnalyticsAdminReadonlyMessage();
+    return t`This instance analytics collection is read-only for admin users`;
   }
   if (groupType === "analyst" && isLibrary) {
     return Messages.UNABLE_TO_CHANGE_DATA_ANALYST_LIBRARY_PERMISSIONS;
@@ -263,6 +327,7 @@ export const getCollectionsPermissionEditor = createSelector(
 
     const hasChildren = (collection.children?.length ?? 0) > 0;
     const toggleLabel = hasChildren ? getToggleLabel(namespace) : null;
+    const isAdminOnlyWrite = isAdminOnlyWriteNamespace(namespace);
     const isTenantCollection = PLUGIN_TENANTS.isTenantCollection(collection);
 
     const sortedGroups = [...groups].sort(
@@ -275,7 +340,7 @@ export const getCollectionsPermissionEditor = createSelector(
         const isTenantGroup = PLUGIN_TENANTS.isTenantGroup(group);
         const isExternal = isExternalUsersGroup || isTenantGroup;
         const groupType = getSpecialGroupType(group, isExternal);
-        const isLibrary = isLibraryCollection(collection);
+        const isLibrary = isLibraryRootOrSubCollection(collection);
         const defaultGroup = _.find(
           groups,
           isExternalUsersGroup
@@ -308,15 +373,19 @@ export const getCollectionsPermissionEditor = createSelector(
         ];
 
         const isIACollection = isInstanceAnalyticsCollection(collection);
+        const value = getCollectionPermission(
+          permissions,
+          group.id,
+          collection.id,
+        );
 
-        const options =
-          isIACollection || (isTenantCollection && isExternal)
-            ? [COLLECTION_OPTIONS.read, COLLECTION_OPTIONS.none]
-            : [
-                COLLECTION_OPTIONS.write,
-                COLLECTION_OPTIONS.read,
-                COLLECTION_OPTIONS.none,
-              ];
+        const options = getCollectionOptions({
+          value,
+          isIACollection,
+          isAdminOnlyWrite,
+          isTenantCollection,
+          isExternal,
+        });
 
         const disabledTooltip = getCollectionDisabledTooltip(
           groupType,
@@ -341,11 +410,7 @@ export const getCollectionsPermissionEditor = createSelector(
               hasChildren,
               isDisabled,
               disabledTooltip,
-              value: getCollectionPermission(
-                permissions,
-                group.id,
-                collection.id,
-              ),
+              value,
               warning: getCollectionWarning(
                 group.id,
                 // Unjustified type cast. FIXME
@@ -363,7 +428,7 @@ export const getCollectionsPermissionEditor = createSelector(
     return {
       title: t`Permissions for ${collection.name}`,
       filterPlaceholder: t`Search for a group`,
-      columns: [{ name: t`Group name` }, { name: t`Collection access` }],
+      columns: [{ name: t`Group name` }, getCollectionAccessColumn(namespace)],
       entities,
     };
   },
@@ -411,11 +476,15 @@ function getCollectionWarning(
     groupId,
   );
   if (
-    collectionPerm === "none" &&
-    (descendentPerms.has("read") || descendentPerms.has("write"))
+    collectionPerm === DataPermissionValue.NONE &&
+    (descendentPerms.has(DataPermissionValue.READ) ||
+      descendentPerms.has(DataPermissionValue.WRITE))
   ) {
     return t`This group has permission to view at least one subcollection of this collection.`;
-  } else if (collectionPerm === "read" && descendentPerms.has("write")) {
+  } else if (
+    collectionPerm === DataPermissionValue.READ &&
+    descendentPerms.has(DataPermissionValue.WRITE)
+  ) {
     return t`This group has permission to edit at least one subcollection of this collection.`;
   }
 

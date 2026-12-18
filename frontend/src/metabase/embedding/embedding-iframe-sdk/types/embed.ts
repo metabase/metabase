@@ -58,7 +58,8 @@ export type SdkIframeEmbedMessage =
   | SdkIframeEmbedReportAuthenticationError
   | SdkIframeEmbedReportAnalytics
   | SdkIframeEmbedHandleLinkResponse
-  | SdkIframeEmbedSubmitRefreshedGuestTokenMessage;
+  | SdkIframeEmbedSubmitRefreshedGuestTokenMessage
+  | SdkIframeEmbedNavigateToDataAppPathMessage;
 
 export type SdkIframeEmbedSetSettingsMessage = {
   type: "metabase.embed.setSettings";
@@ -67,7 +68,11 @@ export type SdkIframeEmbedSetSettingsMessage = {
 export type SdkIframeEmbedSubmitSessionTokenMessage = {
   type: "metabase.embed.submitSessionToken";
   data: {
-    authMethod: MetabaseAuthMethod;
+    /**
+     * Use "provider-managed" when the host owns the session,
+     * so the iframe does not save it to SAML token storage.
+     **/
+    authMethod: MetabaseAuthMethod | "provider-managed";
     sessionToken: MetabaseEmbeddingSessionToken;
   };
 };
@@ -94,6 +99,18 @@ export type SdkIframeEmbedSubmitRefreshedGuestTokenMessage = {
     guestToken: string;
   };
 };
+export type SdkIframeEmbedNavigateToDataAppPathMessage = {
+  type: "metabase.embed.navigateToDataAppPath";
+  data: {
+    path: string;
+
+    /**
+     * A number that goes up with each request. The React SDK `DataApp` sets it. `embed.js` does not.
+     * The iframe sends it back in every later `dataAppPathChange`, so the host can tell which reports came before this request.
+     */
+    navigationId?: number;
+  };
+};
 
 export type SdkIframeEmbedComponentTagMessage =
   | {
@@ -107,7 +124,29 @@ export type SdkIframeEmbedComponentTagMessage =
   | {
       type: "metabase.embed.navigatedEntityParametersChange";
       data: NavigatedEntityParameterChangePayload;
-    };
+    }
+  | SdkIframeEmbedTagDataAppPathChangeMessage;
+
+/**
+ * Sent when the user moves to another page in a data app, so the host can show that page in its `path`.
+ * The iframe does not send it for navigation the host requested.
+ *
+ * @example
+ * { type: "metabase.embed.dataAppPathChange", data: { path: "boba-hq/orders?status=open", navigationId: 3 } }
+ */
+type SdkIframeEmbedTagDataAppPathChangeMessage = {
+  type: "metabase.embed.dataAppPathChange";
+  data: {
+    path: string;
+
+    /**
+     * The ID of the last `navigateToDataAppPath` request the iframe handled. It is absent until the iframe handles one.
+     * A host request and a user click can cross in flight. If the ID is not the ID of the host's latest request,
+     * the host drops the report, because the iframe has not yet handled that request and is about to leave this page.
+     */
+    navigationId?: number;
+  };
+};
 
 // --- Embed Option Interfaces ---
 
@@ -248,6 +287,17 @@ export interface MetabotEmbedOptions {
   token?: never;
 }
 
+export interface DataAppEmbedOptions {
+  componentName: "metabase-data-app";
+  path: string;
+
+  theme?: never;
+  template?: never;
+  questionId?: never;
+  dashboardId?: never;
+  token?: never;
+}
+
 type CollectionBrowserEntityTypes =
   | "collection"
   | "dashboard"
@@ -310,7 +360,8 @@ export type SdkIframeEmbedTemplateSettings =
   | QuestionEmbedOptions
   | ExplorationEmbedOptions
   | BrowserEmbedOptions
-  | MetabotEmbedOptions;
+  | MetabotEmbedOptions
+  | DataAppEmbedOptions;
 
 /** Settings used by the sdk embed route */
 export type SdkIframeEmbedSettings = Omit<
@@ -328,6 +379,7 @@ export type SdkIframeEmbedElementSettings = SdkIframeEmbedBaseSettings &
       })
     | BrowserEmbedOptions
     | MetabotEmbedOptions
+    | DataAppEmbedOptions
   );
 
 export type SdkIframeEmbedEvent = { type: "ready" };
@@ -341,4 +393,5 @@ export type SdkIframeEmbedSettingKey =
   | keyof SdkIframeQuestionEmbedSettings
   | keyof ExplorationEmbedOptions
   | keyof BrowserEmbedOptions
-  | keyof MetabotEmbedOptions;
+  | keyof MetabotEmbedOptions
+  | keyof DataAppEmbedOptions;

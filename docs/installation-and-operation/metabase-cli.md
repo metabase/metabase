@@ -5,15 +5,17 @@ summary: "The Metabase CLI (mb) is a command-line client that drives a Metabase 
 
 # Metabase CLI
 
-The Metabase CLI (`mb`) is a command-line client for Metabase. `mb` logs in to a Metabase instance and lets you or an AI agent read and write content over the Metabase API: questions, dashboards, collections, transforms, and more.
+The [Metabase CLI](https://github.com/metabase/metabase-cli#readme) (`mb`) is a command-line client for Metabase. `mb` logs in to a Metabase instance and lets you or an AI agent read and write content over the Metabase API: questions, dashboards, collections, transforms, and more.
 
 > Looking for the commands built into the Metabase JAR, like `migrate` or `load-from-h2`? Check out [Metabase JAR commands](./commands.md).
 
 ## Requirements
 
 - Node.js 20.6 or later, to install the CLI from npm.
-- A Metabase instance on version 58 or later. Some command groups need a newer Metabase (for example, browser login needs version 63). The CLI tells you when that's the case.
-- A Pro or Enterprise plan for some command groups. For example, `git-sync` needs the premium [Remote sync](./remote-sync.md) feature.
+- A Metabase instance on version 58 or later. Some commands need a newer Metabase (for example, browser login needs Metabase 62.3.3 or later).
+- A Pro or Enterprise plan for some commands. For example, [`mb git-sync`](../cli/git-sync.md) needs the premium [Git integration](../data-modeling/semantic-layer/git-integration.md) feature.
+
+The [command reference](../cli/start.md) lists the Metabase version and features that each command needs. If your Metabase doesn't support a command, the CLI tells you what's missing.
 
 ## Install the CLI
 
@@ -23,13 +25,26 @@ npm install -g @metabase/cli
 
 The binary is `mb`.
 
-For commands, run:
+To check that the CLI is installed, and to see its commands, run:
 
 ```sh
 mb --help
 ```
 
-To update to the latest version later, run `mb upgrade`.
+To update to the latest version later, run [`mb upgrade`](../cli/upgrade.md).
+
+## List of commands
+
+See the [Metabase CLI command reference](../cli/start.md) for every command, with its flags and examples. Some commands to start with:
+
+- [`mb search`](../cli/search.md): Find questions, dashboards, collections, and other content.
+- [`mb card`](../cli/card.md): Manage questions, models, and metrics.
+- [`mb dashboard`](../cli/dashboard.md): Manage dashboards.
+- [`mb query`](../cli/query.md): Run a one-off query.
+- [`mb transform`](../cli/transform.md): Manage transforms.
+- [`mb git-sync`](../cli/git-sync.md): Sync content with a Git repository (Pro and Enterprise plans).
+
+The `list` and `get` commands print text in a terminal, and JSON everywhere else, like in a script. By default, the CLI caps how much they print. To change the format or get the rest of a long list, see [Read and page through output](../cli/guides/output.md).
 
 ## Authenticate the CLI
 
@@ -41,7 +56,7 @@ mb auth login --url https://metabase.example.com
 
 The CLI offers to open Metabase in your browser. Sign in with your password or SSO and approve the CLI. The CLI stores a token that refreshes itself, so you never paste a secret. If you'd rather use an API key, pick **With an API key** at the prompt. If the `MB_API_KEY` environment variable is set, the CLI uses that key and skips the browser. This `MB_API_KEY` is read from the machine running the CLI. It's unrelated to the [`MB_API_KEY` environment variable](../configuring-metabase/environment-variables.md#mb_api_key) you can set on your Metabase server, which only guards the `/api/notify` endpoints.
 
-On Metabase versions before 63, the CLI skips the browser and asks for an [API key](../people-and-groups/api-keys.md#create-an-api-key).
+On versions before Metabase 62.3.3, the CLI skips the browser and asks for an [API key](../people-and-groups/api-keys.md#create-an-api-key).
 
 ### Log in without a prompt
 
@@ -65,13 +80,19 @@ The key must be a Metabase [API key](../people-and-groups/api-keys.md#create-an-
 
 ### Check your login status or log out
 
-To see whether you're logged in, which login method you used, and which Metabase version you're talking to, run:
+To see which account and login method you're using, and your Metabase's version, run:
 
 ```sh
 mb auth status
 ```
 
-To remove stored credentials, run `mb auth logout`.
+`mb auth status` shows the result of the CLI's last check, without contacting your Metabase. To test whether your logins still work, run:
+
+```sh
+mb auth list
+```
+
+To remove stored credentials, run `mb auth logout`. For all of the login commands and their flags, see [`mb auth`](../cli/auth.md).
 
 ### Manage more than one Metabase with profiles
 
@@ -92,12 +113,12 @@ The CLI is built to be driven by an AI coding agent like Claude Code. Instead of
 
 ### The metabase-cli skill
 
-The CLI ships with its own agent skills, so the instructions your agent reads always match the version of the CLI it's running. The [metabase-cli skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli) you install tells the agent to load those bundled skills with `mb skills get`.
+The CLI ships with its own agent skills, so the instructions your agent reads always match the version of the CLI it's running. The [metabase-cli skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli) you install tells the agent to load those bundled skills with [`mb skills get`](../cli/skills.md#mb-skills-get).
 
 You can install the skill:
 
 - **From the Metabase agent skills repo**: `npx skills add metabase/agent-skills --skill metabase-cli -a claude-code`
-- **As a Claude Code plugin**: `/plugin marketplace add metabase/mb-cli`, then `/plugin install metabase-cli@metabase`
+- **As a Claude Code plugin**: `/plugin marketplace add metabase/metabase-cli`, then `/plugin install metabase-cli@metabase`
 
 Once installed, you can run:
 
@@ -113,11 +134,11 @@ Pair the CLI with version control to build content with an agent in a developmen
 
 ## Further reading
 
-- [Metabase CLI command reference](https://github.com/metabase/metabase-cli#readme)
+- [Metabase CLI command reference](../cli/start.md)
 - [CLI analytics](../monitor/cli-analytics.md)
 - [@metabase/cli on npm](https://www.npmjs.com/package/@metabase/cli)
 - [Agent-driven development](../ai/agent-driven-development.md)
 - [Agent skills](https://github.com/metabase/agent-skills)
-- [Remote sync](./remote-sync.md)
+- [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Serialization](./serialization.md)
 - [Metabase JAR commands](./commands.md)

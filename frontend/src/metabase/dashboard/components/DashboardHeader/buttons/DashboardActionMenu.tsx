@@ -3,21 +3,16 @@ import { c, t } from "ttag";
 
 import { Link, type LinkProps } from "metabase/common/components/Link";
 import { ToolbarButton } from "metabase/common/components/ToolbarButton";
-import { canAccessDataStudio } from "metabase/common/data-studio/selectors";
 import { openEventsSidebar } from "metabase/dashboard/actions";
 import { useDashboardContext } from "metabase/dashboard/context/context";
 import { useRefreshDashboard } from "metabase/dashboard/hooks";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import {
-  PLUGIN_CACHING,
-  PLUGIN_LIBRARY,
-  PLUGIN_MODERATION,
-} from "metabase/plugins";
-import { useDispatch, useSelector } from "metabase/redux";
+import { PLUGIN_CACHING, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
+import { useDispatch } from "metabase/redux";
 import { useLocation } from "metabase/router";
 import { Icon, Menu } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import { parseSearchQuery } from "metabase/utils/browser";
+import type { Dashboard } from "metabase-types/api";
 
 import {
   AutoRefreshMenuItem,
@@ -41,22 +36,33 @@ const ForwardRefLink = forwardRef((props: LinkProps, ref) => (
 // @ts-expect-error - must set a displayName + this works
 ForwardRefLink.displayName = "ForwardRefLink";
 
-const DashboardActionMenuInner = ({
+export const DashboardActionMenu = (props: DashboardActionMenuProps) => {
+  const { dashboard } = useDashboardContext();
+  if (!dashboard) {
+    return null;
+  }
+  return <LoadedDashboardActionMenu {...props} dashboard={dashboard} />;
+};
+
+type LoadedDashboardActionMenuProps = DashboardActionMenuProps & {
+  dashboard: Dashboard;
+};
+
+const LoadedDashboardActionMenu = ({
+  dashboard,
   canResetFilters,
   onResetFilters,
   canEdit,
   openSettingsSidebar,
-}: DashboardActionMenuProps) => {
+}: LoadedDashboardActionMenuProps) => {
   const location = useLocation();
   const dispatch = useDispatch();
   const {
-    dashboard,
     isFullscreen,
     onFullscreenChange,
     onChangeLocation,
     withTimelineEvents = false,
   } = useDashboardContext();
-  const hasDataStudioAccess = useSelector(canAccessDataStudio);
   const [opened, setOpened] = useState(false);
   const [showAutoRefreshOptions, setShowAutoRefreshOptions] = useState(false);
 
@@ -73,40 +79,30 @@ const DashboardActionMenuInner = ({
   );
 
   const { refreshDashboard } = useRefreshDashboard({
-    dashboardId: dashboard?.id ?? null,
+    dashboardId: dashboard.id,
     parameterQueryParams,
   });
 
-  const moderationItems = PLUGIN_MODERATION.useDashboardMenuItems(
-    dashboard ?? undefined,
+  const moderationItems = PLUGIN_CONTENT_VERIFICATION.useDashboardMenuItems(
+    dashboard,
     refreshDashboard,
   );
 
-  // solely for the dependency list below, so we don't ever have an undefined
+  // The trash shortcut opens `<pathname>/archive`. Without a location, it does nothing.
   const pathname = location?.pathname ?? "";
-  useRegisterShortcut(
-    [
-      {
-        id: "dashboard-send-to-trash",
-        perform: () => {
-          if (pathname) {
-            onChangeLocation(`${pathname}/archive`);
-          }
-        },
+  useRegisterShortcut([
+    {
+      id: "dashboard-send-to-trash",
+      perform: () => {
+        if (pathname) {
+          onChangeLocation(`${pathname}/archive`);
+        }
       },
-    ],
-    [pathname],
-  );
-
-  if (!dashboard) {
-    return null;
-  }
+    },
+  ]);
 
   const canConfigureCaching =
     dashboard.can_set_cache_policy && PLUGIN_CACHING.isGranularCachingEnabled();
-  const showDataStudioLink =
-    hasDataStudioAccess &&
-    PLUGIN_LIBRARY.isLibraryCollectionType(dashboard.collection?.type);
 
   return (
     <Menu position="bottom-end" opened={opened} onChange={handleOpenChange}>
@@ -124,17 +120,6 @@ const DashboardActionMenuInner = ({
           <AutoRefreshMenuOptions onSelect={() => handleOpenChange(false)} />
         ) : (
           <>
-            {showDataStudioLink && (
-              <>
-                <Menu.Item
-                  leftSection={<Icon name="grid_bordered" />}
-                  component={ForwardRefLink}
-                  to={Urls.dataStudioDashboard(dashboard.id)}
-                >{t`Open in Data Studio`}</Menu.Item>
-                <Menu.Divider />
-              </>
-            )}
-
             {canResetFilters && (
               <Menu.Item
                 leftSection={<Icon name="revert" />}
@@ -214,5 +199,3 @@ const DashboardActionMenuInner = ({
     </Menu>
   );
 };
-
-export const DashboardActionMenu = DashboardActionMenuInner;

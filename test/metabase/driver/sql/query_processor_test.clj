@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.driver.sql.query-processor-test
+(ns metabase.driver.sql.query-processor-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.driver.sql.query-processor-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.driver.sql.query-processor-test]}}}}}}
   (:require
@@ -27,10 +27,12 @@
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.data.env :as tx.env]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli.registry :as mr]))
@@ -38,6 +40,8 @@
 (comment metabase.driver.sql.query-processor.deprecated/keep-me)
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest ^:parallel compiled-test
   (is (= [:raw "x"]
@@ -1201,7 +1205,7 @@
 
     [:or [:not= :state "OR"] [:= :state nil]] ["((\"state\" <> ?) OR (\"state\" IS NULL))" "OR"]))
 
-(deftest day-of-week-inline-numbers-test
+(deftest ^:mb/driver-tests day-of-week-inline-numbers-test
   (testing "Numbers should be returned inline, even when targeting Honey SQL 2."
     (mt/test-drivers (filter #(isa? driver/hierarchy (driver/the-driver %) :sql)
                              (tx.env/test-drivers))
@@ -1416,7 +1420,7 @@
               (sql.qp/coerce-integer :sql
                                      (h2x/with-database-type-info value type))))))))
 
-(deftest ^:parallel uuid-value-honeysql-test
+(deftest ^:parallel ^:mb/driver-tests uuid-value-honeysql-test
   (testing "->honeysql for [:value <UUID> {:base_type :type/UUID}] handles UUID instances without throwing (#73758)"
     (doseq [driver (mt/normal-drivers-with-feature :uuid-type)]
       (testing driver
@@ -1693,7 +1697,7 @@
                  (->> (driver/prettify-native-form :h2))
                  str/split-lines))))))
 
-(deftest ^:parallel order-by-aggregate-custom-expression-test
+(deftest ^:parallel ^:mb/driver-tests order-by-aggregate-custom-expression-test
   (mt/test-drivers (mt/normal-driver-select)
     (let [mp (mt/metadata-provider)
           orders-table (lib.metadata/table mp (mt/id :orders))
@@ -1785,3 +1789,104 @@
                  (->> (driver/prettify-native-form :h2))
                  (str/replace #"\"" "")
                  str/split-lines))))))
+
+(deftest pinned-current-datetime-honeysql-form-test
+  (testing "while the clock is pinned, the current time is a literal of the pinned moment, typed as the driver's own form"
+    (mt/with-results-timezone-id "Asia/Tokyo"
+      (driver/with-driver :h2
+        (let [sql  ["timestamp '2020-06-17 21:00:00.000'"]
+              form (qp.timezone/with-pinned-now (t/instant "2020-06-17T12:00:00Z")
+                     (sql.qp/current-datetime-honeysql-form :h2))]
+          (is (= sql (sql.qp/format-honeysql :h2 form)))
+          (is (= "timestamp" (h2x/database-type form)))
+          (testing "control: unpinned, the driver's own form"
+            (is (not= sql (sql.qp/format-honeysql :h2 (sql.qp/current-datetime-honeysql-form :h2))))))))))
+
+(deftest pinned-now-is-zoned-only-for-zoned-current-time-types-test
+  (testing "a pinned current time is a wall-clock time for an untyped form and for `timestamp` or `datetime`, any case"
+    (doseq [database-type [nil "timestamp" "TIMESTAMP" "datetime" "DATETIME"]]
+      (is (false? (#'sql.qp/zoned-type? database-type)) (pr-str database-type))))
+  (testing "and an instant for any other type"
+    (doseq [database-type ["timestamptz" "timestamp with time zone" "DateTime64(3, 'UTC')"]]
+      (is (true? (#'sql.qp/zoned-type? database-type)) database-type))))
+
+(defn- nested-field-metadata-provider
+  "`categories` with a struct column `INFO`, which has a nested field with the same name as the column `NAME`."
+  []
+  (lib.tu/merged-mock-metadata-provider
+   meta/metadata-provider
+   {:fields [{:id            999901
+              :table-id      (meta/id :categories)
+              :name          "INFO"
+              :display-name  "Info"
+              :base-type     :type/Dictionary
+              :database-type "STRUCT"
+              :position      100
+              :active        true}
+             {:id            999902
+              :table-id      (meta/id :categories)
+              :name          "NAME"
+              :display-name  "Name"
+              :base-type     :type/Text
+              :database-type "CHARACTER VARYING"
+              :parent-id     999901
+              :position      101
+              :active        true}]}))
+
+(deftest ^:parallel nested-field-through-join-test
+  (testing "a nested field (with a parent-id) that comes from a join uses the alias that the join subquery gives it"
+    (let [mp    (nested-field-metadata-provider)
+          field (fn [id] (lib.metadata/field mp id))
+          query (-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
+                    (lib/with-fields [(field (meta/id :venues :id))])
+                    (lib/join (-> (lib/join-clause (lib.metadata/table mp (meta/id :categories))
+                                                   [(lib/= (field (meta/id :venues :category-id))
+                                                           (field (meta/id :categories :id)))])
+                                  (lib/with-join-fields [(field (meta/id :categories :name)) (field 999902)]))))]
+      (is (= ["SELECT"
+              "  \"PUBLIC\".\"VENUES\".\"ID\" AS \"ID\","
+              "  \"Categories\".\"NAME\" AS \"Categories__NAME\","
+              "  \"Categories\".\"NAME_2\" AS \"Categories__NAME_2\""
+              "FROM"
+              "  \"PUBLIC\".\"VENUES\""
+              "  LEFT JOIN ("
+              "    SELECT"
+              "      \"PUBLIC\".\"CATEGORIES\".\"ID\" AS \"ID\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"NAME\" AS \"NAME\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"INFO\" AS \"INFO\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"INFO\".\"NAME\" AS \"NAME_2\""
+              "    FROM"
+              "      \"PUBLIC\".\"CATEGORIES\""
+              "  ) AS \"Categories\" ON \"PUBLIC\".\"VENUES\".\"CATEGORY_ID\" = \"Categories\".\"ID\""
+              "LIMIT"
+              "  1048575"]
+             (->> (driver/with-driver :h2 (:query (qp.compile/compile query)))
+                  (driver/prettify-native-form :h2)
+                  str/split-lines))))))
+
+(deftest ^:parallel nested-field-in-later-stage-test
+  (testing "a nested field (with a parent-id) that comes from an earlier stage uses the alias of that stage"
+    (let [mp    (nested-field-metadata-provider)
+          field (fn [id] (lib.metadata/field mp id))
+          query (-> (lib/query mp (lib.metadata/table mp (meta/id :categories)))
+                    (lib/with-fields [(field (meta/id :categories :name)) (field 999902)])
+                    lib/append-stage
+                    (lib/filter (lib/= (field 999902) "a")))]
+      (is (= ["SELECT"
+              "  \"__mb_source\".\"NAME\" AS \"NAME\","
+              "  \"__mb_source\".\"NAME_2\" AS \"NAME_2\""
+              "FROM"
+              "  ("
+              "    SELECT"
+              "      \"PUBLIC\".\"CATEGORIES\".\"NAME\" AS \"NAME\","
+              "      \"PUBLIC\".\"CATEGORIES\".\"INFO\".\"NAME\" AS \"NAME_2\""
+              "    FROM"
+              "      \"PUBLIC\".\"CATEGORIES\""
+              "  ) AS \"__mb_source\""
+              "WHERE"
+              "  \"__mb_source\".\"NAME_2\" = ?"
+              "LIMIT"
+              "  1048575"]
+             (->> (driver/with-driver :h2 (:query (qp.compile/compile query)))
+                  (driver/prettify-native-form :h2)
+                  str/split-lines))))))

@@ -1,11 +1,15 @@
 (ns metabase.lib-be.schema
   (:refer-clojure :exclude [empty?])
   (:require
+   ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
    [metabase.lib-be.models.transforms :as lib-be.transforms]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.schema.middleware-options :as lib.schema.middleware-options]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -56,7 +60,7 @@
    [:offset     {:optional true} [:maybe :int]]
    [:middleware {:optional true} [:ref ::lib.schema.middleware-options/middleware-options]]
    [:info       {:optional true} [:maybe [:ref ::lib.schema.info/info]]]
-   [:viz-settings {:optional true} [:maybe ms/VisualizationSettings]]
+   [:viz-settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
    [:action     {:optional true} [:or :string :keyword]]
    [:database   {:optional true} [:maybe pos-int?]]
    [:scope      {:optional true} ::internal-query.scope]
@@ -73,3 +77,35 @@
            :description (deferred-tru "value must be a valid MBQL query, or an empty query.")}
    [true  ::empty-query]
    [false ::maybe-legacy-query]])
+
+(defn- legacy-query?
+  "Whether `query` is a legacy MBQL query map, normalized or not."
+  [query]
+  (and (map? query) (contains? #{:query :native} (lib/normalized-query-type query))))
+
+(def external-registry
+  "[[lib.schema/external-registry]] for an exported query, normalized without the app DB. Older exports can have legacy
+  queries, and `[dashboard-entity-id entity-id]` references to DashboardCards and DashboardTabs."
+  (assoc lib.schema/external-registry
+         ::maybe-legacy-query                 [:multi {:dispatch legacy-query?}
+                                               [true [:ref ::mbql.s/Query]]
+                                               [false [:ref ::lib.schema/query]]]
+         ::lib.schema.id/card                 ms/NanoIdString
+         ::lib.schema.id/legacy-source-card   ms/NanoIdString
+         ::lib.schema.id/segment              ms/NanoIdString
+         ::lib.schema.id/measure              ms/NanoIdString
+         ::lib.schema.id/metric               ms/NanoIdString
+         ::lib.schema.id/snippet              ms/NanoIdString
+         ::lib.schema.id/dimension            ms/NanoIdString
+         ::lib.schema.id/action               ms/NanoIdString
+         ::lib.schema.id/dashboard            ms/NanoIdString
+         ;; the schema itself, since a default is found through one reference only
+         ::models.schema/creator-id           (mr/schema ::models.schema/external-creator-id)
+         ::lib.schema.id/dashcard             [:or ms/NanoIdString [:tuple ms/NanoIdString ms/NanoIdString]]
+         ::lib.schema.id/pulse                ms/NanoIdString
+         ::lib.schema.id/native-query-snippet ms/NanoIdString
+         ::lib.schema.id/transform            ms/NanoIdString
+         ::lib.schema.id/collection           ms/NanoIdString
+         ::lib.schema.id/document             ms/NanoIdString
+         ::lib.schema.id/dashboard-tab        [:or ms/NanoIdString [:tuple ms/NanoIdString ms/NanoIdString]]
+         ::lib.schema.id/transform-tag        ms/NanoIdString))

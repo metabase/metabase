@@ -1,13 +1,13 @@
 ---
 title: Delete and restore
-summary: You can move questions, dashboards, models, and metrics to Trash where they can be restored or permanently deleted. Deleting items affects related content like dashboards and subscriptions. Other entities in Metabase can be deleted or archived, but won't show up in Trash.
+summary: Move questions, dashboards, models, and metrics to Trash, then restore them or delete them permanently. Other items, like snippets and timelines, don't go to Trash.
 ---
 
 # Delete and restore
 
 Sometimes your questions, dashboards, models, metrics, or collections outlive their usefulness. You can send outdated items to **Trash**.
 
-![Move to trash](./images/move-to-trash.png)
+![Move to trash](https://cdn.metabase.com/docs/bc3e85f07859b7647ab9975a6ce6340ffceb59be6af072ca5d4e729dd4d7f788/move-to-trash.png)
 
 Items in **Trash** won't show up in search (unless you use [advanced search filters](./exploration.md)), and you won't be able to use them to create new questions and dashboards.
 
@@ -19,7 +19,7 @@ Deleting an item will affect any [dashboards](../dashboards/introduction.md), [s
 
 You can find Trash at the bottom of the left navigation sidebar below all the collections:
 
-![Trash](./images/trash.png)
+![Trash](https://cdn.metabase.com/docs/547fd5087cb47b3159f71155d0964ee10b152bcad998f931d70ba4c6bf5d0cc2/trash.png)
 
 You can think of Trash as a special type of collection. In **Trash**, you can see deleted items from the collections that you have [Curate permissions](../permissions/collections.md#collection-permission-levels) on. You can order deleted items by type (questions, dashboards, etc), time it was deleted, and who deleted it.
 
@@ -91,11 +91,13 @@ What happens to related items when you delete a dashboard?
 
 What happens to related items when you delete a model?
 
-| Related item                       | In Trash       | Permanently deleted                | Restored       |
-| ---------------------------------- | -------------- | ---------------------------------- | -------------- |
-| Question based on deleted question | Works normally | Breaks with `Card not found` error | Reactivated    |
-| Dashboard                          | Card removed   | Card removed                       | Card restored  |
-| Action                             | Works normally | Deleted                            | Works normally |
+| Related item                       | In Trash       | Permanently deleted                | Restored      |
+| ---------------------------------- | -------------- | ---------------------------------- | ------------- |
+| Question based on deleted question | Works normally | Breaks with `Card not found` error | Reactivated   |
+| Dashboard                          | Card removed   | Card removed                       | Card restored |
+| Action                             | Deleted        | Deleted                            | Not restored  |
+
+Metabase also removes the dashboard buttons that use the model's actions. The same happens when you move the collection that the model is in to the trash. See [Deleting a model deletes its actions](../data-modeling/models/actions/introduction.md#deleting-a-model-deletes-its-actions).
 
 ## Collections
 

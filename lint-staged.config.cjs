@@ -3,9 +3,6 @@ const lintFix =
 const format = "oxfmt --write --no-error-on-unmatched-pattern";
 
 module.exports = {
-  "+(frontend|enterprise)/**/*.styled.tsx": [
-    "stylelint --customSyntax postcss-styled-syntax --fix",
-  ],
   "+(frontend|enterprise/frontend|e2e)/**/*.css": ["stylelint --fix", format],
   "+(frontend|enterprise/frontend)/**/*.{js,jsx,ts,tsx}": [
     `cross-env LINT_CSS_MODULES=true ${lintFix}`,

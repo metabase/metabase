@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
+import { createDocument } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { Placeholder } from "@tiptap/extension-placeholder";
 import type { JSONContent, Editor as TiptapEditor } from "@tiptap/react";
@@ -56,7 +58,6 @@ const BUBBLE_MENU_DISALLOWED_NODES: string[] = [
   MetabotNode.name,
   SmartLink.name,
   Image.name,
-  "codeBlock",
 ];
 
 const BUBBLE_MENU_DISALLOWED_FULLY_SELECTED_NODES: string[] = [
@@ -208,6 +209,12 @@ export const Editor: React.FC<EditorProps> = React.memo(
       if (editor && initialContent !== undefined) {
         // Use Promise.resolve() to avoid flushSync warning
         Promise.resolve().then(() => {
+          // After a save the server sends back what the editor already shows.
+          // Setting it again would add an undo step that changes nothing.
+          const nextDoc = createDocument(initialContent || "", editor.schema);
+          if (editor.state.doc.eq(nextDoc)) {
+            return;
+          }
           editor
             .chain()
             .setMeta("addToHistory", previousContent != null)

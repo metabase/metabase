@@ -122,6 +122,7 @@
    [:oneOf                {:optional true} [:sequential [:ref ::parameter.schema]]]
    [:anyOf                {:optional true} [:sequential [:ref ::parameter.schema]]]
    [:allOf                {:optional true} [:sequential [:ref ::parameter.schema]]]
+   [:not                  {:optional true} [:ref ::parameter.schema]]
    [:definitions          {:optional true} [:map-of :string [:ref ::parameter.schema]]]])
 
 (mr/def ::parameter
@@ -135,6 +136,7 @@
 
 (mr/def ::path-item.request-body
   [:map {:closed true}
+   [:required {:optional true} :boolean]
    [:content [:map-of
               [:enum "application/json" "multipart/form-data"]
               [:map {:closed true}
@@ -147,7 +149,8 @@
    [:map {:closed true}
     [:description :string]
     [:content     {:optional true} [:map-of
-                                    [:enum "application/json" "multipart/form-data"]
+                                    ;; a media type such as `text/csv`
+                                    [:re #"^[\w.+-]+/[\w.+-]+$"]
                                     [:map {:closed true} [:schema ::parameter.schema]]]]
     ;; TODO -- headers, links, etc.
     ]])
@@ -217,10 +220,8 @@
                                  :name        "X-API-Key"
                                  :description "API key for authentication"}}))))
 
-;; REPL example; api-routes is cross-module, resolved at runtime
-#_{:clj-kondo/ignore [:metabase/modules]}
 (comment
   (require '[metabase.api.macros])
 
-  (open-api-spec (metabase.api.macros/ns-handler 'metabase.geojson.api) "/api/geojson")
+  (open-api-spec (metabase.api.macros/ns-handler 'metabase.geojson.rest.api) "/api/geojson")
   (root-open-api-object (requiring-resolve 'metabase.api-routes.core/routes)))

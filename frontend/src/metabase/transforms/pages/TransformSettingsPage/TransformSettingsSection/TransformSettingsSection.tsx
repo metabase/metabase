@@ -27,17 +27,16 @@ import { UpdateTargetModal } from "./UpdateTargetModal";
 
 type TransformSettingsSectionProps = {
   transform: Transform;
-  readOnly?: boolean;
-  permissionsReadOnly?: boolean;
   remoteSyncReadOnly?: boolean;
 };
 
 export const TransformSettingsSection = ({
   transform,
-  readOnly,
-  permissionsReadOnly,
   remoteSyncReadOnly,
 }: TransformSettingsSectionProps) => {
+  const readOnly = !transform.can_write;
+  const canEditMetadata = transform.table?.can_write ?? false;
+
   return (
     <Stack gap="2.5rem">
       <OwnerSection transform={transform} readOnly={readOnly} />
@@ -48,12 +47,12 @@ export const TransformSettingsSection = ({
         <Group p="xl">
           <TargetInfo transform={transform} />
         </Group>
-        {!permissionsReadOnly && (
+        {(!readOnly || canEditMetadata) && (
           <>
             <Divider />
             <Group p="xl">
               {!readOnly && <EditTargetButton transform={transform} />}
-              <EditMetadataButton transform={transform} />
+              {canEditMetadata && <EditMetadataButton transform={transform} />}
             </Group>
           </>
         )}

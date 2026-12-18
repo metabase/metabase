@@ -28,6 +28,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.match :as match]
    [metabase.version.core :as version]))
 
 (set! *warn-on-reflection* true)
@@ -453,7 +454,7 @@
 (def ^:private activation-days 3)
 
 (defn- sufficient-users?
-  "Returns a Boolean indicating whether the number of non-internal users created within `activation-days` is greater
+  "Returns a Boolean indicating whether the number of personal users created within `activation-days` is greater
   than or equal to `num-users`"
   [num-users]
   (let [users-in-activation-period
@@ -512,14 +513,14 @@
   :- [:map [:ok :int] [:not-found :int] [:invalid-format :int] [:total :int]]
   "Get and clear the entity-id translation counter. This is meant to be called during the daily stats collection process."
   []
-  (let [counter (setting/get-value-of-type :json :entity-id-translation-counter)]
+  (let [counter (eid-translation/entity-id-translation-counter)]
     (merge counter {:total (apply + (vals counter))})))
 
 (mu/defn- clear-translation-count!
   "We want to reset the eid translation count on every stat ping, so we do it here."
   []
   (u/prog1 eid-translation/default-counter
-    (setting/set-value-of-type! :json :entity-id-translation-counter <>)))
+    (eid-translation/entity-id-translation-counter! <>)))
 
 (defn- ->one-day-ago []
   (t/minus (t/offset-date-time) (t/days 1)))
@@ -531,9 +532,8 @@
 (defn- deep-string-keywords
   "Snowplow data will not work if you pass in keywords, but this will let use use keywords all over."
   [data]
-  (walk/postwalk
-   (fn [x] (if (keyword? x) (-> x u/->snake_case_en name) x))
-   data))
+  (match/replace-all data
+    #'keyword? (-> &match u/->snake_case_en name)))
 
 (defn- get-query-exeuction-counts
   [executions]
@@ -583,6 +583,20 @@
     {:transforms               (analytics.db/transform-count)
      :transform_runs_last_24h  (analytics.db/transform-run-count-since one-day-ago)}))
 
+(defenterprise data-test-counts
+  "Returns `{:tests n :runs m}`: `n` saved data tests, and `m` data test runs started at or after `since`. Zeros in
+  OSS."
+  metabase-enterprise.data-testing.stats
+  [_since]
+  {:tests 0 :runs 0})
+
+(defn- data-test-metrics
+  "Returns data test usage metrics for the Snowplow stats ping."
+  []
+  (let [{:keys [tests runs]} (data-test-counts (->one-day-ago))]
+    {:data_tests              tests
+     :data_test_runs_last_24h runs}))
+
 (defenterprise remote-sync-stats
   "Counts of the content a full Git sync export serializes, by model and in total, empty without Git sync."
   metabase-enterprise.remote-sync.stats
@@ -607,6 +621,7 @@
       :query_executions_last_24h       (analytics.db/query-execution-count-since one-day-ago)
       :entity_id_translations_last_24h total-translation-count}
      (transform-metrics)
+     (data-test-metrics)
      (remote-sync-metrics))))
 
 (def ^:private string-keyed-int-histogram
@@ -763,9 +778,12 @@
                    [:entity_id_translations_last_24h :int]
                    [:transforms :int]
                    [:transform_runs_last_24h :int]
+                   [:data_tests :int]
+                   [:data_test_runs_last_24h :int]
                    [:remote_sync_action_count {:optional true} :int]
                    [:remote_sync_card_count {:optional true} :int]
                    [:remote_sync_content_count {:optional true} :int]
+                   [:remote_sync_custom_viz_plugin_count {:optional true} :int]
                    [:remote_sync_dashboard_count {:optional true} :int]
                    [:remote_sync_data_app_count {:optional true} :int]
                    [:remote_sync_dimension_count {:optional true} :int]
@@ -797,6 +815,8 @@
     [:collections                     (get-in stats [:stats :collection :collections] 0)              #{"collections"}]
     [:connected_databases             (get-in stats [:stats :database :databases :total] 0)           #{"databases"}]
     [:dashboards_with_params          (get-in stats [:stats :dashboard :with_params] 0)               #{"dashboards"}]
+    [:data_test_runs_last_24h         (:data_test_runs_last_24h metric-info 0)                        #{"data_tests"}]
+    [:data_tests                      (:data_tests metric-info 0)                                     #{"data_tests"}]
     [:embedded_dashboards             (get-in stats [:stats :dashboard :embedded :total] 0)           #{"dashboards" "embedding"}]
     [:embedded_questions              (get-in stats [:stats :question :embedded :total] 0)            #{"questions" "embedding"}]
     [:entity_id_translations_last_24h (:entity_id_translations_last_24h metric-info 0)                #{"embedding"}]
@@ -820,6 +840,7 @@
     [:remote_sync_action_count        (:remote_sync_action_count metric-info 0)                       #{"remote_sync"}]
     [:remote_sync_card_count          (:remote_sync_card_count metric-info 0)                         #{"remote_sync"}]
     [:remote_sync_content_count       (:remote_sync_content_count metric-info 0)                      #{"remote_sync"}]
+    [:remote_sync_custom_viz_plugin_count (:remote_sync_custom_viz_plugin_count metric-info 0)        #{"remote_sync"}]
     [:remote_sync_dashboard_count     (:remote_sync_dashboard_count metric-info 0)                    #{"remote_sync"}]
     [:remote_sync_data_app_count      (:remote_sync_data_app_count metric-info 0)                     #{"remote_sync"}]
     [:remote_sync_dimension_count     (:remote_sync_dimension_count metric-info 0)                    #{"remote_sync"}]
@@ -880,7 +901,7 @@
 
 (defn- ee-snowplow-features-data'
   []
-  (let [features [:sso-jwt :sso-saml :scim :multi-factor-auth :sandboxes :email-allow-list :semantic-search]]
+  (let [features [:sso-jwt :sso-saml :scim :multi-factor-auth :sandboxes :email-allow-list :semantic-search :workspaces]]
     (map
      (fn [feature]
        {:name      feature
@@ -1039,7 +1060,10 @@
     :enabled   (premium-features/enable-writable-connection?)}
    {:name      :ai-controls
     :available (premium-features/enable-ai-controls?)
-    :enabled   (premium-features/enable-ai-controls?)}])
+    :enabled   (premium-features/enable-ai-controls?)}
+   {:name      :metabot-doctor
+    :available (premium-features/enable-metabot-doctor?)
+    :enabled   (premium-features/enable-metabot-doctor?)}])
 
 (defn- snowplow-features
   []
@@ -1130,10 +1154,9 @@
   "Collect usage stats and phone them home"
   []
   (when (analytics.settings/anon-tracking-enabled)
-    (let [start-time-ms                  (System/currentTimeMillis)
+    (let [timer                          (u/start-timer)
           {:keys [stats snowplow-stats]} (generate-instance-stats!)
-          end-time-ms                    (System/currentTimeMillis)
-          elapsed-secs                   (quot (- end-time-ms start-time-ms) 1000)
+          elapsed-secs                   (quot (long (u/since-ms timer)) 1000)
           snowplow-data                  (-> snowplow-stats
                                              (assoc "metadata" [{"key"   "stats_export_time_seconds"
                                                                  "value" elapsed-secs}])

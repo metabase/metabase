@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useDisclosure } from "@mantine/hooks";
 import cx from "classnames";
 import { type ReactNode, useMemo, useState } from "react";
@@ -83,7 +84,7 @@ export const ParameterValueWidget = ({
   const noPopover = hasNoPopover(parameter);
   const parameterTypeIcon = getParameterIconName(parameter);
 
-  const [isOpen, { close, toggle }] = useDisclosure();
+  const [isOpen, { open, close, toggle }] = useDisclosure();
 
   const getOptionalActionIcon = () => {
     const { default: defaultValue } = parameter;
@@ -248,7 +249,7 @@ export const ParameterValueWidget = ({
     >
       <Popover
         opened={isOpen}
-        onChange={toggle}
+        onChange={(opened) => (opened ? open() : close())}
         position="bottom-start"
         trapFocus
         middlewares={{ flip: true, shift: true }}

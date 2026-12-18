@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.driver.common-test
+(ns metabase.driver.common-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.driver.common-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.driver.common-test]}}}}}}
   (:require
@@ -7,13 +7,17 @@
    [metabase.driver.common :as driver.common]
    [metabase.driver.mysql :as mysql]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest ^:parallel base-type-inference-test
   (is (= :type/Text
@@ -59,7 +63,7 @@
   (is (= 1 (test-start-of-week-offset! :monday :sunday)))
   (is (= 5 (test-start-of-week-offset! :monday :wednesday))))
 
-(deftest cloud-ip-address-info-test
+(deftest ^:mb/driver-tests cloud-ip-address-info-test
   (testing "The cloud-ip-address-info field is correctly resolved when fetching driver connection properties"
     (mt/with-temp-env-var-value! [mb-cloud-gateway-ips "1.2.3.4,5.6.7.8"]
       (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
@@ -83,7 +87,7 @@
       {:json-unfolding true}  true
       {:json-unfolding false} false)))
 
-(deftest ^:parallel json-decimals-keep-precision-test
+(deftest ^:parallel ^:mb/driver-tests json-decimals-keep-precision-test
   (testing "json fields with decimals maintain their decimal places"
     (mt/test-drivers (mt/normal-drivers-with-feature :nested-field-columns)
       (mt/dataset (mt/dataset-definition "json-decimals-db"
@@ -110,7 +114,7 @@
           [2 "Product B" 15.50 (if (= :sqlserver driver) 1 false) "2024-02-01" "2024-02-01T09:15:30"]
           [3 nil nil nil nil nil]]})
 
-(deftest insert-from-source!-test
+(deftest ^:mb/driver-tests insert-from-source!-test
   (mt/test-drivers  #{:postgres :h2 :mysql :bigquery-cloud-sdk :redshift :snowflake :sqlserver :mongo :clickhouse}
     (mt/with-empty-db
       (let [driver       driver/*driver*
@@ -134,13 +138,13 @@
                                                    :columns columns}
                                                   data-source)]
                 (when-let [inserted-rows (and (not (#{:bigquery-cloud-sdk :snowflake :mongo} driver)) ;table-rows-seq not implemented
-                                              (driver/table-rows-seq driver/*driver* (mt/db) {:name table-name
-                                                                                              :schema schema-name}))]
+                                              (driver/table-rows-seq driver/*driver* (lib.metadata/database (mt/metadata-provider)) {:name table-name
+                                                                                                                                     :schema schema-name}))]
                   (is (= (count data) (count inserted-rows)) "Should insert all test rows including nulls"))))
             (finally
               (driver/drop-table! driver db-id qualified-table-name))))))))
 
-(deftest insert-from-jsonl-file-test
+(deftest ^:mb/driver-tests insert-from-jsonl-file-test
   ;; TODO: give this driver set a name, or use features here. what are we selecting for?
   (mt/test-drivers #{:postgres :h2 :mysql :bigquery-cloud-sdk :redshift :sqlserver :mongo :clickhouse}
     (mt/with-empty-db
@@ -175,8 +179,8 @@
                                                        :columns columns}
                                                       data-source)]
                     (when-let [inserted-rows (and (not (#{:bigquery-cloud-sdk :snowflake :mongo} driver)) ;table-rows-seq not implemented
-                                                  (driver/table-rows-seq driver/*driver* (mt/db) {:name table-name
-                                                                                                  :schema schema-name}))]
+                                                  (driver/table-rows-seq driver/*driver* (lib.metadata/database (mt/metadata-provider)) {:name table-name
+                                                                                                                                         :schema schema-name}))]
                       (is (= (count data) (count inserted-rows))
                           "Should insert all test rows from JSONL file including nulls")))
                   (finally
@@ -184,7 +188,7 @@
             (finally
               (driver/drop-table! driver db-id qualified-table-name))))))))
 
-(deftest ^:parallel type->database-type-h2-test
+(deftest ^:parallel ^:mb/driver-tests type->database-type-h2-test
   (mt/test-driver :h2
     (testing "type->database-type multimethod returns correct H2 types"
       (are [base-type expected] (= expected (driver/type->database-type :h2 base-type))
@@ -199,7 +203,7 @@
         :type/Time               [:time]
         :type/UUID               [:uuid]))))
 
-(deftest ^:parallel type->database-type-mysql-test
+(deftest ^:parallel ^:mb/driver-tests type->database-type-mysql-test
   (mt/test-driver :mysql
     (testing "type->database-type multimethod returns correct MySQL types"
       (are [base-type expected] (= expected (driver/type->database-type :mysql base-type))
@@ -214,7 +218,7 @@
         :type/Text               [:text]
         :type/Time               [:time]))))
 
-(deftest ^:parallel type->database-type-postgres-test
+(deftest ^:parallel ^:mb/driver-tests type->database-type-postgres-test
   (mt/test-driver :postgres
     (testing "type->database-type multimethod returns correct PostgreSQL types"
       (are [base-type expected] (= expected (driver/type->database-type :postgres base-type))

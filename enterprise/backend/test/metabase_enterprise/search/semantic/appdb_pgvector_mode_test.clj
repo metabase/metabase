@@ -149,10 +149,24 @@
                     (is (= [{:model "card" :id card-id}]
                            (->> (mt/with-test-user :crowberto
                                   (semantic.pgvector-api/query pgvector index-metadata
-                                                               {:search-string "puppy" :archived? false}))
+                                                               {:search-string "puppy"
+                                                                :archived?     false}))
                                 :results
                                 (filter (comp #{"card"} :model))
                                 (mapv #(select-keys % [:model :id]))))))
+                  (testing "dynamic migration 6 swaps the content B-tree for a hash index inside the schema"
+                    (let [table-name    (:table-name (:index (semantic.index-metadata/get-active-index-state
+                                                              pgvector index-metadata)))
+                          content-index (semantic.index/content-index-name {:table-name table-name})
+                          long-doc      (assoc (first documents)
+                                               :embeddable_text (semantic.tu/incompressible-text 8000))]
+                      (semantic.tu/restore-content-btree! pgvector index-metadata table-name)
+                      (semantic.pgvector-api/init-semantic-search! pgvector index-metadata
+                                                                   (semantic.env/get-configured-embedding-model))
+                      (is (= {content-index :hash} (semantic.tu/content-indexes table-name)))
+                      (testing "and a document too long for the B-tree now indexes"
+                        (is (= {"card" 1}
+                               (semantic.pgvector-api/index-documents! pgvector index-metadata [long-doc]))))))
                   (testing "the application schema is untouched"
                     (is (= public-before (tables-in-schema app-db "public"))))))
               (finally
@@ -213,7 +227,7 @@
                                (mt/with-test-user :crowberto
                                  (semantic.pgvector-api/query pgvector index-metadata
                                                               {:search-string "puppy"
-                                                               :vector-search-strategy :brute-force})))
+                                                               :vector-search {:strategy :brute-force}})))
                              :results
                              first
                              (select-keys [:model :id])))))))

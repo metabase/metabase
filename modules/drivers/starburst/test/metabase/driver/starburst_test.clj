@@ -12,6 +12,8 @@
    [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync.interface]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.starburst :as starburst]
+   [metabase.driver.util :as driver.u]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezones-test :as timezones-test]
@@ -35,7 +37,7 @@
   [_]
   (alter-var-root #'timezones-test/broken-drivers conj :starburst))
 
-(deftest have-select-privilege-mixed-tables-test
+(deftest ^:parallel have-select-privilege-mixed-tables-test
   (testing "have-select-privilege? correctly handles mixed Hive/Iceberg tables (Issue #63127)"
     (testing "Returns true when DESCRIBE succeeds (compatible table type)"
       (let [mock-conn (reify Connection
@@ -75,20 +77,20 @@
         (is (false? (sql-jdbc.sync.interface/have-select-privilege?
                      :starburst mock-conn "sales_data" "restricted_table")))))))
 
-(deftest describe-database-test
+(deftest ^:parallel describe-database-test
   (mt/test-driver :starburst
     (is (= {:tables #{{:name "categories" :schema "default"}
                       {:name "venues" :schema "default"}
                       {:name "checkins" :schema "default"}
                       {:name "users" :schema "default"}}}
-           (-> (driver/describe-database :starburst (mt/db))
+           (-> (driver/describe-database :starburst (lib.metadata/database (mt/metadata-provider)))
                (update :tables #(into #{} (filter (comp #{"categories"
                                                           "venues"
                                                           "checkins"
                                                           "users"}
                                                         :name)) %)))))))
 
-(deftest describe-table-test
+(deftest ^:parallel describe-table-test
   (mt/test-driver :starburst
     (is (= {:name   "venues"
             :schema "default"
@@ -118,9 +120,9 @@
                        :database-type "integer"
                        :base-type     :type/Integer
                        :database-position 0}}}
-           (driver/describe-table :starburst (mt/db) (t2/select-one :model/Table :id (mt/id :venues)))))))
+           (driver/describe-table :starburst (lib.metadata/database (mt/metadata-provider)) (t2/select-one :model/Table :id (mt/id :venues)))))))
 
-(deftest table-rows-sample-test
+(deftest ^:parallel table-rows-sample-test
   (mt/test-driver :starburst
     (is (= [[1 "Red Medicine"]
             [2 "Stout Burgers & Beers"]
@@ -134,7 +136,7 @@
                 (sort-by first)
                 (take 5))))))
 
-(deftest page-test
+(deftest ^:parallel page-test
   (testing ":page clause"
     (is (= {:select ["name" "id"]
             :from   [{:select   [[:default.categories.name "name"]
@@ -152,11 +154,11 @@
                                           {:page {:page  2
                                                   :items 5}})))))
 
-(deftest db-timezone-id-test
+(deftest ^:parallel db-timezone-id-test
   (mt/test-driver :starburst
     (testing "If global timezone is 'SYSTEM', should use system timezone"
       (is (= "UTC"
-             (driver/db-default-timezone driver/*driver* (mt/db)))))))
+             (driver/db-default-timezone driver/*driver* (lib.metadata/database (mt/metadata-provider))))))))
 
 (deftest template-tag-timezone-test
   (mt/test-driver :starburst
@@ -177,7 +179,7 @@
                                   :target ["variable" ["template-tag" "date"]]
                                   :value  "2014-08-02"}]}))))))))
 
-(deftest splice-strings-test
+(deftest ^:parallel splice-strings-test
   (mt/test-driver :starburst
     (let [query (mt/mbql-query venues
                   {:aggregation [[:count]]
@@ -189,7 +191,7 @@
                (:query (qp.compile/compile-with-inline-parameters query))
                (-> (qp/process-query query) :data :native_form :query)))))))
 
-(deftest connection-tests
+(deftest ^:parallel connection-tests
   (testing "db-name is correct in all cases"
     (doseq [[c s expected] [[nil nil ""]
                             ["" "" ""]
@@ -233,13 +235,13 @@
         (t2.with-temp/with-temp [:model/Database db {:engine :starburst, :name "Temp starburst JDBC Schema DB", :details with-schema}]
           (mt/with-db db
             ;; same as test_data, but with schema, so should NOT pick up venues, users, etc.
-            (sync/sync-database! db)
+            (sync/sync-database! (:id db))
             (is (= [{:name t, :schema s, :db_id (mt/id)}]
                    (map #(select-keys % [:name :schema :db_id]) (t2/select :model/Table :db_id (mt/id)))))))
         (execute-ddl! [(format "DROP TABLE %s.%s" s t)
                        (format "DROP SCHEMA %s" s)])))))
 
-(deftest test-database-connection-test
+(deftest ^:parallel test-database-connection-test
   (mt/test-driver :starburst
     (testing "can-test-database-connection works properly"
       ;; for whatever reason, :let-user-control-scheduling is the only "always available" option that goes into details
@@ -287,7 +289,7 @@
                          {:kerberos-credential-cache-path "KEYRING:persistent:1000"}]]
             (is (map? (spec extra)) (pr-str extra))))))))
 
-(deftest source-property-test
+(deftest ^:parallel source-property-test
   (testing "source property is set correctly"
     (let [details {:host                         "starburst-server"
                    :port                         7778
@@ -296,7 +298,7 @@
           jdbc-spec (sql-jdbc.conn/connection-details->spec :starburst details)]
       (is (str/starts-with? (:source jdbc-spec) "Metabase")))))
 
-(deftest role-property-test
+(deftest ^:parallel role-property-test
   (testing "Role is set correctly"
     (let [details {:host                          "starburst-server"
                    :port                          7778
@@ -305,7 +307,7 @@
           jdbc-spec (sql-jdbc.conn/connection-details->spec :starburst details)]
       (is (true? (= (:roles jdbc-spec) "system:my_role"))))))
 
-(deftest datetime-diff-base-test
+(deftest ^:parallel datetime-diff-base-test
   (mt/test-drivers (mt/normal-drivers-with-feature :datetime-diff)
     (mt/dataset test-data
       (letfn [(query [x y unit]
@@ -372,7 +374,7 @@
                                    :target [:variable [:template-tag "detail"]]
                                    :value  "It was created"}]}))))))))
 
-(deftest prepared-statements
+(deftest ^:parallel prepared-statements
   (mt/test-driver :starburst
     (testing "Make sure prepared statements work"
       ;; If impersonation is set, then the starburst user should be the current Metabase user, i.e. metabase_user@user.com
@@ -380,7 +382,7 @@
       (prepared-statements-helper true)
       (prepared-statements-helper false))))
 
-(deftest optimized-prepared-statement-is-closed-test
+(deftest ^:parallel optimized-prepared-statement-is-closed-test
   (mt/test-driver :starburst
     (testing "can check isClosed on optimized prepared statement"
       (sql-jdbc.execute/do-with-connection-with-options
@@ -392,12 +394,12 @@
            (.close stmt)
            (is (true? (.isClosed prepared-stmt)))))))))
 
-(deftest have-select-privilege-doesnt-throw-test
+(deftest ^:parallel have-select-privilege-doesnt-throw-test
   (mt/test-driver :starburst
     (testing "have-select-privilege? returns true if table exists"
       (sql-jdbc.execute/do-with-connection-with-options
        driver/*driver*
-       (mt/db)
+       (mt/id)
        nil
        (fn [^Connection conn]
          (is (true?
@@ -405,8 +407,18 @@
     (testing "have-select-privilege? returns false if table does not exist"
       (sql-jdbc.execute/do-with-connection-with-options
        driver/*driver*
-       (mt/db)
+       (mt/id)
        nil
        (fn [^Connection conn]
          (is (false?
               (sql-jdbc.sync.interface/have-select-privilege? driver/*driver* conn "default" "fake_table"))))))))
+
+(deftest ^:parallel url-building-details-reject-separators-test
+  (doseq [details [{:host "localhost" :port 8080 :catalog "c" :schema "a?b"}
+                   {:host "localhost" :port 8080 :catalog "c" :schema "a%26b"}]]
+    (testing (pr-str details)
+      (is (=? {:status-code 400}
+              (try (driver.u/validate-connection-parameters! :starburst details)
+                   nil
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))))

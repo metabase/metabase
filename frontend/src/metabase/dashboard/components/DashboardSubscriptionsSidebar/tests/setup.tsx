@@ -8,7 +8,7 @@ import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pul
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState, createMockState } from "__support__/state";
 import type { Screen } from "__support__/ui";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { getNextId } from "__support__/utils";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { isEmbeddingSdk as mockIsEmbeddingSdk } from "metabase/embedding-sdk/config";
@@ -20,6 +20,7 @@ import type {
   DashboardSubscription,
   DashboardTab,
   TokenFeatures,
+  UserListResult,
 } from "metabase-types/api";
 import {
   createMockActionDashboardCard,
@@ -59,30 +60,14 @@ const defaultParameters = [
   },
 ];
 
-type DashboardStateOpts = {
-  dashboard: Dashboard;
-  dashcards: DashboardCard[];
-  selectedTabId: SelectedTabId;
-  requestedSubscriptionId?: DashboardSubscription["id"];
-};
-
-function createDashboardState({
-  dashboard,
-  dashcards,
-  selectedTabId,
-  requestedSubscriptionId,
-}: DashboardStateOpts) {
+function createDashboardState(
+  dashboard: Dashboard,
+  dashcards: DashboardCard[],
+  selectedTabId: SelectedTabId = null,
+) {
   return createMockDashboardState({
     dashboardId: dashboard.id,
     selectedTabId,
-    ...(requestedSubscriptionId != null
-      ? {
-          sidebar: {
-            name: "sharing",
-            props: { subscriptionId: requestedSubscriptionId },
-          },
-        }
-      : {}),
     dashcards: dashcards.reduce(
       (acc, card) => {
         acc[card.id] = card;
@@ -102,7 +87,6 @@ function createDashboardState({
 
 type SetupOpts = {
   email?: boolean;
-  emailConfigured?: boolean;
   slack?: boolean;
   tokenFeatures?: Partial<TokenFeatures>;
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
@@ -119,12 +103,11 @@ type SetupOpts = {
     lastName: string;
   };
   pulseListDelay?: number;
-  requestedSubscriptionId?: DashboardSubscription["id"];
+  recipients?: UserListResult[];
 };
 
 export function setup({
   email = true,
-  emailConfigured = true,
   slack = true,
   tokenFeatures = {},
   enterprisePlugins,
@@ -138,7 +121,7 @@ export function setup({
   pulses = [],
   currentUser,
   pulseListDelay = 0,
-  requestedSubscriptionId,
+  recipients = [user],
 }: SetupOpts = {}) {
   const dashboard = createMockDashboard({
     dashcards,
@@ -160,7 +143,7 @@ export function setup({
       allows_recipients: true,
       recipients: ["user", "email"],
       schedules: ["hourly", "daily", "weekly", "monthly"],
-      configured: emailConfigured,
+      configured: true,
     };
   }
 
@@ -193,7 +176,7 @@ export function setup({
   setupNotificationChannelsEndpoints(channelData.channels);
 
   setupUserRecipientsEndpoint({
-    users: [user],
+    users: recipients,
   });
 
   fetchMock.get({
@@ -237,12 +220,7 @@ export function setup({
           last_name: currentUser?.lastName,
           is_superuser: isAdmin,
         }),
-        dashboard: createDashboardState({
-          dashboard,
-          dashcards,
-          selectedTabId,
-          requestedSubscriptionId,
-        }),
+        dashboard: createDashboardState(dashboard, dashcards, selectedTabId),
       }),
     },
   );
@@ -269,6 +247,13 @@ export const hasAdvancedFilterOptionsHidden = (screen: Screen) => {
 export const selectScheduleTime = async (time = "8:00") => {
   await userEvent.click(screen.getByTestId("select-time"));
   await userEvent.click(screen.getByRole("option", { name: time }));
+};
+
+export const pickFrequency = async (frequency: string) => {
+  await userEvent.click(screen.getByTestId("select-frequency"));
+  await userEvent.click(
+    within(await screen.findByRole("listbox")).getByText(frequency),
+  );
 };
 
 export const hasBasicFilterOptions = (screen: Screen) => {

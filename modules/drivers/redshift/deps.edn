@@ -6,8 +6,21 @@
 
  :deps
  {com.amazon.redshift/redshift-jdbc42 {:mvn/version "2.2.5"}
+  ;; these two are optional dependencies only needed when using IAM
+  software.amazon.awssdk/redshift     {:mvn/version "2.57.8"}
+  software.amazon.awssdk/redshiftserverless {:mvn/version "2.57.8"}
   com.amazonaws/aws-java-sdk-core     {:mvn/version "1.12.792"
                                        ;; pinned in and resolved from /deps.edn
                                        :exclusions [com.fasterxml.jackson.core/jackson-core
                                                     com.fasterxml.jackson.core/jackson-databind
-                                                    com.fasterxml.jackson.dataformat/jackson-dataformat-cbor]}}}
+                                                    com.fasterxml.jackson.dataformat/jackson-dataformat-cbor]}
+  io.netty/netty-common                       {:mvn/version "4.1.141.Final"}
+  io.netty/netty-handler                      {:mvn/version "4.1.141.Final"}
+  io.netty/netty-transport                    {:mvn/version "4.1.141.Final"}
+  io.netty/netty-buffer                       {:mvn/version "4.1.141.Final"}
+  io.netty/netty-codec                        {:mvn/version "4.1.141.Final"}
+  io.netty/netty-codec-http                   {:mvn/version "4.1.141.Final"}
+  io.netty/netty-codec-http2                  {:mvn/version "4.1.141.Final"}
+  io.netty/netty-resolver                     {:mvn/version "4.1.141.Final"}
+  io.netty/netty-transport-native-unix-common {:mvn/version "4.1.141.Final"}
+  io.netty/netty-transport-classes-epoll      {:mvn/version "4.1.141.Final"}}}

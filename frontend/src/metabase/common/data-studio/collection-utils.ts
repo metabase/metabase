@@ -1,11 +1,11 @@
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import type { CollectionItemModel, CollectionType } from "metabase-types/api";
 
 export function canPlaceEntityInCollection(
   entityType: CollectionItemModel,
   collectionType: CollectionType | null | undefined,
 ): boolean {
-  if (!PLUGIN_LIBRARY.isLibraryCollectionType(collectionType)) {
+  if (!isLibraryRootOrSubCollection({ type: collectionType })) {
     return true;
   }
 
@@ -22,11 +22,7 @@ export function canPlaceEntityInCollection(
     return entityType === "metric" || entityType === "collection";
   }
 
-  if (collectionType === "library-dashboards") {
-    return entityType === "dashboard" || entityType === "collection";
-  }
-
-  return false;
+  return collectionType === "library-dashboards" && entityType !== "table";
 }
 
 export function canPlaceEntityInCollectionOrDescendants(
@@ -37,16 +33,11 @@ export function canPlaceEntityInCollectionOrDescendants(
     return true;
   }
 
-  // Questions can be saved into the dashboards inside the Dashboards section
-  if (collectionType === "library-dashboards") {
-    return entityType === "card";
-  }
-
   if (collectionType === "library") {
     return (
       canPlaceEntityInCollection(entityType, "library-data") ||
       canPlaceEntityInCollection(entityType, "library-metrics") ||
-      canPlaceEntityInCollectionOrDescendants(entityType, "library-dashboards")
+      canPlaceEntityInCollection(entityType, "library-dashboards")
     );
   }
 

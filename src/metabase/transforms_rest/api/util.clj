@@ -1,8 +1,11 @@
 (ns metabase.transforms-rest.api.util
   "Helpers shared by the transforms REST API namespaces."
   (:require
+   [metabase.transforms-rest.schema :as transforms-rest.schema]
    [metabase.util.jvm :as u.jvm]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [ring.util.response :as response]))
 
 (set! *warn-on-reflection* true)
@@ -23,19 +26,21 @@
    [:message [:maybe :string]]
    [:user_id [:maybe pos-int?]]
    [:transform_name {:optional true} [:maybe :string]]
-   [:transform_entity_id {:optional true} [:maybe :string]]
+   [:transform_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:transform {:optional true} [:maybe :map]]
    [:metered_as {:optional true} [:maybe :string]]
    [:checkpoint_filter_field_id {:optional true} [:maybe pos-int?]]
    [:checkpoint_lo_value {:optional true} [:maybe :string]]
    [:checkpoint_hi_value {:optional true} [:maybe :string]]])
 
-(defn async-run-response
+(mu/defn async-run-response :- ::transforms-rest.schema/async-run-response
   "Launch `start!` — a fn of a start-promise — on a virtual thread and respond `202` as soon as the
   run row exists, without waiting for the run to finish. `start!` must deliver the promise
   `[:started run-id]` once the row is created, `nil` when nothing was run, or a Throwable on a
   pre-start failure (rethrown). The response body is `{:message message, <id-key> <run-id-or-nil>}`."
-  [message id-key start!]
+  [message  :- [:or :string mu/localized-string-schema]
+   id-key   :- :keyword
+   start!   :- [:=> [:cat (ms/InstanceOfClass clojure.lang.IPending)] :nil]]
   (let [start-promise (promise)]
     (u.jvm/in-virtual-thread*
      (try

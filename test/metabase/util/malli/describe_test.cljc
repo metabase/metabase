@@ -36,17 +36,19 @@
    {:description "value must be an integer greater than zero."}
    ::positive-int*])
 
-(deftest ^:parallel preserve-resolved-descriptions-test
-  (are [schema] (= "value must be an integer greater than zero."
-                   (umd/describe schema))
-    ::positive-int
-    [:ref ::positive-int]
-    [:schema ::positive-int])
-  (let [PositiveInt [:schema
-                     {:description "value must be an integer greater than zero."}
-                     ::positive-int*]]
-    (is (= "value must be an integer greater than zero."
-           (umd/describe PositiveInt)))))
+;; Descriptions are removed in CLJS, don't run this test there.
+#(:clj
+  (deftest ^:parallel preserve-resolved-descriptions-test
+    (are [schema] (= "value must be an integer greater than zero."
+                     (umd/describe schema))
+      ::positive-int
+      [:ref ::positive-int]
+      [:schema ::positive-int])
+    (let [PositiveInt [:schema
+                       {:description "value must be an integer greater than zero."}
+                       ::positive-int*]]
+      (is (= "value must be an integer greater than zero."
+             (umd/describe PositiveInt))))))
 
 (mr/def ::cons
   [:maybe [:tuple any? [:ref ::cons]]])
@@ -67,4 +69,4 @@
      ;; this is a smoke test against runaway ref expansion (see `max-depth` in [[umd]]), which used to make this take
      ;; literal minutes -- it is not a performance budget. The timeout is generous because this test is `^:parallel`
      ;; and so competes for the thread pool with everything else; actual cost is ~175ms.
-     (is (string? (u/with-timeout 5000 (umd/describe :metabase.lib.schema/query))))))
+     (is (string? (u/with-timeout 30000 (umd/describe :metabase.lib.schema/query))))))

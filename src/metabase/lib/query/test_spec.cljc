@@ -215,7 +215,11 @@
     :operator {:lib/type :mbql/expression-parts
                :operator (:operator expression-spec)
                :options {}
-               :args (mapv #(expression-spec->expression-parts query stage-number % available-columns)
+               :args (into []
+                           (mapcat (fn [{arg-type :type, value :value, :as arg}]
+                                     (if (and (= arg-type :literal) (sequential? value))
+                                       value
+                                       [(expression-spec->expression-parts query stage-number arg available-columns)])))
                            (:args expression-spec))}))
 
 (mu/defn- named-expression-spec? :- :boolean
@@ -401,18 +405,27 @@
     limit              (lib.limit/limit stage-number limit)))
 
 (mr/def ::raw-spec
-  "A test query spec as callers write it, possibly with string or camelCase keys and without defaults, before parsing."
-  [:map {:closed false, ::mr/deliberately-open true, :description "an unparsed test query spec"}])
+  "A test spec of a query, a stage or a native query as callers write it, possibly with string or camelCase keys and
+  without defaults, before parsing."
+  [:map {:closed false, :description "an unparsed test spec"}])
+
+(def ^:private spec-transformer
+  "Transformer that turns a spec as callers write it into the one its schema describes."
+  (mtx/transformer
+   mtx/json-transformer
+   (mtx/key-transformer {:decode #(-> % u/->kebab-case-en keyword)})
+   {:name :normalize}
+   mtx/strip-extra-keys-transformer
+   mtx/default-value-transformer))
 
 (def parse-query-spec
   "Parser for query-spec."
-  (mc/decoder [:ref ::lib.schema.test-spec/test-query-spec]
-              (mtx/transformer
-               mtx/json-transformer
-               (mtx/key-transformer {:decode #(-> % u/->kebab-case-en keyword)})
-               {:name :normalize}
-               mtx/strip-extra-keys-transformer
-               mtx/default-value-transformer)))
+  (mc/decoder [:ref ::lib.schema.test-spec/test-query-spec] spec-transformer))
+
+(def ^:private parse-stage-spec
+  "Parser for one stage of a query spec. [[append-test-stage]] ignores its `:source`, which only the first stage of a
+  query has."
+  (mc/decoder [:ref ::lib.schema.test-spec/test-stage-spec] spec-transformer))
 
 (mu/defn test-query :- ::lib.schema/query
   "Creates a query from a test query spec."
@@ -423,25 +436,16 @@
         query            (lib.query/query metadata-providerable source)]
     (reduce-kv append-stage-clauses query stages)))
 
-(mu/defn- field-id->field-ref :- :mbql.clause/field
-  [query    :- ::lib.schema/query
-   field-id :- pos-int?]
-  (->> field-id
-       (lib.metadata/field query)
-       lib.ref/ref))
+(mu/defn append-test-stage :- ::lib.schema/query
+  "Appends to `query` a stage with the clauses of `stage-spec`, a stage of a test query spec without a source."
+  [query      :- ::lib.schema/query
+   stage-spec :- ::raw-spec]
+  (append-stage-clauses query (lib.query/stage-count query) (parse-stage-spec stage-spec)))
 
-(mu/defn- adjust-template-tag
-  [query :- ::lib.schema/query
-   spec  :- ::lib.schema.test-spec/test-template-tag-spec]
-  (u/update-if-exists spec :dimension #(field-id->field-ref query %)))
-
-(mu/defn- adjust-template-tags :- ::lib.schema.template-tag/template-tags
-  [query                  :- ::lib.schema/query
-   inferred-template-tags :- ::lib.schema.template-tag/template-tags
-   template-tags-spec     :- [:maybe ::lib.schema.test-spec/test-template-tags-spec]]
-  (let [spec-tags              (for [spec template-tags-spec]
-                                 (adjust-template-tag query spec))
-        inferred-tag-name->tag (into {} (map (juxt :name identity)) inferred-template-tags)
+(mu/defn- merge-template-tags :- ::lib.schema.template-tag/template-tags
+  [inferred-template-tags :- ::lib.schema.template-tag/template-tags
+   spec-tags              :- [:maybe ::lib.schema.test-spec/test-template-tags-spec]]
+  (let [inferred-tag-name->tag (into {} (map (juxt :name identity)) inferred-template-tags)
         spec-tag-name->tag     (into {} (map (juxt :name identity)) spec-tags)
         tag-names              (into []
                                      (comp cat
@@ -460,18 +464,12 @@
    template-tags-spec :- [:maybe ::lib.schema.test-spec/test-template-tags-spec]]
   (let [inferred-template-tags (or (lib.native/template-tags query) [])]
     (->> template-tags-spec
-         (adjust-template-tags query inferred-template-tags)
+         (merge-template-tags inferred-template-tags)
          (lib.native/with-template-tags query))))
 
 (def ^:private parse-native-query-spec
   "Parser for native-query-spec."
-  (mc/coercer [:ref ::lib.schema.test-spec/test-native-query-spec]
-              (mtx/transformer
-               mtx/json-transformer
-               (mtx/key-transformer {:decode #(-> % u/->kebab-case-en keyword)})
-               {:name :normalize}
-               mtx/strip-extra-keys-transformer
-               mtx/default-value-transformer)))
+  (mc/coercer [:ref ::lib.schema.test-spec/test-native-query-spec] spec-transformer))
 
 (mu/defn test-native-query :- ::lib.schema/query
   "Creates a native query from a test native query spec."

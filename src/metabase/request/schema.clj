@@ -12,13 +12,13 @@
    [:is-data-analyst?   {:optional true} :boolean]
    [:user-locale        {:optional true} [:maybe string?]]
    [:is-group-manager?  {:optional true} :boolean]
-   [:permissions-set    {:optional true} [:set :string]]
    [:settings           {:optional true} [:maybe [:or ms/UserSettings :string]]]
    [:token-scopes       {:optional true} [:maybe [:set [:or :keyword :string]]]]
    [:token-scopes-checked {:optional true} :boolean]
    [:data-app-scoped?     {:optional true} :boolean]
    [:authenticated-via-oauth? {:optional true} :boolean]
    [:embedding/auth-method {:optional true} :string]
+   [:previewing-admin-id {:optional true} [:maybe pos-int?]]
    ;; only API-key auth resolves these two: `:api-key-id` identifies the key itself (for per-key usage analytics),
    ;; and `:api-key-creator-id` is the real human who created the key (distinct from `:metabase-user-id`, the key's
    ;; own synthetic service-account user) — both read off the same auth query rather than looked up again later.
@@ -95,6 +95,9 @@
    [:is-superuser?           {:optional true} :boolean]
    [:is-data-analyst?        {:optional true} :boolean]
    [:is-group-manager?       {:optional true} :boolean]
+   ;; see `::current-user-info`; `:preview-token-refused?` means no active preview session was found for the token
+   [:previewing-admin-id     {:optional true} [:maybe pos-int?]]
+   [:preview-token-refused?  {:optional true} :boolean]
    [:user-locale             {:optional true} [:maybe :string]]
    [:embedding/auth-method   {:optional true} [:maybe :string]]
    [:metabase/authed-session-key-hash {:optional true} [:maybe :string]]
@@ -104,12 +107,20 @@
    [:token-exchange?         {:optional true} :boolean]
    [:metabase.server.middleware.offset-paging/limit  {:optional true} [:maybe :int]]
    [:metabase.server.middleware.offset-paging/offset {:optional true} [:maybe :int]]
+   [:metabase.server.middleware.isolated-origin/isolated-origin? {:optional true} :boolean]
    [:accept                  {:optional true} [:maybe :string]]
    [:redirect-strategy       {:optional true} [:maybe :keyword]]
    [:method                  {:optional true} [:maybe :keyword]]
    [:compojure/route         {:optional true} [:maybe [:tuple :keyword :string]]]
    [:remember                {:optional true} [:maybe :string]]
    [:slack/validated?        {:optional true} :boolean]
+   ;; The Metabot reply that the query of this request draws a chart for, checked by
+   ;; `metabase.metabot.query-run-link/+query-run-link`.
+   [:metabot/query-run-link  {:optional true} [:maybe
+                                               [:map {:closed true}
+                                                [:metabot-conversation-id :string]
+                                                [:metabot-message-id      {:optional true} :int]
+                                                [:metabot-rerun?          :boolean]]]]
    [:token-scopes            {:optional true} [:maybe [:set [:or :keyword :string]]]]
    [:token-scopes-checked    {:optional true} :boolean]
    [:authenticated-via-oauth? {:optional true} :boolean]

@@ -2,12 +2,18 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.documents.prose-mirror :as prose-mirror]
    [metabase.explorations.task.collect-orphaned-results :as collect]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase.explorations.task.collect_orphaned_results CollectOrphanedExplorationResults)))
 
 (set! *warn-on-reflection* true)
 
@@ -17,8 +23,8 @@
   schema — an invalid `dataset_query` here would drag that score down for the whole run."
   []
   (let [mp (mt/metadata-provider)]
-    (lib/->legacy-MBQL (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                           (lib/aggregate (lib/count))))))
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (lib/count)))))
 
 (defn- blob!
   "A `stored_result`, back-dated past the sweep's grace period unless `:fresh?`."
@@ -31,7 +37,7 @@
                                      :row_count         1
                                      :data_access_token {}})]
     (when-not fresh?
-      (t2/query-one {:update :stored_result
+      (t2/query-one {:update (t2/table-name :model/StoredResult)
                      :set    {:created_at (t/minus (t/offset-date-time) (t/hours 6))}
                      :where  [:= :id id]}))
     id))
@@ -179,3 +185,35 @@
           "sanity: the card_id FK cascade takes the use row with the Card")
       (collect/collect-orphaned-results!)
       (is (false? (t2/exists? :model/StoredResult :id composite))))))
+
+(deftest collects-blobs-of-every-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (let [creator (mt/user->id :lucky)
+              blob    {:result_data       (byte-array [7 7 7])
+                       :creator_id        creator
+                       :database_id       (mt/id)
+                       :dataset_query     {}
+                       :row_count         1
+                       :data_access_token {}
+                       :created_at        (t/minus (t/offset-date-time) (t/hours 6))}]
+          (mt/with-temp [:model/Card                  {card :id}      {:name "m" :type :metric :creator_id creator
+                                                                       :database_id (mt/id) :dataset_query (venues-count-query)
+                                                                       :display "table" :visualization_settings {}}
+                         :model/Exploration           {expl :id}      {:name "sweep" :creator_id creator}
+                         :model/ExplorationThread     {thread :id}    {:exploration_id expl :position 0}
+                         :model/ExplorationBlock      {block :id}     {:exploration_thread_id thread}
+                         :model/ExplorationPage       {page :id}      {:exploration_block_id block :card_id card
+                                                                       :dimension_id "d1" :query_type "default"}
+                         :model/ExplorationQuery      {query-id :id}  {:exploration_thread_id thread :card_id card :page_id page
+                                                                       :database_id (mt/id) :dimension_id "d1"
+                                                                       :status "done" :position 0}
+                         :model/StoredResult          {live :id}      blob
+                         :model/StoredResult          {orphan :id}    blob
+                         :model/ExplorationQueryResult _              {:exploration_query_id query-id :stored_result_id live}]
+            (task.tu/execute-job! (CollectOrphanedExplorationResults.))
+            (testing "blob worktree exploration reaches is kept"
+              (is (t2/exists? :model/StoredResult :id live)))
+            (testing "unreferenced blob of worktree is collected"
+              (is (not (t2/exists? :model/StoredResult :id orphan))))))))))

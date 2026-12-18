@@ -19,6 +19,7 @@
    [metabase.test.data.interface :as tx]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2]))
 
@@ -26,16 +27,16 @@
 
 (driver/register! ::test-driver, :abstract? true)
 
-(defmethod driver/database-supports? [::test-driver :metadata/key-constraints] [_driver _feature db] (= db "dummy"))
+(defmethod driver/database-supports? [::test-driver :metadata/key-constraints] [_driver _feature db] (= (:name db) "dummy"))
 
 (deftest ^:parallel database-supports?-test
-  (is (driver/database-supports? ::test-driver :metadata/key-constraints "dummy"))
-  (is (not (driver/database-supports? ::test-driver :metadata/key-constraints "not-dummy")))
-  (is (not (driver/database-supports? ::test-driver :expressions "dummy")))
+  (is (driver/database-supports? ::test-driver :metadata/key-constraints {:name "dummy"}))
+  (is (not (driver/database-supports? ::test-driver :metadata/key-constraints {:name "not-dummy"})))
+  (is (not (driver/database-supports? ::test-driver :expressions {:name "dummy"})))
   (is (thrown-with-msg?
        java.lang.Exception
        #"Invalid driver feature: .*"
-       (driver/database-supports? ::test-driver :some-made-up-thing "dummy"))))
+       (driver/database-supports? ::test-driver :some-made-up-thing {:name "dummy"}))))
 
 (deftest the-driver-test
   (testing (str "calling `the-driver` should set the context classloader if the driver is not registered yet,"
@@ -88,12 +89,12 @@
   (mt/test-drivers (mt/normal-drivers)
     (if (driver/database-supports? driver/*driver* :schemas (mt/db))
       (testing "`describe-database` should return schemas with tables if the database supports schemas"
-        (is (some? (->> (driver/describe-database driver/*driver* (mt/db))
+        (is (some? (->> (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))
                         :tables
                         (into [])
                         (some :schema)))))
       (testing "`describe-database` should not return schemas with tables if the database doesn't support schemas"
-        (is (nil? (->> (driver/describe-database driver/*driver* (mt/db))
+        (is (nil? (->> (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))
                        :tables
                        (into [])
                        (some :schema))))))))
@@ -123,7 +124,7 @@
               (is (true? (binding [driver.settings/*allow-testing-h2-connections* true]
                            (driver/can-connect? driver/*driver* details)))))
             ;; release db resources like connection pools so we don't have to wait to finish syncing before destroying the db
-            (driver/notify-database-updated driver/*driver* db)
+            (driver/notify-database-updated driver/*driver* (driver.u/lib-database (:id db)))
             (testing "after deleting a database, can-connect? should return false or throw an exception"
               (let [;; in the case of some cloud databases, the test database is never created, and can't or shouldn't be destroyed.
                     ;; so fake it by changing the database details
@@ -139,7 +140,7 @@
                               (catch Exception _
                                 false))))))
             ;; clean up the database
-            (t2/delete! :model/Database (u/the-id db))))))))
+            (t2/delete! :model/Database :id (u/the-id db))))))))
 
 (deftest check-can-connect-before-sync-test
   (testing "Database sync should short-circuit and fail if the database at the connection has been deleted (metabase#7526)"
@@ -168,14 +169,14 @@
                   (is (= {:status "ok"}
                          (mt/user-http-request :crowberto :post 200 (str "/database/" (u/the-id db) "/sync_schema")))))))
             ;; release db resources like connection pools so we don't have to wait to finish syncing before destroying the db
-            (driver/notify-database-updated driver/*driver* db)
+            (driver/notify-database-updated driver/*driver* (driver.u/lib-database (:id db)))
             ;; destroy the db
             (if (driver/database-supports? driver/*driver* :test/cannot-destroy-db (mt/db))
               ;; in the case of some cloud databases, the test database is never created, and can't or shouldn't be destroyed.
               ;; so fake it by changing the database details
               (let [details     (:details (mt/db))
                     new-details (merge details (tx/bad-connection-details driver/*driver*))]
-                (t2/update! :model/Database (u/the-id db) {:details new-details}))
+                (t2/update! :model/Database :id (u/the-id db) {:details new-details}))
               ;; otherwise destroy the db and use the original details
               (tx/destroy-db! driver/*driver* dbdef))
             (testing "after deleting a database, sync should fail"
@@ -184,11 +185,11 @@
               (testing "2: triggering the sync via the POST /api/database/:id/sync_schema endpoint should fail"
                 (mt/user-http-request :crowberto :post 422 (str "/database/" (u/the-id db) "/sync_schema"))))
             ;; clean up the database
-            (t2/delete! :model/Database (u/the-id db))))))))
+            (t2/delete! :model/Database :id (u/the-id db))))))))
 
 (deftest ^:parallel supports-table-privileges-matches-implementations-test
   (mt/test-drivers (mt/normal-drivers-with-feature :table-privileges)
-    (is (some? (driver/current-user-table-privileges driver/*driver* (mt/db))))))
+    (is (some? (driver/current-user-table-privileges driver/*driver* (lib.metadata/database (mt/metadata-provider)))))))
 
 (deftest ^:parallel mongo-prettify-native-form-test
   (mt/test-driver :mongo
@@ -278,9 +279,9 @@
     (mt/test-drivers (mt/normal-drivers-with-feature :metadata/table-existence-check)
       (let [venues-table (t2/select-one :model/Table :id (mt/id :venues))
             fake-table {:name "fake_table_xyz123" :schema (:schema venues-table)}]
-        (is (driver/table-exists? driver/*driver* (mt/db) venues-table)
+        (is (driver/table-exists? driver/*driver* (lib.metadata/database (mt/metadata-provider)) venues-table)
             (str "Driver " driver/*driver* " should detect that venues table exists"))
-        (is (not (driver/table-exists? driver/*driver* (mt/db) fake-table))
+        (is (not (driver/table-exists? driver/*driver* (lib.metadata/database (mt/metadata-provider)) fake-table))
             (str "Driver " driver/*driver* " should detect that fake table doesn't exist"))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -291,10 +292,10 @@
   (sort-by :database-position
            (if (driver/database-supports? driver/*driver* :describe-fields db)
              (mapv #(dissoc % :table-name :table-schema)
-                   (driver/describe-fields driver/*driver* db
+                   (driver/describe-fields driver/*driver* (driver.u/ensure-lib-database db)
                                            :schema-names [(:schema table)]
                                            :table-names [(:name table)]))
-             (:fields (driver/describe-table driver/*driver* db table)))))
+             (:fields (driver/describe-table driver/*driver* (driver.u/ensure-lib-database db) table)))))
 
 (deftest ^:parallel describe-fields-or-table-test
   (testing "test `describe-fields` or `describe-table` returns some basic metadata"
@@ -366,9 +367,9 @@
 (deftest ^:parallel describe-table-fks-test
   (testing "`describe-fks` should be usable in the way we used to use the old `describe-table-fks` method"
     (mt/test-drivers (mt/normal-drivers-with-feature :metadata/key-constraints)
-      (let [orders   (t2/select-one [:model/Table :name :schema] (mt/id :orders))
-            products (t2/select-one [:model/Table :name :schema] (mt/id :products))
-            people   (t2/select-one [:model/Table :name :schema] (mt/id :people))
+      (let [orders   (t2/select-one [:model/Table :name :schema] :id (mt/id :orders))
+            products (t2/select-one [:model/Table :name :schema] :id (mt/id :products))
+            people   (t2/select-one [:model/Table :name :schema] :id (mt/id :people))
             fmt      (partial ddl.i/format-name driver/*driver*)]
         (is (= #{{:fk-table-schema (:schema orders)
                   :fk-table-name   (:name orders)
@@ -395,13 +396,13 @@
     (mt/test-drivers (mt/normal-drivers-with-feature :metadata/key-constraints)
       (let [db            (lib.metadata/database (mt/metadata-provider))
             fmt           (partial ddl.i/format-name driver/*driver*)
-            orders        (t2/select-one :model/Table (mt/id :orders))
-            products      (t2/select-one :model/Table (mt/id :products))
-            people        (t2/select-one :model/Table (mt/id :people))
-            entire-db-fks (driver/describe-fks driver/*driver* db)
-            schema-db-fks (driver/describe-fks driver/*driver* db
+            orders        (t2/select-one :model/Table :id (mt/id :orders))
+            products      (t2/select-one :model/Table :id (mt/id :products))
+            people        (t2/select-one :model/Table :id (mt/id :people))
+            entire-db-fks (driver/describe-fks driver/*driver* (driver.u/ensure-lib-database db))
+            schema-db-fks (driver/describe-fks driver/*driver* (driver.u/ensure-lib-database db)
                                                :schema-names (when (:schema orders) [(:schema orders)]))
-            table-db-fks  (driver/describe-fks driver/*driver* db
+            table-db-fks  (driver/describe-fks driver/*driver* (driver.u/ensure-lib-database db)
                                                :schema-names (when (:schema orders) [(:schema orders)])
                                                :table-names [(:name orders)])]
         (doseq [[description orders-fks]
@@ -491,7 +492,7 @@
     (let [table (driver/temp-table-name driver/*driver*)]
       (driver/do-with-test-connection
        driver/*driver*
-       (mt/db)
+       (lib.metadata/database (mt/metadata-provider))
        (fn [conn]
          (driver/execute-on-connection! driver/*driver* conn
                                         (driver/compile-create-temp-table
@@ -535,3 +536,76 @@
        clojure.lang.ExceptionInfo
        #"Database that supports :dependencies/native does not provide an implementation of driver/native-query-deps"
        (driver/native-query-deps ::mock-deps-driver nil nil))))
+
+(deftest ^:parallel table-statistics-default-test
+  (testing "a driver with no statistics of its own knows nothing, and does not support the feature"
+    (is (= {} (driver/table-statistics :h2 nil {:id 1 :name "t"} [{:id 2 :name "f"}] {:max-cost :metadata})))
+    (is (false? (driver/database-supports? :h2 :table-statistics nil)))))
+
+(deftest ^:parallel table-statistics-fingerprint-schema-test
+  (testing "a fingerprint of the distinct count and the nil fraction only"
+    (is (mr/validate ::driver/table-statistics.result
+                     {:fields {12 {:fingerprint {} :origin {:source :catalog :kind :exact}}}}))
+    (doseq [fingerprint [{:global {:distinct-count 51} :type {:type/Number {:min 1.0}}}
+                         {:type {:type/Text {:average-length 3.0}}}
+                         {:global {:distinct-count 51 :min 1}}]]
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {12 {:fingerprint fingerprint :origin {:source :catalog :kind :exact}}}}))
+          (pr-str fingerprint)))))
+
+(deftest ^:parallel table-statistics-schemas-test
+  (testing "the options: the cost the caller accepts, the parts it wants, and the most values of a list"
+    (is (mr/validate ::driver/table-statistics.options {:max-cost :metadata}))
+    (is (mr/validate ::driver/table-statistics.options
+                     {:max-cost :scan :want #{:values :fingerprint} :values-limit 1000}))
+    (is (not (mr/validate ::driver/table-statistics.options {:max-cost :all})))
+    (is (not (mr/validate ::driver/table-statistics.options {})))
+    (is (not (mr/validate ::driver/table-statistics.options {:max-cost :metadata :values-limit 0}))))
+  (testing "the answer: what the driver knows, each part with its origin"
+    (is (mr/validate ::driver/table-statistics.result {}))
+    (is (mr/validate ::driver/table-statistics.result
+                     {:row-count {:value 48211094 :origin {:source :catalog :kind :estimate}}
+                      :fields    {12 {:fingerprint {:global {:distinct-count 51 :nil% 0.0}}
+                                      :values      {:complete? true :declared? true :values ["AK" "AL"]}
+                                      :origin      {:source       :catalog
+                                                    :kind         :sampled
+                                                    :collected-at "2026-11-23T02:10:00Z"}
+                                      :parts       {:values {:source :catalog :kind :exact}}}}}))
+    (testing "a fingerprint in the shape of a fingerprint"
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {12 {:fingerprint {:global {:distinct-count "51"}}
+                                          :origin      {:source :catalog :kind :exact}}}}))))
+    (testing "values only when the driver says whether they are complete"
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {12 {:values {:values ["AK"]}
+                                          :origin {:source :catalog :kind :exact}}}}))))
+    (testing "by Field id"
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {0 {:fingerprint {:global {:distinct-count 51}}
+                                         :origin      {:source :catalog :kind :exact}}}}))))
+    (testing "a time with seconds, as the stored origin of a fingerprint takes it"
+      (doseq [collected-at ["2026-11-23T02:10Z" "2026-13-01T00:00:00Z"]]
+        (is (not (mr/validate ::driver/table-statistics.result
+                              {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                            :origin      {:source :catalog :kind :exact :collected-at collected-at}}}})))))
+    (testing "each field answer has an origin, and a row count has one too and is not negative"
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:fields {12 {:fingerprint {:global {:distinct-count 51}}}}})))
+      (is (not (mr/validate ::driver/table-statistics.result {:row-count {:value 5 :kind :estimate}})))
+      (is (not (mr/validate ::driver/table-statistics.result
+                            {:row-count {:value -1 :origin {:source :catalog :kind :estimate}}}))))
+    (testing "every map is closed: a key the schema does not name is refused"
+      (doseq [answer [{:row-count {:value 5 :origin {:source :catalog :kind :estimate}} :rows 5}
+                      {:row-count {:value 5 :origin {:source :catalog :kind :estimate} :exact? false}}
+                      {:row-count {:value 5 :origin {:source :catalog :kind :estimate :table "t"}}}
+                      {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                    :origin      {:source :catalog :kind :exact}
+                                    :histogram   []}}}
+                      {:fields {12 {:values {:complete? true :values ["AK"] :sorted? true}
+                                    :origin {:source :catalog :kind :exact}}}}
+                      {:fields {12 {:fingerprint {:global {:distinct-count 51}}
+                                    :origin      {:source :catalog :kind :exact}
+                                    :parts       {:global.distinct-count {:source :catalog :kind :exact :n 1}}}}}]]
+        (is (not (mr/validate ::driver/table-statistics.result answer)) (pr-str answer)))))
+  (testing "the options are closed: a key the schema does not name is refused"
+    (is (not (mr/validate ::driver/table-statistics.options {:max-cost :metadata :timeout 5})))))

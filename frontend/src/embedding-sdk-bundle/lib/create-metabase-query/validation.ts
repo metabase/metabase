@@ -1,19 +1,24 @@
+/* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import {
   type DynamicQueryInput,
-  type QueryInput,
+  type QuestionDefinitionInput,
   type QuestionQueryInput,
+  type SourceQueryInput,
   type TableQueryInput,
+  isCountAggregation,
   isMeasureReference,
   isMetricReference,
   isNamedBreakout,
   isSegmentReference,
   unwrapNamedAggregation,
 } from "embedding-sdk-shared/lib/create-metabase-query/input-guards";
+import { getAggregationResultColumnNames } from "embedding-sdk-shared/lib/create-metabase-query/result-columns";
 import type {
   MetricSchema,
   QuestionSchema,
 } from "embedding-sdk-shared/lib/create-metabase-query/schema";
 import * as Lib from "metabase-lib";
+import type { TestAggregationSpec } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 // `satisfies` ties the list to the input type, so a renamed or mistyped clause
@@ -28,6 +33,12 @@ const QUESTION_QUERY_KEYS: readonly string[] = [
   "enabled",
 ] satisfies readonly (keyof QuestionQueryInput)[];
 
+const QUESTION_DEFINITION_KEYS: readonly string[] = [
+  "entityId",
+  "columns",
+  "enabled",
+] satisfies readonly (keyof QuestionDefinitionInput)[];
+
 const DYNAMIC_QUERY_KEYS: readonly string[] = [
   "filters",
   "aggregations",
@@ -37,7 +48,7 @@ const DYNAMIC_QUERY_KEYS: readonly string[] = [
   "enabled",
 ] satisfies readonly (keyof DynamicQueryInput)[];
 
-export function validateQueryInput(input: QueryInput) {
+export function validateQueryInput(input: SourceQueryInput) {
   if (isQuestionQueryInput(input)) {
     validateLimit(input.limit, "Saved question query");
     validateQuestionScopedInputs(input);
@@ -58,28 +69,49 @@ function validateLimit(limit: number | undefined, context: string) {
   }
 }
 
-function isQuestionQueryInput(input: QueryInput): input is QuestionQueryInput {
+function isQuestionQueryInput(
+  input: SourceQueryInput,
+): input is QuestionQueryInput {
   return input.source.type === "card";
 }
 
-function validateQuestionScopedInputs(input: QuestionQueryInput) {
+function validateKeys(
+  input: object,
+  allowedKeys: readonly string[],
+  label: string,
+  hint?: string,
+) {
   const extraKeys = Object.keys(input).filter(
-    (key) => !QUESTION_QUERY_KEYS.includes(key),
+    (key) => !allowedKeys.includes(key),
   );
 
   if (extraKeys.length > 0) {
-    throw new Error(
-      `Saved question queries only support ${QUESTION_QUERY_KEYS.join(
-        ", ",
-      )}, but received ${extraKeys.join(", ")}.`,
-    );
+    const message = `${label} only support ${allowedKeys.join(", ")}, but received ${extraKeys.join(", ")}.`;
+    throw new Error(hint === undefined ? message : `${message} ${hint}`);
   }
+}
 
+function validateQuestionScopedInputs(input: QuestionQueryInput) {
+  validateKeys(input, QUESTION_QUERY_KEYS, "Saved question queries");
   validateResultColumnClauses(
     input,
     "Saved question query",
     (reference, context) =>
       validateQuestionResultColumn(reference, input.source, context),
+  );
+}
+
+/**
+ * A definition names a question and its columns; the question holds the
+ * clauses, so a clause on the definition would silently do nothing.
+ */
+export function validateQuestionDefinition(input: QuestionDefinitionInput) {
+  validateKeys(
+    input,
+    QUESTION_DEFINITION_KEYS,
+    "Query definitions",
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- names the SDK hooks, not the product
+    "Pass filters, aggregations, breakouts, orderBys and limit as the second argument of `useMetabaseQuery` or `useMetabaseQueryObject`.",
   );
 }
 
@@ -93,18 +125,7 @@ export function validateDynamicQuery(input: DynamicQueryInput | undefined) {
     return;
   }
 
-  const extraKeys = Object.keys(input).filter(
-    (key) => !DYNAMIC_QUERY_KEYS.includes(key),
-  );
-
-  if (extraKeys.length > 0) {
-    throw new Error(
-      `Dynamic queries only support ${DYNAMIC_QUERY_KEYS.join(
-        ", ",
-      )}, but received ${extraKeys.join(", ")}.`,
-    );
-  }
-
+  validateKeys(input, DYNAMIC_QUERY_KEYS, "Dynamic queries");
   validateLimit(input.limit, "Dynamic query");
   validateResultColumnClauses(
     input,
@@ -312,18 +333,8 @@ function getFirstOperatorArg(value: unknown) {
   return value.args[0];
 }
 
-function isCountAggregation(value: unknown) {
-  return (
-    isObject(value) &&
-    value.type === "operator" &&
-    value.operator === "count" &&
-    Array.isArray(value.args) &&
-    value.args.length === 0
-  );
-}
-
 type GroupingClauses = {
-  aggregations?: readonly unknown[];
+  aggregations?: readonly TestAggregationSpec[];
   breakouts?: readonly unknown[];
 };
 
@@ -337,7 +348,7 @@ function isGroupedQuery(input: GroupingClauses) {
 }
 
 function isAggregationResultReference(
-  aggregations: readonly unknown[] | undefined,
+  aggregations: readonly TestAggregationSpec[] | undefined,
   value: unknown,
 ) {
   if (
@@ -349,44 +360,6 @@ function isAggregationResultReference(
   }
 
   return getAggregationResultColumnNames(aggregations).includes(value.name);
-}
-
-function getAggregationResultColumnNames(
-  aggregations: readonly unknown[] | undefined,
-) {
-  return (aggregations ?? []).flatMap((aggregation) => {
-    // Metrics and Measures also carry a `name`, but it is their title, not a
-    // result column name.
-    if (
-      isObject(aggregation) &&
-      aggregation.type === "operator" &&
-      typeof aggregation.name === "string"
-    ) {
-      return [aggregation.name];
-    }
-
-    if (isCountAggregation(aggregation)) {
-      return ["count"];
-    }
-
-    const columns = getColumns(aggregation);
-
-    if (!columns) {
-      return [];
-    }
-
-    return columns.flatMap((column) =>
-      isObject(column) && typeof column.name === "string" ? [column.name] : [],
-    );
-  });
-}
-
-function getColumns(value: unknown) {
-  if (!isObject(value) || !("columns" in value)) {
-    return null;
-  }
-
-  return Array.isArray(value.columns) ? value.columns : null;
 }
 
 function isBreakoutReference(
@@ -572,8 +545,11 @@ function stageConflicts(query: Lib.Query, stageIndex: number): string[] {
     );
 }
 
-export function validateUniqueColumnNames(query: Lib.Query) {
-  const conflicts = Lib.stageIndexes(query).flatMap((stageIndex) =>
+export function validateUniqueColumnNames(
+  query: Lib.Query,
+  stageIndexes = Lib.stageIndexes(query),
+) {
+  const conflicts = stageIndexes.flatMap((stageIndex) =>
     stageConflicts(query, stageIndex),
   );
 

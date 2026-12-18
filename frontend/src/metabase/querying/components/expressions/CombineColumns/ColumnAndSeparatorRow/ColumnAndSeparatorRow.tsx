@@ -61,7 +61,6 @@ export const ColumnAndSeparatorRow = ({
       {showRemove && (
         <ActionIcon
           variant="subtle"
-          size="lg"
           aria-label={t`Remove column`}
           onClick={() => {
             onRemove(index);
@@ -121,7 +120,7 @@ function SeparatorInput({
         }}
       />
       {!hasFocus && formatSeparator(value) !== value && (
-        <Text color="text-disabled" className={styles.placeholder}>
+        <Text c="text-disabled" className={styles.placeholder}>
           {formatSeparator(value)}
         </Text>
       )}

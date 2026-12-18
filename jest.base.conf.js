@@ -20,10 +20,7 @@ const swcJestTransform = [
         },
       },
       experimental: {
-        plugins: [
-          ["@swc-contrib/mut-cjs-exports", {}],
-          ["@swc/plugin-emotion", { sourceMap: false }],
-        ],
+        plugins: [["@swc-contrib/mut-cjs-exports", {}]],
       },
     },
     module: {
@@ -49,6 +46,9 @@ const baseConfig = {
     // remend only declares an `import` export condition, so jest's CJS resolver can't find it.
     "^remend$": "<rootDir>/node_modules/remend/dist/index.js",
     "^build-configs/(.*)$": "<rootDir>/frontend/build/$1",
+    // matches the relative imports of the grid's own components too
+    "(^|/)DataGrid\\.module\\.css$":
+      "<rootDir>/frontend/test/__mocks__/dataGridStyleMock.js",
     "\\.(css|less)$": "<rootDir>/frontend/test/__mocks__/styleMock.js",
     "\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)(\\?url)?$":
       "<rootDir>/frontend/test/__mocks__/fileMock.js",
@@ -75,7 +75,9 @@ const baseConfig = {
      */
     "sdk-iframe-embedding-ee-plugins":
       "<rootDir>/frontend/src/metabase/utils/noop.ts",
-    "ee-plugins": "<rootDir>/frontend/src/metabase/utils/noop.ts",
+    "^sdk-iframe-embedding-script-ee-plugins$":
+      "<rootDir>/frontend/src/metabase/utils/noop.ts",
+    "^ee-plugins$": "<rootDir>/frontend/src/metabase/utils/noop.ts",
     "ee-overrides": "<rootDir>/frontend/src/metabase/utils/noop.ts",
     /**
      * Docs snippets are loaded as raw text (asset/source) in rspack.
@@ -110,6 +112,9 @@ const baseConfig = {
     "<rootDir>/.*/__mocks__",
     "<rootDir>/enterprise/frontend/src/custom-viz",
   ],
+  // The node:test runner keeps its caches and each worker's files there, and
+  // in watch mode a change there would start the next run.
+  watchPathIgnorePatterns: ["<rootDir>/node_modules/\\.cache/"],
   setupFiles: [
     "<rootDir>/frontend/test/jest-setup.js",
     "<rootDir>/frontend/test/metabase-bootstrap.js",
@@ -126,7 +131,6 @@ const baseConfig = {
   collectCoverageFrom: [
     "frontend/src/**/*.{js,jsx,ts,tsx}",
     "enterprise/frontend/src/**/*.{js,jsx,ts,tsx}",
-    "!<rootDir>/**/*.styled.{js,jsx,ts,tsx}",
     "!<rootDir>/**/*.story.{js,jsx,ts,tsx}",
     "!<rootDir>/**/*.info.{js,jsx,ts,tsx}",
     "!<rootDir>/**/*.unit.spec.{js,jsx,ts,tsx}",

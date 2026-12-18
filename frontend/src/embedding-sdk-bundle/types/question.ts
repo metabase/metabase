@@ -92,7 +92,8 @@ export type SdkQuestionEntityPublicProps =
       token?: never;
       card?: never;
       /**
-       * A table-backed ad hoc query created with `useMetabaseQueryObject`.
+       * A query of a data app's question, created with `useMetabaseQueryObject`
+       * from a `defineQuery` definition. Only data apps create such queries.
        */
       query: MetabaseQueryObject | null;
     };
@@ -167,7 +168,11 @@ export type SdkQuestionTitleProps =
   // TODO: turn this into (question: Question) => ReactNode once we have the public-facing question type (metabase#50487)
   | (() => ReactNode);
 
-export type EntityTypeFilterKeys = "table" | "model";
+export type EntityTypeFilterKeys =
+  | "table"
+  | "model"
+  | "metric"
+  | "semantic-layer";
 
 export type SqlParameterValues = Record<
   string,

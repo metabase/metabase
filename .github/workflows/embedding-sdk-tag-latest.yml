@@ -23,8 +23,11 @@ permissions: {}
 jobs:
   tag-latest:
     name: Tag npm release as latest
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 5
+    # npm trusted publishing accepts only GitHub-hosted runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # OIDC handshake for npm trusted publishing
     env:
       VERSION: ${{ inputs.version }}
     steps:
@@ -32,14 +35,22 @@ jobs:
         uses: actions/setup-node@v6.4.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
+          # dist-tag with trusted publishing requires npm >= 11.21.0, and the
+          # runner cache can hold an older Node 24 that bundles an older npm.
+          check-latest: true
 
       - name: Verify version exists on npm
-        run: npm view "@metabase/embedding-sdk-react@$VERSION" version
+        run: |
+          # npm scans a new version before it is available: about 5 minutes, sometimes more.
+          # Check every 15 seconds, for 5 minutes at most.
+          # If it still fails, a re-run might be needed.
+          for _ in $(seq 20); do
+            npm view "@metabase/embedding-sdk-react@$VERSION" version && exit 0
+            sleep 15
+          done
+          exit 1
 
       - name: Add `latest` dist-tag to npm release
         run: |
           npm dist-tag add "@metabase/embedding-sdk-react@$VERSION" latest
           echo "Tagged @metabase/embedding-sdk-react@$VERSION as latest" >> "$GITHUB_STEP_SUMMARY"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_RELEASE_TOKEN }}

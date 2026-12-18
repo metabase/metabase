@@ -11,16 +11,14 @@
    [toucan2.core :as t2]))
 
 (defn- count-metric-query []
-  (lib/->legacy-MBQL
-   (let [mp (mt/metadata-provider)]
-     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-         (lib/aggregate (lib/count))))))
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (lib/count)))))
 
 (defn- orders-count-metric-query []
-  (lib/->legacy-MBQL
-   (let [mp (mt/metadata-provider)]
-     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-         (lib/aggregate (lib/count))))))
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count)))))
 
 (defn- clause-names
   [q clauses]
@@ -141,16 +139,12 @@
       (mt/with-temp [:model/Card metric {:type               :metric
                                          :name               "Orders"
                                          :dataset_query      (orders-count-metric-query)
-                                         :dimensions         [{:id             dim-id
-                                                               :display-name   "Order Date"
-                                                               :effective-type :type/DateTimeWithLocalTZ
-                                                               :status         :status/active
-                                                               :default        true
-                                                               :default-temporal-unit :week}]
-                                         :dimension_mappings [{:type         :table
-                                                               :table-id     (mt/id :orders)
-                                                               :dimension-id dim-id
-                                                               :target       [:field {} (mt/id :orders :created_at)]}]}]
+                                         :curated_dimensions [{:id                    dim-id
+                                                               :name                  "CREATED_AT"
+                                                               :column                "CREATED_AT"
+                                                               :display-name          "Order Date"
+                                                               :default               true
+                                                               :default-temporal-unit :week}]}]
         (let [m (-> (qp.context/metric-and-dim-context
                      [{:id 1 :metrics [{:card_id (:id metric)}] :dimensions []}])
                     :blocks first :metrics first)]
@@ -161,25 +155,20 @@
   (testing "a curated non-temporal default dimension yields no temporal summary,
             even when the metric's dataset_query still carries a temporal breakout"
     (let [mp     (mt/metadata-provider)
-          query  (lib/->legacy-MBQL
-                  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                      (lib/aggregate (lib/count))
-                      (lib/breakout (lib/with-temporal-bucket
-                                      (lib.metadata/field mp (mt/id :orders :created_at))
-                                      :month))))
+          query  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                     (lib/aggregate (lib/count))
+                     (lib/breakout (lib/with-temporal-bucket
+                                     (lib.metadata/field mp (mt/id :orders :created_at))
+                                     :month)))
           dim-id (str (random-uuid))]
       (mt/with-temp [:model/Card metric {:type               :metric
                                          :name               "Orders"
                                          :dataset_query      query
-                                         :dimensions         [{:id             dim-id
-                                                               :display-name   "Quantity"
-                                                               :effective-type :type/Integer
-                                                               :status         :status/active
-                                                               :default        true}]
-                                         :dimension_mappings [{:type         :table
-                                                               :table-id     (mt/id :orders)
-                                                               :dimension-id dim-id
-                                                               :target       [:field {} (mt/id :orders :quantity)]}]}]
+                                         :curated_dimensions [{:id           dim-id
+                                                               :name         "QUANTITY"
+                                                               :column       "QUANTITY"
+                                                               :display-name "Quantity"
+                                                               :default      true}]}]
         (let [m (-> (qp.context/metric-and-dim-context
                      [{:id 1 :metrics [{:card_id (:id metric)}] :dimensions []}])
                     :blocks first :metrics first)]
@@ -425,14 +414,9 @@
           orders-field   (mt/id :venues :longitude)]
       (mt/with-temp
         [:model/User u {:email "enrich-filter-ambig@example.com"}
-         :model/Card metric (assoc {:type          :metric
-                                    :creator_id    (:id u)
-                                    :dataset_query (count-metric-query)}
-                                   :dimensions
-                                   [{:id users-created  :name "LATITUDE"  :display-name "Created At"
-                                     :group {:id "g-users"  :type "main"       :display-name "Users"}}
-                                    {:id orders-created :name "LONGITUDE" :display-name "Created At"
-                                     :group {:id "g-orders" :type "connection" :display-name "Orders"}}])]
+         :model/Card metric {:type          :metric
+                             :creator_id    (:id u)
+                             :dataset_query (count-metric-query)}]
         (let [mp              (lib-be/application-database-metadata-provider (mt/id))
               block           {:dimensions [{:dimension-id users-created  :display-name "Created At"}
                                             {:dimension-id orders-created :display-name "Created At"}]}
@@ -533,7 +517,7 @@
                      :model/Exploration e {:name "x"}
                      :model/ExplorationThread t {:exploration_id (:id e)}]
         (let [cid      (:id metric)
-              filters  [{:operator "=" :field_ref ["field" {} (mt/id :venues :name)] :value "foo"}]
+              filters  [{:operator "=" :field_ref [:field {} (mt/id :venues :name)] :value "foo"}]
               mappings [{:dimension-id "d1" :table-id (mt/id :venues)
                          :target ["field" {} (mt/id :venues :name)]}]
               page-id  (insert-block-page-row!

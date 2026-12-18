@@ -1,6 +1,7 @@
 // Register mocks before loading the modules under test.
 // oxfmt-ignore
 import {
+  PUBLISHED_QUESTION_ENTITY_ID,
   createMockStore,
   mockFetchTableMetadataAndForeignKeys,
   mockRunRtkEndpoint,
@@ -9,9 +10,15 @@ import {
   stagesOf,
 } from "./setup";
 
+import fetchMock from "fetch-mock";
+
+import { createMockMetadata } from "__support__/metadata";
 import { resolveDatasetQuery as resolveDatasetQueryInBundle } from "embedding-sdk-bundle/lib/create-metabase-query";
+import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { cardApi } from "metabase/api";
+import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import * as Lib from "metabase-lib";
+import { isObject } from "metabase-types/guards";
 
 import {
   aggregations,
@@ -450,6 +457,48 @@ describe("resolveDatasetQuery", () => {
     });
   });
 
+  it("passes percentile aggregations on top of a saved question source", async () => {
+    const amount = TEST_SCHEMA.questions.ordersQuestion.columns[1];
+
+    const datasetQuery = await resolveDatasetQueryInBundle(createMockStore())({
+      source: TEST_SCHEMA.questions.ordersQuestion,
+      filters: [
+        filter(TEST_SCHEMA.questions.ordersQuestion.columns[0], "=", "paid"),
+      ],
+      aggregations: [
+        aggregations.percentile(amount, 0.5, { name: "p50" }),
+        aggregations.percentile(amount, 0.95, { name: "p95" }),
+      ],
+      breakouts: [TEST_SCHEMA.questions.ordersQuestion.columns[0]],
+    });
+
+    expect(stagesOf(datasetQuery)[0]).toMatchObject({
+      "source-card": 41,
+      filters: [
+        [
+          "=",
+          expect.anything(),
+          ["field", expect.anything(), "STATUS"],
+          "paid",
+        ],
+      ],
+      aggregation: [
+        [
+          "percentile",
+          expect.objectContaining({ name: "p50" }),
+          ["field", expect.anything(), "AMOUNT"],
+          0.5,
+        ],
+        [
+          "percentile",
+          expect.objectContaining({ name: "p95" }),
+          ["field", expect.anything(), "AMOUNT"],
+          0.95,
+        ],
+      ],
+    });
+  });
+
   // A card stage resolves dimensions by name, so a breakout and an orderBy may
   // name the same column through different references.
   it.each([
@@ -517,28 +566,14 @@ describe("resolveDatasetQuery", () => {
   // `/api/card/:id/query_metadata` returns empty databases/tables/fields for a
   // user who may read the card but not create queries. Lib then cannot resolve a
   // database and omits `:database`, which `/api/dataset` rejects outright.
-  //
-  // Built without spreading `TEST_METADATA`: `Lib.metadataProvider` caches the
-  // provider on the metadata object itself, so copying that key would hand back
-  // a provider built from the full metadata and the empty databases would be
-  // ignored.
   it("sets the database when the user cannot see database metadata", async () => {
-    const metadataWithoutDatabases = {
-      databases: {},
-      tables: {},
-      fields: {},
-      segments: {},
-      measures: {},
-      questions: TEST_METADATA.questions,
-    };
+    const metadataWithoutDatabases = createMockMetadata({
+      questions: Object.values(TEST_METADATA.questions),
+    });
 
     mockSelectMetadataProviderUnfiltered.mockImplementation(
       (_state, databaseId) =>
-        Lib.metadataProvider(
-          databaseId,
-          // The fixture supplies the plain metadata shape instead of the Metadata class.
-          metadataWithoutDatabases as unknown as Lib.Metadata,
-        ),
+        Lib.metadataProvider(databaseId, metadataWithoutDatabases),
     );
 
     const datasetQuery = await resolveDatasetQueryInBundle(createMockStore())({
@@ -965,6 +1000,202 @@ describe("resolveDatasetQuery named breakouts", () => {
         expect.anything(),
         ["field", expect.anything(), "created_month"],
       ],
+    ]);
+  });
+});
+
+describe("resolveDatasetQuery in a data app", () => {
+  const ordersCountQuery = {
+    entityId: PUBLISHED_QUESTION_ENTITY_ID,
+    source: TEST_SCHEMA.tables.orders,
+    aggregations: [count()],
+  };
+  const ordersDefinition = {
+    entityId: PUBLISHED_QUESTION_ENTITY_ID,
+    columns: {
+      STATUS: { type: "column", name: "STATUS", jsType: "string" },
+      AMOUNT: { type: "column", name: "AMOUNT", jsType: "number" },
+    },
+  } as const;
+  const paidOrders = {
+    filters: [filter(ordersDefinition.columns.STATUS, "=", "paid")],
+  };
+  const QUESTION_FILE = `path:${DATA_APP_DEV_RESOURCE_PATH}/${PUBLISHED_QUESTION_ENTITY_ID}`;
+  const mockRepositoryQuestion = () =>
+    fetchMock.get(QUESTION_FILE, {
+      body: { dataset_query: { database: "Warehouse" } },
+    });
+
+  beforeEach(() => {
+    EMBEDDING_SDK_CONFIG.isDataApp = true;
+    mockRunRtkEndpoint.mockImplementation(async (request) => {
+      if (isObject(request) && "card" in request) {
+        return {
+          [PUBLISHED_QUESTION_ENTITY_ID]: {
+            id: 41,
+            type: "card",
+            status: "ok",
+          },
+        };
+      }
+      if (isObject(request) && "query" in request) {
+        return { query: TEST_METADATA.questions[41].dataset_query };
+      }
+      return isObject(request) && request.id === 41
+        ? TEST_METADATA.questions[41]
+        : undefined;
+    });
+  });
+
+  afterEach(() => {
+    EMBEDDING_SDK_CONFIG.isDataApp = false;
+    EMBEDDING_SDK_CONFIG.isDataAppDev = false;
+    fetchMock.removeRoutes().clearHistory();
+  });
+
+  it("runs the card an older app's table query names by its entityId, without the query's clauses", async () => {
+    const datasetQuery =
+      await resolveDatasetQueryInBundle(createMockStore())(ordersCountQuery);
+
+    expect(stagesOf(datasetQuery)).toEqual([
+      expect.objectContaining({ "source-card": 41 }),
+    ]);
+    expect(stagesOf(datasetQuery)[0]).not.toHaveProperty("aggregation");
+  });
+
+  it("runs the question a definition names by its entity ID", async () => {
+    const datasetQuery =
+      await resolveDatasetQueryInBundle(createMockStore())(ordersDefinition);
+
+    expect(datasetQuery).toMatchObject({ database: 1 });
+    expect(stagesOf(datasetQuery)).toEqual([
+      expect.objectContaining({ "source-card": 41 }),
+    ]);
+  });
+
+  it("runs the dynamic clauses as a stage on the question a definition names", async () => {
+    const datasetQuery = await resolveDatasetQueryInBundle(createMockStore())(
+      ordersDefinition,
+      paidOrders,
+    );
+
+    expect(stagesOf(datasetQuery)).toEqual([
+      expect.objectContaining({ "source-card": 41 }),
+      expect.objectContaining({
+        filters: [
+          [
+            "=",
+            expect.anything(),
+            ["field", expect.anything(), "STATUS"],
+            "paid",
+          ],
+        ],
+      }),
+    ]);
+  });
+
+  it("runs the repository question's query in the dev preview", async () => {
+    EMBEDDING_SDK_CONFIG.isDataAppDev = true;
+    mockRepositoryQuestion();
+
+    const datasetQuery =
+      await resolveDatasetQueryInBundle(createMockStore())(ordersDefinition);
+
+    expect(datasetQuery).toMatchObject({ database: 1 });
+    expect(stagesOf(datasetQuery)).toEqual([
+      expect.objectContaining({ "source-table": 1 }),
+    ]);
+    expect(mockRunRtkEndpoint.mock.calls).toEqual([
+      [
+        { query: { database: "Warehouse" } },
+        expect.anything(),
+        expect.objectContaining({ name: "getInstanceQuery" }),
+        { forceRefetch: false },
+      ],
+      [
+        TEST_METADATA.questions[41].dataset_query,
+        expect.anything(),
+        expect.objectContaining({ name: "getAdhocQueryMetadata" }),
+        { forceRefetch: false },
+      ],
+    ]);
+  });
+
+  it("runs the dynamic clauses as a stage on the query of the repository in the dev preview", async () => {
+    EMBEDDING_SDK_CONFIG.isDataAppDev = true;
+    mockRepositoryQuestion();
+
+    const datasetQuery = await resolveDatasetQueryInBundle(createMockStore())(
+      ordersDefinition,
+      paidOrders,
+    );
+
+    expect(stagesOf(datasetQuery)).toEqual([
+      expect.objectContaining({ "source-table": 1 }),
+      expect.objectContaining({
+        filters: [
+          [
+            "=",
+            expect.anything(),
+            ["field", expect.anything(), "STATUS"],
+            "paid",
+          ],
+        ],
+      }),
+    ]);
+  });
+
+  it("throws the dev server's error when the repository has no file for the entity ID", async () => {
+    EMBEDDING_SDK_CONFIG.isDataAppDev = true;
+    fetchMock.get(QUESTION_FILE, {
+      status: 404,
+      body: "No YAML file has the entity_id.",
+    });
+
+    await expect(
+      resolveDatasetQueryInBundle(createMockStore())(ordersDefinition),
+    ).rejects.toThrow("No YAML file has the entity_id.");
+  });
+
+  describe.each([
+    { mode: "a published app", isDataAppDev: false },
+    { mode: "the dev preview", isDataAppDev: true },
+  ])("in $mode", ({ isDataAppDev }) => {
+    beforeEach(() => {
+      EMBEDDING_SDK_CONFIG.isDataAppDev = isDataAppDev;
+      mockRepositoryQuestion();
+    });
+
+    it("refuses two dynamic aggregations with one column name", async () => {
+      await expect(
+        resolveDatasetQueryInBundle(createMockStore())(ordersDefinition, {
+          aggregations: [count(), distinct(ordersDefinition.columns.STATUS)],
+        }),
+      ).rejects.toThrow("Breakouts and aggregations need unique column names");
+    });
+
+    it("refuses a clause on a definition, which would not apply", async () => {
+      const filteredDefinition = { ...ordersDefinition, ...paidOrders };
+
+      await expect(
+        resolveDatasetQueryInBundle(createMockStore())(filteredDefinition),
+      ).rejects.toThrow(
+        "Query definitions only support entityId, columns, enabled, but received filters. Pass filters, aggregations, breakouts, orderBys and limit as the second argument of `useMetabaseQuery` or `useMetabaseQueryObject`.",
+      );
+    });
+  });
+
+  it("runs an older app's table query itself in the dev preview", async () => {
+    EMBEDDING_SDK_CONFIG.isDataAppDev = true;
+
+    const datasetQuery =
+      await resolveDatasetQueryInBundle(createMockStore())(ordersCountQuery);
+
+    expect(stagesOf(datasetQuery)).toEqual([
+      expect.objectContaining({
+        "source-table": 1,
+        aggregation: [expect.anything()],
+      }),
     ]);
   });
 });

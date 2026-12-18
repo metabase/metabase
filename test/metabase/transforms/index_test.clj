@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.transforms.index-test
+(ns metabase.transforms.index-test
   "End-to-end: indexes declared on a transform target reach the physical table when the transform runs, across
   re-runs and failures, for both transform kinds (SQL builds the table with a CTAS, Python with `create-table!`).
   Per-driver cases and helpers live in [[metabase.transforms.index-test-util]]. Each test persists real
@@ -8,6 +8,9 @@
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.indexes.reconcile :as reconcile]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -26,12 +29,24 @@
   []
   {:type  :query
    :query (query-test-util/make-query
-           {:source-table (t2/select-one-fn :name :model/Table (mt/id :transforms_products))})})
+           {:source-table (t2/select-one-fn :name :model/Table :id (mt/id :transforms_products))})})
+
+(defn- native-source
+  "A SQL transform source that selects a constant."
+  []
+  {:type  :query
+   :query (lib/native-query (mt/metadata-provider) "SELECT 1")})
+
+(defn- native-source-on
+  "A SQL transform source that selects a constant from the Database with `db-id`."
+  [db-id]
+  {:type  :query
+   :query (lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1")})
 
 (defn- python-source
   "A Python transform source that returns `transforms_products` unchanged (built via `create-table!`)."
   []
-  {:type            "python"
+  {:type            :python
    :source-database (mt/id)
    :source-tables   [(transforms.tu/source-table-entry "transforms_products" (mt/id :transforms_products))]
    :body            "def transform(transforms_products):\n    return transforms_products"})
@@ -50,7 +65,7 @@
   "Run a transform (source from the 0-arg `make-source`) with the driver's `:indexes` persisted as its index requests,
   then assert `:physical-indexes` reads `:expected` from the catalog. Runs twice to check they survive a rebuild."
   [{:keys [indexes expected physical-indexes]} make-source]
-  (let [schema (t2/select-one-fn :schema :model/Table (mt/id :transforms_products))]
+  (let [schema (t2/select-one-fn :schema :model/Table :id (mt/id :transforms_products))]
     (with-transform-cleanup! [{table-name :name :as target}
                               {:type     "table"
                                :schema   schema
@@ -68,7 +83,7 @@
           (transforms.execute/execute! transform {:run-method :manual})
           (is (= expected (physical-indexes (mt/db) schema table-name))))))))
 
-(deftest ^:synchronized declared-indexes-applied-and-replayed-test
+(deftest ^:mb/driver-tests ^:synchronized declared-indexes-applied-and-replayed-test
   (mt/test-drivers (index-util/index-test-drivers)
     (mt/dataset transforms-dataset/transforms-test
       (let [test-case (index-util/driver-cases driver/*driver*)]
@@ -76,7 +91,7 @@
         (when test-case
           (test-declared-indexes! test-case query-source))))))
 
-(deftest ^:synchronized ^:mb/transforms-python-test declared-indexes-applied-on-python-transform-test
+(deftest ^:mb/driver-tests ^:synchronized ^:mb/transforms-python-test declared-indexes-applied-on-python-transform-test
   (mt/test-drivers (index-util/python-index-test-drivers)
     (mt/with-premium-features #{:transforms-basic :transforms-python}
       (mt/dataset transforms-dataset/transforms-test
@@ -85,7 +100,7 @@
           (when test-case
             (test-declared-indexes! test-case python-source)))))))
 
-(deftest ^:synchronized managed-indexes-verified-against-warehouse-after-run-test
+(deftest ^:mb/driver-tests ^:synchronized managed-indexes-verified-against-warehouse-after-run-test
   (testing "real managed index rows are created by the run and then verified :succeeded against the warehouse"
     ;; Reuses the driver create-index cases, but instead of stubbing select-applicable-for-transform it persists real
     ;; :model/TableIndex rows. The run reads them (real hydrate), applies them, and verify-managed-indexes! confirms
@@ -93,7 +108,7 @@
     (mt/test-drivers (index-util/index-test-drivers)
       (mt/dataset transforms-dataset/transforms-test
         (let [{:keys [indexes]} (index-util/driver-cases driver/*driver*)
-              schema            (t2/select-one-fn :schema :model/Table (mt/id :transforms_products))]
+              schema            (t2/select-one-fn :schema :model/Table :id (mt/id :transforms_products))]
           (with-transform-cleanup! [{table-name :name :as target}
                                     {:type "table" :schema schema :name "idx_verify_products" :database (mt/id)}]
             (mt/with-temp [:model/Transform {tid :id :as transform} {:name   "index-verify-transform"
@@ -110,7 +125,7 @@
                   (let [{:keys [data]} (mt/user-http-request :crowberto :get 200 (str "index?transform-id=" tid))]
                     (is (= (count indexes) (count (filter :metabase_managed data))))))))))))))
 
-(deftest ^:synchronized declared-index-failure-fails-the-run-test
+(deftest ^:mb/driver-tests ^:synchronized declared-index-failure-fails-the-run-test
   (testing "a bad index declaration fails the whole run instead of being silently skipped"
     ;; The index points at a missing column, so creation fails (inline: the CTAS; standalone: the CREATE INDEX).
     ;; Either way it runs before the run is marked succeeded, so the throw surfaces and the run is recorded :failed.
@@ -120,7 +135,7 @@
           (is (some? test-case) (index-util/missing-case-message driver/*driver*))
           (when test-case
             (let [bogus  (index-util/bogus-indexes (:indexes test-case))
-                  schema (t2/select-one-fn :schema :model/Table (mt/id :transforms_products))]
+                  schema (t2/select-one-fn :schema :model/Table :id (mt/id :transforms_products))]
               (with-transform-cleanup! [target {:type     "table"
                                                 :schema   schema
                                                 :name     "idx_fail_products"
@@ -138,7 +153,7 @@
                                              :transform_id (:id transform)
                                              {:order-by [[:id :desc]]})))))))))))))
 
-(deftest ^:synchronized declared-index-creation-is-idempotent-test
+(deftest ^:mb/driver-tests ^:synchronized declared-index-creation-is-idempotent-test
   (testing "re-applying a target's indexes is a no-op (CREATE INDEX IF NOT EXISTS), not an error"
     ;; The standalone path normally meets a fresh table; this pins that re-running it against the live table (index
     ;; already there) doesn't throw. No-op for inline-only drivers (covered by the replay test above).
@@ -148,7 +163,7 @@
           (is (some? test-case) (index-util/missing-case-message driver/*driver*))
           (when test-case
             (let [db     (mt/db)
-                  schema (t2/select-one-fn :schema :model/Table (mt/id :transforms_products))]
+                  schema (t2/select-one-fn :schema :model/Table :id (mt/id :transforms_products))]
               (with-transform-cleanup! [{table-name :name :as target}
                                         {:type     "table"
                                          :schema   schema
@@ -183,19 +198,28 @@
     (format "\"%s\".\"%s\"" schema table)
     (format "`%s`.%s" schema table)))
 
+(defn- fetch-table-name
+  "Name to create the fetch case's `table` under. BigQuery's test dataset is static (`sha_` + a hash of its
+  definition), so every concurrent CI job shares it; a per-run suffix keeps jobs from dropping and re-creating each
+  other's table and from exhausting BigQuery's per-table update quota."
+  [driver table]
+  (if (= driver :bigquery-cloud-sdk)
+    (str table "_" (mt/random-name))
+    table))
+
 (defn- run-fetch-ddl!
   "Run raw fetch-case DDL through execute-raw-queries! (both sql-jdbc and bigquery implement it). Each statement is
   wrapped as `[sql]` because the seam expects `[sql & params]` vectors, not bare strings."
   [driver db stmts]
   (driver/execute-raw-queries! driver (driver/connection-spec driver db) (mapv vector stmts)))
 
-(deftest ^:synchronized fetch-table-indexes-correctness-test
+(deftest ^:mb/driver-tests ^:synchronized fetch-table-indexes-correctness-test
   (testing "fetch-table-indexes reports each driver's popular index kinds in the normalized cross-driver shape"
     ;; The e2e tests above prove indexes Metabase *applies* land on the table; this proves the driver method the
     ;; GET /indexes API consumes reads them back correctly, including catalog shapes the apply path can't produce
     ;; (e.g. a Postgres gin or partial index). Tables are created directly from raw DDL.
     (mt/test-drivers (index-util/index-test-drivers)
-      (let [db     (mt/db)
+      (let [db     (lib.metadata/database (mt/metadata-provider))
             schema (fetch-schema driver/*driver*)
             cases  (index-util/fetch-cases driver/*driver*)]
         (is (driver/database-supports? driver/*driver* :index/fetch db)
@@ -204,13 +228,14 @@
         (doseq [{:keys [label table create expected definition-contains]} cases]
           (testing label
             ;; most sql-jdbc drivers create in the connection default (schema nil, bare name); the rest qualify.
-            (let [qualified (if schema (qualify-fetch-table driver/*driver* schema table) table)
-                  drop-sql  (str "DROP TABLE IF EXISTS " qualified)
-                  creates   (cond->> create schema (mapv #(str/replace-first % table qualified)))]
+            (let [fetch-table (fetch-table-name driver/*driver* table)
+                  qualified   (if schema (qualify-fetch-table driver/*driver* schema fetch-table) fetch-table)
+                  drop-sql    (str "DROP TABLE IF EXISTS " qualified)
+                  creates     (cond->> create (not= qualified table) (mapv #(str/replace-first % table qualified)))]
               (run-fetch-ddl! driver/*driver* db [drop-sql])
               (try
                 (run-fetch-ddl! driver/*driver* db creates)
-                (let [indexes (driver/fetch-table-indexes driver/*driver* db schema table)]
+                (let [indexes (driver/fetch-table-indexes driver/*driver* db schema fetch-table)]
                   (is (nil? (mr/explain :metabase.driver/fetch-table-indexes.result indexes))
                       "result conforms to ::fetch-table-indexes.result")
                   (is (= expected (into #{} (map #(dissoc % :definition)) indexes)))
@@ -238,7 +263,7 @@
 (deftest ^:synchronized apply-index-outcomes!-writes-each-bucket-test
   (testing "each classified outcome is written back: status, error message, last_executed_at, and row removal"
     (mt/with-temp [:model/Transform {tid :id} {:name               (mt/random-name)
-                                               :source             {:type "query"}
+                                               :source             (native-source)
                                                :source_database_id (mt/id)
                                                :target             {:database (mt/id) :type "table"
                                                                     :schema "public" :name "t"}}
@@ -263,15 +288,15 @@
                                                   :delete-pending [{:id kept-id}]
                                                   :delete-row     [{:id dropped-id}]})
       (testing "succeeded: status set, stale error cleared, execution stamped"
-        (is (= :succeeded (t2/select-one-fn :status :model/TableIndex succeeded-id)))
-        (is (nil? (t2/select-one-fn :error_message :model/TableIndex succeeded-id)))
-        (is (some? (t2/select-one-fn :last_executed_at :model/TableIndex succeeded-id))))
+        (is (= :succeeded (t2/select-one-fn :status :model/TableIndex :id succeeded-id)))
+        (is (nil? (t2/select-one-fn :error_message :model/TableIndex :id succeeded-id)))
+        (is (some? (t2/select-one-fn :last_executed_at :model/TableIndex :id succeeded-id))))
       (testing "failed: status set with the not-found message"
-        (is (= :failed (t2/select-one-fn :status :model/TableIndex failed-id)))
-        (is (re-find #"not.*found" (t2/select-one-fn :error_message :model/TableIndex failed-id))))
+        (is (= :failed (t2/select-one-fn :status :model/TableIndex :id failed-id)))
+        (is (re-find #"not.*found" (t2/select-one-fn :error_message :model/TableIndex :id failed-id))))
       (testing "a still-present delete-pending row is kept and stamped"
-        (is (= :delete-pending (t2/select-one-fn :status :model/TableIndex kept-id)))
-        (is (some? (t2/select-one-fn :last_executed_at :model/TableIndex kept-id))))
+        (is (= :delete-pending (t2/select-one-fn :status :model/TableIndex :id kept-id)))
+        (is (some? (t2/select-one-fn :last_executed_at :model/TableIndex :id kept-id))))
       (testing "a vanished delete-pending row is removed, freeing its (transform, name) for re-create"
         (is (not (t2/exists? :model/TableIndex :id dropped-id)))
         (is (some? (t2/insert-returning-pk! :model/TableIndex
@@ -281,12 +306,12 @@
 
 (deftest ^:synchronized ddl-failure-marks-row-failed-test
   (mt/with-temp [:model/Transform {tid :id} {:name (mt/random-name)
-                                             :source {:type "query"}
+                                             :source (native-source)
                                              :source_database_id (mt/id)
                                              :target {:database (mt/id) :type "table" :schema "public" :name "t"}}
                  :model/TableIndex {idx-id :id} {:transform_id tid :index_name "boom_idx"
                                                  :structured {:kind :btree :name "boom_idx" :columns [{:name "x"}]}}]
-    (let [transform {:id tid :target {:database (mt/id) :schema "public" :name "t"
+    (let [transform {:id tid :target {:database (mt/id) :type "table" :schema "public" :name "t"
                                       :indexes [{:kind :btree :name "boom_idx" :columns [{:name "x"}]}]}}]
       (with-redefs [driver/supported-index-methods (fn [& _] {:btree {:lifecycle :standalone}})
                     driver/connection-spec        (fn [& _] {})
@@ -294,9 +319,9 @@
                     driver/execute-raw-queries!   (fn [& _] (throw (ex-info "ddl boom" {})))]
         (is (thrown? Throwable
                      (#'transforms-base.u/apply-standalone-indexes!
-                      {:engine :postgres :id (mt/id)} (assoc (:target transform) :transform-id tid))))
-        (is (= :failed (t2/select-one-fn :status :model/TableIndex idx-id)))
-        (is (re-find #"ddl boom" (t2/select-one-fn :error_message :model/TableIndex idx-id)))))))
+                      {:lib/type :metadata/database :engine :postgres :id (mt/id)} (assoc (:target transform) :transform-id tid))))
+        (is (= :failed (t2/select-one-fn :status :model/TableIndex :id idx-id)))
+        (is (re-find #"ddl boom" (t2/select-one-fn :error_message :model/TableIndex :id idx-id)))))))
 
 (def ^:private access-denied-message
   "A ClickHouse privilege error, as Cloud Storage's shared ClickHouse raises it for a tenant reading `system`."
@@ -304,10 +329,11 @@
 
 (deftest ^:synchronized unreadable-warehouse-marks-running-indexes-failed-test
   (testing "a failed warehouse read fails the requests this run started, carrying the driver's own reason"
-    (mt/with-temp [:model/Transform {tid :id} {:name (mt/random-name)
-                                               :source {:type "query"}
-                                               :source_database_id (mt/id)
-                                               :target {:database (mt/id) :type "table" :schema "public" :name "t"}}
+    (mt/with-temp [:model/Database {pg-id :id} {:engine :postgres :details {}}
+                   :model/Transform {tid :id} {:name (mt/random-name)
+                                               :source (native-source-on pg-id)
+                                               :source_database_id pg-id
+                                               :target {:database pg-id :type "table" :schema "public" :name "t"}}
                    :model/TableIndex {running-id :id} {:transform_id tid :index_name "running_idx"
                                                        :status :running
                                                        :structured {:kind :btree :name "running_idx"
@@ -318,12 +344,32 @@
       (with-redefs [driver/fetch-table-indexes (fn [& _] (throw (ex-info access-denied-message {})))]
         (transforms-base.u/verify-managed-indexes!
          {:id     tid
-          :source {:type "query"}
-          :target {:database (mt/id) :type "table" :schema "public" :name "t"}}))
+          :source (native-source-on pg-id)
+          :target {:database pg-id :type "table" :schema "public" :name "t"}}))
       (testing "the running request is failed, with the driver message trimmed of its version tail"
-        (is (= :failed (t2/select-one-fn :status :model/TableIndex running-id)))
+        (is (= :failed (t2/select-one-fn :status :model/TableIndex :id running-id)))
         (is (= (str "Couldn't read the table's indexes to verify this one: "
-                    (reconcile/driver-error-message (:engine (mt/db)) (ex-info access-denied-message {})))
-               (t2/select-one-fn :error_message :model/TableIndex running-id))))
+                    (reconcile/driver-error-message :postgres (ex-info access-denied-message {})))
+               (t2/select-one-fn :error_message :model/TableIndex :id running-id))))
       (testing "a request this run never started is left for the next one"
-        (is (= :create-pending (t2/select-one-fn :status :model/TableIndex pending-id)))))))
+        (is (= :create-pending (t2/select-one-fn :status :model/TableIndex :id pending-id)))))))
+
+(deftest ^:synchronized unreadable-index-catalog-not-queried-on-verify-test
+  (testing "verification on a driver without :index/fetch fails the running requests without reading the warehouse"
+    (mt/with-temp [:model/Database {h2-id :id} {:engine :h2 :details {}}
+                   :model/Transform {tid :id} {:name (mt/random-name)
+                                               :source (native-source-on h2-id)
+                                               :source_database_id h2-id
+                                               :target {:database h2-id :type "table" :schema "public" :name "t"}}
+                   :model/TableIndex {running-id :id} {:transform_id tid :index_name "running_idx"
+                                                       :status :running
+                                                       :structured {:kind :btree :name "running_idx"
+                                                                    :columns [{:name "a"}]}}]
+      (with-redefs [driver/fetch-table-indexes (fn [& _] (throw (ex-info "catalog read" {})))]
+        (transforms-base.u/verify-managed-indexes!
+         {:id     tid
+          :source (native-source-on h2-id)
+          :target {:database h2-id :type "table" :schema "public" :name "t"}}))
+      (is (= {:status        :failed
+              :error_message "Index was not found on the target table after the transform ran."}
+             (t2/select-one [:model/TableIndex :status :error_message] :id running-id))))))

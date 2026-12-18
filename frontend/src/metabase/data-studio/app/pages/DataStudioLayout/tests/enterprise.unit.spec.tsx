@@ -2,11 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { screen, waitFor, within } from "__support__/ui";
-import {
-  createMockDirtyCardEntity,
-  createMockDirtyTransformEntity,
-  createMockRemoteSyncEntity,
-} from "metabase-types/api/mocks";
+import { reinitialize } from "metabase/plugins";
 
 import { DEFAULT_EE_SETTINGS, setup } from "./setup";
 
@@ -21,89 +17,38 @@ describe("DataStudioLayout", () => {
     jest.restoreAllMocks();
   });
 
-  describe("Remote sync button", () => {
-    it("should show Remote sync button when git settings is visible", async () => {
-      setup({ remoteSyncEnabled: false });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.getByLabelText("Remote sync")).toBeInTheDocument();
+  describe("remote sync", () => {
+    afterEach(() => {
+      reinitialize();
     });
 
-    it("should hide Remote sync button when git settings is not visible", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncEnabled: true });
+    it("offers remote sync setup in modal", async () => {
+      setup(DEFAULT_EE_SETTINGS);
 
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Set up git integration" }),
+      );
 
-      expect(screen.queryByLabelText("Remote sync")).not.toBeInTheDocument();
+      expect(
+        await screen.findByText("Set up git integration for your Library"),
+      ).toBeInTheDocument();
     });
 
-    it("should open modal when Remote sync button is clicked", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncEnabled: false });
+    it("shows remote sync controls once set up", async () => {
+      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncBranch: "main" });
 
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      const gitSettingsButton = screen.getByLabelText("Set up remote sync");
-      await userEvent.click(gitSettingsButton);
-
-      await waitFor(() => {
-        expect(
-          screen.getByText("Set up remote sync for your Library"),
-        ).toBeInTheDocument();
-      });
-    });
-
-    it("should close modal when onClose is called", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncEnabled: false });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      // Open the modal
-      const gitSettingsButton = screen.getByLabelText("Set up remote sync");
-      await userEvent.click(gitSettingsButton);
-
-      await waitFor(() => {
-        expect(
-          screen.getByText("Set up remote sync for your Library"),
-        ).toBeInTheDocument();
-      });
-
-      // Close the modal by pressing escape
-      await userEvent.keyboard("{Escape}");
-
-      await waitFor(() => {
-        expect(
-          screen.queryByText("Set up remote sync for your Library"),
-        ).not.toBeInTheDocument();
-      });
-    });
-
-    it("should show Set up remote sync text when sidebar is expanded", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncEnabled: false,
-        isNavbarOpened: true,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.getByText("Set up remote sync")).toBeInTheDocument();
+      expect(
+        await screen.findByTestId("git-sync-controls"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Set up git integration" }),
+      ).not.toBeInTheDocument();
     });
   });
 
   describe("sidebar rendering", () => {
     it("should render the sidebar with navigation tabs", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncBranch: "main" });
+      setup(DEFAULT_EE_SETTINGS);
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
@@ -112,36 +57,8 @@ describe("DataStudioLayout", () => {
       expect(screen.getByText("Semantic layer")).toBeInTheDocument();
     });
 
-    it("should render GitSyncAppBarControls when sidebar is expanded", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.getByTestId("git-sync-controls")).toBeInTheDocument();
-    });
-
-    it("should not render GitSyncAppBarControls when sidebar is collapsed", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: false,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      expect(screen.queryByTestId("git-sync-controls")).not.toBeInTheDocument();
-    });
-
     it("should render content area", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, remoteSyncBranch: null });
+      setup(DEFAULT_EE_SETTINGS);
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
@@ -151,114 +68,95 @@ describe("DataStudioLayout", () => {
     });
   });
 
-  describe("library tab dirty indicators", () => {
-    const LIBRARY_TABS = [
-      "Semantic layer",
-      "Dashboards",
-      "SQL snippets",
-      "Data actions",
-    ];
-    const getTabStatus = (label: string) =>
-      within(screen.getByLabelText(label)).queryByTestId("remote-sync-status");
-
-    it.each([
-      {
-        name: "a dirty snippet",
-        entity: createMockRemoteSyncEntity({ model: "nativequerysnippet" }),
-        tab: "SQL snippets",
-      },
-      {
-        name: "a dirty data action",
-        entity: createMockRemoteSyncEntity({ model: "action", card_id: null }),
-        tab: "Data actions",
-      },
-    ])("shows $name only on the $tab tab", async ({ entity, tab }) => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        dirty: [entity],
-      });
-
-      await waitFor(() => {
-        expect(getTabStatus(tab)).toBeInTheDocument();
-      });
-      const otherTabs = LIBRARY_TABS.filter((otherTab) => otherTab !== tab);
-      for (const otherTab of otherTabs) {
-        expect(getTabStatus(otherTab)).not.toBeInTheDocument();
-      }
+  describe("test fixtures tab visibility", () => {
+    afterEach(() => {
+      reinitialize();
     });
 
-    it("shows Library changes only on the Semantic layer tab", async () => {
+    it("shows the Test fixtures tab under Tools with the transforms-testing feature", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        dirty: [createMockDirtyCardEntity()],
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "data-testing",
+        ],
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "transforms-testing": true,
+        },
       });
 
-      await waitFor(() => {
-        expect(getTabStatus("Semantic layer")).toBeInTheDocument();
+      const nav = await screen.findByTestId("data-studio-nav");
+      const tools = within(nav).getByRole("region", { name: "Tools" });
+      expect(
+        within(tools).getByRole("link", { name: /Test fixtures/ }),
+      ).toHaveAttribute("href", "/data-studio/test-fixtures");
+    });
+
+    it("hides the Test fixtures tab without the transforms-testing feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "data-testing",
+        ],
       });
-      expect(getTabStatus("Dashboards")).not.toBeInTheDocument();
-      expect(getTabStatus("SQL snippets")).not.toBeInTheDocument();
-      expect(getTabStatus("Data actions")).not.toBeInTheDocument();
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      expect(
+        within(nav).getByRole("link", { name: /SQL snippets/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(nav).queryByRole("link", { name: /Test fixtures/ }),
+      ).not.toBeInTheDocument();
     });
   });
 
-  describe("transform dirty indicator", () => {
-    it("should show dirty indicator on Transforms tab when transforms have dirty changes", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        dirty: [createMockDirtyTransformEntity()],
-        remoteSyncTransforms: true,
-      });
+  describe("test fixtures tab selection", () => {
+    const TEST_FIXTURES_SETTINGS = {
+      ...DEFAULT_EE_SETTINGS,
+      enterprisePlugins: [
+        ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+        "data-testing" as const,
+      ],
+      tokenFeatures: {
+        ...DEFAULT_EE_SETTINGS.tokenFeatures,
+        "transforms-testing": true,
+      },
+    };
 
-      const transformsTab = await screen.findByLabelText("Data transformation");
-      await waitFor(() => {
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it.each([
+      "/data-studio/test-fixtures",
+      "/data-studio/test-fixtures/1/tests",
+    ])(
+      "marks the Test fixtures tab as the current page on %s",
+      async (initialRoute) => {
+        setup({ ...TEST_FIXTURES_SETTINGS, initialRoute });
+
+        const nav = await screen.findByTestId("data-studio-nav");
         expect(
-          within(transformsTab).getByTestId("remote-sync-status"),
-        ).toBeInTheDocument();
-      });
-    });
+          within(nav).getByRole("link", { name: /Test fixtures/ }),
+        ).toHaveAttribute("aria-current", "page");
+      },
+    );
 
-    it("should not show dirty indicator on Transforms tab when no dirty changes", async () => {
+    it("does not mark the Test fixtures tab as the current page on another tab's page", async () => {
       setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        remoteSyncTransforms: true,
+        ...TEST_FIXTURES_SETTINGS,
+        initialRoute: "/data-studio/snippets",
       });
 
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      const transformsTab = screen.getByLabelText("Data transformation");
+      const nav = await screen.findByTestId("data-studio-nav");
       expect(
-        within(transformsTab).queryByTestId("remote-sync-status"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("should show dirty indicator for a pending transform removal when remote-sync-transforms setting is disabled", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        isNavbarOpened: true,
-        dirty: [createMockDirtyTransformEntity({ sync_status: "removed" })],
-        remoteSyncTransforms: false,
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
-      });
-
-      const transformsTab = screen.getByLabelText("Data transformation");
+        within(nav).getByRole("link", { name: /Test fixtures/ }),
+      ).not.toHaveAttribute("aria-current");
       expect(
-        await within(transformsTab).findByTestId("remote-sync-status"),
-      ).toBeInTheDocument();
+        within(nav).getByRole("link", { name: /SQL snippets/ }),
+      ).toHaveAttribute("aria-current", "page");
     });
   });
 
@@ -282,12 +180,12 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should show Transforms tab for a non-admin with transforms permission", async () => {
+    it("should show Transforms tab for data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,
         isAdmin: false,
-        canAccessTransforms: true,
+        isDataAnalyst: true,
       });
 
       await waitFor(() => {
@@ -297,19 +195,89 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should hide Transforms tab for a non-admin without transforms permission", async () => {
+    it("should hide Transforms tab for user who is neither admin nor data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,
         isAdmin: false,
-        canAccessTransforms: false,
       });
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
-      expect(screen.queryByLabelText("Transforms")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Data transformation"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("upsell gems", () => {
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("does not mark Data transformation as gated in pro self-hosted", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "transforms",
+        ],
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "transforms-basic": true,
+        },
+      });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      const dataAppsTab = within(nav).getByRole("link", { name: "Data apps" });
+      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+
+      const transformsTab = within(nav).getByRole("link", {
+        name: /Data transformation/,
+      });
+      expect(
+        within(transformsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("data apps tab", () => {
+    const enterprisePlugins = [
+      ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+      "data-apps" as const,
+    ];
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("shows Data apps as an upsell without the data-apps feature", async () => {
+      setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
+
+      const dataAppsTab = await screen.findByRole("link", {
+        name: "Data apps",
+      });
+      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+    });
+
+    it("shows Data apps without an upsell with the data-apps feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins,
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "data-apps": true,
+        },
+      });
+
+      const dataAppsTab = await screen.findByRole("link", {
+        name: "Data apps",
+      });
+      expect(
+        within(dataAppsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
     });
   });
 });

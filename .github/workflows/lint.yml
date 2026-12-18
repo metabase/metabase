@@ -16,9 +16,10 @@ jobs:
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
+      ci_scripts: ${{ steps.changes.outputs.ci_scripts }}
       codeql: ${{ steps.changes.outputs.codeql }}
       i18n: ${{ steps.changes.outputs.i18n }}
-      openapi: ${{ steps.changes.outputs.openapi }}
+      migrations: ${{ steps.changes.outputs.migrations }}
       snowplow: ${{ steps.changes.outputs.snowplow }}
       workflows: ${{ steps.changes.outputs.workflows }}
       workflows_files: ${{ steps.changes.outputs.workflows_files }}
@@ -31,6 +32,7 @@ jobs:
         id: changes
         with:
           token: ${{ github.token }}
+          base: ${{ github.ref }}
           filters: .github/file-paths.yaml
           list-files: shell
 
@@ -42,12 +44,10 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup frontend env
-        if: |
-          needs.files-changed.outputs.yaml == 'true' ||
-          needs.files-changed.outputs.openapi == 'true'
+        if: needs.files-changed.outputs.yaml == 'true'
         uses: ./.github/actions/prepare-frontend
 
-      # Always required by whitespace linter, also used by OpenAPI spec validation
+      # Always required by whitespace linter
       - name: Setup backend env
         uses: ./.github/actions/prepare-backend
 
@@ -63,16 +63,21 @@ jobs:
             bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash)
           fi
 
+      - name: Create Clojure CLI user config
+        run: clojure -Sdescribe > /dev/null
+
       - parallel:
-        # Deliberately ungated. This guards a coupling that drifts silently, so running it only when a
-        # path filter says .github changed would reintroduce the failure it exists to catch - and the
-        # filters here cover .github/workflows only, not the actions and scripts it also reads.
+        # Must always run to check Clojure classpaths match what exist in CI cache.
         - name: Check cache-warm pre-resolves every alias combination CI uses
           run: .github/scripts/check-preresolve-aliases.sh
 
         # Lint whitespace, always runs
         - name: Run Whitespace Linter
           run: clojure -T:whitespace-linter lint :whitespace-linter/progress-bar false
+
+        - name: Lint Liquibase Migrations
+          if: needs.files-changed.outputs.migrations == 'true'
+          run: ./bin/mage lint-migrations
 
         # Lint YAML
         - name: Lint YAML files
@@ -84,26 +89,19 @@ jobs:
           if: needs.files-changed.outputs.workflows == 'true'
           run: ${{ steps.download.outputs.executable }} --color --verbose ${{ needs.files-changed.outputs.workflows_files }}
 
+        - name: Lint CI shell scripts
+          if: needs.files-changed.outputs.ci_scripts == 'true'
+          run: find .github -type f -name '*.sh' -exec shellcheck {} +
+
         - name: Check every workflow job sets a timeout
           if: needs.files-changed.outputs.workflows == 'true'
           run: .github/scripts/check-job-timeouts.sh ${{ needs.files-changed.outputs.workflows_files }}
 
-        # Generate and Lint OpenAPI spec
-        - name: Generate OpenAPI spec
-          if: needs.files-changed.outputs.openapi == 'true'
-          run: bun run generate-openapi
-
-      # Parallel steps run asynchronously, and explicitly waiting for a parallel step means "if" statements are ignored.
-      # Move OpenAPI validation outside the parallel block so that spec generation happens asynchronously without requiring
-      # an explicit "wait".
-      - name: Validate OpenAPI spec
-        if: needs.files-changed.outputs.openapi == 'true'
-        run: bun run lint-openapi
-
   i18n:
     needs: files-changed
     if: needs.files-changed.outputs.i18n == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    # Github runners come with gettext installed which is required by this job.
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_GITHUB }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

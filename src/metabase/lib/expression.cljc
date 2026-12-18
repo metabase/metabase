@@ -363,8 +363,6 @@
 (lib.common/defop + [x y & more])
 (lib.common/defop - [x y & more])
 (lib.common/defop * [x y & more])
-;; Kondo gets confused
-#_{:clj-kondo/ignore [:unresolved-namespace :syntax]}
 (lib.common/defop / [x y & more])
 (lib.common/defop ^{:style/indent [:form]} case [cases] [cases fallback])
 (lib.common/defop coalesce [x y & more])
@@ -697,11 +695,9 @@
         schema (:schema error)
         props (or (mc/properties schema)
                   (mc/type-properties schema))
-        message-or-fn (:error/message props)]
+        error-fn (:error/fn props)]
     (when (:error/friendly props)
-      (if (fn? message-or-fn)
-        (str (message-or-fn))
-        (str message-or-fn)))))
+      (error-fn error nil))))
 
 (defn- ordinal-str
   "Returns a translated ordinal string"
@@ -725,7 +721,7 @@
 
 (mr/def ::diagnosable-expression
   "An expression, aggregation, or filter that may be invalid; [[diagnose-expression]] reports what is wrong with it."
-  [:schema {::mr/deliberately-open true, :description "a possibly invalid MBQL expression"} :any])
+  :metabase.util.malli/value)
 
 (mu/defn diagnose-expression :- [:maybe [:map [:message :string]]]
   "Checks `expr` for type errors and, if `expression-mode` is :expression and

@@ -9,13 +9,17 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.field-stats :as field-stats]
    [metabase.metabot.tools.metadata :as metadata-tools]
    [metabase.metabot.tools.util :as tools.u]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
 
 (defn- invoke-metadata
   ([profile tool-name args]
@@ -48,7 +52,7 @@
       (mt/with-dynamic-fn-redefs [entity-details/get-table-details
                                   (fn [{:keys [entity-id]}]
                                     (if (= entity-id (mt/id :orders))
-                                      {:structured-output {:id entity-id :name "Orders" :fields []}}
+                                      {:structured-output {:id entity-id :type :table :name "Orders" :fields []}}
                                       (throw (ex-info "clojure.lang.ExceptionInfo: private database text" {}))))]
         (let [{:keys [output error]} (invoke-metadata profile "list_available_fields"
                                                       {:table_ids [(mt/id :orders) (mt/id :products)]
@@ -111,7 +115,7 @@
                 data-source ["question" "report"]]
           (is (string? field-id))
           (is (=? {:structured-output {:field_id field-id :result-type :field-metadata}
-                   :output #(str/includes? % "<result>")}
+                   :output #(str/includes? % "<field-metadata")}
                   (invoke-metadata profile "get_field_values"
                                    {:data_source data-source :source_id card-id :field_id field-id}))))))))
 
@@ -122,7 +126,7 @@
                    :model/Card {card-id :id} {:type :question :database_id destination-id}]
       (let [table-id (t2/insert-returning-pk! (t2/table-name :model/Table)
                                               {:db_id destination-id :name "destination-table" :active true
-                                               :created_at :%now :updated_at :%now})]
+                                               :created_at [:now] :updated_at [:now]})]
         (testing "destination databases cannot be addressed directly"
           (doseq [profile [:document-generate-content :slackbot]
                   [data-source source-id] [["table" table-id] ["model" card-id] ["metric" card-id]
@@ -148,9 +152,10 @@
 (deftest metadata-accepts-fifteen-ids-test
   (mt/as-admin
     (mt/with-dynamic-fn-redefs [entity-details/get-table-details
-                                (fn [{:keys [entity-id]}] {:structured-output {:id entity-id :name "Birds" :fields []}})
+                                (fn [{:keys [entity-id entity-type]}]
+                                  {:structured-output {:id entity-id :type entity-type :name "Birds" :fields []}})
                                 entity-details/get-metric-details
-                                (fn [{:keys [metric-id]}] {:structured-output {:id metric-id :name "Bird count"}})]
+                                (fn [{:keys [metric-id]}] {:structured-output {:id metric-id :type :metric :name "Bird count"}})]
       (mt/with-temp [:model/Card {model-id :id} {:type :model}
                      :model/Card {metric-id :id} {:type :metric}]
         (doseq [profile [:document-generate-content :slackbot]]
@@ -208,6 +213,23 @@
                                {:data_source "table" :source_id (str (mt/id :products))
                                 :field_id (str (mt/id :products :category))}))))))
 
+(deftest get-field-values-holds-no-sample-advice-test
+  (let [sample-rule (str "Field values and statistics come from a sample. Use them to plan a query (value format, "
+                         "empty values), never to answer the question. Use the user's value even when the sample does "
+                         "not have it, in the format that the sample shows, and say so in your answer.")]
+    (testing "the result has the field and no advice on sample values"
+      (mt/as-admin
+        (doseq [profile [:document-generate-content :slackbot]]
+          (let [{:keys [output]} (invoke-metadata profile "get_field_values"
+                                                  {:data_source "table" :source_id (mt/id :products)
+                                                   :field_id (mt/id :products :category)})]
+            (is (str/includes? output "<field-metadata"))
+            (is (not (str/includes? output "are sample data")))
+            (is (not (str/includes? output sample-rule)))
+            (is (not (str/includes? output "<instructions>")))))))
+    (testing "the description states the rule once for every call"
+      (is (str/includes? (:description (tools/declaration metadata-tools/get-field-values-tool)) sample-rule)))))
+
 (deftest numeric-column-aliases-keep-their-identity-test
   (mt/with-test-user :crowberto
     (let [mp (mt/metadata-provider)
@@ -248,36 +270,61 @@
                   (invoke-metadata profile "get_field_values"
                                    {:data_source data-source :source_id source-id :field_id field-id}))))))))
 
-(deftest metadata-wrong-source-types-are-recoverable-test
+(deftest metadata-cards-in-the-wrong-list-are-read-at-their-own-type-test
   (mt/as-admin
-    (mt/with-temp [:model/Card {question-id :id} {:type :question}
-                   :model/Card {model-id :id} {:type :model}
-                   :model/Card {metric-id :id} {:type :metric}]
-      (doseq [profile [:document-generate-content :slackbot]
-              [source-id actual-type expected-type] [[question-id "question" "model"]
-                                                     [metric-id "metric" "model"]
-                                                     [model-id "model" "metric"]
-                                                     [question-id "question" "metric"]]
-              :let [message (str (if (= expected-type "metric") "Card " "ID ")
-                                 source-id " is a " actual-type ", not a " expected-type "."
-                                 "\nRetry using a " expected-type " ID.")]]
-        (let [result (invoke-metadata profile "list_available_fields"
-                                      (assoc {:table_ids [(mt/id :products)] :model_ids [] :metric_ids []}
-                                             (keyword (str expected-type "_ids")) [source-id]))]
-          (is (nil? (:error result)))
-          (is (= [(mt/id :products)] (mapv :id (get-in result [:structured-output :tables]))))
-          (is (= [message] (get-in result [:structured-output :errors]))))
-        (is (=? {:error {:class :recoverable :code :metabase.metabot.tools.core/all-items-failed}
-                 :output #(str/includes? % message)}
-                (invoke-metadata profile "list_available_fields"
-                                 (assoc {:table_ids [] :model_ids [] :metric_ids []}
-                                        (keyword (str expected-type "_ids")) [source-id])))))
-      (doseq [profile [:document-generate-content :slackbot]
-              [source-id actual-type] [[question-id "question"] [model-id "model"]]]
-        (is (= {:error {:class :recoverable :code ::tools.u/wrong-source-type}
-                :output (str "Card " source-id " is a " actual-type ", not a metric.\nRetry using a metric ID.")}
-               (invoke-metadata profile "get_field_values"
-                                {:data_source "metric" :source_id source-id :field_id (mt/id :orders :id)})))))))
+    (let [mp    (mt/metadata-provider)
+          query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+      (mt/with-temp [:model/Card {model-id :id} {:type :model :dataset_query query}
+                     :model/Card {metric-id :id} {:type :metric :dataset_query (lib/aggregate query (lib/count))}]
+        (doseq [profile [:document-generate-content :slackbot]]
+          (testing (str profile " list_available_fields")
+            (let [{:keys [error structured-output]}
+                  (invoke-metadata profile "list_available_fields"
+                                   {:table_ids [] :model_ids [metric-id] :metric_ids [model-id]})]
+              (is (nil? error))
+              (is (=? {:models    [{:id model-id :type :model}]
+                       :metrics   [{:id metric-id :type :metric}]
+                       :questions []
+                       :errors    []}
+                      structured-output))))
+          (testing (str profile " get_field_values with a model as a metric")
+            (is (=? {:structured-output {:field_id (mt/id :orders :id) :result-type :field-metadata}}
+                    (invoke-metadata profile "get_field_values"
+                                     {:data_source "metric" :source_id model-id :field_id (mt/id :orders :id)})))))))))
+
+(deftest question-passed-as-metric-or-model-is-returned-as-question-test
+  (testing "A user can call a saved question a metric, and the field tools have no question ID argument (BOT-2545)"
+    (mt/as-admin
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                      (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 5)))]
+        (mt/with-temp [:model/Card {question-id :id} {:type :question :name "Big orders" :dataset_query query}]
+          (doseq [profile [:document-generate-content :slackbot]
+                  ids-key [:metric_ids :model_ids]]
+            (testing (str profile " " ids-key)
+              (let [{:keys [error output structured-output]}
+                    (invoke-metadata profile "list_available_fields"
+                                     (assoc {:table_ids [] :model_ids [] :metric_ids []} ids-key [question-id]))]
+                (is (nil? error))
+                (is (=? {:metrics   []
+                         :models    []
+                         :errors    []
+                         :questions [{:id question-id :type :question :name "Big orders" :fields seq}]}
+                        structured-output))
+                (testing "the output names the card as a question and includes its saved query with the filter"
+                  (is (str/includes? output (str "<metabase_question id=\"" question-id "\"")))
+                  (is (str/includes? output "The cards in <questions> are saved questions, not metrics or models."))
+                  (is (re-find #"(?s)<query>.*\"ORDERS\".*\"QUANTITY\".*</query>" output)))
+                (testing "the output includes the question's fields"
+                  (is (str/includes? output "### Fields"))
+                  (is (str/includes? output (str "<field id=\"" (mt/id :orders :quantity) "\" name=\"QUANTITY\""))))))
+            (doseq [data-source ["metric" "model"]]
+              (testing (str profile " get_field_values with data_source " data-source)
+                (is (=? {:structured-output {:field_id (mt/id :orders :quantity) :result-type :field-metadata}}
+                        (invoke-metadata profile "get_field_values"
+                                         {:data_source data-source
+                                          :source_id   question-id
+                                          :field_id    (mt/id :orders :quantity)})))))))))))
 
 (deftest pivot-question-fields-round-trip-test
   (mt/as-admin
@@ -357,20 +404,19 @@
                 data-source ["model" "question" "report" "metric"]
                 :let [expected-type (if (= data-source "report") "question" data-source)]
                 :when (not= actual-type expected-type)]
-          (let [{:keys [error output]} (invoke-field-detail profile data-source source-id (mt/id :orders :id))]
-            (is (= {:class :recoverable
-                    :code (if (= profile :internal)
-                            :metabase.metabot.tools.core/all-items-failed
-                            ::tools.u/wrong-source-type)} error))
-            (is (str/includes? (or output "")
-                               (if (= profile :internal)
-                                 (str "Card " source-id " is a " actual-type ", not a " expected-type "."
-                                      "\nRead `metabase://" actual-type "/" source-id
-                                      (if (= actual-type "metric") "/dimensions/" "/fields/")
-                                      (mt/id :orders :id) "` instead.")
-                                 (str (if (= expected-type "metric") "Card " "ID ")
-                                      source-id " is a " actual-type ", not a " expected-type "."
-                                      "\nRetry using a " expected-type " ID."))))))))))
+          (testing (str profile " " actual-type " as " data-source)
+            (let [{:keys [error output] :as result} (invoke-field-detail profile data-source source-id (mt/id :orders :id))]
+              (if (= profile :internal)
+                (do
+                  (is (= {:class :recoverable :code :metabase.metabot.tools.core/all-items-failed} error))
+                  (is (str/includes? (or output "")
+                                     (str "Card " source-id " is a " actual-type ", not a " expected-type "."
+                                          "\nRead `metabase://" actual-type "/" source-id
+                                          (if (= actual-type "metric") "/dimensions/" "/fields/")
+                                          (mt/id :orders :id) "` instead."))))
+                ;; `get_field_values` reads a card at its own type
+                (is (=? {:structured-output {:field_id (mt/id :orders :id) :result-type :field-metadata}}
+                        result))))))))))
 
 (deftest question-field-details-use-returned-columns-test
   (mt/as-admin
@@ -434,6 +480,7 @@
                                                       {:data_source "question" :source_id card-id :field_id "bird_count"})]
                           (is (nil? (:error result)))
                           (is (= {:result-type :field-metadata :field_id "bird_count"
+                                  :reference_name "bird_count"
                                   :value_metadata {:statistics statistics}}
                                  (:structured-output result)))
                           result)))]
@@ -461,3 +508,87 @@
                                                :result_metadata columns}]
       (t2/delete! :model/Card :id inner-id)
       (check-unrestricted-statistics outer-id statistics))))
+
+(deftest virtual-column-statistics-respect-blocked-source-tables-test
+  (testing "A question that reads a blocked table, directly or through a join, gets no statistics from
+            `get_field_values`; a question on an allowed table gets the same result as an admin"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-temp-copy-of-db
+        (mt/with-no-data-perms-for-all-users!
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/view-data :unrestricted)
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/create-queries :query-builder)
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :categories) :perms/view-data :blocked)
+          (perms/set-table-permission! (perms/all-users-group) (mt/id :categories) :perms/create-queries :no)
+          (let [mp           (mt/metadata-provider)
+                categories   (lib.metadata/table mp (mt/id :categories))
+                venues-query (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                joined-query (lib/join venues-query
+                                       (lib/join-clause categories
+                                                        [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                                (lib.metadata/field mp (mt/id :categories :id)))]))]
+            (doseq [[label query blocked?] [["a blocked table" (lib/query mp categories) true]
+                                            ["a join to a blocked table" joined-query true]
+                                            ["an allowed table" venues-query false]]]
+              (testing label
+                (let [query   (lib/aggregate query (lib/count))
+                      columns (mt/as-admin (-> query qp/process-query :data :results_metadata :columns))]
+                  (mt/with-temp [:model/Card {card-id :id} {:type :question :database_id (mt/id)
+                                                            :dataset_query query :result_metadata columns}]
+                    (mt/user-http-request :rasta :post (if blocked? 403 202) (str "card/" card-id "/query"))
+                    (doseq [profile [:document-generate-content :slackbot]]
+                      (testing profile
+                        (let [args         {:data_source "question" :source_id card-id :field_id "count"}
+                              unrestricted (mt/with-test-user :rasta
+                                             (mt/as-admin (invoke-metadata profile "get_field_values" args)))
+                              result       (mt/with-test-user :rasta (invoke-metadata profile "get_field_values" args))]
+                          (is (some? (get-in unrestricted [:structured-output :value_metadata :statistics])))
+                          (if blocked?
+                            (is (= {:result-type :field-metadata :field_id "count" :reference_name "count"
+                                    :value_metadata nil}
+                                   (:structured-output result)))
+                            (is (= unrestricted result))))))))))))))))
+
+(deftest joined-metric-dimensions-round-trip-test
+  (mt/as-admin
+    (let [mp (mt/metadata-provider)
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                    (lib/join (lib/join-clause
+                               (lib.metadata/table mp (mt/id :reviews))
+                               [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
+                                       (lib.metadata/field mp (mt/id :reviews :product_id)))]))
+                    (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type :metric :dataset_query query}]
+        (let [dimensions (->> (entity-details/get-metric-details
+                               {:metric-id metric-id :with-field-values? false})
+                              :structured-output :join-required-dimensions (mapcat :dimensions))
+              valid-ids (mapv :field_id dimensions)]
+          (is (some #{(mt/id :reviews :rating)} valid-ids))
+          (doseq [profile [:document-generate-content :slackbot :internal]]
+            (doseq [field-id valid-ids]
+              (let [{:keys [error structured-output]} (invoke-field-detail profile "metric" metric-id field-id)]
+                (is (nil? error))
+                (is (=? {:field_id (if (= profile :internal) (str field-id) field-id)}
+                        (if (= profile :internal) (first structured-output) structured-output)))))
+            (let [{:keys [output]} (invoke-field-detail profile "metric" metric-id "missing")]
+              (is (str/includes? output (str "Field missing was not found in metric " metric-id ".")))
+              (doseq [field-id valid-ids]
+                (is (str/includes? output (str field-id)))))))))))
+
+(deftest card-resource-types-name-the-real-kind-test
+  (mt/as-admin
+    (let [mp (mt/metadata-provider)
+          query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+      (doseq [actual-type [:model :question :metric]]
+        (mt/with-temp [:model/Card {card-id :id} {:type actual-type
+                                                  :dataset_query (if (= actual-type :metric)
+                                                                   (lib/aggregate query (lib/count)) query)}]
+          (doseq [expected-type [:model :question :metric]
+                  :when (not= expected-type actual-type)
+                  path (if (= expected-type :metric) ["" "/dimensions"] ["" "/fields" "/sources"])]
+            (let [{:keys [error output]} (invoke-metadata :internal "read_resource"
+                                                          {:uris [(str "metabase://" (name expected-type)
+                                                                       "/" card-id path)]})]
+              (is (= :recoverable (:class error)))
+              (is (str/includes? output (str "Card " card-id " is a " (name actual-type)
+                                             ", not a " (name expected-type) ".")))
+              (is (str/includes? output (str "metabase://" (name actual-type) "/" card-id))))))))))

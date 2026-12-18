@@ -1,6 +1,7 @@
 ---
 title: Metabase JAR commands
 description: Commands built into the Metabase JAR for managing your instance, including database migrations, serialization, and administrative tasks.
+generated: true
 ---
 
 # Metabase JAR commands
@@ -37,6 +38,10 @@ Generates a markdown file containing documentation for all CLI commands. This is
 
 Generates a markdown file with some documentation and an example configuration file in YAML. The YAML template includes Metabase settings and their defaults. Metabase will save the template as `docs/configuring-metabase/config-template.md`.
 
+## `driver-features-documentation`
+
+Generates `docs/databases/feature-support.md`, which shows which officially supported database supports which feature. Needs the driver modules on the classpath: `clojure -M:ee:drivers:doc driver-features-documentation`.
+
 ## `driver-methods | driver-methods _docs`
 
 Print a list of all multimethods available for a driver to implement, optionally with their docstrings.
@@ -72,9 +77,9 @@ Options:
 - `-e, --continue-on-error` - Do not break execution on errors.
 - `--full-stacktrace` - Output full stacktraces on errors.
 
-## `generate-openapi-spec`
+## `generate-openapi-spec | generate-openapi-spec output-path`
 
-Generate OpenAPI specification file from Malli schema definitions. This is written to `resources/openapi/openapi.json`.
+Generate OpenAPI specification file from Malli schema definitions. Pass an output path or use the default `resources/openapi/openapi.json`.
 
 ## `help command-name | help`
 

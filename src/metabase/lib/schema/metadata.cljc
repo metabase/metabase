@@ -13,6 +13,7 @@
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util.malli.registry :as mr]
    [metabase.util.performance :refer [empty? get-in]]))
 
@@ -85,7 +86,7 @@
 (def column-has-field-values-options
   "Possible options for column metadata `:has-field-values`. This is used to determine whether we keep FieldValues for a
   Field (during sync), and which type of widget should be used to pick values of this Field when filtering by it in
-  the Query Builder. Not otherwise used by Lib (except for [[metabase.lib.field/field-values-search-info]], which is
+  the Query Builder. Not otherwise used by Lib (except for [[metabase.lib.field/field-search-info]], which is
   a frontend convenience) or QP at the time of this writing. For column remapping purposes in the Query Processor and
   Lib we just ignore `has_field_values` and only look for FieldValues/Dimension."
   ;; AUTOMATICALLY-SET VALUES, SET DURING SYNC
@@ -102,7 +103,7 @@
     ;; during sync. Store a FieldValues object; use the List Widget. If this Field goes over the distinct value
     ;; threshold in a future sync, the Field will get switched back to `has_field_values = nil`.
     ;;
-    ;; Note that when this comes back from the REST API or [[metabase.lib.field/field-values-search-info]] we always
+    ;; Note that when this comes back from the REST API or [[metabase.lib.field/field-search-info]] we always
     ;; return this as `:list` instead of `:auto-list`; this is done by [[metabase.lib.field/infer-has-field-values]].
     ;; I guess this is because the FE isn't supposed to need to care about whether this is `:auto-list` vs `:list`;
     ;; those distinctions are only important for sync I guess.
@@ -128,7 +129,7 @@
   "External remapping (Dimension) for a column. From the [[metabase.warehouse-schema.models.dimension]] with `type =
   external` associated with a `Field` in the application database.
   See [[metabase.query-processor.middleware.add-remaps]] for what this means."
-  [:map {:closed true}
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map}
    [:lib/type [:= {:decode/normalize lib.schema.common/normalize-keyword} :metadata.column.remapping/external]]
    [:id       ::lib.schema.id/dimension]
    ;; from `dimension.name`
@@ -141,7 +142,7 @@
   "Internal remapping (FieldValues) for a column. From [[metabase.warehouse-schema.models.dimension]] with `type =
   internal` and the [[metabase.warehouse-schema.models.field-values]] associated with a `Field` in the application
   database. See [[metabase.query-processor.middleware.add-remaps]] for what this means."
-  [:map {:closed true}
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map}
    [:lib/type              [:= {:decode/normalize lib.schema.common/normalize-keyword} :metadata.column.remapping/internal]]
    [:id                    ::lib.schema.id/dimension]
    ;; from `dimension.name`
@@ -537,7 +538,7 @@
    ;;
    ;; See notes above for more info. `:has-field-values` comes from the application database and is used to decide
    ;; whether to sync FieldValues when running sync, and what certain FE QB widgets should
-   ;; do. (See [[metabase.lib.field/field-values-search-info]]). Note that all metadata providers may not return this
+   ;; do. (See [[metabase.lib.field/field-search-info]]). Note that all metadata providers may not return this
    ;; column. The JVM provider currently does not, since the QP doesn't need it for anything.
    [:has-field-values {:optional true} [:maybe [:ref ::column.has-field-values]]]
    ;;
@@ -618,7 +619,7 @@
    ;;
    ;; populated by the `metabase_field.settings` column in the application database; I'm not really sure what goes in
    ;; here and if it's actually used for anything important in Lib or the QP (I suspect it's not).
-   [:settings {:optional true} [:maybe [:ref ::lib.schema.common/visualization-settings]]]
+   [:settings {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
    ;;
    ;; Added by [[metabase.lib.metadata.result-metadata]] primarily for legacy/backward-compatibility purposes with
    ;; legacy viz settings. This should not be used for anything other than that.
@@ -863,8 +864,7 @@
    [:collection-id   {:optional true} [:maybe ::lib.schema.id/collection]]
    [:entity-id              {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:created-at             {:optional true} [:maybe [:or :string #?(:clj (lib.schema.common/instance-of-class java.time.temporal.Temporal))]]]
-   [:card-schema            {:optional true} [:maybe :int]]
-   [:visualization-settings {:optional true} [:maybe [:ref ::lib.schema.common/visualization-settings]]]
+   [:visualization-settings {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
    [:description            {:optional true} [:maybe :string]]
    [:display                {:optional true} [:maybe [:or :keyword :string]]]
    [:archived               {:optional true} [:maybe :boolean]]
@@ -872,6 +872,9 @@
    [:dashboard-id           {:optional true} [:maybe pos-int?]]
    [:dimensions             {:optional true} [:maybe [:sequential [:ref ::persisted-dimension]]]]
    [:dimension-mappings     {:optional true} [:maybe [:sequential [:ref ::dimension-mapping]]]]
+   ;; the dimension list a user or an import chose for a Metric, or that the Metric stored in the earlier format
+   ;; before curated dimensions existed; nil when it stores none, and then it has its default list
+   [:curated-dimensions     {:optional true} [:maybe [:sequential [:ref ::curated-dimension]]]]
    [:display-name           {:optional true} [:maybe :string]]
    [:fields                 {:optional true} [:maybe [:ref ::card.result-metadata]]]
    ;;
@@ -944,7 +947,7 @@
    [:display-name :string]])
 
 (mr/def ::dimension-source.type
-  [:enum :field])
+  [:enum {:decode/normalize lib.schema.common/normalize-keyword} :field])
 
 (mr/def ::dimension-source
   [:map {:closed true}
@@ -954,7 +957,7 @@
 
 (mr/def ::dimension-mapping.type
   "Type of dimension mapping."
-  [:enum :table])
+  [:enum {:decode/normalize lib.schema.common/normalize-keyword} :table])
 
 (mr/def ::dimension-mapping.target
   "Target field reference for a dimension mapping, e.g. [:field {:source-field 1} 2]."
@@ -972,7 +975,7 @@
   "Status of a dimension indicating whether it's active or has issues.
    - :status/active   - Column exists, dimension is usable
    - :status/orphaned - Column was removed from schema, dimension preserved for reference"
-  [:enum :status/active :status/orphaned])
+  [:enum {:decode/normalize lib.schema.common/normalize-keyword} :status/active :status/orphaned])
 
 (mr/def ::persisted-dimension
   "Schema for a persisted dimension definition with status tracking.
@@ -995,6 +998,44 @@
    [:default-temporal-unit {:optional true} ::lib.schema.temporal-bucketing/unit]
    ;; At most one dimension per entity may be the default.
    [:default          {:optional true} [:maybe :boolean]]])
+
+(mr/def ::curated-dimension.column-key
+  "The keys of a `::curated-dimension` that name its column, by name, so that a column key means the same on every
+  instance. A key converted from a list in the earlier format whose column is gone holds a placeholder that names no
+  column: the dimension's id as `:column`, or, when the Field of its foreign key was gone as well, `field-<id>` as
+  `:fk`.
+
+  | Where the column lives                                            | Keys                          |
+  |-------------------------------------------------------------------|-------------------------------|
+  | The Metric's own table, or the Card it is based on                | `:column`                     |
+  | Another table, reached through a foreign key                      | `:column` `:fk`               |
+  | A table joined in the Metric's query                              | `:column` `:join-alias`       |
+  | Another table, reached through a foreign key that sits in a join  | `:column` `:fk` `:join-alias` |"
+  [:map
+   ;; the column's name in its source: a Field name, or the column alias of the Card that the Metric is based on
+   [:column     ::lib.schema.common/non-blank-string]
+   ;; the name of the foreign key column that the column is reached through
+   [:fk         {:optional true} ::lib.schema.common/non-blank-string]
+   ;; the alias of the join in the Metric's query that the column comes from, or that its foreign key column does
+   [:join-alias {:optional true} ::lib.schema.common/non-blank-string]])
+
+(mr/def ::curated-dimension
+  "One entry of the curated dimension list of a Metric: a dimension that a user or an import chose, as the app DB
+  stores it. It names its column (see `::curated-dimension.column-key`) and holds what was chosen for the
+  dimension. Everything else about the dimension, such as its types, its group, its field reference and its status,
+  is computed from table metadata when the Metric is read."
+  [:merge
+   ::curated-dimension.column-key
+   [:map
+    [:id                    ::dimension-id]
+    ;; the column's name, unless an import gave the dimension another one
+    [:name                  :string]
+    ;; present only when a user or an import set it
+    [:display-name          {:optional true} ::lib.schema.common/non-blank-string]
+    [:description           {:optional true} :string]
+    [:default-temporal-unit {:optional true} ::lib.schema.temporal-bucketing/unit]
+    ;; at most one entry is the default dimension of the Metric
+    [:default               {:optional true} [:= true]]]])
 
 (mr/def ::measure
   "More or less the same as a [[metabase.measures.models.measure]], but with kebab-case keys."
@@ -1052,7 +1093,6 @@
    [:db           {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:db-id                   {:optional true} ::lib.schema.id/database]
    [:active                  {:optional true} [:maybe :boolean]]
-   [:visibility-type         {:optional true} [:maybe [:or :keyword :string]]]
    [:database-require-filter {:optional true} [:maybe :boolean]]
    [:description             {:optional true} [:maybe :string]]
    [:entity-type             {:optional true} [:maybe [:or :keyword :string]]]
@@ -1075,9 +1115,6 @@
    [:data-layer              {:optional true} [:maybe [:or :keyword :string]]]
    [:owner-email             {:optional true} [:maybe :string]]
    [:owner-user-id           {:optional true} [:maybe ::lib.schema.id/user]]
-   [:collection-id           {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:is-published            {:optional true} [:maybe :boolean]]
-   [:transform-id            {:optional true} [:maybe ::lib.schema.id/transform]]
    [:transform-target        {:optional true} [:maybe :boolean]]])
 
 (mr/def ::database
@@ -1096,13 +1133,14 @@
                                                                                             [:sequential :int]
                                                                                             [:map {:closed true} [:major :int] [:minor :int]]]]]
                                                [:cloud            {:optional true} [:maybe :boolean]]
-                                               [:single-node      {:optional true} [:maybe :boolean]]]]]
+                                               [:single-node      {:optional true} [:maybe :boolean]]
+                                               [:chained-ctes     {:optional true} [:maybe :boolean]]]]]
    [:details         {:optional true} ::lib.schema.common/database-details]
    [:engine          {:optional true} [:keyword {:decode/normalize lib.schema.common/normalize-keyword}]]
    [:features        {:optional true} [:set [:keyword {:decode/normalize lib.schema.common/normalize-keyword}]]]
    [:is-audit        {:optional true} :boolean]
    [:is-attached-dwh {:optional true} :boolean]
-   [:settings        {:optional true} [:maybe [:ref ::lib.schema.common/visualization-settings]]]
+   [:settings        {:optional true} [:maybe [:ref ::lib.schema.common/database-settings]]]
    [:name                        {:optional true} [:maybe :string]]
    [:description                 {:optional true} [:maybe :string]]
    [:timezone                    {:optional true} [:maybe :string]]

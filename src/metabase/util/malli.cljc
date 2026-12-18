@@ -2,7 +2,8 @@
   (:refer-clojure :exclude [fn defn defn- defmethod])
   (:require
    #?@(:clj
-       ([metabase.util.malli.fn :as mu.fn]
+       ([metabase.util.malli.closed-schemas]
+        [metabase.util.malli.fn :as mu.fn]
         [metabase.util.malli.defn :as mu.defn]
         [net.cgrand.macrovich :as macros]
         [potemkin :as p]))
@@ -38,7 +39,7 @@
 
 (def localized-string-schema
   "Schema for localized string."
-  #?(:clj  [:fn {:error/message "must be a localized string"}
+  #?(:clj  [:fn {:error/message "must be a localized string", :json-schema {:type "string"}}
             i18n/localized-string?]
      ;; TODO Is there a way to check if a string is being localized in CLJS, by the `ttag`?
      ;; The compiler seems to just inline the translated strings with no annotation or wrapping.
@@ -56,13 +57,36 @@
    [:items       {:optional true} [:ref ::json-schema-doc]]
    [:properties  {:optional true} [:map-of :string [:ref ::json-schema-doc]]]])
 
+(mr/def ::object
+  "An object of any class, for code that holds or prints a value and never reads into it."
+  [:fn {:error/message "an object"} some?])
+
+(mr/def ::value.object
+  [:map {:closed false, :description "a map of any keys"}])
+
+(mr/def ::value
+  "A value of a basic type: nil, a scalar, a map, or a collection of such values."
+  [:or
+   :nil
+   :boolean
+   :string
+   :keyword
+   :symbol
+   number?
+   :uuid
+   inst?
+   #?(:clj  [:fn {:error/message "a temporal value", :json-schema {:type "string", :format "date-time"}} #(instance? java.time.temporal.Temporal %)]
+      :cljs [:fn {:error/message "a temporal value", :json-schema {:type "string", :format "date-time"}} (constantly false)])
+   ::value.object
+   [:sequential [:ref ::value]]
+   [:set [:ref ::value]]])
+
 (def ^:private SchemaProperties
   "The malli schema properties [[with]] is actually asked to attach."
   [:map {:closed true}
-   [:description          {:optional true} [:or :string localized-string-schema]]
-   [:decode/api           {:optional true} ifn?]
-   [:json-schema          {:optional true} ::json-schema-doc]
-   [::mr/deliberately-open {:optional true} :boolean]])
+   [:description {:optional true} [:or :string localized-string-schema]]
+   [:decode/api  {:optional true} ifn?]
+   [:json-schema {:optional true} ::json-schema-doc]])
 
 (metabase.util.malli/defn with
   "Update a malli schema with an arbitrary map of properties"
@@ -112,13 +136,16 @@
      [multifn dispatch-value & fn-tail]
      (let [dispatch-value-symb (gensym "dispatch-value-")
            error-context-symb  (gensym "error-context-")
-           instrument? (mu.fn/instrument-ns? *ns*)]
+           level               (mu.fn/instrumentation *ns*)]
        `(let [~dispatch-value-symb ~dispatch-value
-              ~error-context-symb  {:fn-name        '~(or (some-> (resolve multifn) symbol)
-                                                          (symbol multifn))
-                                    :dispatch-value ~dispatch-value-symb}
-              f#                   ~(if instrument?
-                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail))
+              ~error-context-symb  ~(mu.fn/instrumented-error-context
+                                     {:fn-name        (list 'quote (or (some-> (resolve multifn) symbol)
+                                                                       (symbol multifn)))
+                                      :dispatch-value dispatch-value-symb}
+                                     level)
+              f#                   ~(if level
+                                      (mu.fn/instrumented-fn-form error-context-symb :clj (mu.fn/parse-fn-tail fn-tail)
+                                                                  {:args-only? (= level :args-only)})
                                       (mu.fn/deparameterized-fn-form :clj (mu.fn/parse-fn-tail fn-tail)))]
           (.addMethod ~(vary-meta multifn assoc :tag 'clojure.lang.MultiFn)
                       ~dispatch-value-symb
@@ -172,9 +199,32 @@
       :and (some map-schema-keys (mc/children schema))
       nil)))
 
+(core/defn never
+  "A schema that never validates, with `properties` such as its `:error/message`, and whose JSON Schema accepts nothing."
+  ([]
+   (never {}))
+  ([properties]
+   [:fn (merge {:json-schema {:not {}}} properties) (constantly false)]))
+
 (core/defn refuse
   "A schema that never validates; its `:decode/api` throws a 400 with `(message-fn)`. Intended as the last branch of
   an `[:or ...]`."
   [message-fn]
-  [:fn {:decode/api (core/fn [_] (throw (ex-info (message-fn) {:status-code 400})))}
-   (constantly false)])
+  (never {:decode/api (core/fn [_] (throw (ex-info (message-fn) {:status-code 400})))}))
+
+(metabase.util.malli/defn map-of
+  "A closed `:map` schema of `properties`, a map from key to schema: the `required` ones can't be nil, the `optional`
+  ones can be missing or nil, and the `optional-not-nil` ones can be missing but not nil."
+  [properties :- :map
+   {:keys [required optional optional-not-nil]}
+   :- [:map {:closed true}
+       [:required         {:optional true} [:sequential :keyword]]
+       [:optional         {:optional true} [:sequential :keyword]]
+       [:optional-not-nil {:optional true} [:sequential :keyword]]]]
+  (let [schema (core/fn [k]
+                 (or (get properties k)
+                     (throw (ex-info (str "No such property: " k) {:key k}))))]
+    (-> [:map {:closed true}]
+        (into (for [k required] [k (schema k)]))
+        (into (for [k optional-not-nil] [k {:optional true} (schema k)]))
+        (into (for [k optional] [k {:optional true} [:maybe (schema k)]])))))

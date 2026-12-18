@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import { type JSX, useMemo } from "react";
 import { t } from "ttag";
@@ -96,7 +97,7 @@ export const ParametersSettings = ({
                 <h3>
                   {parameter.name}
                   {parameter.required && (
-                    <Text color="feedback-negative" component="span">
+                    <Text c="feedback-negative" component="span">
                       &nbsp;*
                     </Text>
                   )}

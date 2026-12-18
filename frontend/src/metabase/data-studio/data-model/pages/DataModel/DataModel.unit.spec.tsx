@@ -24,8 +24,8 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { Link } from "metabase/common/components/Link";
-import { getRawTableFieldId } from "metabase/metadata/utils/field";
 import { Route, redirect } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { checkNotNull } from "metabase/utils/types";
@@ -95,10 +95,6 @@ const ORDERS_QUANTITY_FIELD = createOrdersQuantityField({
       name: "Quantity",
     }),
   ],
-  remappings: [
-    [1, "1 remapped"],
-    [2, "2 remapped"],
-  ],
 });
 
 const ORDERS_TABLE = createOrdersTable({
@@ -109,7 +105,7 @@ const ORDERS_TABLE = createOrdersTable({
     ORDERS_DISCOUNT_FIELD,
     ORDERS_QUANTITY_FIELD,
   ],
-  visibility_type: "technical",
+  data_layer: "hidden",
 });
 
 const PRODUCTS_ID_FIELD = createProductsIdField();
@@ -166,7 +162,7 @@ const JSON_FIELD_NESTED = createMockField({
   id: 2,
   name: "version",
   display_name: "Version",
-  parent_id: getRawTableFieldId(JSON_FIELD_ROOT),
+  parent_id: JSON_FIELD_ROOT.id,
   nfc_path: ["JSON", "version"],
 });
 
@@ -240,7 +236,7 @@ async function setup({
   waitForDatabase = true,
   waitForTable = true,
 }: SetupOpts = {}) {
-  setupDatabasesEndpoints(databases, { hasSavedQuestions: false });
+  setupDatabasesEndpoints(databases);
   setupCardDataset();
   setupTablesBulkEndpoints();
   setupUsersEndpoints([createMockUserListResult()]);
@@ -256,9 +252,7 @@ async function setup({
 
   if (unauthorizedField) {
     setupUnauthorizedFieldEndpoint(unauthorizedField);
-    setupUnauthorizedFieldValuesEndpoints(
-      getRawTableFieldId(unauthorizedField),
-    );
+    setupUnauthorizedFieldValuesEndpoints(unauthorizedField.id);
   }
 
   const { router } = renderWithProviders(
@@ -318,6 +312,10 @@ describe("DataModel", () => {
   beforeEach(() => {
     // so the virtual list renders correctly in the tests
     mockGetBoundingClientRect();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it("should show empty state by default", async () => {
@@ -880,7 +878,7 @@ describe("DataModel", () => {
           schemaName: JSON_TABLE.schema,
           tableId: JSON_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(JSON_FIELD_ROOT),
+          fieldId: JSON_FIELD_ROOT.id,
         },
       });
 
@@ -894,7 +892,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_DISCOUNT_FIELD),
+          fieldId: ORDERS_DISCOUNT_FIELD.id,
         },
       });
 
@@ -908,7 +906,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_ID_FIELD),
+          fieldId: ORDERS_ID_FIELD.id,
         },
       });
 
@@ -928,7 +926,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_DISCOUNT_FIELD),
+          fieldId: ORDERS_DISCOUNT_FIELD.id,
         },
       });
 
@@ -957,7 +955,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_PRODUCT_ID_FIELD),
+          fieldId: ORDERS_PRODUCT_ID_FIELD.id,
         },
         unauthorizedField: PRODUCTS_ID_FIELD,
       });
@@ -972,7 +970,7 @@ describe("DataModel", () => {
       await setup({
         fieldValues: [
           createMockFieldValues({
-            field_id: getRawTableFieldId(ORDERS_QUANTITY_FIELD),
+            field_id: ORDERS_QUANTITY_FIELD.id,
             values: [
               [1, "1 remapped"],
               [2, "2 remapped"],
@@ -984,7 +982,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_QUANTITY_FIELD),
+          fieldId: ORDERS_QUANTITY_FIELD.id,
         },
       });
 
@@ -1011,7 +1009,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_QUANTITY_FIELD),
+          fieldId: ORDERS_QUANTITY_FIELD.id,
         },
         hasFieldValuesAccess: false,
         unauthorizedField: ORDERS_QUANTITY_FIELD,
@@ -1035,7 +1033,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_ID_FIELD),
+          fieldId: ORDERS_ID_FIELD.id,
         },
       });
 
@@ -1061,7 +1059,7 @@ describe("DataModel", () => {
           schemaName: ORDERS_TABLE.schema,
           tableId: ORDERS_TABLE.id,
           tab: "field",
-          fieldId: getRawTableFieldId(ORDERS_ID_FIELD),
+          fieldId: ORDERS_ID_FIELD.id,
         },
       });
 
@@ -1126,6 +1124,7 @@ describe("DataModel", () => {
     });
 
     it("should navigate to new segment page when clicking New segment", async () => {
+      const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
       const { router } = await setup();
 
       await userEvent.click(
@@ -1139,6 +1138,57 @@ describe("DataModel", () => {
       expect(router?.location.pathname).toBe(
         `/data-studio/data/database/${ORDERS_TABLE.db_id}/schema/${ORDERS_TABLE.db_id}:${ORDERS_TABLE.schema}/table/${ORDERS_TABLE.id}/segments/new`,
       );
+      expect(trackSimpleEvent).toHaveBeenCalledWith({
+        event: "segment_create_started",
+        triggered_from: "data_studio_segments",
+        target_id: ORDERS_TABLE.id,
+      });
+    });
+
+    it("should switch between the Fields and Segments tabs through the URL", async () => {
+      const { router } = await setup();
+      const tableUrl = `/data-studio/data/database/${ORDERS_TABLE.db_id}/schema/${ORDERS_TABLE.db_id}:${ORDERS_TABLE.schema}/table/${ORDERS_TABLE.id}`;
+
+      await userEvent.click(
+        await findTablePickerTable(ORDERS_TABLE.display_name),
+      );
+      await waitForLoaderToBeRemoved();
+
+      await userEvent.click(screen.getByRole("tab", { name: /Segments/i }));
+      expect(router?.location.pathname).toBe(`${tableUrl}/segments`);
+      expect(screen.getByRole("tab", { name: /Segments/i })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.getByText("No segments yet")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: /Fields/i }));
+      expect(router?.location.pathname).toBe(`${tableUrl}/field`);
+      expect(screen.getByRole("tab", { name: /Fields/i })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.queryByText("No segments yet")).not.toBeInTheDocument();
+    });
+
+    it("should open the Segments tab when the page loads on its URL", async () => {
+      await setup({
+        initialRoute: Urls.dataStudioData({
+          databaseId: ORDERS_TABLE.db_id,
+          schemaName: ORDERS_TABLE.schema,
+          tableId: ORDERS_TABLE.id,
+          tab: "segments",
+        }),
+      });
+
+      expect(
+        await screen.findByRole("tab", { name: /Segments/i }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: /Fields/i })).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
+      expect(screen.getByText("No segments yet")).toBeInTheDocument();
     });
   });
 });

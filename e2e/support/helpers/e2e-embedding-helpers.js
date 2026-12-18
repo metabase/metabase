@@ -188,8 +188,22 @@ function getIframeUrl() {
   return cy.document().then((doc) => {
     const iframe = doc.querySelector("iframe");
 
-    return iframe.src;
+    return convertPreviewUrlToSignedEmbedUrl(iframe.src);
   });
+}
+
+// The wizard preview URL has an unsigned token. We sign it with the test secret,
+// so the test can open it as a public embed.
+async function convertPreviewUrlToSignedEmbedUrl(previewUrl) {
+  const url = new URL(previewUrl);
+  const token = url.pathname.split("/").pop();
+  const signedToken = await new jose.SignJWT(jose.decodeJwt(token))
+    .setProtectedHeader({ alg: "HS256" })
+    .setExpirationTime("10m")
+    .sign(new TextEncoder().encode(METABASE_SECRET_KEY));
+
+  url.pathname = url.pathname.replace(token, signedToken);
+  return url.toString();
 }
 
 /**
@@ -277,7 +291,7 @@ export function openLegacyStaticEmbeddingModal({
 }
 
 export function closeStaticEmbeddingModal() {
-  modal().icon("close").click();
+  modal().findByLabelText("Close").click();
 }
 
 /**

@@ -58,16 +58,7 @@ function getInitialRoute(page: Page) {
   }
 }
 
-const setup = async ({
-  aiFeaturesEnabled = true,
-  enableEmbedding = false,
-  contentVerification = false,
-  initialRoute,
-  isConfigured = true,
-  metabots = buildDefaultMetabots(),
-  collections = defaultSeedCollections,
-  page = "ai-features",
-}: {
+type SetupOpts = {
   aiFeaturesEnabled?: boolean;
   enableEmbedding?: boolean;
   contentVerification?: boolean;
@@ -78,7 +69,18 @@ const setup = async ({
     typeof setupCollectionByIdEndpoint
   >[0]["collections"];
   page?: Page;
-} = {}) => {
+};
+
+const setup = async ({
+  aiFeaturesEnabled = true,
+  enableEmbedding = false,
+  contentVerification = false,
+  initialRoute,
+  isConfigured = true,
+  metabots = buildDefaultMetabots(),
+  collections = defaultSeedCollections,
+  page = "ai-features",
+}: SetupOpts = {}) => {
   const tokenFeatures = createMockTokenFeatures({
     embedding_sdk: enableEmbedding,
     content_verification: contentVerification,
@@ -89,7 +91,6 @@ const setup = async ({
 
   const settings = createMockSettings({
     "ai-features-enabled?": aiFeaturesEnabled,
-    "agent-api-enabled?": true,
     "embedded-metabot-enabled?": true,
     "llm-metabot-configured?": isConfigured,
     "llm-metabot-provider": null,
@@ -172,7 +173,6 @@ describe("AISettingsPage", () => {
     expect(screen.getByText("Metabot settings")).toBeInTheDocument();
     expect(screen.getByText("Enable Metabot")).toBeInTheDocument();
     expect(screen.queryByText("MCP server")).not.toBeInTheDocument();
-    expect(screen.queryByText("Agent API")).not.toBeInTheDocument();
 
     expect(
       screen.getByText("Enable Metabot", {
@@ -191,7 +191,6 @@ describe("AISettingsPage", () => {
     ).toEqual(
       expect.arrayContaining([
         "https://www.metabase.com/docs/latest/ai/mcp.html",
-        "https://www.metabase.com/docs/latest/ai/agent-api.html",
       ]),
     );
   });
@@ -210,7 +209,6 @@ describe("AISettingsPage", () => {
     await setup({ page: "mcp", isConfigured: false });
 
     expect(screen.getByRole("switch", { name: "MCP server" })).toBeEnabled();
-    expect(screen.getByRole("switch", { name: "Agent API" })).toBeEnabled();
   });
 
   it("disables MCP settings when all AI features are disabled", async () => {
@@ -221,7 +219,6 @@ describe("AISettingsPage", () => {
         selector: '[aria-disabled="true"] *',
       }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Agent API" })).toBeDisabled();
   });
 
   it.each([FIXED_METABOT_ENTITY_IDS.EMBEDDED, "2"])(

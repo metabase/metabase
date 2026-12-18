@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
+import { setupDashboardCreationEndpoints } from "__support__/server-mocks";
 import { getScrollIntoViewMock, screen, waitFor, within } from "__support__/ui";
 import type { ChecklistItemValue } from "metabase/redux/store";
 
@@ -102,6 +103,27 @@ describe("Onboarding", () => {
     expect(queryItemControl).toHaveAttribute("aria-expanded", "true");
 
     expect(scrollIntoViewMock).not.toHaveBeenCalled();
+  });
+
+  it("should let non-admins access this page", async () => {
+    setup({ isAdmin: false });
+
+    expect(
+      screen.getByRole("heading", { name: "Explore your data" }),
+    ).toBeVisible();
+    const queryText = await within(getItem("query")).findByText(
+      /to create a question in natural language/,
+    );
+    expect(queryText).toBeVisible();
+
+    await userEvent.click(getItemControl("Create a dashboard"));
+
+    const dashboardText = await within(getItem("dashboard")).findByText(
+      /You can present questions, text, and links on a dashboard/,
+    );
+    // The panel shows once the expand animation starts on the next frame
+    await waitFor(() => expect(dashboardText).toBeVisible());
+    expect(queryText).not.toBeVisible();
   });
 
   it("should fall back to the default item when the remembered item is hidden", () => {
@@ -277,11 +299,9 @@ describe("Onboarding", () => {
       ).toBeInTheDocument();
     });
 
-    // The modal itself is rendered by the app-level host, outside this page.
-    it("'dashboard' item CTA should request the new dashboard modal", async () => {
-      const { store } = setup({ openItem: "dashboard" });
-
-      expect(store.getState().modal.id).toBeNull();
+    it("'dashboard' item CTA opens dashboard creation", async () => {
+      setupDashboardCreationEndpoints();
+      setup({ openItem: "dashboard" });
 
       await userEvent.click(
         within(screen.getByTestId("dashboard-cta")).getByRole("button", {
@@ -289,7 +309,9 @@ describe("Onboarding", () => {
         }),
       );
 
-      expect(store.getState().modal.id).toBe("dashboard");
+      expect(
+        await screen.findByRole("dialog", { name: "New dashboard" }),
+      ).toBeInTheDocument();
     });
 
     it("'dashboard' CTA should not render without collection write access", () => {

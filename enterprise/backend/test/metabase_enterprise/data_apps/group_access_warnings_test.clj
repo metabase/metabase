@@ -4,11 +4,15 @@
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase.collections.models.collection.root :as collection.root]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.test :as mt]
+   [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -18,7 +22,8 @@
   `table-ids`."
   [table-ids f]
   (data-apps.tu/with-published-tables! [(mt/id :venues)]
-    (mt/with-temp [:model/DataApp app {:name "birds" :display_name "Birds" :bundle_path "birds.js"}
+    (mt/with-temp [:model/Collection {app-coll-id :id} {:namespace :data-apps}
+                   :model/DataApp app {:resource_collection_id app-coll-id}
                    :model/Card card {:collection_id (:resource_collection_id app) :dataset_query (data-apps.tu/venues-query)}]
       (mt/with-model-cleanup [:model/Dependency]
         (when (seq table-ids)
@@ -33,22 +38,21 @@
   [[app-sym table-ids] & body]
   `(do-with-app-reading! ~table-ids (fn [~app-sym] ~@body)))
 
-(defn- do-with-query-action!
-  "Call `f` with a query action running `sql` in the collection with `collection-id`."
-  [collection-id sql f]
-  (mt/with-temp [:model/Action {action-id :id} {:type :query :name "Run" :collection_id collection-id}
-                 :model/QueryAction _ {:action_id     action-id
-                                       :database_id   (mt/id)
-                                       :dataset_query (lib/native-query (mt/metadata-provider) sql)}]
+(defn- do-with-implicit-action!
+  "Call `f` with an implicit action of no model that deletes from the Table with `table-id`, in the collection with
+  `collection-id`."
+  [collection-id table-id f]
+  (mt/with-temp [:model/Action         {action-id :id} {:type :implicit :name "Delete" :collection_id collection-id}
+                 :model/ImplicitAction _               {:action_id action-id :kind "row/delete" :table_id table-id}]
     (f)))
 
 (deftest group-permission-warnings-walk-the-dependency-graph-test
   (testing "the warnings list the tables a question reads, the tables only a Library metric it aggregates reads, and the
-            tables a query action writes"
+            table an implicit action writes"
     (mt/with-premium-features #{:data-apps :advanced-permissions :dependencies}
       (mt/with-no-data-perms-for-all-users!
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-          (data-apps.tu/with-published-tables! [(mt/id :orders) (mt/id :venues)]
+          (data-apps.tu/with-published-tables! [(mt/id :orders) (mt/id :venues) (mt/id :checkins)]
             (data-apps.tu/do-with-library!
              (fn [{:keys [metrics-id]}]
                (let [mp (mt/metadata-provider)]
@@ -59,8 +63,9 @@
                                                                               ;; CATEGORIES is reached only through this metric
                                                                               (lib/aggregate venues (lib/distinct (some #(when (= (mt/id :categories :name) (:id %)) %)
                                                                                                                         (lib/visible-columns venues)))))}
+                                :model/Collection {app-coll-id :id} {:namespace :data-apps}
                                 :model/DataApp {collection-id :resource_collection_id :as app}
-                                {:name "birds" :display_name "Birds" :bundle_path "birds.js"}
+                                {:resource_collection_id app-coll-id}
                                 :model/Card _ {:collection_id collection-id
                                                :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :orders)))}
                                 :model/PermissionsGroup group {}]
@@ -68,8 +73,8 @@
                      (mt/with-temp [:model/Card _ {:collection_id collection-id
                                                    :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                                                                       (lib/aggregate (lib.metadata/metric mp metric-id)))}]
-                       (do-with-query-action!
-                        collection-id "DELETE FROM CHECKINS WHERE ID = 1"
+                       (do-with-implicit-action!
+                        collection-id (mt/id :checkins)
                         (fn []
                           (deps.test/synchronously-run-dependency-job!)
                           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
@@ -79,47 +84,6 @@
                                                      {:id (mt/id :orders)} {:id (mt/id :venues)}]}]
                                   (group-access/permission-warnings app)))))))))))))))))
 
-(deftest group-permission-warnings-include-tables-in-optional-clauses-test
-  (testing "the tables an optional clause of a query action names count, whether or not its parameter is set"
-    (mt/with-premium-features #{:data-apps :advanced-permissions :dependencies}
-      (mt/with-no-data-perms-for-all-users!
-        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-          (doseq [sql ["UPDATE VENUES SET NAME = 'x' [[WHERE ID IN (SELECT VENUE_ID FROM CHECKINS WHERE ID = {{id}})]]"
-                       "UPDATE VENUES v SET NAME = 'x' WHERE v.ID IN (SELECT v2.ID FROM VENUES v2 [[JOIN CHECKINS c ON c.VENUE_ID = v2.ID AND c.ID = {{id}}]])"]]
-            (testing sql
-              (mt/with-temp [:model/DataApp {collection-id :resource_collection_id :as app}
-                             {:name "birds" :display_name "Birds" :bundle_path "birds.js"}
-                             :model/PermissionsGroup group {}]
-                (do-with-query-action!
-                 collection-id sql
-                 (fn []
-                   (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
-                   (group-access/add-groups! app [(:id group)])
-                   (deps.test/synchronously-run-dependency-job!)
-                   (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :checkins)} {:id (mt/id :venues)}]}]
-                           (group-access/permission-warnings app)))))))))))))
-
-(deftest group-permission-warnings-follow-snippet-edit-test
-  (testing "after a snippet edit and the jobs, the warnings list the tables of the snippet's new SQL in a query action"
-    (mt/test-helpers-set-global-values!
-      (mt/with-premium-features #{:data-apps :advanced-permissions :dependencies}
-        (mt/with-no-data-perms-for-all-users!
-          (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus :model/AnalysisFinding]
-            (mt/with-temp [:model/NativeQuerySnippet snippet {:name "birds source" :content "VENUES"}
-                           :model/DataApp {collection-id :resource_collection_id :as app}
-                           {:name "birds" :display_name "Birds" :bundle_path "birds.js"}
-                           :model/PermissionsGroup group {}]
-              (do-with-query-action!
-               collection-id "DELETE FROM {{snippet: birds source}} WHERE ID = 1"
-               (fn []
-                 (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
-                 (group-access/add-groups! app [(:id group)])
-                 (deps.test/synchronously-run-dependency-job!)
-                 (t2/update! :model/NativeQuerySnippet (:id snippet) {:content "CHECKINS"})
-                 (deps.test/synchronously-run-dependency-job!)
-                 (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :checkins)}]}]
-                         (group-access/permission-warnings app))))))))))))
-
 (deftest group-permission-warnings-exclude-inactive-tables-test
   (mt/with-premium-features #{:data-apps :advanced-permissions}
     (mt/with-no-data-perms-for-all-users!
@@ -128,7 +92,7 @@
           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
           (group-access/add-groups! app [(:id group)])
           (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
-            (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:visibility_type :hidden}
+            (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:data_layer :hidden}
               ;; exclude inactive tables, but keep active visible and hidden tables.
               ;; permissions editor also follow this filtering.
               (is (=? [{:group_id (:id group)
@@ -149,10 +113,10 @@
 (deftest group-permission-warnings-ignore-groups-without-access-test
   (mt/with-premium-features #{:data-apps :advanced-permissions :sandboxes}
     (mt/with-no-data-perms-for-all-users!
-      (with-app-reading! [_app [(mt/id :venues) (mt/id :orders)]]
+      (with-app-reading! [app [(mt/id :venues) (mt/id :orders)]]
         (mt/with-temp [:model/PermissionsGroup group {}]
           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
-          (is (= [] (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings"))))))))
+          (is (= [] (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
 
 (deftest group-permission-warnings-include-inherited-access-test
   (mt/with-premium-features #{:data-apps :advanced-permissions :sandboxes}
@@ -164,7 +128,7 @@
           (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/view-data :unrestricted)
           (is (=? [{:group_id (:id group)
                     :missing_tables [{:id (mt/id :orders) :name "Orders" :database_id (mt/id)}]}]
-                  (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings"))))))))
+                  (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
 
 (deftest group-permission-warnings-preserve-permissions-test
   (mt/with-premium-features #{:data-apps :advanced-permissions :sandboxes}
@@ -174,7 +138,7 @@
           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
           (group-access/add-groups! app [(:id group)])
           (let [before (t2/select :model/DataPermissions)]
-            (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings")
+            (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings"))
             (is (= before (t2/select :model/DataPermissions)))))))))
 
 (deftest group-permission-warnings-include-direct-access-test
@@ -186,7 +150,7 @@
           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
           (perms/set-table-permission! (:id group) (mt/id :venues) :perms/view-data :unrestricted)
           (perms/set-table-permission! (:id group) (mt/id :orders) :perms/view-data :unrestricted)
-          (is (= [] (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings"))))))))
+          (is (= [] (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
 
 (deftest group-permission-warnings-include-sandbox-access-test
   (mt/with-premium-features #{:data-apps :advanced-permissions :sandboxes}
@@ -200,13 +164,13 @@
                                               {"PUBLIC" {(mt/id :venues) :unrestricted
                                                          (mt/id :orders) :sandboxed}})
                                     (assoc :sandboxes [{:group_id (:id group) :table_id (mt/id :orders)}])))
-          (is (= [] (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings")))
+          (is (= [] (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings"))))
           (mt/user-http-request :crowberto :put 200 "permissions/graph"
                                 (assoc-in (data-perms.graph/api-graph)
                                           [:groups (:id group) (mt/id) :view-data "PUBLIC" (mt/id :orders)]
                                           :blocked))
           (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :orders)}]}]
-                  (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings"))))))))
+                  (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
 
 (deftest group-permission-warnings-require-admin-test
   (mt/with-premium-features #{:data-apps :advanced-permissions :sandboxes}
@@ -214,7 +178,7 @@
       (with-app-reading! [app [(mt/id :venues) (mt/id :orders)]]
         (mt/with-temp [:model/PermissionsGroup group {}]
           (group-access/add-groups! app [(:id group)])
-          (mt/user-http-request :rasta :get 403 "ee/apps/birds/group-permission-warnings"))))))
+          (mt/user-http-request :rasta :get 403 (data-apps.tu/app-url app "group-permission-warnings")))))))
 
 (deftest group-permission-warnings-without-dependencies-test
   (mt/with-premium-features #{:data-apps :advanced-permissions :sandboxes}
@@ -222,7 +186,7 @@
       (with-app-reading! [app []]
         (mt/with-temp [:model/PermissionsGroup group {}]
           (group-access/add-groups! app [(:id group)])
-          (is (= [] (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings"))))))))
+          (is (= [] (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
 
 (deftest group-permission-warnings-missing-app-test
   (mt/with-premium-features #{:data-apps}
@@ -237,8 +201,8 @@
           (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
           (perms/set-database-permission! (:id other-group) (mt/id) :perms/view-data :unrestricted)
           (group-access/add-groups! app [(:id group)])
-          (perms/add-user-to-group! (mt/user->id :rasta) (:id group))
-          (perms/add-user-to-group! (mt/user->id :rasta) (:id other-group))
+          (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group (:id group)}])
+          (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group (:id other-group)}])
           (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :venues)}]}]
                   (group-access/permission-warnings app))))))))
 
@@ -253,13 +217,13 @@
                                     (assoc-in [:groups (:id group) (mt/id) :view-data] :impersonated)
                                     (assoc :impersonations [{:group_id (:id group) :db_id (mt/id)
                                                              :attribute "role"}])))
-          (is (= [] (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings")))
+          (is (= [] (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings"))))
           (mt/user-http-request :crowberto :put 200 "permissions/graph"
                                 (assoc-in (data-perms.graph/api-graph)
                                           [:groups (:id group) (mt/id) :view-data]
                                           :blocked))
           (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :venues)}]}]
-                  (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings"))))))))
+                  (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
 
 (deftest group-permission-warning-lookups-are-batched-test
   (mt/with-no-data-perms-for-all-users!
@@ -280,8 +244,8 @@
     (mt/with-temp [:model/PermissionsGroup group {}]
       (group-access/add-groups! app [(:id group)])
       (mt/with-premium-features #{}
-        (mt/user-http-request :crowberto :get 402 "ee/apps/birds/group-permission-warnings")
-        (mt/user-http-request :rasta :get 402 "ee/apps/birds/group-permission-warnings")))))
+        (mt/user-http-request :crowberto :get 402 (data-apps.tu/app-url app "group-permission-warnings"))
+        (mt/user-http-request :rasta :get 402 (data-apps.tu/app-url app "group-permission-warnings"))))))
 
 (deftest group-permission-warning-lookups-exclude-unrelated-permissions-test
   (mt/with-temp [:model/Database other-db {}
@@ -317,8 +281,8 @@
                      :model/Table owls {:db_id (:id aviary) :name "owls" :display_name "Owls" :schema "PUBLIC"}
                      :model/Table albatrosses {:db_id (:id zoo) :name "albatrosses"
                                                :display_name "Albatrosses" :schema nil}
-                     :model/TableUserSettings _ {:table_id (:id finches) :display_name "Finches"}
                      :model/PermissionsGroup group {}]
+        (table-user-settings/upsert-table-user-settings! finches {:display_name "Finches"})
         (with-app-reading! [app [(:id albatrosses) (:id owls) (:id finches)]]
           (doseq [group-id [(:id (perms/all-users-group)) (:id group)]
                   database-id [(:id aviary) (:id zoo)]]
@@ -330,5 +294,100 @@
                                     {:id (:id owls) :name "Owls" :schema "PUBLIC"
                                      :database_id (:id aviary) :database_name "Aviary"}
                                     {:id (:id albatrosses) :name "Albatrosses" :schema nil
-                                     :database_id (:id zoo) :database_name "Zoo"}]}]
-                 (mt/user-http-request :crowberto :get 200 "ee/apps/birds/group-permission-warnings"))))))))
+                                     :database_id (:id zoo) :database_name "Zoo"}]
+                   :missing_actions []}]
+                 (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
+
+(deftest tenant-group-warnings-do-not-inherit-internal-access-test
+  (mt/with-premium-features #{:data-apps :tenants :advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-perm-for-group-and-table! (perms/all-external-users-group) (mt/id :venues) :perms/view-data :blocked
+        (with-app-reading! [app [(mt/id :venues)]]
+          (mt/with-temp [:model/PermissionsGroup group {:is_tenant_group true}]
+            (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
+            (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/view-data :unrestricted)
+            (group-access/add-groups! app [(:id group)])
+            (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :venues)}]}]
+                    (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings"))))
+            (mt/with-perm-for-group-and-table! (perms/all-external-users-group) (mt/id :venues) :perms/view-data :unrestricted
+              (is (= [] (group-access/permission-warnings app))))
+            (perms/set-table-permission! group (mt/id :venues) :perms/view-data :unrestricted)
+            (is (= [] (group-access/permission-warnings app)))))))))
+
+(deftest group-permission-warnings-list-opted-in-actions-test
+  (mt/with-premium-features #{:data-apps :advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (with-app-reading! [app []]
+        (mt/with-temp [:model/PermissionsGroup group {}
+                       :model/Collection {collection-id :id} {:name "Shop actions" :namespace :data-actions}
+                       :model/Action {action-id :id} {:type :implicit :name "Refund" :collection_id collection-id}
+                       :model/Action {archived-id :id} {:type :implicit :name "Old" :collection_id collection-id :archived true}
+                       :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}
+                       :model/DataAppAction _ {:data_app_id (:id app) :action_id archived-id}]
+          (group-access/add-groups! app [(:id group)])
+          (let [warnings #(mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings"))]
+            (testing "a group that can't read the collection of an unarchived action the app opts in to can't run it"
+              (is (= [{:group_id        (:id group)
+                       :missing_tables  []
+                       :missing_actions [{:id              action-id
+                                          :name            "Refund"
+                                          :collection_id   collection-id
+                                          :collection_name "Shop actions"}]}]
+                     (warnings))))
+            (testing "read access to the collection clears the warning, as the group's own or that of All Users"
+              (doseq [reader [group (perms/all-users-group)]]
+                (perms/grant-collection-read-permissions! reader collection-id)
+                (is (= [] (warnings)))
+                (perms/revoke-collection-permissions! reader collection-id)
+                (is (= 1 (count (warnings))))))))))))
+
+(deftest group-permission-warnings-list-actions-in-root-test
+  (mt/with-premium-features #{:data-apps :advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (with-app-reading! [app []]
+        (let [root (assoc collection.root/root-collection :namespace :data-actions)]
+          (mt/with-temp [:model/PermissionsGroup group {}
+                         :model/Action {action-id :id} {:type :implicit :name "Refund"}
+                         :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}]
+            (mt/with-model-cleanup [:model/Permissions]
+              (perms/revoke-collection-permissions! (perms/all-users-group) root)
+              (group-access/add-groups! app [(:id group)])
+              (is (= [{:id action-id :name "Refund" :collection_id nil :collection_name nil}]
+                     (:missing_actions (first (group-access/permission-warnings app)))))
+              (perms/grant-collection-read-permissions! group root)
+              (is (= [] (group-access/permission-warnings app))))))))))
+
+(deftest group-permission-warnings-include-tables-of-opted-in-actions-test
+  (mt/with-premium-features #{:data-apps :advanced-permissions :dependencies}
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+        (with-app-reading! [app []]
+          (mt/with-temp [:model/PermissionsGroup group {}
+                         :model/Action {action-id :id} {:type :implicit :name "Delete"}
+                         :model/ImplicitAction _ {:action_id action-id :kind "row/delete" :table_id (mt/id :checkins)}
+                         :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}]
+            (deps.test/synchronously-run-dependency-job!)
+            (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
+            (group-access/add-groups! app [(:id group)])
+            (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :checkins)} {:id (mt/id :venues)}]}]
+                    (group-access/permission-warnings app)))))))))
+
+(deftest opted-in-action-warning-lookups-are-batched-test
+  (with-app-reading! [app []]
+    (mt/with-temp [:model/PermissionsGroup group {}]
+      (group-access/add-groups! app [(:id group)])
+      (let [statements (fn [n]
+                         (mt/with-temp [:model/Collection {a :id} {:namespace :data-actions}
+                                        :model/Collection {b :id} {:namespace :data-actions}]
+                           (let [action-ids (t2/insert-returning-pks! :model/Action
+                                                                      (for [i (range n)]
+                                                                        {:type :implicit :name (str "Action " i)
+                                                                         :collection_id (if (even? i) a b)}))]
+                             (try
+                               (t2/insert! :model/DataAppAction
+                                           (for [id action-ids] {:data_app_id (:id app) :action_id id}))
+                               (is (= n (count (:missing_actions (first (group-access/permission-warnings app))))))
+                               (events.tu/statement-count! #(group-access/permission-warnings app))
+                               (finally
+                                 (t2/delete! :model/Action :id [:in action-ids]))))))]
+        (is (= (statements 2) (statements 6)))))))

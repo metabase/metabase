@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import _ from "underscore";
 
 import { Badge, Box } from "metabase/ui";
@@ -34,7 +35,7 @@ const ChartSettingsWidgetList = ({
       return (
         <div key={`group-${groupIndex}`}>
           {group && (
-            <Badge color="brand" mb="xl" ml="xl" size="sm" variant="light">
+            <Badge color="brand" mb="xl" ml="xl" size="lg" variant="light">
               {group}
             </Badge>
           )}

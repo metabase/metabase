@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouse-schema.models.field-values-test
+(ns metabase.warehouse-schema.models.field-values-test
   "Tests for specific behavior related to FieldValues and functions in
   the [[metabase.warehouse-schema.models.field-values]] namespace."
   (:require
@@ -6,9 +6,14 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.events.test-util :as events.tu]
+   [metabase.lib.core :as lib]
+   [metabase.models.interface :as mi]
    [metabase.query-processor :as qp]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -16,8 +21,10 @@
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
@@ -174,7 +181,7 @@
 
 (defn distinct-field-values
   [id]
-  (field-values/distinct-values (t2/select-one :model/Field id)))
+  (field-values/distinct-values (t2/select-one :model/Field :id id)))
 
 (deftest distinct-values-test
   (testing "Correctly get distinct field values for text fields"
@@ -184,14 +191,14 @@
     (is (= {:values [[1] [2] [3] [4] [5]]}
            (distinct-field-values (mt/id :reviews :rating))))))
 
-(deftest clear-field-values-for-field!-test
+(deftest delete-field-values-of-fields-test
   (mt/with-temp [:model/Database    {database-id :id} {}
                  :model/Table       {table-id :id} {:db_id database-id}
                  :model/Field       {field-id :id} {:table_id table-id}
                  :model/FieldValues _              {:field_id field-id :values "[1, 2, 3]"}]
     (is (= [1 2 3]
            (t2/select-one-fn :values :model/FieldValues, :field_id field-id)))
-    (field-values/clear-field-values-for-field! field-id)
+    (field-values/delete-field-values! (field-values/ids-of-fields [field-id]))
     (is (= nil
            (t2/select-one-fn :values :model/FieldValues, :field_id field-id)))))
 
@@ -200,7 +207,7 @@
       (select-keys [:values :human_readable_values])))
 
 (defn- sync-and-find-values! [db field-values-id]
-  (sync/sync-database! (t2/select-one :model/Database (u/the-id db)))
+  (sync/sync-database! (:id (t2/select-one :model/Database :id (u/the-id db))))
   (find-values field-values-id))
 
 (deftest implicit-deduplication-test
@@ -258,7 +265,7 @@
                                              :hash_key "random-hash"}]
           (is (= :full (:type (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :categories :name))))))))
       (testing "if an old FieldValues Exists, make sure we still return the full FieldValues and update last_used_at"
-        (t2/query-one {:update :metabase_fieldvalues
+        (t2/query-one {:update (t2/table-name :model/FieldValues)
                        :where [:and
                                [:= :field_id (mt/id :categories :name)]
                                [:= :type "full"]]
@@ -431,7 +438,7 @@
   (testing "If FieldValues were saved as a map, normalize them to a sequence on the way out"
     (mt/with-temp [:model/FieldValues fv {:field_id (mt/id :venues :id)
                                           :values   (json/encode ["1" "2" "3"])}]
-      (is (t2/query-one {:update :metabase_fieldvalues
+      (is (t2/query-one {:update (t2/table-name :model/FieldValues)
                          :set    {:human_readable_values (json/encode {"1" "a", "2" "b", "3" "c"})}
                          :where  [:= :id (:id fv)]}))
       (is (= ["a" "b" "c"]
@@ -456,14 +463,14 @@
                                           :is_full_sync true
                                           :details      "{\"db\": \"mem:temp\"}"}]
          ;; Sync the database so we have the new table and it's fields
-         (sync/sync-database! db)
+         (sync/sync-database! (:id db))
          (let [table-id        (t2/select-one-fn :id :model/Table :db_id (u/the-id db) :name "FOO")
                field-id        (t2/select-one-fn :id :model/Field :table_id table-id :name "CATEGORY_ID")
                ;; Manually activate Field values since they are not created during sync (#53387)
                _               (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id field-id))
                field-values-id (t2/select-one-fn :id :model/FieldValues :field_id field-id)]
            ;; Add in human readable values for remapping
-           (is (t2/update! :model/FieldValues field-values-id {:human_readable_values ["a" "b" "c"]}))
+           (is (t2/update! :model/FieldValues :id field-values-id {:human_readable_values ["a" "b" "c"]}))
            (let [expected-original-values {:values                [1 2 3]
                                            :human_readable_values ["a" "b" "c"]}
                  expected-updated-values  {:values                [-2 -1 0 1 2 3]
@@ -488,19 +495,62 @@
                (is (= {:values [-2 -1 0] :human_readable_values ["-2" "-1" "0"]}
                       (sync-and-find-values! db field-values-id)))))))))))
 
-(deftest validate-human-readable-values-test
-  (testing "Should validate FieldValues :human_readable_values when"
-    (testing "creating"
-      (is (thrown-with-msg?
-           clojure.lang.ExceptionInfo
-           #"Invalid human-readable-values"
-           (mt/with-temp [:model/FieldValues _ {:field_id (mt/id :venues :id), :human_readable_values {"1" "A", "2", "B"}}]))))
-    (testing "updating"
-      (mt/with-temp [:model/FieldValues {:keys [id]} {:field_id (mt/id :venues :id), :human_readable_values []}]
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"Invalid human-readable-values"
-             (t2/update! :model/FieldValues id {:human_readable_values {"1" "A", "2", "B"}})))))))
+(deftest field-values-schema-test
+  (testing "the FieldValues schema takes human-readable values only as a list of strings or nils"
+    (is (not (mr/validate ::warehouse-schema.schema/field-values.update {:id 1, :human_readable_values {"1" "A", "2" "B"}})))
+    (is (mr/validate ::warehouse-schema.schema/field-values.update {:id 1, :human_readable_values ["a" nil "c"]}))))
+
+(deftest human-readable-values-cover-values-schema-test
+  (let [bad {:values [1 2 3], :human_readable_values ["a" "b"]}]
+    (testing "a FieldValues whose human-readable values do not cover its values is a 400"
+      (is (thrown-with-msg? ExceptionInfo #"must be specified for all field values"
+                            (lib/normalize ::warehouse-schema.schema/field-values bad {:throw? true}))))
+    (testing "so is a serialized one"
+      (is (thrown-with-msg? ExceptionInfo #"must be specified for all field values"
+                            (lib/normalize ::warehouse-schema.schema/external-field-values bad {:throw? true}))))
+    (testing "a body with only one of the columns passes"
+      (is (= {:id 1, :values [1 2 3]}
+             (lib/normalize ::warehouse-schema.schema/field-values.update {:id 1, :values [1 2 3]} {:throw? true})))
+      (is (= {:id 1, :human_readable_values ["a" "b"]}
+             (lib/normalize ::warehouse-schema.schema/field-values.update {:id 1, :human_readable_values ["a" "b"]}
+                            {:throw? true}))))))
+
+(deftest human-readable-values-cover-values-test
+  (let [field-id (mt/id :venues :price)]
+    (mt/with-temp [:model/FieldValues {:keys [id]} {:field_id              field-id
+                                                    :values                [1 2 3]
+                                                    :human_readable_values ["a" "b" "c"]}]
+      (testing "update refuses values that no longer match human-readable values"
+        (is (thrown-with-msg? ExceptionInfo
+                              #"must be specified for all field values"
+                              (t2/update! :model/FieldValues :id id {:values [1 2]}))))
+      (testing "update refuses human-readable values that no longer match values"
+        (is (thrown-with-msg? ExceptionInfo
+                              #"must be specified for all field values"
+                              (t2/update! :model/FieldValues :id id {:human_readable_values ["a" "b" "c" "d"]}))))
+      (testing "update accepts values and human-readable values changed together"
+        (t2/update! :model/FieldValues :id id {:values [1 2], :human_readable_values ["a" "b"]})
+        (is (=? {:values [1 2], :human_readable_values ["a" "b"]}
+                (t2/select-one :model/FieldValues :id id))))
+      (testing "update accepts values without human-readable values"
+        (t2/update! :model/FieldValues :id id {:values [1 2 3 4], :human_readable_values nil})
+        (is (=? {:values [1 2 3 4], :human_readable_values []}
+                (t2/select-one :model/FieldValues :id id)))))))
+
+(deftest field-values-permissions-follow-field-test
+  (mt/with-temp [:model/FieldValues fv {:field_id (mt/id :venues :price), :values [1 2 3 4]}]
+    (testing "admin reads and writes FieldValues"
+      (mt/with-current-user (mt/user->id :crowberto)
+        (is (true? (mi/can-read? (t2/hydrate fv :can_read))))
+        (is (true? (mi/can-write? (t2/hydrate fv :can_write))))))
+    (testing "user who reads but cannot write Field reads but cannot write its FieldValues"
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (true? (mi/can-read? (t2/hydrate fv :can_read))))
+        (is (false? (mi/can-write? (t2/hydrate fv :can_write))))))
+    (testing "user without data permissions cannot read FieldValues"
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-current-user (mt/user->id :rasta)
+          (is (false? (mi/can-read? (t2/hydrate fv :can_read)))))))))
 
 (deftest rescanned-human-readable-values-test
   (testing "Make sure FieldValues are calculated and saved correctly when remapping is in place (#13235)"
@@ -567,7 +617,7 @@
                                [full-id {:type :sandbox, :hash_key "random-hash"}]]]
         (is (thrown-with-msg? ExceptionInfo
                               #"Can't update field_id, type, or hash_key for a FieldValues."
-                              (t2/update! :model/FieldValues id update-map)))))
+                              (t2/update! :model/FieldValues :id id update-map)))))
     (testing "The model hooks permits mention of the existing values"
       (doseq [[id update-map] [[full-id {:field_id (mt/id :venues :id)}]
                                [sandbox-id {:type :sandbox}]
@@ -576,14 +626,14 @@
                                [full-id {:hash_key nil}]
                                [full-id {:type :full, :hash_key nil}]
                                [sandbox-id {:type :sandbox, :hash_key "random-hash"}]]]
-        (is (some? (t2/update! :model/FieldValues id update-map)))))))
+        (is (some? (t2/update! :model/FieldValues :id id update-map)))))))
 
 (deftest insert-full-field-values-should-remove-all-cached-field-values
   (doseq [explicitly-full? [false true]]
     (mt/with-temp [:model/FieldValues sandbox-fv {:field_id (mt/id :venues :id)
                                                   :type     :sandbox
                                                   :hash_key "random-hash"}]
-      (t2/insert! :model/FieldValues (cond-> {:field_id (mt/id :venues :id)} explicitly-full? (assoc :type :full)))
+      (field-values/create-field-values! [(cond-> {:field_id (mt/id :venues :id)} explicitly-full? (assoc :type :full))])
       (is (not (t2/exists? :model/FieldValues :id (:id sandbox-fv)))))))
 
 (deftest update-full-field-values-should-remove-all-cached-field-values
@@ -592,7 +642,7 @@
                  :model/FieldValues sandbox-fv {:field_id (mt/id :venues :id)
                                                 :type     :sandbox
                                                 :hash_key "random-hash"}]
-    (t2/update! :model/FieldValues (:id fv) {:values [1 2 3]})
+    (field-values/update-field-values! [{:id (:id fv) :values [1 2 3]}])
     (is (not (t2/exists? :model/FieldValues :id (:id sandbox-fv))))))
 
 (deftest update-full-field-without-values-should-remove-not-all-cached-field-values
@@ -601,8 +651,64 @@
                  :model/FieldValues sandbox-fv {:field_id (mt/id :venues :id)
                                                 :type     :sandbox
                                                 :hash_key "random-hash"}]
-    (t2/update! :model/FieldValues (:id fv) {:updated_at (t/zoned-date-time)})
+    (field-values/update-field-values! [{:id (:id fv) :has_more_values true}])
     (is (t2/exists? :model/FieldValues :id (:id sandbox-fv)))))
+
+(defn- field-values-write-call-counts!
+  "The number of statements creating, then updating full FieldValues, then recording a scan of them, for `n` Fields
+  of a new Table of a new Database takes, so that nothing of the driver's test dataset is involved."
+  [n]
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table    {table-id :id} {:db_id db-id}]
+    (let [field-ids  (vec (for [i (range n)]
+                            (t2/insert-returning-pk! :model/Field {:table_id      table-id
+                                                                   :name          (str "F" i)
+                                                                   :base_type     :type/Text
+                                                                   :database_type "TEXT"})))
+          ids        (mapv :id (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"])
+                                                                        field-ids)))
+          scanned-at (field-values/scan-time)]
+      [(events.tu/statement-count!
+        #(field-values/create-field-values! (mapv (fn [id] {:field_id id :type :sandbox :hash_key "h" :values ["a"]})
+                                                  field-ids)))
+       (events.tu/statement-count! #(field-values/update-field-values! (for [id ids] {:id id :values ["b"]})))
+       (events.tu/statement-count! #(field-values/record-scans! field-ids scanned-at))])))
+
+(deftest bulk-field-values-writes-call-count-test
+  (testing "creating, updating and recording scans of FieldValues takes the same number of statements for 2 and 6 rows"
+    (field-values-write-call-counts! 1)
+    (is (= (field-values-write-call-counts! 2)
+           (field-values-write-call-counts! 6)))))
+
+(deftest record-scans!-test
+  (testing "record-scans! stamps the time on the full FieldValues of the Fields, and nothing else"
+    (mt/with-temp [:model/Database    {db-id :id}    {}
+                   :model/Table       {table-id :id} {:db_id db-id}
+                   :model/Field       {f1 :id}       {:table_id table-id}
+                   :model/Field       {f2 :id}       {:table_id table-id}
+                   :model/FieldValues {full-1 :id}   {:field_id f1 :type :full :values ["a"]}
+                   :model/FieldValues {sandbox-1 :id} {:field_id f1 :type :sandbox :hash_key "h" :values ["a"]}
+                   :model/FieldValues {full-2 :id}   {:field_id f2 :type :full :values ["a"]}]
+      (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))
+            stamp      #(t2/select-one-fn :last_scanned_at :model/FieldValues :id %)
+            updated-at (t/offset-date-time 2020 1 2 3 4 5 0 (t/zone-offset 0))]
+        (t2/update! (t2/table-name :model/FieldValues) {:id full-1} {:updated_at updated-at})
+        (field-values/record-scans! [f1] scanned-at)
+        (is (= (t/instant scanned-at) (t/instant (stamp full-1))))
+        (is (nil? (stamp sandbox-1)))
+        (is (nil? (stamp full-2)))
+        (testing "it does not change `updated_at`"
+          (is (= (t/instant updated-at)
+                 (t/instant (t2/select-one-fn :updated_at :model/FieldValues :id full-1)))))))))
+
+(deftest scan-time-inside-a-transaction-test
+  ;; H2's clock stays at the start of a transaction, and it has no clock that moves on
+  (when (#{:postgres :mysql} (mdb/db-type))
+    (testing "a scan inside another transaction, such as a card save, reads the time at which it runs"
+      (t2/with-transaction [_conn]
+        (let [first-time  (field-values/scan-time)
+              second-time (field-values/scan-time)]
+          (is (t/before? first-time second-time)))))))
 
 (deftest select-coherence-test
   (testing "We cannot perform queries with invalid mixes of type and hash_key, which would return nothing"
@@ -845,16 +951,16 @@
         (mt/with-dynamic-fn-redefs [qp/process-query (fn [_query] {:data {:rows [[0 "a"] [0 "b"] [1 "42"]]}})]
           (is (= {f1-id {:values ["a" "b"] :raw-count 2}
                   f2-id {:values [42] :raw-count 1}}
-                 (distinct-batch/run-distinct-batch table fields))))))))
+                 (distinct-batch/run-distinct-batch :h2 table fields))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-integration-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-integration-test
   (testing "run-distinct-batch returns correct distinct values for each field"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data
         (let [table   (t2/select-one :model/Table :id (mt/id :people))
               fields  [(t2/select-one :model/Field :id (mt/id :people :state))
                        (t2/select-one :model/Field :id (mt/id :people :source))]
-              results (distinct-batch/run-distinct-batch table fields)]
+              results (distinct-batch/run-distinct-batch driver/*driver* table fields)]
           (is (map? results) "Returns a map keyed by field-id")
           (is (= (set (map :id fields)) (set (keys results))))
           (testing "people.state distinct values"
@@ -867,7 +973,7 @@
               (is (seq values))
               (is (every? string? values)))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-matches-per-field-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-matches-per-field-test
   (testing "run-distinct-batch returns the same value set per column as the per-field DISTINCT path"
     ;; Cover Text (state), Boolean-shaped low-cardinality (source), and Float (rating). Only fields whose
     ;; distinct count is below the per-column LIMIT — for columns that hit the cap, both paths return a
@@ -881,8 +987,8 @@
               float-fields   (mapv #(t2/select-one :model/Field :id (mt/id :products %)) [:rating])
               expected-set   (fn [f] (set (map first (-> (field-values/distinct-values f) :values))))
               per-field-results (into {} (map (fn [f] [(:id f) (expected-set f)])) (concat text-fields float-fields))
-              people-results    (distinct-batch/run-distinct-batch people-table text-fields)
-              products-results  (distinct-batch/run-distinct-batch products-table float-fields)
+              people-results    (distinct-batch/run-distinct-batch driver/*driver* people-table text-fields)
+              products-results  (distinct-batch/run-distinct-batch driver/*driver* products-table float-fields)
               union-results     (merge people-results products-results)]
           (doseq [field (concat text-fields float-fields)]
             (testing (format "field %s (%s)" (:name field) (name (:base_type field)))
@@ -892,14 +998,14 @@
                     (format "UNION distinct values differ from per-field DISTINCT for %s on %s"
                             (:name field) (name driver/*driver*)))))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-cross-driver-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-cross-driver-test
   (testing "run-distinct-batch produces correct results on every supported SQL driver"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data
         (let [table        (t2/select-one :model/Table :id (mt/id :people))
               state-field  (t2/select-one :model/Field :id (mt/id :people :state))
               source-field (t2/select-one :model/Field :id (mt/id :people :source))
-              results      (distinct-batch/run-distinct-batch table [state-field source-field])]
+              results      (distinct-batch/run-distinct-batch driver/*driver* table [state-field source-field])]
           (testing "Result map is keyed by field-id with :values / :raw-count entries"
             (is (map? results))
             (is (= #{(:id state-field) (:id source-field)} (set (keys results)))))
@@ -913,3 +1019,38 @@
               (is (< raw-count field-values/*distinct-limit*)
                   "source has few enough distinct values to not hit the LIMIT")
               (is (every? string? values)))))))))
+
+(deftest display-values-are-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Display values can only be changed in the default worktree"
+                              (mt/with-temp [:model/FieldValues _ {:field_id              (mt/id :venues :price)
+                                                                   :type                  :full
+                                                                   :values                [1 2]
+                                                                   :human_readable_values ["one" "two"]}])))))))
+
+(deftest reading-a-list-from-the-warehouse-records-the-scan-test
+  (mt/dataset test-data
+    (let [field-id      (mt/id :categories :name)
+          field         #(t2/select-one :model/Field :id field-id)
+          scanned-at    #(t2/select-one-fn :last_scanned_at :model/FieldValues :field_id field-id :type :full)
+          spoil-values! #(t2/update! (t2/table-name :model/FieldValues) {:field_id field-id :type "full"}
+                                     {:values "[\"XX\"]" :last_scanned_at nil})]
+      (try
+        (field-values/get-or-create-full-field-values! (field))
+        (testing "a sync scan of the Field records when it read the list"
+          (spoil-values!)
+          (sync/rescan-field-values-for-table! (t2/select-one :model/Table :id (mt/id :categories)))
+          (is (some? (scanned-at))))
+        (testing "a rescan of the Field records when it read the list"
+          (spoil-values!)
+          (field-values/create-or-update-full-field-values! (field))
+          (is (not= ["XX"] (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full)))
+          (is (some? (scanned-at))))
+        (testing "the first use of a filter, which reads the list, records when it read it"
+          (t2/delete! :model/FieldValues :field_id field-id :type :full)
+          (field-values/get-or-create-full-field-values! (field))
+          (is (some? (scanned-at))))
+        (finally
+          (field-values/get-or-create-full-field-values! (field)))))))

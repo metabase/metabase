@@ -1,21 +1,24 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useAsyncFn } from "react-use";
 
-import { useDataAppDevLog } from "embedding-sdk-package/hooks/private/use-data-app-dev-log";
+import { useDataAppDevLog } from "embedding-sdk-package/data-apps/private/hooks/use-data-app-dev-log";
 import { useLazySelector } from "embedding-sdk-package/hooks/private/use-lazy-selector";
 import { useMetabaseProviderPropsStore } from "embedding-sdk-package/lib/provider-props-store";
 import { useSdkLoadingState } from "embedding-sdk-shared/hooks/use-sdk-loading-state";
+import {
+  type DynamicQueryInput,
+  type QueryInput,
+  isQuestionDefinition,
+} from "embedding-sdk-shared/lib/create-metabase-query/input-guards";
 import type { MetabaseQueryObject } from "metabase/embedding-sdk/types/question";
 
 import {
+  assertSdkBundleRunsDefinitions,
   getEmbeddingSdkBundle,
   getResolveDatasetQueryFromBundle,
 } from "./bundle";
 import { stableStringifyQuery } from "./stable-query-key";
 import type {
-  DefinedQuery,
-  MetabaseDynamicQuery,
-  MetabaseQueryOptions,
   UseMetabaseQueryObject,
   UseMetabaseQueryObjectResult,
 } from "./types";
@@ -28,8 +31,8 @@ type QueryObjectState = {
 };
 
 function useMetabaseQueryObjectImpl(
-  query: MetabaseQueryOptions<undefined> & DefinedQuery,
-  dynamicQuery?: MetabaseDynamicQuery,
+  query: QueryInput,
+  dynamicQuery?: DynamicQueryInput,
 ): UseMetabaseQueryObjectResult {
   const { loadingState } = useSdkLoadingState();
 
@@ -66,6 +69,10 @@ function useMetabaseQueryObjectImpl(
       }
 
       try {
+        if (isQuestionDefinition(queryRef.current)) {
+          assertSdkBundleRunsDefinitions();
+        }
+
         const result = await resolveDatasetQuery(reduxStore)(
           queryRef.current,
           dynamicQueryRef.current,
@@ -74,7 +81,7 @@ function useMetabaseQueryObjectImpl(
         return {
           // The bundle returns the opaque `DatasetQuery`; the public API publishes
           // the structural `MetabaseQueryObject` instead (see its own docs for why).
-          query: result as MetabaseQueryObject,
+          query: result as unknown as MetabaseQueryObject,
           queryKey,
         };
       } catch (error) {
@@ -127,5 +134,5 @@ function useMetabaseQueryObjectImpl(
  * Resolves a data app query into a query object that can be passed to SDK question components.
  */
 export const useMetabaseQueryObject =
-  // The implementation takes any query; the public signature checks the dynamic clauses against the static query.
+  // The implementation takes any query; the public signature checks the dynamic clauses against the query.
   useMetabaseQueryObjectImpl as UseMetabaseQueryObject;
