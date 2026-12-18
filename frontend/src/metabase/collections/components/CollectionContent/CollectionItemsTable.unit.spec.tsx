@@ -1174,12 +1174,14 @@ describe("CollectionItemsTable", () => {
     });
   });
 
-  it("shows placeholder rows while the first items load", async () => {
+  it("shows a skeleton of the items table while the first items load", async () => {
     const { releaseItems } = setup({ holdItems: true });
 
+    const skeleton = await screen.findByTestId("loading-indicator");
     expect(
-      await screen.findByTestId("items-table-skeleton"),
-    ).toBeInTheDocument();
+      within(skeleton).getAllByRole("row", { hidden: true }).length,
+    ).toBeGreaterThan(1);
+    expect(screen.queryByTestId("collection-table")).not.toBeInTheDocument();
     expect(screen.queryByText("Revenue overview")).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("collection-empty-state"),
@@ -1191,15 +1193,45 @@ describe("CollectionItemsTable", () => {
     });
 
     expect(await screen.findByText("Revenue overview")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("items-table-skeleton"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+  });
+
+  it("draws the skeleton with as many rows as the collection had when last seen", async () => {
+    const seenItems = collectionItems.slice(0, 3);
+    const firstVisit = setup({
+      collectionItems: seenItems,
+      showFilterBar: false,
+    });
+    expect(await screen.findByText("Revenue overview")).toBeInTheDocument();
+    firstVisit.unmount();
+
+    const { releaseItems } = setup({
+      collectionItems: seenItems,
+      showFilterBar: false,
+      holdItems: true,
+    });
+
+    const skeleton = await screen.findByTestId("loading-indicator");
+    // a header row, then a row for each item
+    expect(within(skeleton).getAllByRole("row", { hidden: true })).toHaveLength(
+      seenItems.length + 1,
+    );
+    // the rows keep the items' layout, but not their names
+    expect(screen.queryByText("Revenue overview")).not.toBeInTheDocument();
+
+    await act(async () => {
+      releaseItems();
+      await fetchMock.callHistory.flush();
+    });
+
+    expect(await screen.findByText("Revenue overview")).toBeInTheDocument();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
   });
 
   it("announces that the items are loading", async () => {
     const { releaseItems } = setup({ holdItems: true });
 
-    expect(await screen.findByRole("status")).toHaveTextContent("Loading…");
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading...");
 
     await act(async () => {
       releaseItems();
@@ -1219,9 +1251,7 @@ describe("CollectionItemsTable", () => {
     expect(
       screen.queryByTestId("collection-empty-state"),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId("items-table-skeleton"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
   });
 
   describe("controlled type filter", () => {

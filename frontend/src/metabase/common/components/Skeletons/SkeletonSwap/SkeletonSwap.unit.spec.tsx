@@ -294,11 +294,11 @@ describe("SkeletonSwap", () => {
       expect(queryShownContent()).toBeInTheDocument();
     });
 
-    it("waits while the content shows a loader of its own", async () => {
+    it("waits while the content shows a skeleton of its own", async () => {
       const { update } = setup({ loading: true });
       update({
         loading: false,
-        content: <div data-testid="loading-indicator">Loading chart</div>,
+        content: <div aria-busy="true">Loading chart</div>,
       });
 
       await advanceTime(BEFORE_GIVING_UP_MS);
@@ -314,11 +314,26 @@ describe("SkeletonSwap", () => {
       expect(queryShownContent()).toBeInTheDocument();
     });
 
+    it("doesn't wait for a spinner in the content", async () => {
+      const { update } = setup({ loading: true });
+      update({
+        loading: false,
+        content: <div data-testid="loading-indicator">Syncing</div>,
+      });
+
+      await advanceTime(SETTLED_MS);
+
+      expect(screen.getByText("Syncing")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Syncing", { selector: INERT_SELECTOR }),
+      ).not.toBeInTheDocument();
+    });
+
     it("stops waiting for a loader of the content's that never goes away", async () => {
       const { update } = setup({ loading: true });
       update({
         loading: false,
-        content: <div data-testid="loading-indicator">Loading chart</div>,
+        content: <div aria-busy="true">Loading chart</div>,
       });
 
       await advanceTime(GIVEN_UP_MS);

@@ -94,9 +94,10 @@ export function SkeletonSwap({
       clearTimeout(quietTimer);
       quietTimer = setTimeout(() => {
         const hasTimedOut = performance.now() - start > SETTLE_MAX_MS;
-        // Content whose code is still loading shows a loader of its own
+        // Content still loading parts of its own shows them as busy regions
+        // (skeletons). A small spinner, like a table's sync status, isn't one.
         const isStillLoading =
-          content.querySelector('[data-testid="loading-indicator"]') != null;
+          content.querySelector('[aria-busy="true"]') != null;
 
         if (isStillLoading && !hasTimedOut) {
           waitForQuiet();

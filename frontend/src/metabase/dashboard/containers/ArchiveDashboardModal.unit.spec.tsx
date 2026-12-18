@@ -2,7 +2,7 @@ import {
   setupDashboardEndpoints,
   setupDashboardNotFoundEndpoint,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { Route } from "metabase/router";
 import { createMockDashboard } from "metabase-types/api/mocks";
 
@@ -39,18 +39,28 @@ describe("ArchiveDashboardModalConnected", () => {
     setup();
 
     expect(
-      await screen.findByText("Move this dashboard to trash?"),
+      await screen.findByText("Are you sure you want to do this?"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText("Move this dashboard to trash?"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to trash" })).toBeEnabled();
   });
 
-  it("shows a loading spinner while the dashboard is loading", () => {
+  it("shows the modal with a loading skeleton while the dashboard is loading", () => {
     setupDashboardEndpoints(TEST_DASHBOARD);
 
     setup();
 
-    expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
+    const modal = screen.getByRole("dialog");
+    expect(modal).toHaveTextContent("Move this dashboard to trash?");
+    expect(within(modal).getByTestId("loading-indicator")).toBeInTheDocument();
     expect(
-      screen.queryByText("Move this dashboard to trash?"),
+      within(modal).getByRole("button", { name: "Move to trash" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByText("Are you sure you want to do this?"),
     ).not.toBeInTheDocument();
   });
 
