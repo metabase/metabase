@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
+import { setupBasename } from "__support__/basename";
 import { createMockDashboardState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import { buildTextTagTarget } from "metabase-lib/v1/parameters/utils/targets";
@@ -145,6 +146,74 @@ describe("Text", () => {
       // The unsafe data URI is stripped, so the image has no source. React 19
       // drops an empty `src` attribute rather than rendering `src=""`.
       expect(img).not.toHaveAttribute("src");
+    });
+
+    it("should keep root-relative urls when there is no basename", () => {
+      setup({
+        settings: getSettingsWithText(
+          "[Link](/dashboard/1) ![image](/app/img.png)",
+        ),
+      });
+
+      expect(screen.getByText("Link")).toHaveAttribute("href", "/dashboard/1");
+      expect(screen.getByText("Link")).not.toHaveAttribute("target");
+      expect(screen.getByRole("img")).toHaveAttribute("src", "/app/img.png");
+    });
+
+    describe("under a basename", () => {
+      setupBasename("/metabase");
+
+      it.each([
+        { url: "/dashboard/1", expected: "/metabase/dashboard/1" },
+        { url: "/metabase/dashboard/1", expected: "/metabase/dashboard/1" },
+        { url: "https://example.com/a", expected: "https://example.com/a" },
+      ])(
+        "should resolve the link and image url $url to $expected",
+        ({ url, expected }) => {
+          setup({
+            settings: getSettingsWithText(`[Link](${url}) ![image](${url})`),
+          });
+
+          expect(screen.getByText("Link")).toHaveAttribute("href", expected);
+          expect(screen.getByRole("img")).toHaveAttribute("src", expected);
+        },
+      );
+
+      it("should not open a root-relative link in a new tab", () => {
+        setup({ settings: getSettingsWithText("[Link](/dashboard/1)") });
+
+        expect(screen.getByText("Link")).not.toHaveAttribute("target");
+      });
+    });
+
+    describe("under a basename with an origin", () => {
+      setupBasename("https://mb.example.com/metabase");
+
+      it.each([{ url: "/dashboard/1" }, { url: "/metabase/dashboard/1" }])(
+        "should open the root-relative link $url in a new tab",
+        ({ url }) => {
+          setup({ settings: getSettingsWithText(`[Link](${url})`) });
+
+          const link = screen.getByText("Link");
+          expect(link).toHaveAttribute(
+            "href",
+            "https://mb.example.com/metabase/dashboard/1",
+          );
+          expect(link).toHaveAttribute("target", "_blank");
+          expect(link).toHaveAttribute("rel", "noreferrer");
+        },
+      );
+
+      it("should keep an absolute link as written", () => {
+        setup({
+          settings: getSettingsWithText("[Link](https://example.com/a)"),
+        });
+
+        const link = screen.getByText("Link");
+        expect(link).toHaveAttribute("href", "https://example.com/a");
+        expect(link).toHaveAttribute("target", "_blank");
+        expect(link).toHaveAttribute("rel", "noreferrer");
+      });
     });
   });
 

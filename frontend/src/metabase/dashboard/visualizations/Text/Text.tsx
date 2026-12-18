@@ -2,6 +2,7 @@ import { useDisclosure } from "@mantine/hooks";
 import cx from "classnames";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, {
+  type Components,
   type Options,
   defaultUrlTransform,
 } from "react-markdown";
@@ -17,6 +18,7 @@ import { getParameterValues } from "metabase/dashboard/selectors";
 import { fillParametersInText } from "metabase/dashboard/visualizations/parameter-substitution";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Box, Flex } from "metabase/ui";
+import { getUrlUnderBasename } from "metabase/urls";
 import { isEmpty } from "metabase/utils/validate";
 import {
   DATA_IMAGE_URI_PATTERN,
@@ -51,9 +53,23 @@ const getSettingsStyle = (
 });
 
 const REMARK_PLUGINS = [remarkGfm];
+const EXTERNAL_LINK_PROPS = { rel: "noreferrer", target: "_blank" };
 const REHYPE_PLUGINS: Options["rehypePlugins"] = [
-  [rehypeExternalLinks, { rel: ["noreferrer"], target: "_blank" }],
+  [rehypeExternalLinks, EXTERNAL_LINK_PROPS],
 ];
+
+const COMPONENTS: Components = {
+  a: ({ node, href, ...props }) => {
+    const url = href && getUrlUnderBasename(href);
+    // rehypeExternalLinks saw the root-relative href, before the embedding SDK's basename gave it an origin
+    const gotOrigin = url !== href && !url?.startsWith("/");
+
+    return <a {...props} {...(gotOrigin && EXTERNAL_LINK_PROPS)} href={url} />;
+  },
+  img: ({ node, src, ...props }) => (
+    <img {...props} src={src && getUrlUnderBasename(src)} />
+  ),
+};
 
 function urlTransform(url: string): string {
   if (DATA_IMAGE_URI_PATTERN.test(url)) {
@@ -181,6 +197,7 @@ export function Text({
             remarkPlugins={REMARK_PLUGINS}
             rehypePlugins={REHYPE_PLUGINS}
             urlTransform={urlTransform}
+            components={COMPONENTS}
             className={cx(
               CS.full,
               CS.flexFull,

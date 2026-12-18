@@ -11,6 +11,7 @@
    [metabase.embedding.util :as embed.util]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.request.core :as request]
+   [metabase.sso.core :as sso]
    [metabase.util.i18n :refer [tru]]
    [ring.util.response :as response]))
 
@@ -104,7 +105,7 @@
       ;; JWT provided - use auth-identity/login!
       jwt
       (request/set-session-cookies request
-                                   (response/redirect (:redirect-url result))
+                                   (response/redirect (sso/site-redirect-url (:redirect-url result)))
                                    (:session result)
                                    (t/zoned-date-time (t/zone-id "GMT")))
 

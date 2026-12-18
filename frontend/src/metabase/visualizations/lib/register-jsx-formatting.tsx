@@ -1,7 +1,6 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import Mustache from "mustache";
-import type { ReactElement, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ReactElement, ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 
 import { handleLinkSdkPlugin } from "embedding-sdk-shared/lib/sdk-global-plugins";
@@ -9,6 +8,7 @@ import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
+import { getUrlUnderBasename } from "metabase/urls";
 import { isSameOrSiteUrlOrigin } from "metabase/utils/dom";
 import {
   type MarkdownTemplateValues,
@@ -50,8 +50,10 @@ function renderJsxLink(url: string, text: ReactNode): ReactElement {
 }
 
 const MARKDOWN_RENDERERS = {
-  a: ({ href, children }: any) => (
-    <ExternalLink href={href}>{children}</ExternalLink>
+  a: ({ href, children }: AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <ExternalLink href={href && getUrlUnderBasename(href)}>
+      {children}
+    </ExternalLink>
   ),
 };
 

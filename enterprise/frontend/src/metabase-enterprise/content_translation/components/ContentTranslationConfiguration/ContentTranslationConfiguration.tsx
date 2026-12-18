@@ -35,6 +35,7 @@ import {
   Text,
   Title,
 } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import { openSaveDialog } from "metabase/utils/dom";
 import { useUploadContentTranslationDictionaryMutation } from "metabase-enterprise/api";
 
@@ -78,9 +79,12 @@ export const ContentTranslationConfiguration = () => {
     setDownloadErrorMessage(null);
     setIsDownloadInProgress(true);
     try {
-      const response = await fetch(contentTranslationEndpoints.getCSV, {
-        method: "GET",
-      });
+      const response = await fetch(
+        getSubpathSafeUrl(contentTranslationEndpoints.getCSV),
+        {
+          method: "GET",
+        },
+      );
 
       if (!response.ok) {
         showDownloadError(t`Couldn't download this file`);
