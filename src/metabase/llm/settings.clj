@@ -6,7 +6,7 @@
    [metabase.llm.provider :as llm.provider]
    [metabase.llm.provider.settings]
    [metabase.premium-features.core :as premium-features]
-   [metabase.settings.core :refer [defsetting]]
+   [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [potemkin :as p])
@@ -475,6 +475,11 @@
   :visibility       :internal
   :default          nil
   :export?          false
+  ;; the premium token goes to it: in the path of the token cache invalidation, and as `x-metabase-instance-token`
+  ;; when it serves semantic search embeddings
+  :setter           (fn [new-value]
+                      (metabase.llm.provider.settings/refuse-api-write! :ai-service-base-url)
+                      (setting/set-value-of-type! :string :ai-service-base-url new-value))
   :doc              false)
 
 (defsetting llm-proxy-configured?
