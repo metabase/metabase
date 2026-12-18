@@ -20,6 +20,8 @@ Data tests work like [transform tests](../transforms/tests.md). Each test has [i
 | [Measure](../semantic-layer/measures.md)                        | _Data Studio > Connected data >_ the table _> Measures >_ the measure _> Tests_ | The value the measure computes.        |
 | [Data action](../data-actions.md#create-a-data-action-with-sql) | _Data Studio > Data actions >_ the action _> Tests_                             | The test tables after the action runs. |
 
+You can also test questions and models with the [Metabase CLI](../../installation-and-operation/metabase-cli.md), but questions and models don't have a **Tests** tab.
+
 Segments and measures on [published tables](../semantic-layer/published-tables.md) also have a **Tests** tab when you open them from **Semantic layer**.
 
 Only data actions that you create with SQL have tests. Data actions that change one row of a table don't have a **Tests** tab.
@@ -30,9 +32,11 @@ In Metabase, you can see and run data tests, but you can't create or edit them. 
 
 ## Data action tests can still change real data
 
-When a test runs a data action, the action's SQL reads and writes the test data in place of the tables that it names. The checks then read the test tables, and Metabase rolls back the run.
+When a test runs a data action, the action's SQL runs on the database's main connection, and reads and writes the test data in place of the tables that it names. The checks then read the test tables, and Metabase rolls back the run.
 
-> **SQL that a rollback can't undo can still change your real data.** Before you run a test on a data action, check what the action's SQL does.
+> **If the main connection's login can write to your tables, a test can change your real data.** A rollback doesn't undo everything that SQL can do. On databases where Metabase can't check the login's table privileges, like MySQL and ClickHouse, make sure the login is read-only before you run a test on a data action. See [Prerequisites and permissions for data tests](#prerequisites-and-permissions-for-data-tests).
+
+The test tables don't have the keys, constraints, defaults, or triggers of the tables they stand in for, so a test can pass for SQL that fails on your real tables, or fail for SQL that works there. A [persisted model](../models/model-persistence.md) that the action's SQL uses runs as its query, not from its cached table.
 
 ## Parameters in data action tests
 
@@ -60,7 +64,7 @@ By default, Metabase keeps the result of a run for 30 days, and keeps a run in t
 
 ## Prerequisites and permissions for data tests
 
-Data tests are supported on the same databases as [transform tests](../transforms/tests.md#prerequisites-and-permissions).
+Data tests are supported on the same databases as [transform tests](../transforms/tests.md#prerequisites-and-permissions), and need the same database setup: a writable connection, and a read-only main connection. To test a data action, the action's database also needs [data actions turned on](../data-actions.md#turn-on-data-actions-for-a-database).
 
 To see an item's tests, you need to be able to see the item.
 
