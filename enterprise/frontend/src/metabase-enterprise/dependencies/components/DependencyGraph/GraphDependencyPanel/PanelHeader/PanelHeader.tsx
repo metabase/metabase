@@ -8,13 +8,14 @@ import {
   TextInput,
   Title,
 } from "metabase/ui";
-import type { DependencyGroupType, DependencyNode } from "metabase-types/api";
+import type { DependencyNode } from "metabase-types/api";
 
 import { FilterOptionsPicker } from "../../../../components/FilterOptionsPicker";
 import { SortOptionsPicker } from "../../../../components/SortOptionsPicker";
 import type {
   DependencyFilterOptions,
   DependencySortOptions,
+  DependentGroupType,
 } from "../../../../types";
 import { areFilterOptionsEqual } from "../../../../utils";
 import {
@@ -28,7 +29,7 @@ import { getHeaderLabel } from "./utils";
 
 type PanelHeaderProps = {
   node: DependencyNode;
-  groupType: DependencyGroupType;
+  groupType: DependentGroupType;
   searchText: string;
   filterOptions: DependencyFilterOptions;
   sortOptions: DependencySortOptions;

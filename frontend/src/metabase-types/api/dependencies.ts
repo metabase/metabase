@@ -17,6 +17,13 @@ import type {
 } from "./data-test";
 import type { DataTestRun } from "./data-test-run";
 import type { Document } from "./document";
+import type {
+  HttpActionType,
+  HttpService,
+  HttpServiceId,
+  StoredHttpRequestSecret,
+  StoredHttpRequestVariable,
+} from "./http-actions";
 import type { Measure } from "./measure";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
 import type { Segment } from "./segment";
@@ -60,6 +67,9 @@ export const DEPENDENCY_TYPES = [
   "measure-test",
   "action-test",
   "test-fixture",
+  "http-action-secret",
+  "http-action-variable",
+  "http-action-service",
 ] as const;
 export type DependencyType = (typeof DEPENDENCY_TYPES)[number];
 
@@ -85,6 +95,9 @@ export const DEPENDENCY_GROUP_TYPES = [
   "measure-test",
   "action-test",
   "test-fixture",
+  "http-action-secret",
+  "http-action-variable",
+  "http-action-service",
 ] as const;
 export type DependencyGroupType = (typeof DEPENDENCY_GROUP_TYPES)[number];
 
@@ -263,7 +276,7 @@ export type ActionDependencyNodeData = Pick<
   | "creator"
   | "collection_id"
 > & {
-  type: WritebackActionType;
+  type: WritebackActionType | HttpActionType;
   collection?: Collection | null;
 };
 
@@ -379,6 +392,35 @@ export type TestFixtureDependencyNode = BaseDependencyNode<
   TestFixtureDependencyNodeData
 >;
 
+// The API sends these nodes to superusers only, and never a secret's value.
+export type HttpRequestValueDependencyNodeData = Pick<
+  StoredHttpRequestSecret | StoredHttpRequestVariable,
+  "name" | "created_at"
+> & {
+  /** The id of its service, whose page shows it; null when its service is gone. */
+  service_id: HttpServiceId | null;
+};
+
+export type HttpRequestSecretDependencyNode = BaseDependencyNode<
+  "http-action-secret",
+  HttpRequestValueDependencyNodeData
+>;
+
+export type HttpRequestVariableDependencyNode = BaseDependencyNode<
+  "http-action-variable",
+  HttpRequestValueDependencyNodeData
+>;
+
+export type HttpServiceDependencyNodeData = Pick<
+  HttpService,
+  "name" | "created_at"
+>;
+
+export type HttpServiceDependencyNode = BaseDependencyNode<
+  "http-action-service",
+  HttpServiceDependencyNodeData
+>;
+
 export type DependencyNode =
   | TableDependencyNode
   | TransformDependencyNode
@@ -396,7 +438,10 @@ export type DependencyNode =
   | SegmentTestDependencyNode
   | MeasureTestDependencyNode
   | ActionTestDependencyNode
-  | TestFixtureDependencyNode;
+  | TestFixtureDependencyNode
+  | HttpRequestSecretDependencyNode
+  | HttpRequestVariableDependencyNode
+  | HttpServiceDependencyNode;
 
 export type AnalysisFindingErrorId = number;
 

@@ -6,16 +6,13 @@ import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/Loadin
 import { Box, Card } from "metabase/ui";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { useListNodeDependentsQuery } from "metabase-enterprise/api";
-import type {
-  DependencyEntry,
-  DependencyGroupType,
-  DependencyNode,
-} from "metabase-types/api";
+import type { DependencyEntry, DependencyNode } from "metabase-types/api";
 
 import { DEPENDENTS_SEARCH_THRESHOLD } from "../../../constants";
 import type {
   DependencyFilterOptions,
   DependencySortOptions,
+  DependentGroupType,
 } from "../../../types";
 import { getDependentsCount, getSearchQuery } from "../../../utils";
 
@@ -31,7 +28,7 @@ import {
 
 type GraphDependencyPanelProps = {
   node: DependencyNode;
-  groupType: DependencyGroupType;
+  groupType: DependentGroupType;
   getGraphUrl: (entry: DependencyEntry) => string;
   onClose: () => void;
 };
