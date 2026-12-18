@@ -17,7 +17,13 @@ import {
   setupUnsubscribeFromNotificationByEmailEndpoint,
   setupUnsubscribeFromNotificationEndpoint,
 } from "__support__/server-mocks/notification";
-import type { DashboardNotification, Notification } from "metabase-types/api";
+import type {
+  DashboardNotification,
+  ListDashboardNotificationsRequest,
+  ListNotificationsRequest,
+  Notification,
+  UserId,
+} from "metabase-types/api";
 import {
   createMockDashboard,
   createMockDashboardNotification,
@@ -40,15 +46,35 @@ const DASHBOARD_NOTIFICATION = createMockDashboardNotification({
 
 let activeStore: ReturnType<typeof getStore> | undefined;
 
-interface SetupOpts {
-  notifications?: DashboardNotification[];
-}
+type UserListQuery = ListNotificationsRequest & {
+  creator_or_recipient_id: UserId;
+  payload_type: Notification["payload_type"];
+};
 
-async function setup({
-  notifications = [DASHBOARD_NOTIFICATION],
-}: SetupOpts = {}) {
-  setupListDashboardNotificationsEndpoint({ dashboard_id: 2 }, notifications);
+type SetupOpts = { notifications?: DashboardNotification[] } & (
+  | {
+      endpoint: "listDashboardNotifications";
+      query: ListDashboardNotificationsRequest;
+    }
+  | { endpoint: "listNotifications"; query: UserListQuery }
+);
 
+const DASHBOARD_LIST = {
+  endpoint: "listDashboardNotifications",
+  query: { dashboard_id: 2, include_inactive: false },
+} satisfies SetupOpts;
+
+const USER_LIST = {
+  endpoint: "listNotifications",
+  query: {
+    creator_or_recipient_id: 1,
+    include_inactive: false,
+    payload_type: "notification/dashboard",
+  },
+} satisfies SetupOpts;
+
+async function setup(opts: SetupOpts = DASHBOARD_LIST) {
+  const notifications = opts.notifications ?? [DASHBOARD_NOTIFICATION];
   const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
     Api.middleware,
   ]);
@@ -59,24 +85,36 @@ async function setup({
       (request) => new URL(request.url).pathname === "/api/notification",
     );
 
-  const result = await store.dispatch(
-    notificationApi.endpoints.listDashboardNotifications.initiate({
-      dashboard_id: 2,
-      include_inactive: false,
-    }),
-  );
+  if (opts.endpoint === "listDashboardNotifications") {
+    setupListDashboardNotificationsEndpoint(
+      { dashboard_id: opts.query.dashboard_id },
+      notifications,
+    );
+  } else {
+    setupListUserNotificationsEndpoint(opts.query, notifications);
+  }
+  const result =
+    opts.endpoint === "listDashboardNotifications"
+      ? await store.dispatch(
+          notificationApi.endpoints.listDashboardNotifications.initiate(
+            opts.query,
+          ),
+        )
+      : await store.dispatch(
+          notificationApi.endpoints.listNotifications.initiate(opts.query),
+        );
   await waitFor(async () => expect(await listCalls()).toHaveLength(1));
 
   return { store, result, listCalls };
 }
 
-describe("notificationApi.listDashboardNotifications", () => {
-  afterEach(() => {
-    activeStore?.dispatch(Api.util.resetApiState());
-    activeStore = undefined;
-    fetchMock.removeRoutes().clearHistory();
-  });
+afterEach(() => {
+  activeStore?.dispatch(Api.util.resetApiState());
+  activeStore = undefined;
+  fetchMock.removeRoutes().clearHistory();
+});
 
+describe("notificationApi.listDashboardNotifications", () => {
   it("lists the notifications of a dashboard by dashboard_id", async () => {
     const { result, listCalls } = await setup();
 
@@ -119,12 +157,6 @@ describe("notificationApi.listDashboardNotifications", () => {
 });
 
 describe("notificationApi.unsubscribeFromNotification", () => {
-  afterEach(() => {
-    activeStore?.dispatch(Api.util.resetApiState());
-    activeStore = undefined;
-    fetchMock.removeRoutes().clearHistory();
-  });
-
   it.each<[string, Notification]>([
     ["card", createMockNotification({ id: 5 })],
     [
@@ -170,43 +202,9 @@ describe("notificationApi.unsubscribeFromNotification", () => {
 });
 
 describe("notificationApi.listNotifications", () => {
-  afterEach(() => {
-    activeStore?.dispatch(Api.util.resetApiState());
-    activeStore = undefined;
-    fetchMock.removeRoutes().clearHistory();
-  });
-
-  async function setupUserList() {
-    setupListUserNotificationsEndpoint(
-      { creator_or_recipient_id: 1, payload_type: "notification/dashboard" },
-      [DASHBOARD_NOTIFICATION],
-    );
-
-    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
-      Api.middleware,
-    ]);
-    activeStore = store;
-
-    const listCalls = async () =>
-      (await findRequests("GET")).filter(
-        (request) => new URL(request.url).pathname === "/api/notification",
-      );
-
-    store.dispatch(
-      notificationApi.endpoints.listNotifications.initiate({
-        creator_or_recipient_id: 1,
-        include_inactive: false,
-        payload_type: "notification/dashboard",
-      }),
-    );
-    await waitFor(async () => expect(await listCalls()).toHaveLength(1));
-
-    return { store, listCalls };
-  }
-
   it("refetches after a dashboard is deleted", async () => {
     fetchMock.delete("path:/api/dashboard/2", 204);
-    const { store, listCalls } = await setupUserList();
+    const { store, listCalls } = await setup(USER_LIST);
 
     await store.dispatch(dashboardApi.endpoints.deleteDashboard.initiate(2));
 
@@ -215,7 +213,7 @@ describe("notificationApi.listNotifications", () => {
 
   it("refetches after a collection is deleted", async () => {
     setupDeleteCollectionEndpoint(3);
-    const { store, listCalls } = await setupUserList();
+    const { store, listCalls } = await setup(USER_LIST);
 
     await store.dispatch(
       collectionApi.endpoints.deleteCollection.initiate({ id: 3 }),
@@ -226,7 +224,7 @@ describe("notificationApi.listNotifications", () => {
 
   it("refetches after a bulk change of creator", async () => {
     setupBulkNotificationActionEndpoint();
-    const { store, listCalls } = await setupUserList();
+    const { store, listCalls } = await setup(USER_LIST);
 
     await store.dispatch(
       notificationApi.endpoints.bulkNotificationAction.initiate({
@@ -244,7 +242,7 @@ describe("notificationApi.listNotifications", () => {
       title: "Dashboard",
       undo_token: "token",
     });
-    const { store, listCalls } = await setupUserList();
+    const { store, listCalls } = await setup(USER_LIST);
 
     await store.dispatch(
       notificationApi.endpoints.unsubscribeFromNotificationByEmail.initiate({
@@ -259,7 +257,7 @@ describe("notificationApi.listNotifications", () => {
 
   it("refetches after undoing an unsubscribe by email", async () => {
     setupUndoUnsubscribeFromNotificationByEmailEndpoint({ title: "Dashboard" });
-    const { store, listCalls } = await setupUserList();
+    const { store, listCalls } = await setup(USER_LIST);
 
     await store.dispatch(
       notificationApi.endpoints.undoUnsubscribeFromNotificationByEmail.initiate(

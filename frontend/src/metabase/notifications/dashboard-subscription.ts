@@ -1,15 +1,12 @@
 import { match } from "ts-pattern";
 
-import {
-  cronToBuilderValue,
-  formatCron,
-} from "metabase/common/components/Schedule/cron";
+import { formatCron } from "metabase/common/components/Schedule/cron";
 import {
   changeScheduleType,
   getScheduleDefaults,
 } from "metabase/common/components/Schedule/domain";
+import { safeCronToBuilderValue } from "metabase/notifications/utils";
 import { type RecipientPickerValue, recipientIsValid } from "metabase/pulse";
-import { normalizeCronSpacing } from "metabase/utils/cron";
 import { isNotNull } from "metabase/utils/types";
 import { normalizeParameterValue } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
@@ -110,19 +107,14 @@ export function getScheduleCron(
   );
 }
 
-function parseCron(cron: string | undefined) {
-  try {
-    return cronToBuilderValue(cron && normalizeCronSpacing(cron));
-  } catch {
-    return null;
-  }
-}
-
-/** The schedule of a cron, or null when the schedule form can't show it. */
+/**
+ * The schedule of a cron: hourly when there is no cron, null when the schedule
+ * form can't show it.
+ */
 export function parseCronSchedule(
   cron: string | undefined,
 ): ScheduleSettings | null {
-  const value = parseCron(cron);
+  const value = safeCronToBuilderValue(cron);
   if (value == null || value.schedule_type === "every_n_minutes") {
     return null;
   }
@@ -202,8 +194,8 @@ export function getListedHandler<T extends DashboardNotificationHandler>(
 }
 
 /**
- * The first handler the sidebar shows when it can edit it: an email or Slack
- * handler of a channel the form input lists, set up or not.
+ * `handler` when the sidebar can edit it (an email or Slack handler of a
+ * channel the form input lists, set up or not), otherwise null.
  */
 export function getEditableHandler<T extends NotificationHandler>(
   handler: T | undefined,
@@ -326,7 +318,7 @@ export function getHandlerDetails(
   };
 }
 
-function isValidEmailRecipient(
+function isAllowedEmailRecipient(
   recipient: DashboardNotificationRecipient,
 ): boolean {
   return (
@@ -348,7 +340,7 @@ export function isHandlerTargetValid(
   }
   const shownRecipients = (handler.recipients ?? []).filter(isShownRecipient);
   return (
-    shownRecipients.length > 0 && shownRecipients.every(isValidEmailRecipient)
+    shownRecipients.length > 0 && shownRecipients.every(isAllowedEmailRecipient)
   );
 }
 
@@ -557,11 +549,11 @@ function getRequestHandler(
 }
 
 /**
- * The handlers a save sends. A handler the sidebar can't send to is left out,
- * except a saved email handler: it may hold recipients only the server sees,
- * so it is sent back by id, last, without the addresses that aren't valid,
- * and the server keeps it and restores its hidden recipients. A saved Slack
- * handler the caller can't edit is sent back unchanged, last.
+ * The handlers a save sends, in order: each handler the sidebar can send to;
+ * each other saved email handler, by id, with its hidden recipients and its
+ * valid shown ones, so the server keeps it and restores its hidden recipients;
+ * and, when the form input has no Slack channel, each saved Slack handler, by
+ * id, with its saved recipients. Other handlers are left out.
  */
 function getSavedHandlers(
   handlers: DashboardNotificationHandler[],
@@ -589,7 +581,7 @@ function getSavedHandlers(
         handler,
         true,
         (recipient) =>
-          !isShownRecipient(recipient) || isValidEmailRecipient(recipient),
+          !isShownRecipient(recipient) || isAllowedEmailRecipient(recipient),
       ),
     ),
     ...keptSlackHandlers.map((handler) => getRequestHandler(handler, true)),

@@ -280,16 +280,19 @@
 (defn list-notifications
   "List notifications. See `GET /` for parameters."
   [{:keys [creator_id creator_or_recipient_id recipient_id card_id dashboard_id payload_type include_inactive]}]
-  (->> (models.notification/readable-notifications
-        {:creator-id               creator_id
-         :creator-or-recipient-id  creator_or_recipient_id
-         :recipient-id             recipient_id
-         :card-id                  card_id
-         :dashboard-id             dashboard_id
-         :payload-type             payload_type
-         :include-inactive?        include_inactive})
-       recipients/for-caller
-       assoc-caller-dashboards))
+  ;; filtering by a user the caller may not see as a recipient would reveal what that user receives
+  (if-not (every? recipients/visible-user? (remove nil? [creator_or_recipient_id recipient_id]))
+    []
+    (->> (models.notification/readable-notifications
+          {:creator-id               creator_id
+           :creator-or-recipient-id  creator_or_recipient_id
+           :recipient-id             recipient_id
+           :card-id                  card_id
+           :dashboard-id             dashboard_id
+           :payload-type             payload_type
+           :include-inactive?        include_inactive})
+         recipients/for-caller
+         assoc-caller-dashboards)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API

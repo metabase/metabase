@@ -242,7 +242,8 @@ type NotificationCommon<THandler extends NotificationHandler> = {
   creator_id: UserId;
   creator: UserInfo;
 
-  // on /api/notification reads, counting recipients hidden from the caller
+  // on /api/notification responses; the recipient flags count recipients hidden from the caller
+  can_write?: boolean;
   caller_is_recipient?: boolean;
   has_other_recipients?: boolean;
 

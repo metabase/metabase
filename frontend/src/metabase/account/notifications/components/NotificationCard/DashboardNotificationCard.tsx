@@ -33,6 +33,7 @@ export const DashboardNotificationCard = ({
 }: Props): JSX.Element => {
   const { item } = listItem;
   const hasArchive = canArchive(item, user);
+  const hasUnsubscribe = !hasArchive && item.caller_is_recipient !== false;
   const dashboardLink = Urls.dashboard({ id: item.payload.dashboard_id });
   const subscription = item.subscriptions[0];
   const schedule = subscription
@@ -85,7 +86,7 @@ export const DashboardNotificationCard = ({
         </Flex>
       </Box>
 
-      {isEditable && !hasArchive && (
+      {isEditable && hasUnsubscribe && (
         <Icon
           className={S.icon}
           name="close"

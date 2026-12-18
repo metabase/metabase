@@ -35,6 +35,16 @@ describe("formatSubscriptionSchedule", () => {
     ).toBe(expected);
   });
 
+  it("ignores extra spacing in the cron", () => {
+    expect(
+      formatSubscriptionSchedule(
+        createMockNotificationCronSubscription({
+          cron_schedule: " 0  0 8 * * ?  * ",
+        }),
+      ),
+    ).toBe("daily at 8:00 AM");
+  });
+
   it("describes a raw cron in words", () => {
     expect(
       formatSubscriptionSchedule(
@@ -74,7 +84,11 @@ describe("canArchive", () => {
 
   const getNotification = (
     recipientIds: number[],
-    flags: { caller_is_recipient: boolean; has_other_recipients: boolean },
+    flags: {
+      caller_is_recipient: boolean;
+      has_other_recipients: boolean;
+      can_write?: boolean;
+    },
   ) =>
     createMockDashboardNotification({
       creator: createMockUserInfo({ id: creator.id }),
@@ -86,6 +100,7 @@ describe("canArchive", () => {
           ),
         }),
       ],
+      can_write: true,
       ...flags,
     });
 
@@ -114,6 +129,22 @@ describe("canArchive", () => {
     "archives for a creator when caller_is_recipient=$caller_is_recipient and has_other_recipients=$has_other_recipients",
     (flags) => {
       expect(canArchive(getNotification([], flags), creator)).toBe(true);
+    },
+  );
+
+  it.each([
+    { can_write: false, expected: false },
+    { can_write: true, expected: true },
+  ])(
+    "archives for a creator who is the only recipient only when can_write=$can_write",
+    ({ can_write, expected }) => {
+      const notification = getNotification([creator.id], {
+        caller_is_recipient: true,
+        has_other_recipients: false,
+        can_write,
+      });
+
+      expect(canArchive(notification, creator)).toBe(expected);
     },
   );
 

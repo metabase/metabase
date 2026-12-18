@@ -33,6 +33,7 @@ export const NotificationCard = ({
 }: NotificationCardProps): JSX.Element => {
   const { item } = listItem;
   const hasArchive = canArchive(listItem.item, user);
+  const hasUnsubscribe = !hasArchive && item.caller_is_recipient !== false;
 
   const entityLink = item.payload
     ? Urls.card({
@@ -98,7 +99,7 @@ export const NotificationCard = ({
         </Flex>
       </Box>
 
-      {isEditable && !hasArchive && (
+      {isEditable && hasUnsubscribe && (
         <Icon
           className={S.icon}
           name="close"

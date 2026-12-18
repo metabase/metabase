@@ -6,7 +6,8 @@
    [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.users.core :as users]
-   [metabase.users.models.user :as user]))
+   [metabase.users.models.user :as user]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -31,6 +32,11 @@
         :notification-recipient/group (and (some? member-group-ids)
                                            (not (contains? member-group-ids permissions_group_id)))
         false))))
+
+(defn visible-user?
+  "Whether the current caller may see the User `user-id` as a recipient, by the rule of [[hide-invisible-recipients]]."
+  [user-id]
+  (contains? (users/visible-user-ids [user-id]) user-id))
 
 (defn- all-recipients [notifications]
   (into [] (comp (mapcat :handlers) (mapcat :recipients)) notifications))
@@ -89,23 +95,30 @@
 
 (defn- assoc-caller-recipient-flags
   "`notifications`, hydrated, each with `:caller_is_recipient`, whether a user recipient is the current caller, and
-  `:has_other_recipients`, whether any recipient is not."
+  `:has_other_recipients`, whether any recipient is something else: another user, a group, an email address or a Slack
+  channel, the caller's own address included. Only the recipients of active handlers count."
   [notifications]
   (let [caller? (fn [{:keys [user_id] :as recipient}]
                   (and (= :notification-recipient/user (keyword (:type recipient)))
                        (= api/*current-user-id* user_id)))]
     (mapv (fn [notification]
-            (let [recipients (all-recipients [notification])]
+            (let [recipients (all-recipients [(update notification :handlers #(remove (comp false? :active) %))])]
               (assoc notification
                      :caller_is_recipient  (boolean (some caller? recipients))
                      :has_other_recipients (boolean (some (complement caller?) recipients)))))
           notifications)))
 
 (defn for-caller
-  "`notifications`, hydrated, as the current caller may see them: [[assoc-caller-recipient-flags]] on every recipient,
-  then [[strip-unreadable-payloads]], [[hide-invisible-recipients]] and [[trim-user-metadata]]."
+  "`notifications`, hydrated, as the current caller may see them: with `:can_write` and [[assoc-caller-recipient-flags]]
+  from all their recipients, then [[strip-unreadable-payloads]], [[hide-invisible-recipients]] and
+  [[trim-user-metadata]]."
   [notifications]
-  (-> notifications assoc-caller-recipient-flags strip-unreadable-payloads hide-invisible-recipients trim-user-metadata))
+  (-> notifications
+      (t2/hydrate :can_write)
+      assoc-caller-recipient-flags
+      strip-unreadable-payloads
+      hide-invisible-recipients
+      trim-user-metadata))
 
 (defn restore-hidden-recipients
   "`body`, the update of the hydrated `existing` notification, with back in the handlers that carry `:recipients` the
