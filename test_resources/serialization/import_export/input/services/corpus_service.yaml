@@ -1,0 +1,25 @@
+description: A service with every key
+entity_id: service_0000000000001
+name: Corpus service
+request:
+  headers:
+    Authorization: Bearer {{secrets.api_token}}
+  sign_identity: false
+  timeout_ms: 5000
+  url: '{{variables.base_url}}'
+response:
+  error_message: error.message
+  success_status:
+  - 200
+  - 201
+secrets:
+- allowed_hosts:
+  - https://crm.example.com
+  description: The API token
+  name: api_token
+variables:
+- default: https://crm.example.com
+  description: The root of the URL
+  name: base_url
+serdes/meta:
+- model: HttpService
