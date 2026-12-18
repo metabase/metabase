@@ -327,14 +327,18 @@
     (do-with-worktree-index!
      (fn [worktree-id]
        (mt/with-temp [:model/Card {wt-card :id} {:name "Queued and tagged worktree card"}]
-         (let [test-queue (queue/delay-queue)
-               message    ["card" [:= :this.id wt-card]]]
+         (let [test-queue   (queue/delay-queue)
+               after-commit (atom nil)
+               message      ["card" [:= :this.id wt-card]]]
            (with-redefs [search.ingestion/queue           test-queue
                          search.ingestion/pending-updates (atom 0)
-                         ;; `mt/with-temp` holds a transaction that never commits
-                         mdb/do-after-commit              (fn [thunk] (thunk))]
+                         ;; `mt/with-temp` holds a transaction that never commits, so keep the callback to run later
+                         mdb/do-after-commit              (fn [thunk] (reset! after-commit thunk))]
              ;; `sync? false` explicitly, or the write takes the sync branch
              (search.ingestion/ingest-maybe-async! [message] false)
+             ;; an outer transaction can commit after the worktree's scope has ended
+             (mdb/with-default-worktree-scope
+               (@after-commit))
              (let [queued (mapv :value test-queue)]
                (testing "a queued write made in a worktree carries the worktree's id"
                  (is (= [worktree-id] (map #'search.ingestion/message-worktree-id queued))))
@@ -396,27 +400,63 @@
     (search.tu/with-sync-search-indexing
       (mt/with-temp [:model/Table {table-1 :id} {:db_id (mt/id) :name "worktree_partition_1"}
                      :model/Table {table-2 :id} {:db_id (mt/id) :name "worktree_partition_2"}]
-        ;; every read of the worktree's own Tables then spans several statements
-        (with-redefs [mdb.query/select-partition-size 1]
-          (do-with-worktree-index!
-           (fn [_worktree-id]
-             (mt/with-temp [:model/TableUserSettings {settings-1 :id} {:table_id table-1 :display_name "Partition 1"}
-                            :model/TableUserSettings {settings-2 :id} {:table_id table-2 :display_name "Partition 2"}]
-               (written! :model/TableUserSettings settings-1)
-               (written! :model/TableUserSettings settings-2)
-               (let [wt-index  (search.index/active-table)
-                     table-ids #(into #{} (filter (ids [table-1 table-2])) (indexed-ids wt-index "table"))]
-                 (testing "a worktree build holds every own Table across partitions"
-                   (search/build-worktree-index!)
-                   (is (= (ids [table-1 table-2]) (into #{} (filter (ids [table-1 table-2]))
-                                                        (indexed-ids (search.index/active-table) "table")))))
-                 (testing "main's change to several own Tables reaches the worktree across partitions"
-                   (mdb/with-default-worktree-scope
-                     (t2/update! :model/Table :id [:in [table-1 table-2]] {:description "partitioned"})
-                     (search/bulk-update! (t2/select :model/Table :id [:in [table-1 table-2]])))
-                   (is (=? {:description "partitioned"} (display-data (search.index/active-table) "table" table-1)))
-                   (is (=? {:description "partitioned"} (display-data (search.index/active-table) "table" table-2)))
-                   (is (= (ids [table-1 table-2]) (table-ids)))))))))))))
+        (let [statements          (atom [])
+              spec-index-reducible @#'search.ingestion/spec-index-reducible
+              fixture-ids         (fn [where-clause]
+                                    (count (filter #{table-1 table-2} (tree-seq sequential? seq where-clause))))]
+          ;; every read of the worktree's own Tables then spans several statements
+          (with-redefs [mdb.query/select-partition-size          1
+                        search.ingestion/spec-index-reducible (fn [search-model & [where-clause :as more]]
+                                                                (when (and (= "table" search-model)
+                                                                           (mdb/non-default-worktree?))
+                                                                  (swap! statements conj where-clause))
+                                                                (apply spec-index-reducible search-model more))]
+            (do-with-worktree-index!
+             (fn [_worktree-id]
+               (mt/with-temp [:model/TableUserSettings {settings-1 :id} {:table_id table-1 :display_name "Partition 1"}
+                              :model/TableUserSettings {settings-2 :id} {:table_id table-2 :display_name "Partition 2"}]
+                 (written! :model/TableUserSettings settings-1)
+                 (written! :model/TableUserSettings settings-2)
+                 (let [table-ids #(into #{} (filter (ids [table-1 table-2])) (indexed-ids (search.index/active-table) "table"))]
+                   (testing "a worktree's own writes reach its index"
+                     (is (= (ids [table-1 table-2]) (table-ids))))
+                   (testing "a worktree build holds every own Table across partitions"
+                     (search/build-worktree-index!)
+                     (is (= (ids [table-1 table-2]) (table-ids))))
+                   (testing "main's change to several own Tables reaches the worktree across partitions"
+                     (mdb/with-default-worktree-scope
+                       (t2/update! :model/Table :id [:in [table-1 table-2]] {:description "partitioned"})
+                       (search/bulk-update! (t2/select :model/Table :id [:in [table-1 table-2]])))
+                     (is (=? {:description "partitioned"} (display-data (search.index/active-table) "table" table-1)))
+                     (is (=? {:description "partitioned"} (display-data (search.index/active-table) "table" table-2)))
+                     (is (= (ids [table-1 table-2]) (table-ids)))))))))
+          (testing "no worktree statement for Tables names more than one partition's worth of ids"
+            (is (seq @statements))
+            (is (every? #(<= (fixture-ids %) 1) @statements))))))))
+
+(deftest ^:synchronized queued-failures-of-every-worktree-are-logged-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-1 :id} {:branch "queued-failure-test-branch-1"}
+                   :model/RemoteSyncWorktree {worktree-2 :id} {:branch "queued-failure-test-branch-2"}]
+      ;; The batch subtracts its messages from the count of pending updates, which never counted these.
+      (with-redefs [search.ingestion/pending-updates (atom 2)
+                    search.ingestion/bulk-ingest!    (fn [_messages]
+                                                       (throw (ex-info (str "failed in " (mdb/worktree-id)) {})))]
+        (mt/with-log-messages-for-level [messages [metabase.search.ingestion :error]]
+          (testing "the first failure is rethrown"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern (str "failed in " worktree-1))
+                                  (#'search.ingestion/ingest-batch!
+                                   (for [worktree-id [worktree-1 worktree-2]]
+                                     (mdb/with-worktree-scope worktree-id
+                                       ((#'search.ingestion/worktree-tagger) ["card" [:= :this.id 1]])))))))
+          (testing "every worktree's failure is logged with its id"
+            (is (= #{worktree-1 worktree-2}
+                   (into #{}
+                         (keep #(some->> (:message %)
+                                         (re-find #"Failed to apply queued search updates in worktree (\d+)")
+                                         second
+                                         parse-long))
+                         (messages))))))))))
 
 (deftest shared-search-models-test
   (testing "the search models every worktree shares are those whose model is not scoped to a worktree"

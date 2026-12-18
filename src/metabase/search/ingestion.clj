@@ -507,7 +507,7 @@
 (defn- own-updates
   "The re-index messages `updates`, kept, in a remote sync worktree other than the default one, to the
   documents its index holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]].
-  Returns the messages and a predicate that keeps only the documents the worktree's index holds."
+  Returns the messages and a predicate on rows that keeps only those of the documents the worktree's index holds."
   [updates]
   (if-not (mdb/non-default-worktree?)
     [updates (constantly true)]
@@ -519,7 +519,8 @@
 
 (defn- reindex!
   "Re-index the documents the re-index messages `updates` select, and purge the ones that no longer resolve.
-  Indexes only the documents that `keep?` accepts; the others, when a message names them, are purged.
+  Indexes only the documents whose rows `keep?` accepts, by `:model` and `:id`; the others, when a message names them,
+  are purged.
   Otherwise takes `updates` as they are, without narrowing them to the documents this thread's worktree index holds."
   ([updates]
    (reindex! updates (constantly true)))
@@ -528,8 +529,9 @@
                                  (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
                                ;; [[own-updates]] can leave no messages, so start from an empty collection
                                (reduce u/rconcat [])
-                               query->documents
-                               (eduction (filter keep?)))
+                               ;; before the documents are built, which is the costly part
+                               (eduction (filter keep?))
+                               query->documents)
          passed-documents (map extract-model-and-id updates)
          ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
          ;; consumes it.
