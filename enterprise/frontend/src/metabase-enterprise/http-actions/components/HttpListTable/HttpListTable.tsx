@@ -28,6 +28,8 @@ type HttpListTableProps<TData extends TreeNodeData> = {
   error?: unknown;
   emptyMessage: string;
   notFoundMessage: string;
+  /** Next to the search input, such as a New button. */
+  toolbar?: ReactNode;
   /** The page a row links to and opens when activated by keyboard; none for a row it gives `undefined`. */
   getRowUrl: (row: TData) => string | undefined;
 };
@@ -40,6 +42,7 @@ export function HttpListTable<TData extends TreeNodeData>({
   error,
   emptyMessage,
   notFoundMessage,
+  toolbar,
   getRowUrl,
 }: HttpListTableProps<TData>) {
   const navigate = useNavigate();
@@ -74,6 +77,7 @@ export function HttpListTable<TData extends TreeNodeData>({
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
         />
+        {toolbar}
       </Flex>
       <Card withBorder p={0}>
         {error ? (
@@ -101,11 +105,12 @@ export function HttpListTable<TData extends TreeNodeData>({
 /** The Status column, with the badge `renderStatus` gives each row. */
 export function getStatusColumn<TData extends TreeNodeData>(
   renderStatus: (row: TData) => ReactNode,
+  minWidth = 120,
 ): TreeTableColumnDef<TData> {
   return {
     id: "status",
     header: t`Status`,
-    minWidth: 120,
+    minWidth,
     cell: ({ row }) => renderStatus(row.original),
   };
 }

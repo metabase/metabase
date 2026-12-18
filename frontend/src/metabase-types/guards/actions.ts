@@ -4,7 +4,7 @@ import type {
   HttpActionType,
 } from "metabase-types/api";
 
-function isHttpActionType(type: string): type is HttpActionType {
+export function isHttpActionType(type: string): type is HttpActionType {
   return type === "http_action";
 }
 

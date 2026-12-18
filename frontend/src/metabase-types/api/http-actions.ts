@@ -227,17 +227,23 @@ export type HttpRequestVariable =
   | StoredHttpRequestVariable
   | UnstoredHttpRequestItem;
 
+/** A stored secret or variable of a service, by the service's id and its own. */
+export type HttpRequestItemKey = {
+  serviceId: HttpServiceId;
+  id: number;
+};
+
 export type HttpServiceId = number;
 
 /** The details of a secret of a service: a description, and the origins the form that sets it starts with. */
-type HttpServiceSecretDetail = {
+export type HttpServiceSecretDetail = {
   name: string;
   description?: string | null;
   allowed_hosts?: string[];
 };
 
 /** The details of a variable of a service: a description, and the default its actions use while it isn't set. */
-type HttpServiceVariableDetail = {
+export type HttpServiceVariableDetail = {
   name: string;
   description?: string | null;
   default?: string;
