@@ -374,11 +374,3 @@
    :content      java.net.URL
    :description  (format "More results for '%s'" default-card-name)
    :content-id   false})
-
-(def xls-attachment
-  {:type         :attachment
-   :file-name    "Test card.xlsx"
-   :content-type "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-   :content      java.net.URL
-   :description  "More results for 'Test card'"
-   :content-id   false})
