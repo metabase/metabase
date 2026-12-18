@@ -754,6 +754,29 @@ describe("FilterBar", () => {
       expect(getSelectedOption()).toHaveTextContent("is between");
     });
 
+    it("keeps the operator on Tab after Shift+Tab back to it", async () => {
+      await setup({ value: [leaf(mockFilter("subtotal", ">", "10"))] });
+      await editPill(0);
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(screen.getByText("is between")).toBeInTheDocument();
+
+      await userEvent.keyboard("{Tab}5{Enter}");
+
+      expect(getPillTexts()).toEqual(["Subtotal>105"]);
+    });
+
+    it("goes from the operator to the start of a range on Tab", async () => {
+      await setup({
+        value: [leaf(mockFilter("subtotal", "between", "20", "100"))],
+      });
+      await editPill(0);
+      await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+
+      await userEvent.keyboard("{Tab}5{Enter}");
+
+      expect(getPillTexts()).toEqual(["Subtotalis between205and100"]);
+    });
+
     it("selects the first operator", async () => {
       await setup();
       await focusBar();
