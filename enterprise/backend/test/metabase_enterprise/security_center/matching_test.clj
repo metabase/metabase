@@ -1,6 +1,8 @@
 (ns metabase-enterprise.security-center.matching-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [honey.sql :as sql]
    [java-time.api :as t]
    [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.matching :as matching]
@@ -8,8 +10,10 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
+   [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as tu]
    [next.jdbc]
    [toucan2.core :as t2])
   (:import
@@ -195,6 +199,199 @@
           (finally
             (.delete file)))))))
 
+(def ^:private boolean-setting-enabled-query
+  "Matches when `sc-matching-boolean-setting` is true, as the instance sees it."
+  {:select [1]
+   :where  [:= [:effective_setting "sc-matching-boolean-setting"] "true"]})
+
+(defn- setting-row? [setting-key]
+  (t2/exists? :model/Setting :key setting-key))
+
+(deftest execute-matching-query-effective-setting-test
+  (testing "set to true through its env var, with no setting row, matches"
+    (mt/with-temporary-raw-setting-values [sc-matching-boolean-setting nil]
+      (mt/with-temp-env-var-value! [mb-sc-matching-boolean-setting "true"]
+        (is (true? (setting/get :sc-matching-boolean-setting)))
+        (is (not (setting-row? "sc-matching-boolean-setting")))
+        (is (true? (matching/execute-matching-query! {:default boolean-setting-enabled-query}))))))
+  (testing "set to true through the setting row matches"
+    (mt/with-temporary-raw-setting-values [sc-matching-boolean-setting "true"]
+      (is (setting-row? "sc-matching-boolean-setting"))
+      (is (true? (matching/execute-matching-query! {:default boolean-setting-enabled-query})))))
+  (testing "set to false does not match"
+    (mt/with-temporary-raw-setting-values [sc-matching-boolean-setting "false"]
+      (is (false? (matching/execute-matching-query! {:default boolean-setting-enabled-query})))))
+  (testing "unset does not match"
+    (mt/with-temporary-raw-setting-values [sc-matching-boolean-setting nil]
+      (is (nil? (setting/get :sc-matching-boolean-setting)))
+      (is (false? (matching/execute-matching-query! {:default boolean-setting-enabled-query})))))
+  (testing "a value with SQL metacharacters is a bound parameter, matched as data"
+    (let [site-name "'; drop table core_user; --"
+          query     {:select [1] :where [:= [:effective_setting "site-name"] site-name]}]
+      (mt/with-temporary-raw-setting-values [site-name site-name]
+        (is (true? (matching/execute-matching-query! {:default query})))
+        (let [[sql-string & params] (sql/format (#'matching/resolve-effective-settings query) {:quoted true})]
+          (is (not (str/includes? sql-string "drop")))
+          (is (= [1 site-name site-name] params)))
+        (is (pos? (t2/count :model/User))))))
+  (testing "a query naming a key that is not a string literal, an unknown setting or a sensitive one fails"
+    (doseq [key-expr [:site-name [:lower "site-name"] "not-a-real-setting-xyz" "email-smtp-password"]]
+      (testing (pr-str key-expr)
+        (is (= :error (matching/execute-matching-query!
+                       {:default {:select [1] :where [:= [:effective_setting key-expr] "x"]}}))))))
+  (testing "a setting that is encrypted when a key is set, though not sensitive, fails"
+    (is (= :error (matching/execute-matching-query!
+                   {:default {:select [1] :where [:= [:effective_setting "sc-matching-encrypted-setting"] "x"]}})))))
+
+(defsetting sc-matching-string-setting
+  "A :string setting for the matching tests."
+  :visibility :internal
+  :encryption :no)
+
+(defsetting sc-matching-encrypted-setting
+  "A :string setting encrypted when an encryption key is set, not :sensitive?, for the matching tests."
+  :visibility :internal
+  :encryption :when-encryption-key-set)
+
+(defsetting sc-matching-boolean-setting
+  "A :boolean setting for the matching tests."
+  :visibility :internal
+  :type :boolean
+  :encryption :no)
+
+(defsetting sc-matching-integer-setting
+  "An :integer setting for the matching tests."
+  :visibility :internal
+  :type :integer)
+
+(defsetting sc-matching-positive-integer-setting
+  "A :positive-integer setting for the matching tests."
+  :visibility :internal
+  :type :positive-integer)
+
+(defsetting sc-matching-double-setting
+  "A :double setting for the matching tests."
+  :visibility :internal
+  :type :double)
+
+(defsetting sc-matching-keyword-setting
+  "A :keyword setting for the matching tests."
+  :visibility :internal
+  :type :keyword)
+
+(defsetting sc-matching-timestamp-setting
+  "A :timestamp setting for the matching tests."
+  :visibility :internal
+  :type :timestamp)
+
+(defsetting sc-matching-json-setting
+  "A :json setting for the matching tests."
+  :visibility :internal
+  :type :json
+  :encryption :no)
+
+(defsetting sc-matching-csv-setting
+  "A :csv setting for the matching tests."
+  :visibility :internal
+  :type :csv
+  :encryption :no)
+
+(defsetting sc-matching-init-setting
+  "A :string setting with an :init for the matching tests."
+  :visibility :internal
+  :encryption :no
+  :init       (constantly "initialized"))
+
+(def ^:private typed-setting-values
+  "A test setting of each type, and a value to set it to."
+  [[:sc-matching-string-setting           "it's; a \"value\""]
+   [:sc-matching-boolean-setting          true]
+   [:sc-matching-boolean-setting          false]
+   [:sc-matching-integer-setting          -42]
+   [:sc-matching-positive-integer-setting 42]
+   [:sc-matching-double-setting           1.5]
+   [:sc-matching-keyword-setting          :some/keyword]
+   [:sc-matching-timestamp-setting        (t/offset-date-time "2026-12-16T09:42:40.123Z")]
+   [:sc-matching-json-setting             {:a [1 "two" 3.5] :b {:c true} :d nil}]
+   [:sc-matching-csv-setting              ["a" "b,c" "d \"e\""]]])
+
+(defn- stored-value
+  "The `value` column of the setting row of `setting-key`, or nil when there is no row."
+  [setting-key]
+  (t2/select-one-fn :value :setting :key (name setting-key)))
+
+(defn- bound-value
+  "The parameter that `[:effective_setting setting-key]` binds."
+  [setting-key]
+  (let [[_sql & params] (sql/format (#'matching/resolve-effective-settings
+                                     {:select [[[:effective_setting (name setting-key)]]]}))]
+    (is (= 1 (count params)))
+    (first params)))
+
+(defn- value-matches-setting-row-query
+  "Matches when the setting row of `setting-key` holds the string `:effective_setting` binds for it."
+  [setting-key]
+  {:default {:select [1]
+             :from   [:setting]
+             :where  [:and
+                      [:= :key (name setting-key)]
+                      [:= :value [:effective_setting (name setting-key)]]]}})
+
+(defn- with-env-var
+  "Call `thunk` with the env var of `setting-key` set to `value`."
+  [setting-key value thunk]
+  (tu/do-with-temp-env-var-value! (keyword (str "mb-" (name setting-key))) value thunk))
+
+(deftest effective-setting-binds-stored-string-test
+  (doseq [[setting-key value] typed-setting-values]
+    (testing (format "%s = %s" setting-key (pr-str value))
+      (try
+        (setting/set! setting-key value)
+        (let [stored (stored-value setting-key)]
+          (testing "set in the DB: binds the string `setting/set!` wrote"
+            (is (string? stored))
+            (is (= stored (bound-value setting-key)))
+            (is (true? (matching/execute-matching-query! (value-matches-setting-row-query setting-key)))))
+          (setting/set! setting-key nil)
+          (testing "set by env var: binds the string `setting/set!` writes for the same value"
+            (with-env-var setting-key stored
+              (fn []
+                (is (nil? (stored-value setting-key)))
+                (is (= stored (bound-value setting-key)))))))
+        (finally
+          (setting/set! setting-key nil)))))
+  (testing "unset with no default: binds nil"
+    (is (nil? (bound-value :sc-matching-json-setting))))
+  (testing "a :csv env var binds the canonical string `setting/set!` writes for it"
+    (let [env-value " a ,\"b,c\",, "]
+      (try
+        (setting/set! :sc-matching-csv-setting env-value)
+        (let [stored (stored-value :sc-matching-csv-setting)]
+          (is (= "a,\"b,c\"" stored))
+          (setting/set! :sc-matching-csv-setting nil)
+          (with-env-var :sc-matching-csv-setting env-value
+            #(is (= stored (bound-value :sc-matching-csv-setting)))))
+        (finally
+          (setting/set! :sc-matching-csv-setting nil)))))
+  (testing "a :json setting matches by its whole JSON text"
+    (with-env-var :sc-matching-json-setting "{\"a\": [1, 2]}"
+      (fn []
+        (is (true? (matching/execute-matching-query!
+                    {:default {:select [1] :where [:= [:effective_setting "sc-matching-json-setting"] "{\"a\":[1,2]}"]}})))
+        (is (false? (matching/execute-matching-query!
+                     {:default {:select [1] :where [:= [:effective_setting "sc-matching-json-setting"] "{\"a\":[1]}"]}}))))))
+  (testing "a setting with an :init that has no value binds nil and is not initialized"
+    (try
+      (setting/set! :sc-matching-init-setting nil)
+      (is (nil? (bound-value :sc-matching-init-setting)))
+      (is (nil? (stored-value :sc-matching-init-setting)))
+      (finally
+        (setting/set! :sc-matching-init-setting nil))))
+  (testing "a value that does not fit the setting's type fails the query"
+    (mt/with-dynamic-fn-redefs [setting/read-setting (constantly {:not "a boolean"})]
+      (is (= :error (matching/execute-matching-query!
+                     {:default {:select [1] :where [:= [:effective_setting "sc-matching-boolean-setting"] "true"]}}))))))
+
 (deftest evaluate-advisory!-test
   (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
     (testing "query matches + version in range → active"
@@ -260,6 +457,56 @@
         (is (=? {:match_status      :error
                  :last_evaluated_at some?}
                 (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))
+
+;;; matching_queries: the entry is picked when the advisory is evaluated.
+
+(def ^:private matches-query {:select [1]})
+
+(def ^:private misses-query {:select [1] :where [:= 1 2]})
+
+(defn- versioned-match-status!
+  "The match status of an in-range advisory whose `matching_query` misses and whose `matching_queries` are `entries`."
+  [entries]
+  (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
+    (mt/with-temp [:model/SecurityAdvisory advisory
+                   {:advisory_id       "SC-MATCH-VQ"
+                    :severity          "high"
+                    :title             "Test"
+                    :description       "Test"
+                    :remediation       "Upgrade"
+                    :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
+                    :matching_query    {:default misses-query}
+                    :matching_queries  entries
+                    :match_status      "unknown"
+                    :published_at      #t "2026-03-24T00:00:00Z"
+                    :updated_at        #t "2026-03-24T00:00:00Z"}]
+      (matching/evaluate-advisory! advisory)
+      (t2/select-one-fn :match_status :model/SecurityAdvisory :id (:id advisory)))))
+
+(deftest evaluate-advisory!-matching-queries-test
+  (testing "the entry with the highest engine version this code runs is picked over matching_query"
+    (is (= :active (versioned-match-status! [{:engine_version 1 :query {:default misses-query}}
+                                             {:engine_version 2 :query {:default matches-query}}])))
+    (testing "control: with the engine at version 1, the v1 entry is picked"
+      (with-redefs [matching/engine-version 1]
+        (is (= :not_affected (versioned-match-status! [{:engine_version 1 :query {:default misses-query}}
+                                                       {:engine_version 2 :query {:default matches-query}}]))))))
+  (testing "an entry stored as EDN strings is read when picked"
+    (is (= :active (versioned-match-status! [{:engine_version 2 :query {:default (pr-str matches-query)}}]))))
+  (testing "with only an entry for a newer engine, matching_query runs"
+    (is (= :not_affected (versioned-match-status! [{:engine_version 3 :query {:default (pr-str matches-query)}}]))))
+  (testing "without entries, matching_query runs"
+    (is (= :not_affected (versioned-match-status! nil))))
+  (testing "a picked entry with a null query affects every instance"
+    (is (= :active (versioned-match-status! [{:engine_version 2 :query nil}]))))
+  (testing "a picked entry with an invalid query is an error"
+    (doseq [query [{:default "{:insert-into :core_user :values [{:email \"x\"}]}"}
+                   {:default "{:select [1] :where [:= 1 [:raw \"1\"]]}"}
+                   {:default "not edn {"}
+                   {:sql ["SELECT 1"]}
+                   ["SELECT 1"]]]
+      (testing (pr-str query)
+        (is (= :error (versioned-match-status! [{:engine_version 2 :query query}])))))))
 
 ;; Out-of-range: current instance version is not covered by [0.0.1, 0.0.2).
 (deftest evaluate-advisory!-out-of-range-test

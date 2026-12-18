@@ -923,6 +923,20 @@
   [s]
   (str "**********" (str/join (take-last 2 (str s)))))
 
+(defmulti value->stored-string
+  "The string the setting table stores for `value` of `setting-type`, or nil for nil. Throws for a value the type
+  cannot store."
+  {:arglists '([setting-type value])}
+  (fn [setting-type _]
+    (keyword setting-type)))
+
+(defmethod value->stored-string :string
+  [_setting-type value]
+  (when (some? value)
+    (if (string? value)
+      value
+      (throw (ex-info "Malformed value for :string setting" {:value value})))))
+
 (defmulti set-value-of-type!
   "Set the value of a `setting-type` `setting-definition-or-name`. A `nil` value deletes the current value of the
   Setting (when set in the application database). Returns `new-value`.
@@ -988,68 +1002,80 @@
         ;; Now return the `new-value`.
         new-value))))
 
+(defmethod value->stored-string :keyword
+  [_setting-type value]
+  (u/qualified-name value))
+
+(defmethod value->stored-string :boolean
+  [_setting-type value]
+  (case (cond-> value (string? value) string->boolean)
+    true  "true"
+    false "false"
+    nil   nil))
+
+(defmethod value->stored-string :integer
+  [_setting-type value]
+  (when value
+    (assert (or (integer? value)
+                (and (string? value)
+                     (re-matches #"^-?\d+$" value))))
+    (str value)))
+
+(defmethod value->stored-string :positive-integer
+  [_setting-type value]
+  (when value
+    (assert (or (pos-int? value)
+                (and (string? value)
+                     (re-matches #"^[1-9]\d*$" value))))
+    (str value)))
+
+(defmethod value->stored-string :double
+  [_setting-type value]
+  (when value
+    (assert (or (number? value)
+                (and (string? value)
+                     (re-matches #"[+-]?([0-9]*[.])?[0-9]+" value))))
+    (str value)))
+
+(defmethod value->stored-string :json
+  [_setting-type value]
+  (some-> value json/encode))
+
+(defmethod value->stored-string :timestamp
+  [_setting-type value]
+  (when (some? value) ; nils are written through directly
+    ;; But if there is a value, then it must be one we can coerce to a timestamp.
+    (if-let [timestamp (u.time/coerce-to-timestamp value)]
+      (u.date/format timestamp)
+      (throw (ex-info "Malformed value for :timestamp setting" {:value value})))))
+
 (defmethod set-value-of-type! :keyword
-  [_setting-type setting-definition-or-name new-value]
-  (set-value-of-type!
-   :string setting-definition-or-name
-   (u/qualified-name new-value)))
+  [setting-type setting-definition-or-name new-value]
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defmethod set-value-of-type! :boolean
   [setting-type setting-definition-or-name new-value]
-  (if (string? new-value)
-    (set-value-of-type! setting-type setting-definition-or-name (string->boolean new-value))
-    (let [s (case new-value
-              true  "true"
-              false "false"
-              nil   nil)]
-      (set-value-of-type! :string setting-definition-or-name s))))
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defmethod set-value-of-type! :integer
-  [_setting-type setting-definition-or-name new-value]
-  (set-value-of-type!
-   :string setting-definition-or-name
-   (when new-value
-     (assert (or (integer? new-value)
-                 (and (string? new-value)
-                      (re-matches #"^-?\d+$" new-value))))
-     (str new-value))))
+  [setting-type setting-definition-or-name new-value]
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defmethod set-value-of-type! :positive-integer
-  [_setting-type setting-definition-or-name new-value]
-  (set-value-of-type!
-   :string setting-definition-or-name
-   (when new-value
-     (assert (or (pos-int? new-value)
-                 (and (string? new-value)
-                      (re-matches #"^[1-9]\d*$" new-value))))
-     (str new-value))))
+  [setting-type setting-definition-or-name new-value]
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defmethod set-value-of-type! :double
-  [_setting-type setting-definition-or-name new-value]
-  (set-value-of-type!
-   :string setting-definition-or-name
-   (when new-value
-     (assert (or (number? new-value)
-                 (and (string? new-value)
-                      (re-matches #"[+-]?([0-9]*[.])?[0-9]+" new-value))))
-     (str new-value))))
+  [setting-type setting-definition-or-name new-value]
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defmethod set-value-of-type! :json
-  [_setting-type setting-definition-or-name new-value]
-  (set-value-of-type!
-   :string setting-definition-or-name
-   (some-> new-value json/encode)))
+  [setting-type setting-definition-or-name new-value]
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defmethod set-value-of-type! :timestamp
-  [_setting-type setting-definition-or-name new-value]
-  (set-value-of-type!
-   :string
-   setting-definition-or-name
-   (when (some? new-value) ; nils are written through directly
-     ;; But if there is a value, then it must be one we can coerce to a timestamp.
-     (if-let [timestamp (u.time/coerce-to-timestamp new-value)]
-       (u.date/format timestamp)
-       (throw (ex-info "Malformed value for :timestamp setting" {:value new-value}))))))
+  [setting-type setting-definition-or-name new-value]
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defn csv-string-entries
   "The entries in `csv-string`, a CSV string of one line, without surrounding spaces or blank entries.
@@ -1090,9 +1116,13 @@
     :else
     (str value)))
 
+(defmethod value->stored-string :csv
+  [_setting-type value]
+  (serialize-csv value))
+
 (defmethod set-value-of-type! :csv
-  [_setting-type setting-definition-or-name new-value]
-  (set-value-of-type! :string setting-definition-or-name (serialize-csv new-value)))
+  [setting-type setting-definition-or-name new-value]
+  (set-value-of-type! :string setting-definition-or-name (value->stored-string setting-type new-value)))
 
 (defn- default-setter-for-type [setting-type]
   (partial set-value-of-type! (keyword setting-type)))

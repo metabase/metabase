@@ -28,7 +28,8 @@
    :download_jar_urls mi/transform-json
    :notification_deliveries mi/transform-json
    ;; EDN because HoneySQL treats keywords as identifiers and strings as values.
-   :matching_query    mi/transform-edn})
+   :matching_query    mi/transform-edn
+   :matching_queries  mi/transform-edn})
 
 (t2/define-before-insert :model/SecurityAdvisory
   [advisory]
@@ -61,6 +62,12 @@
   fields stay untouched."
   [advisory :- ::security-center.schema/security-advisory.update]
   (security-center.db/upsert-advisory! advisory))
+
+(mu/defn clear-null-matching-queries!
+  "Set `matching_queries` to no entries on every SecurityAdvisory where it is NULL."
+  []
+  (security-center.db/clear-null-matching-queries!)
+  nil)
 
 (mu/defn record-advisory-evaluation!
   "Apply `changes` to the SecurityAdvisory with `id` and stamp `last_evaluated_at` with now, returning the number

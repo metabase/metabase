@@ -1,0 +1,21 @@
+## Security Center: the matching queries of each advisory per matching-engine version (GDGT-3718)
+
+databaseChangeLog:
+  - changeSet:
+      id: b1hhyh
+      author: bronsa
+      comment: Add security_advisory.matching_queries
+      changes:
+        - addColumn:
+            tableName: security_advisory
+            columns:
+              - column:
+                  name: matching_queries
+                  type: ${text.type}
+                  remarks: "EDN list of the advisory's matching queries, each with the matching-engine version it needs"
+                  constraints:
+                    nullable: true
+      rollback:
+        - dropColumn:
+            tableName: security_advisory
+            columnName: matching_queries

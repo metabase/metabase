@@ -130,6 +130,7 @@
   validate-settings-formatting!
   validate-settable
   validate-settable-for-db
+  value->stored-string
   warn-about-ignored-csv-lines!
   without-shadowed-deprecated-names
   writable-settings]

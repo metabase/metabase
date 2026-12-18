@@ -6489,3 +6489,35 @@
       (t2/query "DROP TABLE remote_sync_object_for_downgrade")
       (migrate! :down 64)
       (is (= 0 (t2/count :remote_sync_object))))))
+
+(deftest security-advisory-matching-queries-test
+  (testing "b1hhyh adds the nullable security_advisory.matching_queries, and the rollback drops it"
+    (impl/test-migrations ["b1hhyh"] [migrate!]
+      (let [advisory (fn [advisory-id & {:as columns}]
+                       (merge {:advisory_id       advisory-id
+                               :severity          "high"
+                               :title             "Test"
+                               :description       "Test"
+                               :remediation       "Upgrade"
+                               :affected_versions "[]"
+                               :match_status      "unknown"
+                               :published_at      #t "2026-03-24T00:00:00Z"
+                               :updated_at        #t "2026-03-24T00:00:00Z"
+                               :fetched_at        #t "2026-03-24T00:00:00Z"}
+                              columns))
+            old-id   (t2/insert-returning-pk! :security_advisory (advisory "SC-OLD"))
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "an existing advisory has no matching_queries"
+          (is (nil? (t2/select-one-fn :matching_queries :security_advisory :id old-id))))
+        (let [new-id (t2/insert-returning-pk! :security_advisory
+                                              (advisory "SC-NEW" :matching_queries "[{:engine_version 2 :query nil}]"))]
+          (is (= "[{:engine_version 2 :query nil}]"
+                 (t2/select-one-fn :matching_queries :security_advisory :id new-id))))
+        (testing "the rollback drops the column"
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (not (contains? (t2/select-one :security_advisory :id old-id) :matching_queries))))))))

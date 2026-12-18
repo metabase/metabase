@@ -2,10 +2,9 @@
   "Fetch security advisories from the MetaStore and upsert into the appdb."
   (:require
    [clj-http.client :as http]
-   [clojure.edn :as edn]
-   [clojure.set :as set]
    [java-time.api :as t]
    [metabase-enterprise.security-center.db :as security-center.db]
+   [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
@@ -35,6 +34,13 @@
   "A map of driver -> honeysql query stored as EDN string."
   [:map-of ::driver :string])
 
+(mr/def ::versioned-matching-query
+  "A matching query for a matching-engine version. The query is checked only for versions this instance runs, since a
+  newer engine may take queries of another shape. A null query affects every instance, as a null `matching_query` does."
+  [:map
+   [:engine_version [:int {:min 1}]]
+   [:query [:maybe :any]]])
+
 (mr/def ::advisory
   [:map
    [:id ::security-center.schema/advisory-id]
@@ -47,6 +53,7 @@
    [:affected_versions [:vector {:min 1} ::affected-version]]
    [:download_jar_urls {:optional true} [:maybe ::security-center.schema/download-jar-urls]]
    [:matching_query [:maybe ::matching-query]]
+   [:matching_queries {:optional true} [:maybe [:sequential ::versioned-matching-query]]]
    [:remediation [:string {:min 1}]]])
 
 ;;; ---------------------------------------- Fetch helpers ----------------------------------------
@@ -65,33 +72,20 @@
           t/instant
           t/format))
 
-(defn- validate-select-query
-  "Validate that a parsed HoneySQL map is a SELECT-only query (has :select, no mutation keys and no :raw)."
-  [query driver-key]
-  (when-not (map? query)
-    (throw (ex-info "Matching query must be a map" {:driver driver-key :query query})))
-  (when-not (contains? query :select)
-    (throw (ex-info "Matching query must contain :select" {:driver driver-key :query query})))
-  (let [mutation-keys #{:insert-into :update :delete :delete-from :truncate :drop-table :alter-table :create-table}
-        found         (set/intersection mutation-keys (set (keys query)))]
-    (when (seq found)
-      (throw (ex-info "Matching query must be SELECT-only, found mutation keys" {:driver driver-key :keys found}))))
-  ;; `:raw` text is copied into the SQL as is, so it could carry a second statement.
-  (when (some #(and (ident? %) (= "raw" (name %))) (tree-seq coll? seq query))
-    (throw (ex-info "Matching query must not contain :raw" {:driver driver-key})))
-  query)
-
-(defn- parse-matching-query
-  "Parse each EDN string value in a matching_query map into Clojure data, validating each is a SELECT query."
-  [matching-query]
-  (when matching-query
-    (reduce-kv (fn [m driver-key edn-str]
-                 (assoc m driver-key (validate-select-query (edn/read-string edn-str) driver-key)))
-               {}
-               matching-query)))
+(defn- parse-matching-queries
+  "The advisory's `matching_queries` entries, `[]` when it has none, with the query of each entry this instance can
+  run read and checked as `matching_query` is. The queries of newer engine versions are kept as their EDN strings,
+  unchecked."
+  [matching-queries]
+  (mapv (fn [{:keys [engine_version query] :as entry}]
+          (if (<= engine_version matching/engine-version)
+            (assoc entry :query (matching/parse-matching-query
+                                 (mu/validate-throw [:maybe ::matching-query] query)))
+            entry))
+        matching-queries))
 
 (defn- parse-advisory
-  "Parse matching_query EDN strings, convert temporal strings, and rename :id to :advisory_id."
+  "Parse matching query EDN strings, convert temporal strings, and rename :id to :advisory_id."
   [advisory]
   {:advisory_id       (:id advisory)
    :title             (:title advisory)
@@ -101,19 +95,19 @@
    :remediation       (:remediation advisory)
    :affected_versions (:affected_versions advisory)
    :download_jar_urls (:download_jar_urls advisory)
-   :matching_query    (parse-matching-query (:matching_query advisory))
+   :matching_query    (matching/parse-matching-query (:matching_query advisory))
+   :matching_queries  (parse-matching-queries (:matching_queries advisory))
    :published_at      (t/offset-date-time (:published_at advisory))
    :updated_at        (t/offset-date-time (:updated_at advisory))})
 
 (mu/defn ^:private fetch-advisories-from-store :- [:maybe [:sequential [:map]]]
   "GET advisories from the MetaStore. Returns a seq of advisory maps, or nil when there is no token.
    Throws when the MetaStore responds with a non-2xx status.
-   Sends the latest `updated_at` as a `since` cursor so only changed advisories are returned."
-  []
+   Sends `since`, when given, as a cursor so only advisories changed after it are returned."
+  [since :- [:maybe :string]]
   (when-let [token (premium-features/premium-embedding-token)]
     (let [site-uuid    (premium-features/site-uuid-for-premium-features-token-checks)
           url          (advisories-url token hm-url)
-          since        (latest-updated-at)
           query-params (cond-> {:site-uuid  site-uuid
                                 :mb-version (:tag config/mb-version-info)}
                          since (assoc :since (str since)))
@@ -131,9 +125,11 @@
 
 (defn sync-advisories!
   "Fetch advisories from the MetaStore and upsert into the appdb.
-   Throws if the fetch fails or any advisory fails to upsert."
+   Throws if the fetch fails or any advisory fails to upsert. While some row has `matching_queries` NULL (stored by a
+   build that dropped the entries), fetches every advisory, then sets the rows still NULL to no entries."
   []
-  (let [advisories (fetch-advisories-from-store)]
+  (let [full?      (security-center.db/any-advisory-without-matching-queries?)
+        advisories (fetch-advisories-from-store (when-not full? (latest-updated-at)))]
     (if (seq advisories)
       (let [total    (count advisories)
             failures (reduce (fn [n advisory]
@@ -150,4 +146,6 @@
         (when (pos? failures)
           (throw (ex-info (format "Failed to upsert %d/%d advisories" failures total)
                           {:failures failures :total total}))))
-      (log/info "No new advisories from MetaStore"))))
+      (log/info "No new advisories from MetaStore"))
+    (when (and full? (some? advisories))
+      (security-advisory/clear-null-matching-queries!))))
