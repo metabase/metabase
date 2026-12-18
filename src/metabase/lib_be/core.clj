@@ -1,5 +1,6 @@
 (ns metabase.lib-be.core
   (:require
+   [metabase.lib-be.db]
    [metabase.lib-be.hash]
    [metabase.lib-be.metadata.bootstrap]
    [metabase.lib-be.metadata.jvm]
@@ -19,6 +20,8 @@
   metabase.lib-be.settings/keep-me)
 
 (p/import-vars
+ [metabase.lib-be.db
+  default-segment-ids-by-table-id]
  [metabase.lib-be.hash
   query-hash]
  [metabase.lib-be.metadata.bootstrap
