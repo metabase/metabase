@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb glossary"
-summary: "Manage the Metabase glossary of business terms."
+summary: "Manage the glossary of business terms."
 ---
 
 # mb glossary
 
-Manage the Metabase glossary of business terms.
+Manage the glossary of business terms.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

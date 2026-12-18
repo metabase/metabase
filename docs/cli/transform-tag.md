@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb transform-tag"
-summary: "Manage Metabase transform tags."
+summary: "Manage transform tags."
 ---
 
 # mb transform-tag
 
-Manage Metabase transform tags.
+Manage transform tags.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

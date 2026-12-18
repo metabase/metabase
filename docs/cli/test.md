@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb test"
-summary: "Manage data tests — fixtures and expectations that check an entity's query."
+summary: "Manage data tests that check an entity's query."
 ---
 
 # mb test
 
-Manage data tests — fixtures and expectations that check an entity\'s query.
+Manage data tests that check an entity\'s query.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
@@ -205,4 +205,32 @@ Examples:
 ```sh
 mb test get-run 31
 mb test get-run 31 --json
+```
+
+## mb test coverage
+
+Report every entity a data app or other entity depends on, with its tests and their newest run\'s status.
+
+`--id` names the entity the report starts from, of any type `mb dependency graph` takes, such as `data-app:1`, `dashboard:7` or `card:12`. The report lists that entity, where a test can cover it, and every card (question, model or metric), transform, segment, measure and query action it depends on, directly or through other entities, as `mb dependency graph <type> <id>` finds them, one row in `data` each, with its saved tests and the status of each test\'s newest run. Beside the rows, `scope` names the entity, with a data app\'s slug, and `summary` counts every entity by its `status` and every test by its newest run\'s, over all rows whatever the window, with `by_kind` per kind of entity. `--fields` picks row fields, and `--full` gives each test every field of the saved test as its type\'s test list answers it, its body (`inputs`, `expectations`, `now`, `description`) and its newest run as `last_run` among them. An entity\'s `ref` is what `mb test create --id` takes, and a test\'s `ref` is what `mb test run --id` takes.
+
+Runs no test, and exits 0 whatever the coverage. Lists only what the caller can read. Without Data Studio access the server refuses the test lists, and the command fails. A Python transform is listed like any other, though the server refuses to save a test for it (`unsupported-transform`). The graph is the server\'s dependency analysis, which runs in the background: an entity changed since its last pass can be missing.
+
+```sh
+mb test coverage [flags]
+```
+
+| Flag           | Description                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------- |
+| `--id <value>` | Required. The entity the report starts from, as &lt;type>:&lt;id>, such as data-app:1 or card:12. |
+
+Also takes the [list](start.md#list-flags) flags.
+
+Also needs `dataTestRuns` (v66+, token transforms-testing) and `dependencyGraph` (token dependencies).
+
+Examples:
+
+```sh
+mb test coverage --id data-app:1
+mb test coverage --id card:12 --json --full
+mb test coverage --id data-app:1 --json --limit 1 --fields ref
 ```
