@@ -16,6 +16,7 @@
    [metabase.sql-parsing.settings :as sql-parsing.settings]
    [metabase.sql-parsing.sqlglot-java.ast :as ast]
    [metabase.sql-parsing.sqlglot-java.field-references :as field-references]
+   [metabase.sql-parsing.sqlglot-java.mutate :as mutate]
    [metabase.sql-parsing.sqlglot-java.references :as references]
    [metabase.sql-parsing.sqlglot-java.rewrite :as rewrite]
    [metabase.sql-parsing.sqlglot-java.statements :as statements]
@@ -111,6 +112,14 @@
     (keyword? x) (u/qualified-name x)
     (coll? x)    (mapv json-shaped x)
     :else        x))
+
+(defn mutants
+  "The one-edit mutants of `sql`, one statement in `dialect`, as [[mutate/mutants]] gives them, run as a parser method
+  runs: on the bounded executor, with the timeout, and failing with [[metabase.sql-parsing.protocol/call-failed-ex]].
+  Not a [[metabase.sql-parsing.protocol/SqlParser]] method: only the Java port makes mutants, whatever the parser
+  backend."
+  [dialect sql max-mutants]
+  (call #(mutate/mutants dialect sql max-mutants)))
 
 (defn parser
   "The `:sqlglot-java` SqlParser."

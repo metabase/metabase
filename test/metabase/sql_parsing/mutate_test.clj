@@ -1,0 +1,114 @@
+(ns metabase.sql-parsing.mutate-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer [are deftest is testing]]
+   [metabase.sql-parsing.core :as sql-parsing]
+   [metabase.sql-parsing.sqlglot-java.ast :as ast]
+   [metabase.sql-parsing.sqlglot-java.mutate :as mutate]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]))
+
+(set! *warn-on-reflection* true)
+
+(defn- change
+  "The lines that `diff` removes and the lines it adds, trimmed."
+  [diff]
+  (let [lines (drop 2 (str/split-lines diff))
+        side  (fn [prefix] (into [] (comp (filter #(str/starts-with? % prefix)) (map #(str/trim (subs % 1)))) lines))]
+    [(side "-") (side "+")]))
+
+(defn- mutant
+  "The mutant of `sql`, in Postgres, with `id`."
+  [sql id]
+  (some #(when (= id (:id %)) %) (:mutants (sql-parsing/mutants "postgres" sql 100))))
+
+(deftest ^:parallel operators-test
+  (testing "each operator makes its one edit, which the diff shows"
+    (are [sql id removed added] (= [removed added] (change (:diff (mutant sql id))))
+      "SELECT a FROM t WHERE x > 0"           "comparison-boundary@7" ["x > 0"] ["x >= 0"]
+      "SELECT a FROM t WHERE x > 0"           "shift-number@10"       ["x > 0"] ["x > 1"]
+      "SELECT a FROM t WHERE x > 0"           "drop-where@6"          ["WHERE" "x > 0"] []
+      "SELECT a FROM t WHERE x = 1 OR y <> 2" "comparison-flip@8"     ["x = 1 OR y <> 2"] ["x <> 1 OR y <> 2"]
+      "SELECT a FROM t WHERE x = 1 OR y <> 2" "or-to-and@7"           ["x = 1 OR y <> 2"] ["x = 1 AND y <> 2"]
+      "SELECT a FROM t WHERE x IS NULL AND NOT y" "and-to-or@7"       ["x IS NULL AND NOT y"] ["x IS NULL OR NOT y"]
+      "SELECT a FROM t WHERE x IS NULL AND NOT y" "drop-conjunct@7.0" ["x IS NULL AND NOT y"] ["NOT y"]
+      "SELECT a FROM t WHERE x IS NULL AND NOT y" "is-null-flip@8"    ["x IS NULL AND NOT y"] ["x IS NOT NULL AND NOT y"]
+      "SELECT a FROM t WHERE x IS NULL AND NOT y" "drop-not@12"       ["x IS NULL AND NOT y"] ["x IS NULL AND y"]
+      "SELECT a FROM t WHERE x IS NOT NULL"   "is-null-flip@7"        ["x IS NOT NULL"] ["x IS NULL"]
+      "SELECT COALESCE(a, 0) + b FROM t"      "drop-coalesce@2"       ["COALESCE(a, 0) + b"] ["a + b"]
+      "SELECT COALESCE(a, 0) + b FROM t"      "arithmetic-swap@1"     ["COALESCE(a, 0) + b"] ["COALESCE(a, 0) - b"]
+      "SELECT a FROM t LEFT JOIN u ON u.id = t.id AND u.k = t.k" "join-type@6"    ["LEFT JOIN u"] ["JOIN u"]
+      "SELECT a FROM t LEFT JOIN u ON u.id = t.id AND u.k = t.k" "widen-join@9.1" ["ON u.id = t.id AND u.k = t.k"] ["ON u.id = t.id"]
+      "SELECT a FROM t JOIN u ON u.id = t.id" "join-type@6"           ["JOIN u"] ["LEFT JOIN u"]
+      "SELECT MIN(a), SUM(c), COUNT(d) FROM t" "aggregate-swap@1"     ["MIN(a),"] ["MAX(a),"]
+      "SELECT MIN(a), SUM(c), COUNT(d) FROM t" "aggregate-swap@4"     ["SUM(c),"] ["AVG(c),"]
+      "SELECT MIN(a), SUM(c), COUNT(d) FROM t" "aggregate-swap@7"     ["COUNT(d)"] ["COUNT(DISTINCT d)"]
+      "SELECT DISTINCT a FROM t"              "drop-distinct@0"       ["SELECT DISTINCT"] ["SELECT"]
+      "SELECT COUNT(DISTINCT e) FROM t"       "drop-distinct@1"       ["COUNT(DISTINCT e)"] ["COUNT(e)"]
+      "SELECT k, j FROM t UNION ALL SELECT 1, 2" "union-flip@0"       ["UNION ALL"] ["UNION"]))
+  (testing "dropping a GROUP BY key reads its column as MIN of itself, so the query stays valid"
+    (is (= (str "SELECT\n  MIN(k) AS k,\n  j,\n  COUNT(*)\nFROM t\nGROUP BY\n  j")
+           (:sql (mutant "SELECT k, j, COUNT(*) FROM t GROUP BY k, j" "drop-group-key@10.0")))))
+  (testing "a key read by a select-list item without a name is not dropped, since its MIN would get another name"
+    (is (= ["drop-group-key"]
+           (into [] (comp (map :operator) (filter #{"drop-group-key"}))
+                 (:mutants (sql-parsing/mutants "postgres" "SELECT a, b + 1 FROM t GROUP BY a, b + 1" 100)))))))
+
+(deftest ^:parallel conjunct-chain-test
+  (testing "a chain of ANDs drops each conjunct once, whatever the nesting of its ANDs"
+    (let [ms (:mutants (sql-parsing/mutants "postgres" "SELECT a FROM t WHERE x = 1 AND y = 2 AND z = 3" 100))]
+      (is (= [["x = 1 AND y = 2 AND z = 3"] ["y = 2 AND z = 3"]
+              ["x = 1 AND y = 2 AND z = 3"] ["x = 1 AND z = 3"]
+              ["x = 1 AND y = 2 AND z = 3"] ["x = 1 AND y = 2"]]
+             (into [] (comp (filter #(= "drop-conjunct" (:operator %))) (mapcat (comp change :diff))) ms))))))
+
+(deftest ^:parallel ids-are-stable-test
+  (let [sql "SELECT a FROM t LEFT JOIN u ON u.id = t.id WHERE x > 0 AND y IS NULL"
+        ids (mapv :id (:mutants (sql-parsing/mutants "postgres" sql 100)))]
+    (testing "the same SQL gives the same mutants in the same order"
+      (is (= (sql-parsing/mutants "postgres" sql 100) (sql-parsing/mutants "postgres" sql 100))))
+    (testing "an id is the operator and the pre-order index of the node it edits"
+      (is (every? #(re-matches #"[a-z-]+@\d+(\.\d+)?" %) ids))
+      (is (= (count ids) (count (distinct ids)))))))
+
+(deftest ^:parallel cap-test
+  (let [sql "SELECT MIN(a), MAX(b), SUM(c) FROM t WHERE x > 0 AND y > 1"
+        all (sql-parsing/mutants "postgres" sql 100)
+        cap (sql-parsing/mutants "postgres" sql 4)]
+    (testing "over the cap, mutants are taken round-robin across operators, in order"
+      (is (< 4 (:total all)))
+      (is (= (:total all) (:total cap)))
+      (is (= 4 (count (:mutants cap))))
+      (is (= 4 (count (distinct (map :operator (:mutants cap))))))
+      (is (= (take 4 (:mutants all)) (:mutants cap))))))
+
+(deftest render-stops-at-the-cap-test
+  (testing "only the mutants under the cap are rendered, so the work does not grow with the query"
+    (let [renders (atom 0)
+          pretty  (dynamic-redefs/original-fn #'ast/pretty-sql)
+          sql     "SELECT MIN(a), MAX(b), SUM(c) FROM t WHERE x > 0 AND y > 1 AND z < 2 OR w = 3"]
+      (dynamic-redefs/with-dynamic-fn-redefs [ast/pretty-sql (fn [tree dialect]
+                                                               (swap! renders inc)
+                                                               (pretty tree dialect))]
+        (let [{:keys [total mutants]} (mutate/mutants "postgres" sql 3)]
+          (is (< 10 total))
+          (is (= 3 (count mutants)))
+          (testing "the original and the three mutants"
+            (is (= 4 @renders))))))))
+
+(deftest ^:parallel unified-diff-test
+  (testing "two changes far apart make two hunks, each with one line of context"
+    (is (= (str/join "\n" ["--- original" "+++ mutant"
+                           "@@ -1,2 +1,2 @@" "-a" "+A" " b"
+                           "@@ -4,2 +4,2 @@" " d" "-e" "+E"])
+           (mutate/unified-diff "a\nb\nc\nd\ne" "A\nb\nc\nd\nE"))))
+  (testing "a removed line"
+    (is (= (str/join "\n" ["--- original" "+++ mutant" "@@ -1,3 +1,2 @@" " a" "-b" " c"])
+           (mutate/unified-diff "a\nb\nc" "a\nc")))))
+
+(deftest ^:parallel errors-test
+  (testing "SQL that does not parse is a parse error"
+    (is (sql-parsing/parse-error? (try (sql-parsing/mutants "postgres" "SELECT FROM WHERE (" 30)
+                                       (catch Exception e e)))))
+  (testing "more than one statement is refused"
+    (is (re-find #"one statement" (try (sql-parsing/mutants "postgres" "SELECT 1; SELECT 2" 30)
+                                       (catch Exception e (ex-message e)))))))

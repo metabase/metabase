@@ -3,6 +3,7 @@
   saved."
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
@@ -13,6 +14,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -20,7 +22,9 @@
    [metabase.util.json :as json]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]
-   [toucan2.pipeline :as t2.pipeline]))
+   [toucan2.pipeline :as t2.pipeline])
+  (:import
+   (java.util.concurrent TimeoutException)))
 
 (set! *warn-on-reflection* true)
 
@@ -56,14 +60,14 @@
 (def ^:private transform-eid "adhocPeopleSummary001")
 
 (defn- run-below-endpoint!
-  "What [[data-testing.adhoc/run-archive!]] returns for the archive of `entities`, as the current user and without the
-  endpoint's superuser check."
-  [entities]
+  "What [[data-testing.adhoc/run-archive!]] returns for the archive of `entities`, with test health when `health?`, as
+  the current user and without the endpoint's superuser check."
+  [entities health?]
   (let [file (java.io.File/createTempFile "adhoc-api-test" ".tgz")]
     (io/copy (archive-bytes entities) file)
     (ee.serialization/do-with-unpacked {:tempfile file}
                                        #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
-                                                                         {:selection :all}))))
+                                                                         {:selection :all :health? health?}))))
 
 ;; The archive files in these tests name their database and tables, as an export writes them, which lib does not build.
 (defn- transform-entity
@@ -229,9 +233,177 @@
           (is (=? {:status  "passed"
                    :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
                   passing)))
+        (testing "without `health`, no health"
+          (is (not (contains? response :health))))
         (testing "adds or removes no row of the models it must not write, and sends no event"
           (is (= before (row-counts)))
           (is (empty? events)))))))
+
+(defn- health-transform-entity
+  "A Transform as an export writes it, keeping the people with an id over 1 and a name."
+  []
+  (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
+        db-name               (:name (mt/db))]
+    (assoc (transform-entity)
+           :name      "Named people after the first"
+           :entity_id "adhocHealthPeople0001"
+           :source    {:type  "query"
+                       :query {:lib/type "mbql/query"
+                               :database db-name
+                               :stages   [{:lib/type "mbql.stage/native"
+                                           :native   (str "SELECT id, name FROM "
+                                                          (data-testing.test-util/qualified schema name)
+                                                          " WHERE id > 1 AND name IS NOT NULL")}]}}
+           :target    {:type "table" :database db-name :schema schema :name "named_people"})))
+
+(defn- mbql-transform-entity
+  "A Transform as an export writes it, whose query is MBQL: every person."
+  []
+  (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
+        db-name               (:name (mt/db))]
+    (assoc (transform-entity)
+           :name      "Everyone"
+           :entity_id "adhocMbqlPeople000001"
+           :source    {:type  "query"
+                       :query {:lib/type "mbql/query"
+                               :database db-name
+                               :stages   [{:lib/type "mbql.stage/mbql" :source-table [db-name schema name]}]}}
+           :target    {:type "table" :database db-name :schema schema :name "everyone"})))
+
+(defn- only-bob
+  "An expectation that the output is Bob's row alone."
+  []
+  {:type    "equals"
+   :name    "only Bob"
+   :format  "rows"
+   :columns (data-testing.test-util/id+name)
+   :rows    [{"id" 2 "name" "Bob"}]})
+
+(defn- mutant-result
+  "The mutant with `id` in the health entry `health`."
+  [health id]
+  (some #(when (= id (:id %)) %) (:results health)))
+
+(deftest adhoc-run-health-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (let [dir     "collections/transforms/"
+            ;; Built before the counts, since building it can load the test data.
+            archive {(str dir "a_named_people.yaml")
+                     (health-transform-entity)
+                     (str dir "a_named_people/keeps_bob.yaml")
+                     (test-entity "adhocHealthTest000001" "adhocHealthPeople0001"
+                                  [(people-input [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}])] [(only-bob)])
+                     (str dir "b_people_summary.yaml")
+                     (transform-entity)
+                     (str dir "b_people_summary/fails.yaml")
+                     (test-entity "adhocTestFails0000001" transform-eid
+                                  [(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" "Bob"}])] [(only-ann)])
+                     (str dir "c_everyone.yaml")
+                     (mbql-transform-entity)
+                     (str dir "c_everyone/anything.yaml")
+                     (test-entity "adhocTestMbql00000001" "adhocMbqlPeople000001" [] [(no-null-names)])}
+            before  (row-counts)
+            [response events]
+            (snowplow-test/with-fake-snowplow-collector
+              [(post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]])
+               (snowplow-test/pop-event-data-and-user-id!)])
+            [measured baseline mbql] (:health response)]
+        (testing "a SQL transform whose tests pass gets each mutant's verdict and its catch rate"
+          (is (=? {:subject    {:entity_id "adhocHealthPeople0001" :from "archive"}
+                   :tests      ["adhocHealthTest000001"]
+                   :status     "measured"
+                   :enumerated 7
+                   :mutants    7
+                   :killed     5
+                   :survived   2
+                   :invalid    0
+                   :catch_rate (/ 5.0 7)}
+                  measured))
+          (testing "no input row has id 1, so the edits at that boundary survive"
+            (is (= {"drop-where@9"           "killed"
+                    "and-to-or@10"           "killed"
+                    "drop-conjunct@10.0"     "survived"
+                    "comparison-boundary@11" "survived"
+                    "shift-number@14"        "killed"
+                    "is-null-flip@15"        "killed"
+                    "drop-conjunct@10.1"     "killed"}
+                   (into {} (map (juxt :id :verdict)) (:results measured)))))
+          (testing "a killed mutant names the test and the expectation that caught it"
+            (is (=? {:operator  "is-null-flip"
+                     :caught_by [{:test_entity_id "adhocHealthTest000001" :expectations ["only Bob"]}]}
+                    (mutant-result measured "is-null-flip@15"))))
+          (testing "a survivor's diff shows the one edit"
+            (is (str/includes? (:diff (mutant-result measured "comparison-boundary@11"))
+                               "+  id >= 1 AND name IS NOT NULL"))))
+        (testing "a transform whose tests do not all pass gets no catch rate"
+          (is (=? {:subject {:entity_id transform-eid}
+                   :status  "not_measured"
+                   :reason  {:code "baseline-not-green"}}
+                  baseline)))
+        (testing "an MBQL transform gets no catch rate yet"
+          (is (=? {:subject {:entity_id "adhocMbqlPeople000001"}
+                   :status  "not_measured"
+                   :reason  {:code "not-native-sql"}}
+                  mbql)))
+        (testing "adds or removes no row of the models it must not write, and sends no event"
+          (is (= before (row-counts)))
+          (is (empty? events)))))))
+
+(defn- health-archive
+  "An archive of the SQL transform that keeps the named people after the first, with one test of it, which passes."
+  []
+  {"collections/transforms/a_named_people.yaml"
+   (health-transform-entity)
+   "collections/transforms/a_named_people/keeps_bob.yaml"
+   (test-entity "adhocHealthTest000001" "adhocHealthPeople0001"
+                [(people-input [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}])] [(only-bob)])})
+
+(deftest adhoc-run-health-not-measured-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (let [archive      (health-archive)
+            mutants      (dynamic-redefs/original-fn #'sql-tools/mutants)
+            post-health  #(post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]])
+            not-measured (fn [code message]
+                           {:results [{:entity_id "adhocHealthTest000001" :status "passed"}]
+                            :health  [{:subject {:entity_id "adhocHealthPeople0001"}
+                                       :status  "not_measured"
+                                       :reason  {:code code :message message}}]})]
+        (testing "a failure making the mutants, such as a timeout, costs the subject its catch rate, not the request"
+          (mt/with-dynamic-fn-redefs [sql-tools/mutants
+                                      (fn [& _] (throw (TimeoutException. "SQL parsing timed out after 30000ms")))]
+            (is (=? (not-measured "mutants-failed" #".*timed out after 30000ms")
+                    (post-health)))))
+        (testing "SQL the parser cannot read gets no catch rate"
+          (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [driver _sql n] (mutants driver "SELECT FROM WHERE (" n))]
+            (is (=? (not-measured "unparseable" #"(?s)The SQL of the transform could not be parsed: .*")
+                    (post-health)))))
+        (testing "a test that fails on the SQL as the mutants render it, before any edit, leaves the subject unmeasured"
+          (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [driver sql n]
+                                                          (update (mutants driver sql n) :original
+                                                                  str/replace " AND name IS NOT NULL" ""))]
+            (is (=? (not-measured "control-not-green" string?)
+                    (post-health)))))))))
+
+(deftest adhoc-run-health-stops-on-interrupt-test
+  (testing "an interrupt during a health run stops the request, and is not read as an invalid run"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)
+              started         (atom 0)]
+          (try
+            (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                        (fn [& args]
+                                          ;; The first run is the test's own; the second is health's first.
+                                          (when (= 2 (swap! started inc))
+                                            (throw (InterruptedException. "interrupted")))
+                                          (apply run-adhoc-test! args))]
+              (is (thrown? InterruptedException
+                           (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) true))))
+              (is (= 2 @started)))
+            (finally
+              (Thread/interrupted))))))))
 
 (deftest adhoc-run-instance-subject-test
   (testing "a test whose transform is not in the archive runs against this instance's transform"
@@ -547,7 +719,7 @@
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (mt/with-dynamic-fn-redefs [data-testing.runner/runnable-database-ids (constantly #{})]
           (is (=? {:results [{:status :refused :error {:message "You don't have permissions to do that."}}]}
-                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}))))))))))
+                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}) false)))))))))
 
 (deftest adhoc-run-untyped-error-test
   (testing "a run that throws an exception that is not a refusal is `error`, with its message"
@@ -555,7 +727,7 @@
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& _] (throw (ex-info "boom" {})))]
           (is (=? {:results [{:status :error :error {:message "boom"}}]}
-                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}))))))))))
+                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}) false)))))))))
 
 (deftest adhoc-run-checks-fixture-readability-test
   (testing "a test naming a fixture is refused for a user who may not read fixtures, as a saved run refuses it"
@@ -574,9 +746,9 @@
                                                                           :perms/create-queries :query-builder-and-native}
               (testing "control: a user who may read fixtures runs it"
                 (is (=? {:results [{:status :passed}]}
-                        (mt/with-test-user :crowberto (run-below-endpoint! archive)))))
+                        (mt/with-test-user :crowberto (run-below-endpoint! archive false)))))
               (is (=? {:results [{:status :refused :error {:error_code "transform-test.unreadable-fixture"}}]}
-                      (mt/with-test-user :rasta (run-below-endpoint! archive)))))))))))
+                      (mt/with-test-user :rasta (run-below-endpoint! archive false)))))))))))
 
 (deftest adhoc-run-ambiguous-database-name-test
   (testing "an archive transform naming a Database by a name two Databases share is `error`, and runs on neither"
@@ -607,7 +779,7 @@
                                             (throw (InterruptedException. "interrupted")))
                                           (apply run-adhoc-test! args))]
               (is (thrown? InterruptedException
-                           (mt/with-test-user :crowberto (run-below-endpoint! archive))))
+                           (mt/with-test-user :crowberto (run-below-endpoint! archive false))))
               (is (= 1 @started)))
             (finally
               (Thread/interrupted))))))))
@@ -624,7 +796,7 @@
             (mt/with-dynamic-fn-redefs [data-testing.adhoc/import-column (fn [& _]
                                                                            (throw (InterruptedException. "interrupted")))]
               (is (thrown? InterruptedException
-                           (mt/with-test-user :crowberto (run-below-endpoint! archive)))))
+                           (mt/with-test-user :crowberto (run-below-endpoint! archive false)))))
             (finally
               (Thread/interrupted))))))))
 
