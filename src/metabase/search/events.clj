@@ -3,6 +3,7 @@
   one ingestion each for the rows created, the rows updated and the rows deleted. The documents that a delete leaves
   unpurgeable are enumerated at the delete, before it runs, and checked once it commits."
   (:require
+   [clojure.string :as str]
    [metabase.app-db.core :as app-db]
    [metabase.events.core :as events]
    [metabase.search.core :as search]
@@ -101,6 +102,17 @@
     (when (seq steps)
       (apply search/after-commit! "delete" steps))))
 
+(defn- worktree-table-instance
+  "The Table of the TableUserSettings update `event` as an updated instance, changed in the columns of the Table that
+  the update set, in a remote sync worktree other than the default one; nil otherwise.
+  There the write leaves the Table's row as it is, and the worktree's view of the Table reads those columns from the
+  settings row, so no event of the Table announces the change. A `<column>_set` flag counts as a change to `<column>`."
+  [{:keys [model object changed]}]
+  (when (and (= :model/TableUserSettings model) (app-db/non-default-worktree?))
+    (let [columns (into #{} (map #(keyword (str/replace (name %) #"_set$" ""))) changed)]
+      (merge (t2/instance :model/Table {:id (:table_id object)})
+             (into {} (map (fn [column] [column (get object column)])) columns)))))
+
 (defn- wanted?
   "Whether the row `event` changes a search document."
   [{:keys [model operation] :as event}]
@@ -113,7 +125,8 @@
           events  (filter #(feeds-index? (:model %) (:operation %)) events)
           by-op   (group-by :operation events)
           created (map #(t2/instance (:model %) (:object %)) (:create by-op))
-          updated (map updated-instance (:update by-op))
+          updated (concat (map updated-instance (:update by-op))
+                          (keep worktree-table-instance (:update by-op)))
           deleted (:delete by-op)]
       ;; A Revision is no row of a document: the entity it records is reindexed by its own id, whichever Revisions
       ;; the batch inserted after it.

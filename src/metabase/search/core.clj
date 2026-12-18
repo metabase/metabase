@@ -245,6 +245,25 @@
       (doto (promise) (deliver (f)))
       (future (f)))))
 
+(defn build-worktree-index!
+  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
+  each active engine that implements [[search.engine/build-worktree-index!]], making each active once it is complete.
+  Returns the most documents any engine indexed in each model, or nil in the default worktree, when no active engine
+  indexes worktrees, or when none indexed a document."
+  []
+  (when (mdb/non-default-worktree?)
+    (tracing/with-span :search "search.build-worktree-index" {}
+      (lib-be/with-metadata-provider-cache
+        (let [timer  (u/start-timer)
+              report (reduce (partial merge-with max)
+                             nil
+                             (for [e (search.engine/active-engines)]
+                               (search.engine/build-worktree-index! e)))]
+          (when report
+            (log/infof "Built the search index of worktree %d in %.0fms %s"
+                       (mdb/worktree-id) (u/since-ms timer) (sort-by (comp - val) report)))
+          report)))))
+
 (defn reset-tracking!
   "Stop tracking the current indexes. Used when resetting the appdb."
   []
@@ -289,23 +308,29 @@
 (defn after-commit!
   "Run each of `steps` in order once the enclosing transaction commits; a rollback discards them.
   A step that throws is logged, naming the work by `description`, and the steps after it still run.
-  An interrupt stops the remaining steps."
+  An interrupt stops the remaining steps.
+  The steps run in the remote sync worktree scope of this call, which an outer transaction can outlive."
   [description & steps]
-  (mdb/do-after-commit
-   (fn []
-     (reduce (fn [_ step]
-               (try
-                 (step)
-                 nil
-                 ;; Later steps are skipped: on an interrupted thread their queries fail at once and log a second error.
-                 (catch InterruptedException e
-                   (.interrupt (Thread/currentThread))
-                   (log/errorf e "Interrupted; skipping the rest of the search-index handoff: %s" description)
-                   (reduced nil))
-                 (catch Throwable e
-                   (log/errorf e "Failed search-index handoff: %s" description))))
-             nil
-             steps))))
+  (let [scope (mdb/worktree-scope)]
+    (mdb/do-after-commit
+     (fn []
+       (mdb/do-with-worktree-scope
+        scope
+        (fn []
+          (reduce (fn [_ step]
+                    (try
+                      (step)
+                      nil
+                      ;; Later steps are skipped: on an interrupted thread their queries fail at once and log a second
+                      ;; error.
+                      (catch InterruptedException e
+                        (.interrupt (Thread/currentThread))
+                        (log/errorf e "Interrupted; skipping the rest of the search-index handoff: %s" description)
+                        (reduced nil))
+                      (catch Throwable e
+                        (log/errorf e "Failed search-index handoff: %s" description))))
+                  nil
+                  steps)))))))
 
 ;; Ingestion re-derives what these messages name, and purges a document named by its own id once its row is gone.
 (defn update-changed!
