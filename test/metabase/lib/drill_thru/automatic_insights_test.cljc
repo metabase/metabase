@@ -133,7 +133,8 @@
                                          (meta/field-metadata :orders :created-at)
                                          :month)))
                      [[:between {} [:field {} (meta/id :orders :created-at)]
-                       "2023-12-01" "2023-12-31"]]))))
+                       "2023-12-01" "2023-12-31"]
+                      [:>= {} [:field {} (meta/id :orders :subtotal)] 100]]))))
 
 (deftest ^:parallel binned-column-test
   (testing "Automatic insights for a binned column should generate filters for current bin's min/max values"
