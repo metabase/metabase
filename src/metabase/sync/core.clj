@@ -46,7 +46,7 @@
     (sync.field-values/update-field-values! database-id)))
 
 (mu/defn rescan-field-values!
-  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:rescan? true}` as its scan options."
+  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:reason :rescan}` as its scan options."
   [database-id :- ::lib.schema.id/database]
   (mdb/with-default-worktree-scope
     (sync.field-values/rescan-field-values! database-id)))
@@ -66,7 +66,7 @@
 
 (mu/defn rescan-field-values-for-table!
   "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with
-  `{:rescan? true}` as its scan options."
+  `{:reason :rescan}` as its scan options."
   [table :- ::warehouse-schema.schema/table]
   (mdb/with-default-worktree-scope
     (sync.field-values/rescan-field-values-for-table! table)))
@@ -96,10 +96,14 @@
      (sync.sync/sync-database! database-id options))))
 
 (mu/defn sync-table!
-  "Perform all the different sync operations synchronously for a given `table`."
-  [table :- ::warehouse-schema.schema/table]
-  (mdb/with-default-worktree-scope
-    (sync.sync/sync-table! table)))
+  "Perform all the different sync operations synchronously for a given `table`, with `options`."
+  ([table :- ::warehouse-schema.schema/table]
+   (mdb/with-default-worktree-scope
+     (sync.sync/sync-table! table)))
+  ([table   :- ::warehouse-schema.schema/table
+    options :- ::sync.schema/sync-options]
+   (mdb/with-default-worktree-scope
+     (sync.sync/sync-table! table options))))
 
 (mu/defn sync-tables-in-background!
   "Syncs `tables` on a background thread, Database by Database, skipping the Databases it cannot connect to."
