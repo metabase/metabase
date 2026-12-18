@@ -5,6 +5,7 @@ import _ from "underscore";
 import * as Yup from "yup";
 
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
+import { getCanCreateBranch } from "metabase/common/remote-sync/selectors";
 import {
   Form,
   FormErrorMessage,
@@ -12,6 +13,7 @@ import {
   FormSelect,
   FormSubmitButton,
 } from "metabase/forms";
+import { useSelector } from "metabase/redux";
 import {
   Box,
   Button,
@@ -136,12 +138,13 @@ type BranchSelectProps = {
 };
 
 function BranchSelect({ branches }: BranchSelectProps) {
+  const canCreateBranch = useSelector(getCanCreateBranch);
   const [{ value }] = useField<string>("branch");
   const [searchValue, setSearchValue] = useState(value);
   const newBranchName = searchValue.trim();
   const options = _.uniq([
     ...branches,
-    ...(newBranchName !== "" ? [newBranchName] : []),
+    ...(canCreateBranch && newBranchName !== "" ? [newBranchName] : []),
   ]);
   const isNewBranch = value !== "" && !branches.includes(value);
 
@@ -150,7 +153,9 @@ function BranchSelect({ branches }: BranchSelectProps) {
       <FormSelect
         name="branch"
         label={t`Branch`}
-        placeholder={t`Pick or type a branch`}
+        placeholder={
+          canCreateBranch ? t`Pick or type a branch` : t`Pick a branch`
+        }
         data={options}
         searchable
         searchValue={searchValue}

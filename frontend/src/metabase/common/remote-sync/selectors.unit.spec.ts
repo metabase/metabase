@@ -8,6 +8,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import {
+  getCanCreateBranch,
   getCanPush,
   getCurrentBranch,
   getIsCurrentWorktreeReadOnly,
@@ -51,6 +52,14 @@ describe("remote sync selectors", () => {
       canPush: false,
     },
     {
+      type: "read-only" as const,
+      isBranchReadOnly: false,
+      worktree: createMockRemoteSyncWorktree({ branch: "feature" }),
+      branch: "feature",
+      isReadOnly: true,
+      canPush: false,
+    },
+    {
       type: "read-write" as const,
       isBranchReadOnly: false,
       worktree: DEFAULT_WORKTREE,
@@ -90,6 +99,7 @@ describe("remote sync selectors", () => {
       expect(getCurrentBranch(state)).toBe(branch);
       expect(getIsCurrentWorktreeReadOnly(state)).toBe(isReadOnly);
       expect(getCanPush(state)).toBe(canPush);
+      expect(getCanCreateBranch(state)).toBe(type === "read-write");
     },
   );
 });
