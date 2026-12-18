@@ -664,6 +664,18 @@ describe("draft", () => {
       expect(read()).toMatchObject({ step: "value", texts: ["20", "100"] });
     });
 
+    it.each(["ArrowRight", "Tab"])(
+      "goes from the operator to the start of a range on %s",
+      (key) => {
+        const { editor, read, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
+        editor.commands.setTextSelection(inputs()[0].from);
+        press(editor, "ArrowLeft");
+        press(editor, key);
+        expect(read()).toMatchObject({ step: "value", texts: ["20", "100"] });
+        expect(editor.state.selection.from).toBe(inputs()[0].to);
+      },
+    );
+
     it("goes from the start of a range to its end on Tab", () => {
       const { editor, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
       editor.commands.setTextSelection(inputs()[0].from);
