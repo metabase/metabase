@@ -446,14 +446,16 @@
              :status [:in [:active :pending]]))
 
 (mu/defn delete-expired-pending-index-metadata!
-  "Delete the pending SearchIndexMetadata rows of `lang-code` created before `created-before`."
+  "Delete the pending SearchIndexMetadata rows of `lang-code` created before `created-before`, in every worktree, since
+  a worktree that abandoned its pending index may never create another."
   [lang-code      :- :string
    created-before :- ms/TemporalInstant]
-  (t2/delete! :model/SearchIndexMetadata
-              {:where [:and
-                       [:= :lang_code lang-code]
-                       [:= :status "pending"]
-                       [:< :created_at created-before]]}))
+  (mdb/with-all-worktrees-scope
+    (t2/delete! :model/SearchIndexMetadata
+                {:where [:and
+                         [:= :lang_code lang-code]
+                         [:= :status "pending"]
+                         [:< :created_at created-before]]})))
 
 (mu/defn pending-index-metadata-exists?
   "Whether a pending SearchIndexMetadata row of `engine`, `version`, and `lang-code` exists."

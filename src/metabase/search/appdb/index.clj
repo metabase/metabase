@@ -68,6 +68,11 @@
   []
   (or (mdb/worktree-id) mdb/default-worktree-id))
 
+(defmacro ^:private with-index-worktree-scope
+  "Run `body` in the DB scope of the worktree whose indexes this thread uses, see [[index-worktree-id]]."
+  [& body]
+  `(mdb/with-worktree-scope (index-worktree-id) ~@body))
+
 (defn- tracked
   "The state of the indexes of the worktree this thread works in."
   []
@@ -352,34 +357,35 @@
 (defn maybe-create-pending!
   "Create a search index table if one doesn't exist. Record and return the name of the table, regardless."
   []
-  (mc/with-slot-lock indexes-component
-    (if *mocking-tables*
-      ;; In a test where the tracked index state is the source of truth, create a new table if necessary.
-      (or (pending-table)
-          (let [table-name (gen-table-name)]
-            (create-table! table-name)
-            (swap-tracked! #(assoc % :pending table-name))
-            table-name))
-      ;; The database is the source of truth
-      (let [pending (some-> (:pending (sync-tracking-atoms!)) discard-abandoned!)]
-        (or pending
+  (with-index-worktree-scope
+    (mc/with-slot-lock indexes-component
+      (if *mocking-tables*
+        ;; In a test where the tracked index state is the source of truth, create a new table if necessary.
+        (or (pending-table)
             (let [table-name (gen-table-name)]
-              (log/infof "Creating pending index %s for lang %s" table-name (i18n/site-locale-string))
-              ;; We may fail to insert a new metadata row if we lose a race with another instance.
-              (when (search-index-metadata/create-pending! :appdb (search.spec/index-version-hash) table-name)
-                (try
-                  (create-table! table-name)
-                  (catch Exception e
-                    (log/errorf "Error creating pending index table, cleaning up metadata: %s" (ex-message e))
-                    (try
-                      (t2/with-connection [safe-conn (mdb/app-db)]
-                        (search-index-metadata/delete-search-index-metadata-for-index! safe-conn (name table-name)))
-                      (catch Exception del-e
-                        (log/warnf "Error clearing out search metadata after failure: %s" (ex-message del-e))))
-                    (sync-tracking-atoms!))))
-              (let [pending (:pending (sync-tracking-atoms!))]
-                (log/infof "New pending index %s" pending)
-                pending)))))))
+              (create-table! table-name)
+              (swap-tracked! #(assoc % :pending table-name))
+              table-name))
+        ;; The database is the source of truth
+        (let [pending (some-> (:pending (sync-tracking-atoms!)) discard-abandoned!)]
+          (or pending
+              (let [table-name (gen-table-name)]
+                (log/infof "Creating pending index %s for lang %s" table-name (i18n/site-locale-string))
+                ;; We may fail to insert a new metadata row if we lose a race with another instance.
+                (when (search-index-metadata/create-pending! :appdb (search.spec/index-version-hash) table-name)
+                  (try
+                    (create-table! table-name)
+                    (catch Exception e
+                      (log/errorf "Error creating pending index table, cleaning up metadata: %s" (ex-message e))
+                      (try
+                        (t2/with-connection [safe-conn (mdb/app-db)]
+                          (search-index-metadata/delete-search-index-metadata-for-index! safe-conn (name table-name)))
+                        (catch Exception del-e
+                          (log/warnf "Error clearing out search metadata after failure: %s" (ex-message del-e))))
+                      (sync-tracking-atoms!))))
+                (let [pending (:pending (sync-tracking-atoms!))]
+                  (log/infof "New pending index %s" pending)
+                  pending))))))))
 
 (defn- analyze-table!
   "Refresh the table's statistics so size estimates are accurate as soon as it becomes active.
@@ -393,34 +399,35 @@
 (defn activate-table!
   "Make the pending index active if it exists. Returns true if it did so."
   []
-  (mc/with-slot-lock indexes-component
-    (if *mocking-tables*
-      ;; The tracked index state is the only source of truth, we must not update the metadata.
-      (boolean
-       (when-let [pending (:pending (tracked))]
-         (analyze-table! pending)
-         (track-tables! {:pending nil, :active pending})
-         true))
-      ;; Ensure the metadata is updated and pruned.
-      (let [{:keys [pending]} (sync-tracking-atoms!)
-            ;; A rebuild outside the cluster lock can populate a young pending table whose creator then died, so
-            ;; check its indexes here too. It stays pending until it counts as abandoned, and is then created again.
-            pending           (if (and pending (not (specialization/table-complete? pending)))
-                                (do (log/warnf "Not activating pending index %s: it is missing indexes" pending)
-                                    nil)
-                                pending)]
-        (log/infof "Activating pending index %s" pending)
-        (when pending
-          (analyze-table! pending)
-          (let [active (keyword (search-index-metadata/active-pending! :appdb (search.spec/index-version-hash)))]
-            (track-tables! {:pending nil, :active active})
-            (log/infof "Activated pending index %s" active)))
-        ;; Clean up while we're here
-        ;; TODO (Chris 2026-11-13) -- This runs with the slot lock held, which a reader that syncs then waits for.
-        ;; It could run once the lock is released, as the reindex's own call does.
-        (delete-obsolete-tables!)
-        ;; Did *we* do a rotation?
-        (boolean pending)))))
+  (with-index-worktree-scope
+    (mc/with-slot-lock indexes-component
+      (if *mocking-tables*
+        ;; The tracked index state is the only source of truth, we must not update the metadata.
+        (boolean
+         (when-let [pending (:pending (tracked))]
+           (analyze-table! pending)
+           (track-tables! {:pending nil, :active pending})
+           true))
+        ;; Ensure the metadata is updated and pruned.
+        (let [{:keys [pending]} (sync-tracking-atoms!)
+              ;; A rebuild outside the cluster lock can populate a young pending table whose creator then died, so
+              ;; check its indexes here too. It stays pending until it counts as abandoned, and is then created again.
+              pending           (if (and pending (not (specialization/table-complete? pending)))
+                                  (do (log/warnf "Not activating pending index %s: it is missing indexes" pending)
+                                      nil)
+                                  pending)]
+          (log/infof "Activating pending index %s" pending)
+          (when pending
+            (analyze-table! pending)
+            (let [active (keyword (search-index-metadata/active-pending! :appdb (search.spec/index-version-hash)))]
+              (track-tables! {:pending nil, :active active})
+              (log/infof "Activated pending index %s" active)))
+          ;; Clean up while we're here
+          ;; TODO (Chris 2026-11-13) -- This runs with the slot lock held, which a reader that syncs then waits for.
+          ;; It could run once the lock is released, as the reindex's own call does.
+          (delete-obsolete-tables!)
+          ;; Did *we* do a rotation?
+          (boolean pending))))))
 
 (defn- strip-junk-chars
   "Replace control characters (\\p{Cc}: C0 controls including \\t \\n \\r, DEL, C1 controls) and surrogate
@@ -596,37 +603,39 @@
 (defn reset-index!
   "Ensure we have a blank slate; in case the table schema or stored data format has changed."
   []
-  (log/infof "Resetting appdb index for version %s, active table: %s" (search.spec/index-version-hash)
-             (pr-str (active-table)))
-  (letfn [(reset-logic []
-            ;; stop tracking any pending table
-            (when-let [table-name (pending-table)]
-              (when-not *mocking-tables*
-                (let [deleted (search-index-metadata/delete-non-active-index! :appdb
-                                                                              (search.spec/index-version-hash)
-                                                                              table-name)]
-                  (when (pos? deleted)
-                    (log/infof "Deleted %d non-active metadata rows for index %s" deleted table-name))))
-              (swap-tracked! #(assoc % :pending nil)))
-            (maybe-create-pending!)
-            (activate-table!))]
-    (if search.ingestion/*force-sync*
-      (reset-logic)
-      ;; Creates and tracks tables with a unique transaction so the empty tables are available to other threads
-      ;; even while the initial startup and data load may be happening
-      (t2/with-connection [_ (mdb/data-source)]
-        (reset-logic)))))
+  (with-index-worktree-scope
+    (log/infof "Resetting appdb index for version %s, active table: %s" (search.spec/index-version-hash)
+               (pr-str (active-table)))
+    (letfn [(reset-logic []
+              ;; stop tracking any pending table
+              (when-let [table-name (pending-table)]
+                (when-not *mocking-tables*
+                  (let [deleted (search-index-metadata/delete-non-active-index! :appdb
+                                                                                (search.spec/index-version-hash)
+                                                                                table-name)]
+                    (when (pos? deleted)
+                      (log/infof "Deleted %d non-active metadata rows for index %s" deleted table-name))))
+                (swap-tracked! #(assoc % :pending nil)))
+              (maybe-create-pending!)
+              (activate-table!))]
+      (if search.ingestion/*force-sync*
+        (reset-logic)
+        ;; Creates and tracks tables with a unique transaction so the empty tables are available to other threads
+        ;; even while the initial startup and data load may be happening
+        (t2/with-connection [_ (mdb/data-source)]
+          (reset-logic))))))
 
 (defn ensure-ready!
   "Ensure the index is ready to be populated. Return false if it was already ready."
   [& {:keys [force-reset?]}]
   ;; Be extra careful against races on initializing the setting
-  (mc/with-slot-lock indexes-component
-    (when-not *mocking-tables*
-      (when (nil? (active-table))
-        (sync-tracking-atoms!)))
-    (when (or force-reset? (not (exists? (active-table))))
-      (reset-index!))))
+  (with-index-worktree-scope
+    (mc/with-slot-lock indexes-component
+      (when-not *mocking-tables*
+        (when (nil? (active-table))
+          (sync-tracking-atoms!)))
+      (when (or force-reset? (not (exists? (active-table))))
+        (reset-index!)))))
 
 (defn do-with-temp-index-table
   "Impl for [[with-temp-index-table]]."

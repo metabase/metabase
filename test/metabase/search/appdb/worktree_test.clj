@@ -1,10 +1,13 @@
 (ns metabase.search.appdb.worktree-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -92,3 +95,38 @@
                     (catch clojure.lang.ExceptionInfo e
                       (ex-data e))))))
         (is (= mdb/default-worktree-scope (deref init-scope 10000 ::timed-out)))))))
+
+(deftest ^:synchronized index-metadata-writes-stay-in-their-worktree-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (let [{:keys [engine version lang_code]} (mdb/with-default-worktree-scope
+                                               (t2/select-one :model/SearchIndexMetadata
+                                                              :index_name (name (search.index/active-table))))
+          worktree-id      (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "search-index-scope-test-branch"})
+          worktree-pending :search_index__worktree_scope_pending]
+      (try
+        (mdb/with-worktree-scope worktree-id
+          (t2/insert! :model/SearchIndexMetadata {:engine     engine
+                                                  :version    version
+                                                  :lang_code  lang_code
+                                                  :status     :pending
+                                                  :index_name (name worktree-pending)}))
+        (testing "a thread working in every worktree creates main's own pending index, whatever another worktree has"
+          (mc/with-bindings {(search.index/indexes-handle) {}}
+            (let [pending (mdb/with-all-worktrees-scope (search.index/maybe-create-pending!))]
+              (try
+                (is (= {pending mdb/default-worktree-id, worktree-pending worktree-id}
+                       (metadata-worktree-ids [pending worktree-pending])))
+                (finally
+                  (mdb/with-default-worktree-scope
+                    (t2/delete! :model/SearchIndexMetadata :index_name (name pending)))
+                  (search.db/drop-search-index-table-if-exists! pending))))))
+        (testing "the cleanup of expired pending indexes reaches every worktree"
+          (mdb/with-worktree-scope worktree-id
+            (t2/update! :model/SearchIndexMetadata {:index_name (name worktree-pending)}
+                        {:created_at (t/minus (t/offset-date-time) (t/days 3))}))
+          (mdb/with-default-worktree-scope
+            (search.db/delete-expired-pending-index-metadata! lang_code (t/minus (t/offset-date-time) (t/days 2))))
+          (is (= {} (metadata-worktree-ids [worktree-pending]))))
+        (finally
+          (t2/delete! :model/RemoteSyncWorktree :id worktree-id))))))
