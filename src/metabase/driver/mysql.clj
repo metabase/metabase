@@ -116,7 +116,8 @@
                               :describe-is-nullable                   true
                               :describe-is-generated                  true
                               :workspace                              true
-                              :metadata/table-row-count-estimates     true}]
+                              :metadata/table-row-count-estimates     true
+                              :table-random-sample                    true}]
   (defmethod driver/database-supports? [:mysql feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :mysql
@@ -945,16 +946,11 @@
       first
       :column_name))
 
-;; Only for `:mysql` itself, so that a child driver keeps its own `table-rows-sample`.
-(defmethod driver/database-supports? [:mysql :table-random-sample]
-  [driver _feature _db]
-  (= driver :mysql))
-
 ;; Key blocks on the primary key of an InnoDB table, when it has one column. Other tables, such as views and tables of other
 ;; storage engines, keep the first rows.
 (defmethod driver/table-random-sample :mysql
   [driver table fields rff opts]
-  (if-let [key-name (and (:row-count opts) (key-block-key-name table))]
+  (if-let [key-name (and (key-blocks/large-enough? opts) (key-block-key-name table))]
     (key-blocks/sample driver table fields key-name rff opts)
     {:method :first-rows}))
 

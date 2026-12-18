@@ -1827,7 +1827,7 @@
               (is (= {:method :first-rows :sqls []} (sample (assoc table :name "key_block_view") {:rows 20 :row-count 100})))
               (finally
                 (jdbc/execute! spec ["DROP VIEW IF EXISTS key_block_view"])))))
-        (testing "each run is a range read of the primary key, so the sample query has no limit of its own"
+        (testing "each run is a range read of the primary key, with no limit inside the derived table, which would keep it from being merged"
           (let [{:keys [sqls]} (sample table {:rows 20 :runs 4 :row-count 100 :seed 1})
                 runs-sql       (last (filter #(str/includes? % "UNION ALL") sqls))
                 spec           (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
@@ -1835,13 +1835,25 @@
                 explain        (if (mysql/mariadb? (mt/db)) "EXPLAIN " "EXPLAIN FORMAT=TRADITIONAL ")
                 plan           (jdbc/query spec (into [(str explain runs-sql)] (last @params)))
                 venue-rows     (filter #(= "venues" (:table %)) plan)]
-            (is (not (str/includes? runs-sql "1048575")))
             (is (= 4 (count venue-rows)))
             (is (every? #(= "PRIMARY" (:key %)) venue-rows))
             (is (every? #(= "range" (:type %)) venue-rows))
             (testing "with the derived table merged, and no sort"
               (is (not-any? #(str/starts-with? (str (:table %)) "<derived") plan))
               (is (not-any? #(str/includes? (str (:Extra %)) "filesort") venue-rows)))))))))
+
+(deftest table-random-sample-asks-the-catalog-only-for-a-large-table-test
+  (testing "the driver declines a table below three times the sample size without a catalog query"
+    (let [asked (atom 0)]
+      (mt/with-dynamic-fn-redefs [mysql/key-block-key-name (fn [_table] (swap! asked inc) nil)]
+        (is (= {:method :first-rows}
+               (driver/table-random-sample :mysql {:id 1 :db_id 1 :name "t"} [] (constantly conj)
+                                           {:rows 10000 :row-count 29999})))
+        (is (= 0 @asked))
+        (testing "(control: a large table does ask)"
+          (driver/table-random-sample :mysql {:id 1 :db_id 1 :name "t"} [] (constantly conj)
+                                      {:rows 10000 :row-count 30000})
+          (is (= 1 @asked)))))))
 
 (deftest table-random-sample-with-gaps-test
   (mt/test-driver :mysql

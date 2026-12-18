@@ -7,13 +7,6 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.67.0
 
-- New helper `metabase.driver.sql.key-blocks/sample`, for a SQL driver whose database has no good built-in sample:
-  a `metabase.driver/table-random-sample` that reads short runs of rows at points spread over an ordered key, in one
-  statement, and weights them for gaps in the key. The driver names the key column, which must be a number or a date or
-  time with an index that reads it in order. The MySQL driver uses it for the first column of the primary key of an
-  InnoDB table. `metabase.driver.common.table-rows-sample/table-rows-sample-query` is now public, and its `:limit` can be
-  nil for a query with no limit.
-
 - `metabase.driver.sql/unqualified-names-only-in-default-schema?` `[driver details default-schema]` -- new multimethod
   that says whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only
   a table of `default-schema`. The default is `false`, and a workspace then refuses native SQL with a name that may be a

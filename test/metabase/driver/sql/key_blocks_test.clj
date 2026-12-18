@@ -37,7 +37,17 @@
     (is (= 0.5 (#'key-blocks/run-density {:start 100.0 :end 75.0 :descending? true :keys [99.0 97.0 95.0 93.0 91.0]}
                                          5 1.0))))
   (testing "a run with no rows has no density"
-    (is (= 0.0 (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys []} 5 1.0)))))
+    (is (= 0.0 (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys []} 5 1.0))))
+  (testing "a run reaches to its largest key, or its smallest for the descending run, in whatever order its rows came"
+    (is (= 0.5 (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys [19.0 11.0 17.0 13.0 15.0]} 5 1.0)))
+    (is (= 0.5 (#'key-blocks/run-density {:start 100.0 :end 75.0 :descending? true :keys [91.0 99.0 93.0 97.0 95.0]}
+                                         5 1.0)))))
+
+(deftest ^:parallel large-enough-test
+  (testing "a table needs three times the sample size of rows for key blocks"
+    (is (false? (key-blocks/large-enough? {:rows 10000 :row-count nil})))
+    (is (false? (key-blocks/large-enough? {:rows 10000 :row-count 29999})))
+    (is (true? (key-blocks/large-enough? {:rows 10000 :row-count 30000})))))
 
 (defn- run [start end ks]
   {:start start :end end :keys (mapv double ks)})

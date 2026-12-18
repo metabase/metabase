@@ -50,6 +50,12 @@
   first rows read most of the table anyway."
   3)
 
+(defn large-enough?
+  "Whether a table of `row-count` rows, its row count estimate, is large enough for key blocks with a sample of `rows`
+  rows: at least [[min-row-count-factor]] times the sample size. A driver checks this before it looks for the key."
+  [{:keys [rows row-count]}]
+  (boolean (and row-count (>= row-count (* min-row-count-factor rows)))))
+
 (def ^:private key-alias "mb_sample_key")
 (def ^:private run-alias "mb_sample_run")
 
@@ -114,14 +120,15 @@
 (defn- run-density
   "The rows of a run over the part of the key range that they cover, from its start point as sent to the database.
 
-  A run that read its full `length` covers the range up to its last key. A run that stopped at the end of its part
+  A run that read its full `length` covers the range up to its farthest key: its largest, or its smallest for the
+  descending run, since a `UNION ALL` does not promise the order of its rows. A run that stopped at the end of its part
   covers the rest of the part. `step` is the smallest distance between two keys: 1 for whole numbers."
   [{:keys [start end keys descending?]} length step]
   (let [n (count keys)]
     (if (zero? n)
       0.0
       (let [reach (if (= n length)
-                    (if descending? (- start (last keys)) (- (last keys) start))
+                    (if descending? (- start (apply min keys)) (- (apply max keys) start))
                     (if descending? (- start end) (- end start)))]
         (/ n (max (+ reach step) step))))))
 
@@ -289,11 +296,11 @@
   [[min-row-count-factor]] times the sample size, when the key is not a number or a date or time, has no range to place
   the runs in, or is so uneven that the cap on the length of a run would cut more than [[max-clipped]] of the sample
   size. `:seed` in `opts` makes the start points repeatable."
-  [driver table fields key-name rff {:keys [rows row-count truncation-size runs seed] :or {runs default-run-count}}]
+  [driver table fields key-name rff {:keys [rows row-count truncation-size runs seed] :or {runs default-run-count} :as opts}]
   (let [database-id (:db_id table)
         mp          (lib-be/application-database-metadata-provider database-id)
         table-md    (lib.metadata/table mp (:id table))
-        key-col     (when (and row-count (>= row-count (* min-row-count-factor rows)))
+        key-col     (when (large-enough? opts)
                       (key-column mp (:id table) key-name))
         plan        (when key-col
                       (let [[lo hi] (key-range mp table-md key-col)]
