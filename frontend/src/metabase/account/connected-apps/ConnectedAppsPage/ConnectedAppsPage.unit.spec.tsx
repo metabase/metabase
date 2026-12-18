@@ -72,9 +72,9 @@ describe("ConnectedAppsPage", () => {
     setup();
 
     const cli = await getCard("Heron CLI");
-    expect(
-      within(cli).getByText("Redirects to an app on your device"),
-    ).toBeInTheDocument();
+    expect(within(cli).getByText("Redirects to")).toBeInTheDocument();
+    expect(within(cli).getByText("An app on your device")).toBeInTheDocument();
+    expect(within(cli).getByText("Access")).toBeInTheDocument();
     expect(
       within(cli).getByText("Full access as your user account"),
     ).toBeInTheDocument();
@@ -84,9 +84,7 @@ describe("ConnectedAppsPage", () => {
     expect(within(cli).getByText(/Connected/)).toBeInTheDocument();
 
     const mcp = await getCard("Heron Assistant");
-    expect(
-      within(mcp).getByText("Redirects to heron.example"),
-    ).toBeInTheDocument();
+    expect(within(mcp).getByText("heron.example")).toBeInTheDocument();
     expect(within(mcp).getByText("Read your content")).not.toBeVisible();
     await userEvent.click(
       within(mcp).getByRole("button", {
@@ -211,11 +209,10 @@ describe("ConnectedAppsPage", () => {
       within(modal).getByText("Revoke access for Heron CLI?"),
     ).toBeInTheDocument();
     expect(
-      within(modal).getByText("Redirects to an app on your device"),
+      within(modal).getByText("An app on your device"),
     ).toBeInTheDocument();
-    expect(within(modal).getByText(/Connected/)).toHaveTextContent(
-      "Connected May 1, 2026",
-    );
+    expect(within(modal).getByText("Connected")).toBeInTheDocument();
+    expect(within(modal).getByText("May 1, 2026")).toBeInTheDocument();
     expect(
       within(modal).getByText(
         "Heron CLI will lose access to your account. It will need your approval to connect again.",

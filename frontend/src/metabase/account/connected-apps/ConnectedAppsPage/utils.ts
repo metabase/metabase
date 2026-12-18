@@ -8,20 +8,12 @@ export function getAppName(clientName: OAuthGrant["client_name"]): string {
 }
 
 /** Where an app sends the user back to after they sign in, or `null` when none of its redirect URIs says where. */
-export function getRedirectDescription({
+export function getRedirectTargets({
   local_app,
   web_hosts,
 }: OAuthRedirectDestinations): string | null {
-  const hosts = web_hosts.join(", ");
-  const hasWebHosts = web_hosts.length > 0;
-  if (local_app && hasWebHosts) {
-    return t`Redirects to an app on your device and to ${hosts}`;
-  }
-  if (local_app) {
-    return t`Redirects to an app on your device`;
-  }
-  if (hasWebHosts) {
-    return t`Redirects to ${hosts}`;
-  }
-  return null;
+  const targets = local_app
+    ? [t`An app on your device`, ...web_hosts]
+    : web_hosts;
+  return targets.length > 0 ? targets.join(", ") : null;
 }

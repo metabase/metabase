@@ -1,4 +1,4 @@
-import { getAppName, getRedirectDescription } from "./utils";
+import { getAppName, getRedirectTargets } from "./utils";
 
 describe("getAppName", () => {
   it("uses the registered name", () => {
@@ -10,31 +10,29 @@ describe("getAppName", () => {
   });
 });
 
-describe("getRedirectDescription", () => {
-  it("describes an app that redirects to the user's device", () => {
-    expect(getRedirectDescription({ local_app: true, web_hosts: [] })).toBe(
-      "Redirects to an app on your device",
+describe("getRedirectTargets", () => {
+  it("names the user's device for an app that redirects there", () => {
+    expect(getRedirectTargets({ local_app: true, web_hosts: [] })).toBe(
+      "An app on your device",
     );
   });
 
-  it("says where an app with only web hosts redirects to", () => {
+  it("lists the web hosts of an app with only web hosts", () => {
     expect(
-      getRedirectDescription({
+      getRedirectTargets({
         local_app: false,
         web_hosts: ["claude.ai", "heron.example"],
       }),
-    ).toBe("Redirects to claude.ai, heron.example");
+    ).toBe("claude.ai, heron.example");
   });
 
-  it("names both the user's device and the web hosts of an app that redirects to both", () => {
+  it("names the user's device first, then the web hosts, for an app that redirects to both", () => {
     expect(
-      getRedirectDescription({ local_app: true, web_hosts: ["claude.ai"] }),
-    ).toBe("Redirects to an app on your device and to claude.ai");
+      getRedirectTargets({ local_app: true, web_hosts: ["claude.ai"] }),
+    ).toBe("An app on your device, claude.ai");
   });
 
   it("says nothing for an app whose redirects say nowhere", () => {
-    expect(
-      getRedirectDescription({ local_app: false, web_hosts: [] }),
-    ).toBeNull();
+    expect(getRedirectTargets({ local_app: false, web_hosts: [] })).toBeNull();
   });
 });

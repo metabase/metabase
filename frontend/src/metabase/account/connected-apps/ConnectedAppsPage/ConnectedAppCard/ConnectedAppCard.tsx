@@ -1,9 +1,10 @@
 import { useDisclosure } from "@mantine/hooks";
 import type { Ref } from "react";
-import { msgid, ngettext, t } from "ttag";
+import { c, msgid, ngettext, t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
 import {
+  Box,
   Button,
   Card,
   Collapse,
@@ -17,7 +18,12 @@ import {
 } from "metabase/ui";
 import type { OAuthGrant, OAuthGrantScope } from "metabase-types/api";
 
-import { ConnectedAppDetails } from "../ConnectedAppDetails";
+import {
+  type ConnectedAppDetail,
+  ConnectedAppDetails,
+  formatConnectedDate,
+  getRedirectDetails,
+} from "../ConnectedAppDetails";
 import { getAppName } from "../utils";
 
 type ConnectedAppCardProps = {
@@ -35,22 +41,28 @@ export function ConnectedAppCard({
   revokeButtonRef,
 }: ConnectedAppCardProps) {
   const name = getAppName(grant.client_name);
+  const connectedOn = formatConnectedDate(grant.connected_at);
   return (
-    <Card px="lg" py="md" radius="sm" withBorder data-testid="connected-app">
-      <Stack gap="sm">
-        <Group justify="space-between" align="flex-start" wrap="nowrap">
-          <Stack gap="xs" miw={0}>
-            <Title order={4} fz="md" className={CS.textWrap}>
-              {name}
-            </Title>
-            <ConnectedAppDetails
-              redirectsTo={grant.redirects_to}
-              connectedAt={grant.connected_at}
-            />
-          </Stack>
+    <Card p="lg" radius="sm" withBorder data-testid="connected-app">
+      <Stack gap="lg">
+        <Group justify="space-between" align="baseline" gap="xs xl">
+          <Title order={3} miw={0} className={CS.textWrap}>
+            {name}
+          </Title>
+          <Text c="text-secondary">
+            {c("{0} is the date the app was connected")
+              .t`Connected ${connectedOn}`}
+          </Text>
+        </Group>
+        <ConnectedAppDetails
+          details={[
+            ...getRedirectDetails(grant.redirects_to),
+            ...getAccessDetails(name, grant.scopes),
+          ]}
+        />
+        <Box>
           <Button
             ref={revokeButtonRef}
-            flex="none"
             loading={revokingClientId === grant.client_id}
             disabled={revokingClientId != null}
             aria-label={t`Revoke access for ${name}`}
@@ -58,39 +70,49 @@ export function ConnectedAppCard({
           >
             {t`Revoke access`}
           </Button>
-        </Group>
-        <AppPermissions appName={name} scopes={grant.scopes} />
+        </Box>
       </Stack>
     </Card>
   );
 }
 
-type AppPermissionsProps = {
+/** The access row, or no row for an app that holds no scopes. */
+function getAccessDetails(
+  appName: string,
+  scopes: OAuthGrantScope[],
+): ConnectedAppDetail[] {
+  return scopes.length === 0
+    ? []
+    : [
+        {
+          label: t`Access`,
+          value: <AppAccess appName={appName} scopes={scopes} />,
+        },
+      ];
+}
+
+type AppAccessProps = {
   appName: string;
   scopes: OAuthGrantScope[];
 };
 
-/** What an app may do: full access alone, flagged, when it has it, else every permission behind a count that expands. */
-function AppPermissions({ appName, scopes }: AppPermissionsProps) {
+/** What an app may do: full access alone, flagged, when it has it, else its permissions behind a count that expands. */
+function AppAccess({ appName, scopes }: AppAccessProps) {
   const [opened, { toggle }] = useDisclosure(false);
   const fullAccess = scopes.find((scope) => scope.full_access);
   const count = scopes.length;
 
   if (fullAccess) {
     return (
-      <Group gap="xs" wrap="nowrap">
+      <Group gap="xs" wrap="nowrap" align="baseline">
         <Icon name="warning" c="feedback-warning" />
         <Text>{fullAccess.description}</Text>
       </Group>
     );
   }
 
-  if (count === 0) {
-    return null;
-  }
-
   return (
-    <div>
+    <>
       <UnstyledButton
         aria-expanded={opened}
         aria-label={ngettext(
@@ -113,6 +135,6 @@ function AppPermissions({ appName, scopes }: AppPermissionsProps) {
           ))}
         </List>
       </Collapse>
-    </div>
+    </>
   );
 }
