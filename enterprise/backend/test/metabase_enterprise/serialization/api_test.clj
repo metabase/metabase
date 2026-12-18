@@ -197,6 +197,34 @@
              (is (= expected @calls))))))
      (is (t2/exists? :model/Collection :entity_id first-id)))))
 
+(defn- field-values-file
+  "The text of a file of FieldValues of the Field `status` of [[insert-entities!]], with the keys `extra`."
+  [extra]
+  (serialization/yaml-content (merge {:field_id    ["Data" "public" "orders" "status"]
+                                      :values      ["closed"]
+                                      :serdes/meta [{:model "FieldValues"}]}
+                                     extra)))
+
+(deftest import-advanced-field-values-test
+  (testing "An import skips the advanced FieldValues that older exports hold, and loads the full ones"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [field-id     (t2/select-one-pk :model/Field :name "status")
+           path         "databases/data/schemas/public/tables/orders/fields/status___fieldvalues.yaml"
+           field-values #(t2/select-fn-set (juxt :type :values) :model/FieldValues :field_id field-id)]
+       (doseq [hash-key ["first" "second"]]
+         (testing (str "advanced FieldValues with the hash key " hash-key)
+           (import-log 200 "?reindex=false" {path (field-values-file {:type "advanced" :hash_key hash-key})})
+           (is (= #{[:full ["open"]]} (field-values)))))
+       (testing "full FieldValues"
+         (import-log 200 "?reindex=false" {path (field-values-file {:type "full"})})
+         (is (= #{[:full ["closed"]]} (field-values))))
+       (testing "FieldValues without a type, which are full"
+         ;; Their ref has no type, so they would not update the full FieldValues that the Field has.
+         (t2/delete! :model/FieldValues :field_id field-id)
+         (import-log 200 "?reindex=false" {path (field-values-file {:values ["pending"]})})
+         (is (= #{[:full ["pending"]]} (field-values))))))))
+
 (deftest lint-status-test
   (mt/with-premium-features #{:serialization}
     (is (=? {:status "passed", :results []}

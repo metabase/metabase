@@ -958,6 +958,12 @@
 (defmethod app-db-copy/spec :model/FieldValues [_model]
   {:skip? false})
 
+(defn- loaded-entities
+  "The FieldValues `entities` an import loads, all but the advanced ones that older exports hold: they cache the values
+  one context sees, keyed by a hash that means nothing on another instance, and are rebuilt on demand."
+  [entities]
+  (filterv #(not (advanced-field-values-types (keyword (:type %)))) entities))
+
 (defmethod serialization/spec :model/FieldValues [_]
   {:schema              ::warehouse-schema.schema/external-field-values
    :identity            [:field_id :type]
@@ -967,6 +973,7 @@
    :defaults            {:has_more_values false}
    :storage-paths       warehouse-schema.serialization/field-values-storage-paths
    :import-dependencies warehouse-schema.serialization/field-values-import-dependencies
+   :loaded-entities     loaded-entities
    :insert!             create-field-values!
    :update!             #(do (update-field-values! %) %)
    :delete!             delete-field-values!
