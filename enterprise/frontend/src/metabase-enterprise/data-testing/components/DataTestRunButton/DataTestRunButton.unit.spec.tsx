@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+
 import { renderWithProviders, screen } from "__support__/ui";
 import type { TransformTest } from "metabase-types/api";
 import {
@@ -9,14 +11,15 @@ import { DataTestRunButton } from "./DataTestRunButton";
 
 type SetupOpts = {
   test: TransformTest;
+  readOnly?: boolean;
 };
 
-function setup({ test }: SetupOpts) {
+function setup({ test, readOnly = false }: SetupOpts) {
   return renderWithProviders(
     <DataTestRunButton
       testType="transform"
       test={test}
-      readOnly={false}
+      readOnly={readOnly}
       triggeredFrom="test_overview"
     />,
   );
@@ -42,5 +45,28 @@ describe("DataTestRunButton", () => {
     expect(
       screen.queryByRole("button", { name: /Ran successfully/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("says why running a test whose database refuses every run is disabled", async () => {
+    setup({
+      readOnly: true,
+      test: createMockTransformTest({
+        database_refusal: {
+          message: "Data tests on this database require a writable connection.",
+          error_code: "transform-test.shared-write-login",
+          database_id: 1,
+        },
+      }),
+    });
+
+    const button = screen.getByRole("button", { name: /Run now/ });
+    expect(button).toBeDisabled();
+
+    await userEvent.hover(button);
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Data tests on this database require a writable connection.",
+      }),
+    ).toBeInTheDocument();
   });
 });

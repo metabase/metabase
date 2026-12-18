@@ -1,0 +1,16 @@
+collection_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+events:
+  unexpected: true
+icon:
+  unexpected: true
+name:
+  unexpected: true
+serdes/meta:
+- model: Timeline

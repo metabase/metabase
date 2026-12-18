@@ -10,6 +10,7 @@
    [clojure.test :refer :all]
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.api.open-api :as open-api]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
@@ -24,6 +25,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.util :as perms-util]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.revisions.test-util :as revisions.tu]
    [metabase.search.api :as search.api]
@@ -32,6 +34,7 @@
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
@@ -231,7 +234,9 @@
                    (default-search-results)))
 
 (defn- do-with-search-items! [search-string in-root-collection? f]
-  (let [data-map      (fn [instance-name]
+  (let [;; Create the shared test database before the cleanup scope for temporary databases.
+        database-id   (mt/id)
+        data-map      (fn [instance-name]
                         {:name (format instance-name search-string)})
         coll-data-map (fn [instance-name collection]
                         (merge (data-map instance-name)
@@ -243,7 +248,7 @@
         (let [[coll]                         (collection/create-collections! [(data-map "collection %s collection")])
               query                          (lib/native-query (mt/metadata-provider) "SELECT 1")
               card-row                       {:creator_id             (mt/user->id :rasta)
-                                              :database_id            (mt/id)
+                                              :database_id            database-id
                                               :dataset_query          query
                                               :display                :table
                                               :visualization_settings {}}
@@ -261,7 +266,7 @@
                                                       (data-map "action %s action")
                                                       {:type          :query
                                                        :model_id      (u/the-id action-model)
-                                                       :database_id   (mt/id)
+                                                       :database_id   database-id
                                                        :dataset_query (lib/native-query (mt/metadata-provider)
                                                                                         "SELECT * FROM venues")})])
               [{db-id :id :as db}]           (database/create-databases!
@@ -392,6 +397,21 @@
       (is (not (contains? @captured :has-temporal-dim)))
       (is (not (contains? @captured :non-temporal-dim-ids))))))
 
+(deftest search-operation-metrics-test
+  (mt/with-prometheus-system! [_ system]
+    (mt/with-dynamic-fn-redefs [search/search (fn [{:keys [search-string telemetry-caller]}]
+                                                (is (= :api telemetry-caller))
+                                                (case search-string
+                                                  "invalid" (throw (ex-info "Invalid search" {:status-code 400}))
+                                                  "broken"  (throw (ex-info "Broken search" {}))
+                                                  {:data [], :total 0, :engine "test"}))]
+      (mt/user-http-request :crowberto :get 200 "search" :q "orders")
+      (mt/user-http-request :crowberto :get 400 "search" :q "invalid")
+      (mt/user-http-request :crowberto :get 500 "search" :q "broken")
+      (is (= 3.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "api"}))))
+      (doseq [outcome ["success" "rejected" "error"]]
+        (is (= 1.0 (mt/metric-value system :metabase-search/operations {:caller "api", :outcome outcome})))))))
+
 (deftest explicit-engine-validation-test
   (testing "an explicit search_engine that cannot serve returns a 400 naming the reason"
     (testing "unknown engine"
@@ -473,9 +493,10 @@
 
 (deftest vector-search-knobs-test
   (testing "the vector-search tuning/diagnostic knobs are admin-only"
-    (doseq [[param value] {:vector_search_ef_search       100
+    (doseq [[param value] {:vector_search_strategy        "brute-force"
+                           :vector_search_ef_search       100
                            :vector_search_max_scan_tuples 50000
-                           :vector_search_explain         true}]
+                           :vector_search_explain         false}]
       (testing param
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :get 403 "search" :q "x" param value))))))
@@ -489,16 +510,14 @@
                               :vector_search_ef_search 100
                               :vector_search_max_scan_tuples 50000
                               :vector_search_explain true)
-        (is (=? {:vector-search-strategy        :hnsw-iterative-strict
-                 :vector-search-ef-search       100
-                 :vector-search-max-scan-tuples 50000
-                 :vector-search-explain?        true}
+        (is (=? {:vector-search {:strategy        :hnsw-iterative-strict
+                                 :ef-search       100
+                                 :max-scan-tuples 50000
+                                 :explain?        true}}
                 @captured))
         (testing "absent knobs stay absent, so the semantic engine falls back to its setting defaults"
           (mt/user-http-request :crowberto :get 200 "search" :q "x")
-          (is (not-any? @captured [:vector-search-strategy :vector-search-ef-search
-                                   :vector-search-max-scan-tuples :vector-search-explain?
-                                   :vector-search-force-index?]))))))
+          (is (not (contains? @captured :vector-search)))))))
   (testing "values outside pgvector's GUC ranges are rejected up front"
     (is (=? {:errors {:vector_search_ef_search some?}}
             (mt/user-http-request :crowberto :get 400 "search" :q "x" :vector_search_ef_search 2000)))))
@@ -921,6 +940,25 @@
                                 #(assoc % :bookmark true)
                                 (default-results-with-collection))
                (search-request-data :crowberto :q "test")))))))
+
+(deftest in-place-document-and-exploration-bookmarks-test
+  (testing "The in-place engine flags and ranks bookmarked documents and explorations, as appdb does"
+    (doseq [[search-model  model             bookmark-model             fk]
+            [["document"    :model/Document    :model/DocumentBookmark    :document_id]
+             ["exploration" :model/Exploration :model/ExplorationBookmark :exploration_id]]]
+      (testing search-model
+        (let [search-name (str "in-place bookmarked " search-model)]
+          ;; Same name, so the text scores tie, and a tie keeps the older one first. Crowberto bookmarks the newer one.
+          (mt/with-temp [model          {older :id} {:name search-name}
+                         model          {newer :id} {:name search-name}
+                         bookmark-model _           {fk newer, :user_id (mt/user->id :crowberto)}
+                         bookmark-model _           {fk older, :user_id (mt/user->id :rasta)}]
+            (is (= [[newer true] [older false]]
+                   (->> (mt/user-http-request :crowberto :get 200 "search"
+                                              :q search-name :models search-model :search_engine "in-place")
+                        :data
+                        (filter (comp #{older newer} :id))
+                        (map (juxt :id :bookmark)))))))))))
 
 (defn- archived [m]
   (assoc m :archived true))
@@ -1714,11 +1752,56 @@
                            (->> (:data resp)
                                 (map (juxt :id :model :name))
                                 set)))))))
-            (testing "error if doesn't have premium-features"
-              (mt/with-premium-features #{}
+            (testing "error with official collections and without content verification"
+              (mt/with-premium-features #{:official-collections}
                 (mt/assert-has-premium-feature-error
-                 "Content Management or Official Collections"
+                 "Content verification"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
+
+(deftest curated-and-verified-filters-differ-test
+  (mt/with-premium-features #{:content-verification :official-collections}
+    (mt/with-temp [:model/Collection {coll-id :id} {:authority_level :official}]
+      (mt/with-model-cleanup [:model/Card]
+        (let [search-term (mt/random-name)
+              card-attrs  {:creator_id (mt/user->id :crowberto)
+                           :database_id (mt/id)
+                           :display :table
+                           :visualization_settings {}
+                           :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
+                           :name search-term}
+              [{official-id :id} {verified-id :id}]
+              (card/create-cards! [(assoc card-attrs :collection_id coll-id) card-attrs])]
+          (mt/with-verified! {:card [verified-id]}
+            (letfn [(search-ids [filter-key]
+                      (into #{} (map :id)
+                            (:data (mt/user-http-request :crowberto :get 200 "search"
+                                                         :q search-term :models "card" filter-key true))))]
+              (is (= #{official-id verified-id} (search-ids :curated)))
+              (is (= #{verified-id} (search-ids :verified))))))))))
+
+(deftest verified-filter-follows-official-signals-test
+  (mt/with-temp [:model/Collection {synced-id :id}   {:name "Synced" :is_remote_synced true}
+                 :model/Collection {plain-id :id}    {:name "Plain"}
+                 :model/Card       _                 {:name "verifiedsignal synced card" :collection_id synced-id}
+                 :model/Card       {verified-id :id} {:name "verifiedsignal verified card" :collection_id plain-id}
+                 :model/Card       _                 {:name "verifiedsignal plain card" :collection_id plain-id}]
+    (mt/with-verified! {:card [verified-id]}
+      (search.tu/with-appdb-search-and-legacy-search
+        (mt/with-premium-features #{:content-verification :remote-sync}
+          (let [search       (fn [& params]
+                               (apply mt/user-http-request :crowberto :get 200 "search"
+                                      :q "verifiedsignal" :models "card" params))
+                search-names #(set (map :name (:data (apply search %&))))]
+            (testing (:engine (search))
+              (testing "while synced content is official"
+                (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+                  (testing "the curated filter keeps only synced content"
+                    (is (= #{"verifiedsignal synced card"} (search-names :curated true))))
+                  (testing "the verified filter keeps no item, as verification doesn't count"
+                    (is (= #{} (search-names :verified true))))))
+              (testing "while it isn't, the verified filter keeps verified items"
+                (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+                  (is (= #{"verifiedsignal verified card"} (search-names :verified true))))))))))))
 
 (deftest created-at-api-test
   (let [search-term "created-at-filtering"]
@@ -1825,31 +1908,6 @@
                 (is (= "Failed to parse datetime value: today~"
                        (mt/user-http-request :crowberto :get 400 "search" :q search-term :last_edited_at "today~" :creator_id (mt/user->id :rasta))))))))))))
 
-(deftest filter-by-ids-test
-  (let [ids #(->> % :data (map :id) set)]
-    (mt/with-model-cleanup [:model/Card]
-      (let [[{c1 :id} {c2 :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                      :database_id (mt/id)
-                                                      :display :table
-                                                      :visualization_settings {}
-                                                      :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                      :name "a"} {:creator_id (mt/user->id :rasta)
-                                                                  :database_id (mt/id)
-                                                                  :display :table
-                                                                  :visualization_settings {}
-                                                                  :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                  :name "b"}])]
-        (testing "returns exactly the instances we need"
-          (is (= #{c1}
-                 (ids (mt/user-http-request :crowberto :get 200 "search" :models "card" :ids c1))))
-          (is (= #{c1 c2}
-                 (ids (mt/user-http-request :crowberto :get 200 "search" :models "card" :ids c1 :ids c2)))))
-        (testing "requires single model type to be supplied"
-          (is (= "Filtering by ids work only when you ask for a single model"
-                 (mt/user-http-request :crowberto :get 400 "search" :models "card" :models "dashboard" :ids c1)))
-          (is (= "Filtering by ids work only when you ask for a single model"
-                 (mt/user-http-request :crowberto :get 400 "search" :ids c1))))))))
-
 (deftest available-models-should-be-independent-of-models-param-test
   (testing "if a search request includes `models` params, the `available_models` from the response should not be restricted by it"
     (let [search-term "Available models"]
@@ -1865,6 +1923,94 @@
                                            :calculate_available_models true)
                      :available_models
                      set))))))))
+
+(defn- result-model-counts
+  "The number of results of each model in a plain search for `search-term`."
+  [search-term & args]
+  (->> (apply mt/user-http-request :crowberto :get 200 "search" :q search-term args)
+       :data
+       (map :model)
+       frequencies))
+
+(deftest model-counts-test
+  (let [search-term "Model counts"]
+    (with-search-items-in-root-collection search-term
+      (doseq [engine ["appdb" "in-place"]]
+        (testing (str engine ": include_model_counts counts the results of each model")
+          (is (=? {:model_counts (update-keys (result-model-counts search-term :search_engine engine) keyword)}
+                  (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine engine
+                                        :include_model_counts true :limit 1))))
+        (testing (str engine ": the counts follow the models filter, like the results")
+          (is (= {:card 1}
+                 (-> (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine engine
+                                           :models "card" :include_model_counts true)
+                     :model_counts
+                     (select-keys [:card :dashboard])))))))))
+
+(deftest model-counts-past-the-result-cap-test
+  (let [search-term "Capped counts"]
+    (with-search-items-in-root-collection search-term
+      (let [all-models (set (keys (result-model-counts search-term :search_engine "appdb")))]
+        (testing "under the cap, the counts are exact and every type has one"
+          (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine "appdb"
+                                               :include_model_counts true)]
+            (is (= all-models (set (map name (keys (:model_counts response))))))
+            (is (not (contains? response :model_counts_capped)))))
+        (testing "at the cap, the counts are lower bounds and the types the cap left out are still listed"
+          (with-redefs [search.config/*db-max-results* 2]
+            (doseq [[engine context] [["appdb" "search-app"] ["appdb" "type-filter"] ["in-place" "search-app"]]]
+              (testing (str engine " " context)
+                (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                     :search_engine engine :include_model_counts true
+                                                     :context context)]
+                  (is (=? {:model_counts_capped true
+                           :model_counts        #(<= (reduce + (vals %)) 2)
+                           :available_models    #(= all-models (disj (set %) "document"))}
+                          response)))))
+            (testing "a page with a selected type can report the cap without a types query"
+              (with-redefs [search.engine/model-set (fn [_] (throw (ex-info "unexpected types query" {})))
+                            search.config/*db-max-results* 1]
+                (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                     :models "card" :search_engine "appdb" :context "search-app")]
+                  (is (true? (:total_capped response)))
+                  (is (not (contains? response :available_models))))))
+            (testing "the type lookup ignores paging, which would otherwise turn off scoring and change the capped set"
+              (let [lookup #(-> (apply mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                       :search_engine "appdb" :context "type-filter" %&)
+                                (select-keys [:data :model_counts]))]
+                (is (= (lookup) (lookup :limit 0 :offset 1)))))
+            (testing "a capped search that also asks for the available models runs the types query once"
+              ;; `model-set` is a multimethod, which `with-dynamic-fn-redefs` cannot proxy.
+              (let [calls     (atom 0)
+                    model-set search.engine/model-set]
+                (with-redefs [search.engine/model-set (fn [ctx] (swap! calls inc) (model-set ctx))]
+                  (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine "appdb"
+                                        :include_model_counts true :calculate_available_models true))
+                (is (= 1 @calls))))))))))
+
+(deftest type-filter-context-test
+  (let [search-term "Type filter models"]
+    (with-search-items-in-root-collection search-term
+      (testing "the type-filter context lists the types of the search's results and counts them, whatever `models` says"
+        (let [counts (result-model-counts search-term :search_engine "appdb")]
+          (is (=? {:data             []
+                   :total            (reduce + (vals counts))
+                   :available_models #(= (set (keys counts)) (set %))
+                   :model_counts     (update-keys counts keyword)}
+                  (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine "appdb"
+                                        :models "card" :context "type-filter")))))
+      (testing "a search with no results has no types"
+        (is (=? {:data [] :available_models [] :model_counts {}}
+                (mt/user-http-request :crowberto :get 200 "search" :q "no result matches this term"
+                                      :search_engine "appdb" :context "type-filter"))))
+      (testing "the in-place engine lists the types without running the search, and gives no counts"
+        (let [models   (set (keys (result-model-counts search-term :search_engine "in-place")))
+              response (mt/with-dynamic-fn-redefs [search.impl/ranked-results
+                                                   (fn [_] (throw (ex-info "ran the ranked search" {})))]
+                         (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                               :search_engine "in-place" :context "type-filter"))]
+          (is (=? {:data [] :available_models #(= models (set %))} response))
+          (is (not (contains? response :model_counts))))))))
 
 (deftest ^:synchronized search-native-query-test
   (let [search-term "search-native-query"]
@@ -2230,90 +2376,6 @@
                         (filter #(#{card-1-id card-2-id card-3-id} (:id %)))
                         (map :name))))))))))
 
-(deftest model-ancestors-gets-ancestor-collections
-  (testing "Collection names are correct"
-    (mt/with-model-cleanup [:model/Card :model/Collection]
-      (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/"}])
-            [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :location (str "/" top-col-id "/")}])
-            [{leaf-card-id :id} {top-card-id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                                         :database_id (mt/id)
-                                                                         :display :table
-                                                                         :visualization_settings {}
-                                                                         :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                         :type :model :collection_id mid-col-id :name "leaf model"} {:creator_id (mt/user->id :rasta)
-                                                                                                                                     :database_id (mt/id)
-                                                                                                                                     :display :table
-                                                                                                                                     :visualization_settings {}
-                                                                                                                                     :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                                                                                     :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id}]]
-                 [top-card-id []]}
-               (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
-                    :data
-                    (map (juxt :id #(get-in % [:collection :effective_ancestors])))
-                    (into #{}))))))))
-
-(deftest model-ancestors-gets-ancestor-collections-2
-  (testing "Collection names are correct"
-    (mt/with-model-cleanup [:model/Card :model/Collection]
-      (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/"}])
-            [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :location (str "/" top-col-id "/")}])
-            [{leaf-card-id :id} {top-card-id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                                         :database_id (mt/id)
-                                                                         :display :table
-                                                                         :visualization_settings {}
-                                                                         :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                         :type :model :collection_id mid-col-id :name "leaf model"} {:creator_id (mt/user->id :rasta)
-                                                                                                                                     :database_id (mt/id)
-                                                                                                                                     :display :table
-                                                                                                                                     :visualization_settings {}
-                                                                                                                                     :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                                                                                     :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id}]]
-                 [top-card-id []]}
-               (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
-                    :data
-                    (map (juxt :id #(get-in % [:collection :effective_ancestors])))
-                    (into #{}))))))))
-
-(deftest model-ancestors-gets-ancestor-collections-3
-  (testing "Non-models don't get collection_ancestors"
-    (mt/with-model-cleanup [:model/Card]
-      (let [[_] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                      :database_id (mt/id)
-                                      :display :table
-                                      :visualization_settings {}
-                                      :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                      :name "question"
-                                      :collection_id nil}])]
-        (is (not (contains? (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "question" :models ["dataset" "card"])
-                                 :data
-                                 (filter #(= (:name %) "question"))
-                                 first
-                                 :collection)
-                            :effective_ancestors)))))))
-
-(deftest model-ancestors-gets-ancestor-collections-4
-  (testing "If `model_parents` is not passed, it doesn't get populated"
-    (mt/with-model-cleanup [:model/Card :model/Collection]
-      (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/"}])
-            [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :location (str "/" top-col-id "/")}])
-            [_ _] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                        :database_id (mt/id)
-                                        :display :table
-                                        :visualization_settings {}
-                                        :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                        :type :model :collection_id mid-col-id :name "leaf model"} {:creator_id (mt/user->id :rasta)
-                                                                                                    :database_id (mt/id)
-                                                                                                    :display :table
-                                                                                                    :visualization_settings {}
-                                                                                                    :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                                                    :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= [nil nil]
-               (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors false :q "model" :models ["dataset"])
-                    :data
-                    (map #(get-in % [:collection :effective_ancestors])))))))))
-
 (deftest collection-type-is-returned
   (testing "Users without perms for a collection can't see search results that were trashed from that collection"
     (let [search-name (random-uuid)
@@ -2347,7 +2409,7 @@
                                           :data
                                           (keep :type)
                                           set))))))
-      (testing "Type is on both `item.collection.type` and `item.collection.effective_ancestors`"
+      (testing "Type is on the containing collection"
         (mt/with-model-cleanup [:model/Card :model/Collection]
           (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/" :type "library-dashboards"}])
                 [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :type "library-dashboards" :location (str "/" top-col-id "/")}])
@@ -2357,17 +2419,14 @@
                                                            :visualization_settings {}
                                                            :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                            :type :model :collection_id mid-col-id :name "leaf model"}])
-                leaf-card-response (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
+                leaf-card-response (->> (mt/user-http-request :rasta :get 200 "search" :q "model" :models ["dataset"])
                                         :data
                                         (filter #(= (:id %) leaf-card-id))
                                         first)]
-            (is (= {:id mid-col-id
-                    :name "middle level col"
-                    :type "library-dashboards"
-                    :authority_level nil
-                    :effective_ancestors [{:id top-col-id
-                                           :name "top level col"
-                                           :type "library-dashboards"}]}
+            (is (= {:id              mid-col-id
+                    :name            "middle level col"
+                    :type            "library-dashboards"
+                    :authority_level nil}
                    (:collection leaf-card-response)))))))))
 
 (deftest ^:synchronized force-reindex-test
@@ -2894,6 +2953,38 @@
         (is (=? [{:model "exploration" :name "desc-probe-exploration"}]
                 (search-request-data :crowberto :q description :search_engine "in-place")))))))
 
+(deftest ^:synchronized collection-search-by-description-test
+  ;; Create the index table before `with-temp` opens its transaction, as in
+  ;; `search-results-do-not-expose-is-published-test`, so DDL on H2 and MySQL cannot commit it.
+  (search.tu/with-temp-index-table-if-supported
+    (testing "collections match on their description"
+      (let [description (mt/random-name)
+            expected    [{:model "collection", :name "desc-probe-collection", :description description}]]
+        (mt/with-temp [:model/Collection _ {:name "desc-probe-collection", :description description}]
+          (testing "in-place engine"
+            (is (=? expected (search-request-data :crowberto :q description :search_engine "in-place"))))
+          (when (search/supports-index?)
+            (testing "appdb engine"
+              (search.tu/with-temp-index-table
+                (search/reindex! {:async? false :in-place? true})
+                (is (=? expected (search-request-data :crowberto :q description :search_engine "appdb")))))))))))
+
+(deftest ^:synchronized collection-description-permissions-test
+  (search.tu/with-temp-index-table-if-supported
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (let [description (mt/random-name)
+            expected    [{:model "collection", :name "Readable collection", :description description}]]
+        (mt/with-temp [:model/Collection                 readable {:name "Readable collection", :description description}
+                       :model/Collection                 _        {:name "Hidden collection", :description description}
+                       :model/PermissionsGroup           group    {}
+                       :model/PermissionsGroupMembership _        {:user_id  (mt/user->id :rasta)
+                                                                   :group_id (u/the-id group)}]
+          (perms/grant-collection-read-permissions! group (u/the-id readable))
+          (is (=? expected (search-request-data :rasta :q description :search_engine "in-place")))
+          (search.tu/with-temp-index-table
+            (search/reindex! {:async? false :in-place? true})
+            (is (=? expected (search-request-data :rasta :q description :search_engine "appdb")))))))))
+
 (deftest search-in-worktree-test
   (when config/ee-available?
     (worktree.tu/with-worktree [worktree-id]
@@ -2931,3 +3022,165 @@
                   (search (mt/user->id :rasta))))
           (is (= []
                  (search (mt/user->id :crowberto)))))))))
+
+(defn- keyword-engines []
+  (filter search.engine/supported-engine? [:search.engine/in-place :search.engine/appdb]))
+
+(deftest native-query-false-preserves-models-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Card {card-id :id} {:name search-term}
+                   :model/Dashboard {dashboard-id :id} {:name search-term}
+                   :model/Collection {collection-id :id} {:name search-term}]
+      (search/reindex! {:async? false, :in-place? true})
+      (doseq [engine (keyword-engines)]
+        (testing (name engine)
+          (let [search! (fn [& params]
+                          (->> (apply mt/user-http-request :crowberto :get 200 "search"
+                                      :q search-term :search_engine (name engine) params)
+                               :data
+                               (map (juxt :model :id))
+                               set))]
+            (is (= #{["card" card-id] ["dashboard" dashboard-id] ["collection" collection-id]}
+                   (search!)
+                   (search! :search_native_query false)))))))))
+
+(deftest verified-feature-consistency-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Card {verified-id :id} {:name search-term}
+                   :model/Card _ {:name search-term}]
+      (mt/with-verified! {:card [verified-id]}
+        (doseq [engine (keyword-engines)]
+          (testing (name engine)
+            (mt/with-premium-features #{:content-verification}
+              (is (= #{verified-id}
+                     (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                :search_engine (name engine) :verified true)
+                          :data (map :id) set))))
+            (doseq [features [#{} #{:official-collections}]]
+              (mt/with-premium-features features
+                (mt/assert-has-premium-feature-error
+                 "Content verification"
+                 (mt/user-http-request :crowberto :get 402 "search" :q search-term
+                                       :search_engine (name engine) :verified true))))))))))
+
+(deftest archived-available-models-requires-write-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Collection {read-only-id :id} {}
+                   :model/Collection {writable-id :id} {}
+                   :model/Dashboard {dashboard-id :id} {:name search-term, :collection_id read-only-id}
+                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}]
+      (perms/revoke-collection-permissions! (perms/all-users-group) read-only-id)
+      (perms/grant-collection-read-permissions! (perms/all-users-group) read-only-id)
+      (perms/grant-collection-readwrite-permissions! (perms/all-users-group) writable-id)
+      (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
+      (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+      (doseq [engine (keyword-engines)]
+        (testing (name engine)
+          (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
+                                               :search_engine (name engine) :archived true
+                                               :calculate_available_models true)]
+            (is (= #{card-id} (set (map :id (:data response)))))
+            (with-redefs [search.config/*db-max-results* 1]
+              (let [capped (mt/user-http-request :rasta :get 200 "search" :q search-term
+                                                 :search_engine (name engine) :archived true
+                                                 :include_model_counts true)]
+                (is (=? {:total_capped true :model_counts {:card 1}} capped))
+                (is (= #{"card"} (set (:available_models capped))))))
+            (is (= #{"card"} (set (:available_models response))))))))))
+
+(deftest open-date-boundary-test
+  (let [search-term   (mt/random-name)
+        day-before    #t "2023-05-03T10:30Z[UTC]"
+        minute-before #t "2023-05-04T10:29Z[UTC]"
+        boundary      #t "2023-05-04T10:30Z[UTC]"
+        within-minute #t "2023-05-04T10:30:20Z[UTC]"
+        minute-after  #t "2023-05-04T10:31Z[UTC]"
+        day-after     #t "2023-05-05T10:30Z[UTC]"]
+    (mt/with-temp [:model/Card {day-before-id :id}    {:name search-term, :created_at day-before}
+                   :model/Card {minute-before-id :id} {:name search-term, :created_at minute-before}
+                   :model/Card {boundary-id :id}      {:name search-term, :created_at boundary}
+                   :model/Card {within-minute-id :id} {:name search-term, :created_at within-minute}
+                   :model/Card {minute-after-id :id}  {:name search-term, :created_at minute-after}
+                   :model/Card {day-after-id :id}     {:name search-term, :created_at day-after}]
+      (doseq [[card-id timestamp] [[day-before-id day-before]
+                                   [minute-before-id minute-before]
+                                   [boundary-id boundary]
+                                   [within-minute-id within-minute]
+                                   [minute-after-id minute-after]
+                                   [day-after-id day-after]]]
+        (t2/insert! :model/Revision {:model     "Card"
+                                     :model_id  card-id
+                                     :user_id   (mt/user->id :crowberto)
+                                     :timestamp timestamp
+                                     :object    {}}))
+      (search/reindex! {:async? false, :in-place? true})
+      (doseq [engine (keyword-engines)
+              param [:created_at :last_edited_at]
+              [date-range expected] {"2023-05-04~"          #{day-after-id}
+                                     "2023-05-04T10:30:00~" #{minute-after-id day-after-id}
+                                     "~2023-05-04"          #{day-before-id}
+                                     "~2023-05-04T10:30:00" #{day-before-id minute-before-id}}]
+        (testing (str (name engine) " " param " " date-range)
+          (is (= expected
+                 (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                            :search_engine (name engine) param date-range)
+                      :data (map :id) set))))))))
+
+(deftest archived-writable-collections-test
+  (mt/with-temp [:model/Collection {shared-id :id} {}]
+    (perms/grant-collection-readwrite-permissions! (perms/all-users-group) shared-id)
+    (let [personal-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
+      (doseq [[location collection-id] [[:root nil] [:personal personal-id] [:shared shared-id]]]
+        (testing (name location)
+          (let [search-term (mt/random-name)]
+            (mt/with-temp [:model/Card {card-id :id} {:name search-term, :collection_id collection-id}]
+              (mt/user-http-request :rasta :put 200 (str "card/" card-id) {:archived true})
+              (doseq [engine (keyword-engines)]
+                (testing (name engine)
+                  (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
+                                                       :search_engine (name engine) :archived true
+                                                       :calculate_available_models true)]
+                    (is (= #{card-id} (set (map :id (:data response)))))
+                    (is (= #{"card"} (set (:available_models response))))))))))))))
+
+(deftest ^:parallel internal-search-options-are-not-documented-test
+  (let [spec (open-api/open-api-spec search.api/routes "/api/search")]
+    (doseq [path ["/api/search" "/api/search/debug"]
+            :let [operation (get-in spec [:paths path :get])]]
+      (testing path
+        (is (some? operation))
+        (is (not (contains? operation :requestBody)))
+        (is (some #{"q"} (map :name (:parameters operation))))
+        (is (not-any? #{"ids" "display_type" "model_ancestors"} (map :name (:parameters operation))))
+        (is (not-any? #(str/starts-with? (:name %) "vector_search_") (:parameters operation)))
+        (is (not (str/includes? (:description operation) "vector_search_")))))))
+
+(deftest http-parameter-coverage-test
+  (let [context-keys (set (map first (drop 2 search.config/SearchContext)))
+        vector-keys  #{:allow-missing-index?
+                       :ef-search
+                       :explain?
+                       :force-index?
+                       :max-scan-tuples
+                       :strategy}]
+    (doseq [[param] (drop 2 @#'search.api/search-debug-request-schema)]
+      (testing (str param)
+        (if (@#'search.api/http-only-params param)
+          (is (contains? #{:expected_result_type :expected_result_id :for_user_id} param))
+          (let [[k nested :as path] (#'search.api/http-param->context-path param)]
+            (is (contains? context-keys k))
+            (case k
+              :filters (is (contains? search.config/filters nested))
+              :vector-search (is (contains? vector-keys nested))
+              (is (= 1 (count path))))))))))
+
+(deftest removed-http-filters-test
+  (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (AssertionError. "Search must not run")))
+                              search/diagnose (fn [& _] (throw (AssertionError. "Diagnosis must not run")))]
+    (doseq [[endpoint params] [["search" [:q "bird"]]
+                               ["search/debug" [:q "bird" :expected_result_type "card" :expected_result_id 1]]]
+            param [:ids :display_type]
+            value ["" "1" ["1" "2"]]]
+      (testing (str endpoint " " param " " value)
+        (is (= (str "The search parameter " (name param) " is no longer supported. Remove it from your request.")
+               (apply mt/user-http-request :crowberto :get 400 endpoint (concat params [param value]))))))))

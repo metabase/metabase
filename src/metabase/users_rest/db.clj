@@ -1,4 +1,4 @@
-(ns metabase.users-rest.db
+(ns ^{:instrument/args true} metabase.users-rest.db
   "Application database queries for the users REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -77,11 +77,6 @@
   [email   :- :string
    user-id :- ::lib.schema.id/user]
   (t2/exists? :model/User :id [:not= user-id] {:where [:= [:lower :email] (u/lower-case-en email)]}))
-
-(mu/defn user
-  "The User with `user-id`, or nil."
-  [user-id :- ::lib.schema.id/user]
-  (t2/select-one :model/User :id user-id))
 
 (mu/defn personal-user-columns
   "The id, email, name, active flag, SSO source, and tenant id of the personal User with `user-id`, or nil."

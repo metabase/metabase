@@ -119,7 +119,7 @@ const setup = ({
   );
 
   const view = renderWithProviders(
-    <Route path="/document/:entityId" element={<DocumentPageOuter />} />,
+    <Route path="/document/:documentId" element={<DocumentPageOuter />} />,
     {
       withRouter: true,
       initialRoute,
@@ -200,6 +200,10 @@ const expectNoSaveButton = () =>
 describe("DocumentPage lifecycle", () => {
   beforeEach(() => {
     trackSimpleEvent.mockClear();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   describe("duplicating", () => {
@@ -624,6 +628,11 @@ describe("DocumentPage lifecycle", () => {
       await waitForContent(ORIGINAL);
       await typeInEditor("Edit");
       await waitForContent(MODIFIED);
+
+      // The editor groups edits that are less than 500 ms apart into one undo
+      // step. Move the clock so that the save cannot join the typing step.
+      jest.useFakeTimers({ advanceTimers: true });
+      jest.setSystemTime(Date.now() + 1000);
 
       await userEvent.keyboard("{Control>}s{/Control}");
       await waitFor(() =>

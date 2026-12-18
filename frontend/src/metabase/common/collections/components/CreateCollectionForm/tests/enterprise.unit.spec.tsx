@@ -9,8 +9,8 @@ describe("CreateCollectionForm", () => {
     expect(screen.queryByText("Collection type")).not.toBeInTheDocument();
   });
 
-  it("does not show authority level controls with the collections plugin but without the official_collections feature", () => {
-    setup({ enterprisePlugins: ["collections"] });
+  it("does not show authority level controls with official collections plugin but without official_collections feature", () => {
+    setup({ enterprisePlugins: ["official_collections"] });
     expect(screen.getByLabelText("Name")).toBeInTheDocument();
     expect(screen.queryByText("Collection type")).not.toBeInTheDocument();
     expect(screen.queryByText("Regular")).not.toBeInTheDocument();
@@ -24,7 +24,7 @@ describe("CreateCollectionForm", () => {
         tenants: true,
         official_collections: true,
       }),
-      enterprisePlugins: ["collections", "tenants"],
+      enterprisePlugins: ["official_collections", "tenants"],
       parentCollectionNamespace: "shared-tenant-collection",
     });
 
@@ -41,7 +41,7 @@ describe("CreateCollectionForm", () => {
         tenants: true,
         official_collections: true,
       }),
-      enterprisePlugins: ["collections", "tenants"],
+      enterprisePlugins: ["official_collections", "tenants"],
       parentCollectionNamespace: null,
     });
 

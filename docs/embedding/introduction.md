@@ -22,7 +22,7 @@ If you just want to share a chart or dashboard with anyone who has the link, and
 
 ## Embedding hub
 
-![Embedding hub](./images/embedding-hub-getting-started.png)
+![Embedding hub](https://cdn.metabase.com/docs/c39dbd588d16f648c72a917cecadd4f13071d43731484cb609c2479698474c0a/embedding-hub-getting-started.png)
 
 Admins set up embedding in the Embedding hub. To get there, click the **grid** icon in the upper right and select **Embedding hub**.
 

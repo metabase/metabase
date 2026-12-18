@@ -90,6 +90,22 @@
   (or (not (string? v))
       (not (str/blank? v))))
 
+(defn- all-nil-sequence?
+  [v]
+  (and (sequential? v)
+       (seq v)
+       (every? nil? v)))
+
+(mr/def ::locked-param-value.scalar
+  [:and :some [:ref ::lib.schema.parameter/parameter.value.scalar]])
+
+(mr/def ::locked-param-value
+  "The value a JWT must sign for a locked parameter: one value, or a list of them. `[]` is allowed: it means no value
+  and turns the filter off."
+  [:or
+   [:ref ::locked-param-value.scalar]
+   [:sequential [:ref ::locked-param-value.scalar]]])
+
 (defn- check-params-are-allowed
   "Check that the conditions specified by `object-embedding-params` are satisfied."
   [object-embedding-params token-params user-params]
@@ -109,8 +125,8 @@
                               [400 (tru "You can''t specify a value for {0} if it''s already set in the JWT." param)])
         ;; locked means JWT must specify param
         "locked"   (api/check
-                    (some? (get token-values param))          [400 (tru "You must specify a value for {0} in the JWT." (keyword param))]
-                    (not (contains? user-param-names param)) [400 (tru "You can only specify a value for {0} in the JWT." param)])))))
+                    (mr/validate ::locked-param-value (get token-values param)) [400 (tru "You must specify a value for {0} in the JWT." (keyword param))]
+                    (not (contains? user-param-names param))                    [400 (tru "You can only specify a value for {0} in the JWT." param)])))))
 
 (defn- check-params-exist
   "Make sure all the params specified are specified in `object-embedding-params`."
@@ -223,12 +239,13 @@
                     (m/filter-vals valid-param-value? token-params)
                     (m/filter-vals valid-param-value? user-params))
   ;; ok, everything checks out, now return the merged params map,
-  ;; but first turn empty lists into nil
+  ;; but first turn empty and all-nil lists into nil
   (-> (merge user-params token-params)
       (update-vals (fn [v]
-                     (if (and (not (string? v)) (seqable? v))
-                       (not-empty v)
-                       v)))))
+                     (cond
+                       (all-nil-sequence? v)                nil
+                       (and (not (string? v)) (seqable? v)) (not-empty v)
+                       :else                                v)))))
 
 (mu/defn- param-values-merged-params :- [:map-of ms/NonBlankString :any]
   [id->slug         :- [:map-of ms/NonBlankString ms/NonBlankString]
@@ -248,7 +265,7 @@
         slug-query-params  (normalize-query-params slug-query-params)
         merged-slug->value (validate-and-merge-params embedding-params token-params slug-query-params)]
     (into {} (for [[slug value] merged-slug->value
-                   :when        value]
+                   :when        (some? value)]
                [(or (get slug->id (name slug))
                     (throw (ex-info (tru "The parameter {0} does not exist on this dashboard." (name slug))
                                     {:status-code 400})))
@@ -553,6 +570,7 @@
 
 (mr/def ::dashcard-context-options
   [:map {:closed true}
+   [:preview       {:optional true} [:maybe :boolean]]
    [:export-format {:optional true} [:maybe :keyword]]
    [:middleware    {:optional true} [:maybe ::lib.schema.middleware-options/middleware-options]]
    [:constraints   {:optional true} [:maybe ::lib.schema.constraints/constraints]]
@@ -561,10 +579,11 @@
 (mu/defn process-query-for-dashcard-context
   "Run the query of a [[dashcard-context]]. Returns a `StreamingResponse`."
   [{:keys [dashboard dashcard card parameters]} :- ::dashcard-context
-   & {:keys [export-format middleware constraints qp]
+   & {:keys [export-format middleware constraints qp preview]
       :or   {constraints (qp.constraints/default-query-constraints)
              qp          qp.card/process-query-for-card-default-qp}} :- [:maybe ::dashcard-context-options]]
   (api.public/process-query-for-dashcard
+   :preview       preview
    :dashboard     dashboard
    :card          card
    :dashcard      dashcard
@@ -680,7 +699,7 @@
   The `:preview` key will default to `false`."
   [token searched-param-id prefix id-query-params
    & {:keys [preview] :or {preview false}}]
-  (let [unsigned-token                                 (embed/unsign token)
+  (let [unsigned-token                                 ((if preview embed/unsign-for-preview embed/unsign) token)
         dashboard-id                                   (unsigned-token->dashboard-id unsigned-token)
         dashboard                                      (embedding-rest.db/dashboard dashboard-id)
         _                                              (when-not preview (check-embedding-enabled-for-dashboard dashboard))
@@ -734,7 +753,7 @@
   ([token param-key value]
    (dashboard-param-remapped-value token param-key value nil))
   ([token param-key value {:keys [preview] :or {preview false}}]
-   (let [unsigned-token             (embed/unsign token)
+   (let [unsigned-token             ((if preview embed/unsign-for-preview embed/unsign) token)
          dashboard-id               (unsigned-token->dashboard-id unsigned-token)
          dashboard                  (embedding-rest.db/dashboard dashboard-id)
          _                          (when-not preview (check-embedding-enabled-for-dashboard dashboard))

@@ -51,7 +51,8 @@
   {:transform_id :model/Transform
    :card_id      :model/Card
    :action_id    :model/Action
-   :segment_id   :model/Segment})
+   :segment_id   :model/Segment
+   :measure_id   :model/Measure})
 
 (defn- match-2 [k v1 v2 identifier names]
   (match/match-one [k v1 v2]
@@ -155,15 +156,6 @@
       (match-1 k v1 v2 identifier)
       (match-2 k v1 v2 identifier names)))
 
-(defn build-sentence
-  "Join parts of a sentence together to build a compound one."
-  [parts]
-  (when (seq parts)
-    (cond
-      (= (count parts) 1) (str (first parts) \.)
-      (= (count parts) 2) (str (first parts) " " (deferred-tru "and")  " " (second parts) \.)
-      :else               (str (first parts) ", " (build-sentence (rest parts))))))
-
 (defn ^:private model-str->i18n-str
   [model-str]
   (case model-str
@@ -177,7 +169,8 @@
     "TransformTest" (deferred-tru "Transform test")
     "CardTest"      (deferred-tru "Card test")
     "ActionTest"    (deferred-tru "Action test")
-    "SegmentTest"   (deferred-tru "Segment test")))
+    "SegmentTest"   (deferred-tru "Segment test")
+    "MeasureTest"   (deferred-tru "Measure test")))
 
 (defn diff-strings*
   "Create a seq of string describing how `o1` is different from `o2`, naming Collections and Dashboards from `names`.

@@ -3,6 +3,7 @@
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.channel.settings :as channel.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
    [metabase.settings.schema :as settings.schema]
@@ -56,14 +57,18 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/"
-  "Update multiple `Settings` values. If called by a non-superuser, only user-local settings can be updated."
+  "Update multiple `Settings` values.
+  Non-admins with Settings access can update `:public`, `:authenticated` and `:settings-manager` settings; other
+  non-admins can update only user-local settings."
   [_route-params
    _query-params
    settings :- (ms/string-keyed-map SettingValue)
    request]
   (api/check-no-dropped-entries (:body request) settings)
   (with-setting-access-control
-    (setting/set-many! (update-keys settings #(keyword (u/->kebab-case-en %)))))
+    (let [changes (update-keys settings #(keyword (u/->kebab-case-en %)))]
+      (channel.settings/check-smtp-settings changes)
+      (setting/set-many! changes)))
   (add-settings-last-updated-cookie api/generic-204-no-content))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -82,12 +87,15 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:key"
-  "Create/update a `Setting`. If called by a non-admin, only user-local settings can be updated.
+  "Create/update a `Setting`.
+   Non-admins with Settings access can update `:public`, `:authenticated` and `:settings-manager` settings; other
+   non-admins can update only user-local settings.
    This endpoint can also be used to delete Settings by passing `nil` for `:value`."
   [{:keys [key]} :- [:map {:closed true}
                      [:key kebab-cased-keyword]]
    _query-params
    {:keys [value]} :- [:map {:closed true} [:value SettingValue]]]
   (with-setting-access-control
+    (channel.settings/check-smtp-settings {key value})
     (setting/set! key value))
   (add-settings-last-updated-cookie api/generic-204-no-content))

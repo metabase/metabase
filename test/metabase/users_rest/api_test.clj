@@ -14,6 +14,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.util :as perms-util]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.session.models.session :as session]
    [metabase.sso.ldap-test-util :as ldap.test]
@@ -590,6 +591,20 @@
       (testing "checkout back to main app shows default worktree"
         (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
                 (mt/user-http-request :crowberto :get 200 "user/current")))))))
+
+(deftest get-current-user-transforms-permissions-test
+  (testing "GET /api/user/current says whether the user may create transforms, also when no premium feature is enabled"
+    (mt/with-premium-features #{}
+      (testing "a superuser"
+        (is (=? {:permissions {:can_create_transforms true}}
+                (mt/user-http-request :crowberto :get 200 "user/current"))))
+      (testing "a superuser where synced content is read-only, which the flag does not take into account"
+        (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+          (is (=? {:permissions {:can_create_transforms true}}
+                  (mt/user-http-request :crowberto :get 200 "user/current")))))
+      (testing "a user who is neither a superuser nor a data analyst"
+        (is (=? {:permissions {:can_create_transforms false}}
+                (mt/user-http-request :rasta :get 200 "user/current")))))))
 
 (deftest get-current-user-custom-homepage-test
   (testing "GET /api/user/current"
@@ -1281,6 +1296,27 @@
                                          :last_name        user-name
                                          :email            email
                                          :login_attributes {"@foo" "bar"}}))))))))
+
+(deftest login-attributes-must-be-scalar-test
+  (doseq [attr-value [["50" "1"] []]]
+    (testing (format "login attribute value %s" (pr-str attr-value))
+      (testing "PUT /api/user/:id"
+        (mt/with-temp [:model/User {user-id :id} {}]
+          (is (=? {:errors {:login_attributes some?}}
+                  (mt/user-http-request :crowberto :put 400 (str "user/" user-id)
+                                        {:login_attributes {"cat" attr-value}})))
+          (is (nil? (t2/select-one-fn :login_attributes :model/User :id user-id)))))
+      (testing "POST /api/user"
+        (mt/with-model-cleanup [:model/User]
+          (mt/with-fake-inbox
+            (let [email (mt/random-email)]
+              (is (=? {:errors {:login_attributes some?}}
+                      (mt/user-http-request :crowberto :post 400 "user"
+                                            {:first_name       "Test"
+                                             :last_name        "User"
+                                             :email            email
+                                             :login_attributes {"cat" attr-value}})))
+              (is (not (t2/exists? :model/User :email email))))))))))
 
 (deftest ^:parallel updated-user-name-test
   (testing "Test that `metabase.users-rest.api/updated-user-name` works as intended."

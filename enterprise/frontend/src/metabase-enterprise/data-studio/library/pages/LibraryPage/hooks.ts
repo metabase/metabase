@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import type {
   LibrarySectionType,
   TreeItem,
@@ -8,7 +9,6 @@ import type {
 import { createEmptyStateItem } from "metabase/data-studio/common/utils";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useSelector } from "metabase/redux";
-import { getIsCurrentWorktreeReadOnly } from "metabase-enterprise/remote_sync/selectors";
 import type {
   Collection,
   CollectionId,
@@ -25,8 +25,6 @@ import {
 const SECTION_ITEM_MODELS: Record<LibrarySectionType, CollectionItemModel[]> = {
   data: ["table", "collection"],
   metrics: ["metric", "collection"],
-  snippets: ["snippet", "collection"],
-  actions: ["action", "collection"],
 };
 
 /**

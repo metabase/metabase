@@ -104,9 +104,9 @@
   `passed` or `failed` with its `result`; `refused` with the `error` its run endpoint would have returned; `error`
   when loading the test's subject or checking the caller's permission threw, or the run threw an exception that is not
   a refusal; `forbidden` when the caller may not run it (with no name when the caller cannot read it); `missing` when
-  this instance has no such test, or the thing the test tests is gone. One exception: a member that the caller may
-  read, whose card has no query or whose segment's definition is empty or cannot be read, is `refused` as one whose
-  query cannot be compiled, where its run endpoint returns 403.
+  this instance has no such test, or the thing the test tests is gone. One exception: a member on a Database where the
+  caller's connection is impersonated is `forbidden`, with no error; its run endpoint returns the typed
+  `impersonated-user` 403.
 
   The suite's `status` is `timeout` when the server timed the run out while it ran, because its heartbeat stopped;
   otherwise `passed` when every member passed, and `failed` when not."
@@ -118,6 +118,7 @@
   "List the runs of a test suite, newest first. A member's outcome has no `test_id`, `name`, or `result`. It has an
   `error` only while the member's test exists, for an admin or for the suite run's starter if they may run that test.
   Every member's `status` is shown, even to a caller who cannot read the member's test."
+  {:paging [:limit :offset]}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/read-check (data-testing.db/test-suite id))

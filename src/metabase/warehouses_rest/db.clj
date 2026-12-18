@@ -1,4 +1,4 @@
-(ns metabase.warehouses-rest.db
+(ns ^{:instrument/args true} metabase.warehouses-rest.db
   "Application database queries for the warehouses REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -199,48 +199,16 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
 
+(mu/defn databases-named
+  "The Databases named `db-name`, as the app DB's collation compares names, that are not routing destinations, oldest
+  first."
+  [db-name :- :string]
+  (t2/select :model/Database :name db-name :router_database_id nil {:order-by [[:id :asc]]}))
+
 (mu/defn destination-database-ids :- [:sequential ::lib.schema.id/database]
   "The ids of the routing destination Databases of the Database with `router-database-id`."
   [router-database-id :- ::lib.schema.id/database]
   (vec (t2/select-pks-vec :model/Database :router_database_id router-database-id)))
-
-(mu/defn active-tables-for-database
-  "The active Tables of the Database with `database-id`."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select :model/Table :db_id database-id :active true))
-
-(mu/defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
-  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
-  [database-id     :- ::lib.schema.id/database
-   include-hidden? :- :boolean]
-  (let [clauses (cond-> []
-                  (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
-    (t2/select-fn-set :schema :model/Table :db_id database-id :active true
-                      (merge {:order-by [[[:lower :schema] :asc]]}
-                             (when clauses
-                               {:where (into [:and] clauses)})))))
-
-(mu/defn active-tables-in-schema
-  "The active Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id :- ::lib.schema.id/database
-   schema      :- [:maybe :string]]
-  (t2/select :model/Table
-             :db_id database-id
-             :schema schema
-             :active true
-             {:order-by [[:display_name :asc]]}))
-
-(mu/defn active-visible-tables-in-schema
-  "The active, visible Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id :- ::lib.schema.id/database
-   schema      :- [:maybe :string]]
-  (t2/select :model/Table
-             :db_id database-id
-             :schema schema
-             :active true
-             :data_layer [:not= :hidden]
-             {:order-by [[:display_name :asc]]}))
 
 (defn- card-usage-count-subquery
   [database-id model type-str]

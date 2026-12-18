@@ -31,6 +31,7 @@
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.conversation-title :as conversation-title]
+   [metabase.metabot.self.bedrock :as bedrock]
    [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.deepseek :as deepseek]
    [metabase.metabot.self.google.stream-generate-content :as gemini]
@@ -119,7 +120,7 @@
   (mut/mock-llm-response [{:type :start :id id}
                           {:type :text :id (str id "-text") :text text}
                           {:type :tool-input :id (str id "-call") :function "load_skill"
-                           :arguments {:ids ["read-resource"]}}]))
+                           :arguments {:ids ["construct-notebook-query-core"]}}]))
 
 (def ^:private streamed-text-turns
   "Two turns, the first with three LLM calls. [[mut/mock-llm-response]] streams text in deltas of five characters,
@@ -127,7 +128,7 @@
   model can send before a tool call. It is longer than five characters, so it arrives in two deltas."
   [{:message   "How many orders do we have?"
     :context   {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
-    :responses [(load-skill-call "msg-1" "Let me read how to look up a table first.")
+    :responses [(load-skill-call "msg-1" "Let me read how to build a query first.")
                 (load-skill-call "msg-2" "\n\n   \n\n")
                 (answer "msg-3" "There are 18,760 orders.")]}
    {:message  "And last month?"
@@ -143,7 +144,7 @@
                                         {:type :text :id "msg-1-text-1" :text "First I read a skill."}
                                         {:type :text :id "msg-1-text-2" :text "Then I count the orders."}
                                         {:type :tool-input :id "msg-1-call" :function "load_skill"
-                                         :arguments {:ids ["read-resource"]}}])
+                                         :arguments {:ids ["construct-notebook-query-core"]}}])
                 (answer "msg-2" "There are 18,760 orders.")]}
    {:message   "And last month?"
     :context   {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
@@ -156,7 +157,7 @@
     :responses [(mut/mock-llm-response [{:type :start :id "msg-1"}
                                         {:type :text :id "msg-1-text" :text "Let me read two skills first."}
                                         {:type :tool-input :id "msg-1-call-1" :function "load_skill"
-                                         :arguments {:ids ["read-resource"]}}
+                                         :arguments {:ids ["construct-notebook-query-core"]}}
                                         {:type :tool-input :id "msg-1-call-2" :function "load_skill"
                                          :arguments {:ids ["edit-chart"]}}])
                 (answer "msg-2" "There are 18,760 orders.")]}
@@ -172,7 +173,7 @@
     :responses [(mut/mock-llm-response [{:type :start :id "msg-1"}
                                         {:type :text :id "msg-1-text-1" :text "Let me look that up."}
                                         {:type :tool-input :id "msg-1-call" :function "load_skill"
-                                         :arguments {:ids ["read-resource"]}}
+                                         :arguments {:ids ["construct-notebook-query-core"]}}
                                         {:type :text :id "msg-1-text-2" :text "This may take a moment."}])
                 (answer "msg-2" "There are 18,760 orders.")]}
    {:message  "And last month?"
@@ -190,7 +191,7 @@
     :responses [(mut/mock-llm-response (into [{:type :start :id "msg-1"}]
                                              (for [i (range 1 11)]
                                                {:type :tool-input :id (str "msg-1-call-" i) :function "load_skill"
-                                                :arguments {:ids ["read-resource"]}})))
+                                                :arguments {:ids ["construct-notebook-query-core"]}})))
                 (answer "msg-2" "There are 18,760 orders.")]}
    {:message  "And last month?"
     :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
@@ -268,10 +269,15 @@
 
 (def ^:private adapters
   "One entry per request-body builder, with the key that holds the conversation history. The builders other than
-  Claude's render with their own default model. Bedrock, Azure and Vertex reuse the Claude and OpenAI builders.
+  Claude's render with their own default model. Azure and Vertex reuse the Claude and OpenAI builders. Bedrock
+  reuses the Claude builder, then moves the cache marker onto a block of the last message, so it has two entries.
   Ollama is not here: its builder can ask the Ollama server about the model."
   (let [own-model #(comp % (fn [opts] (dissoc opts :model)))]
     [{:adapter "anthropic"  :history :messages :render claude/claude-request-body}
+     {:adapter "bedrock-mantle" :history :messages
+      :render  (comp bedrock/->mantle-anthropic-body claude/claude-request-body)}
+     {:adapter "bedrock-runtime" :history :messages
+      :render  (comp #'bedrock/->runtime-anthropic-body claude/claude-request-body)}
      {:adapter "deepseek"   :history :messages :render (own-model deepseek/deepseek-request-body)}
      {:adapter "openai"     :history :input    :render (own-model openai/openai-request-body)}
      {:adapter "openrouter" :history :messages :render (own-model openrouter/openrouter-request-body)}
@@ -487,7 +493,7 @@
     (testing "turn 1 makes three LLM calls, turn 2 makes one"
       (is (= 4 (count requests))))
     (testing "a text block streamed in deltas is sent as one part in the next call, and blank text is not sent"
-      (is (= ["Let me read how to look up a table first."]
+      (is (= ["Let me read how to build a query first."]
              (texts last-of-turn-1))))
     ;; DeepSeek turns thinking off while the open turn holds a tool call with no signed thinking, as these mocked
     ;; calls do, and on again in the next turn. That is part of the thinking, which the history does not replay as
@@ -529,7 +535,7 @@
     :context  {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
     :response (mut/mock-llm-response [{:type :start :id "msg-1"}
                                       {:type :tool-input :id "msg-1-call-1" :function "load_skill"
-                                       :arguments {:ids ["read-resource"]}}
+                                       :arguments {:ids ["construct-notebook-query-core"]}}
                                       {:type :tool-input :id "msg-1-call-2" :function "load_skill"
                                        :arguments {:ids ["edit-chart"]}}])}
    {:message  "And last month?"
@@ -609,7 +615,7 @@
     :context   {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
     :responses [(mut/mock-llm-response [{:type :start :id "msg-1"}
                                         {:type :tool-input :id "msg-1-call" :function "load_skill"
-                                         :arguments {:ids ["read-resource"]}}])
+                                         :arguments {:ids ["construct-notebook-query-core"]}}])
                 (answer "msg-2" "There are 18,760 orders.")]}
    {:message  "And last month?"
     :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}

@@ -37,9 +37,7 @@
    [potemkin :as p]
    [toucan2.connection :as t2.connection]
    [toucan2.core :as t2]
-   [toucan2.model :as t2.model]
    [toucan2.pipeline :as t2.pipeline]
-   [toucan2.protocols :as t2.protocols]
    [toucan2.tools.after :as t2.after]
    [toucan2.tools.before-delete :as t2.before-delete]
    [toucan2.tools.before-insert :as t2.before-insert]
@@ -226,16 +224,27 @@
    :out (comp (catch-normalization-exceptions #_{:clj-kondo/ignore [:deprecated-var]} mbql.normalize/normalize-field-ref)
               json-out-with-keywordization)})
 
+(defn- without-remap-dictionaries
+  "`cols` without `:lib/internal-remap` and `:lib/external-remap`. The internal remap is the Field's whole FieldValues
+  dictionary, including labels for rows a sandboxed reader of the Card can't see."
+  [cols]
+  (cond->> cols
+    (sequential? cols) (mapv #(cond-> % (map? %) (dissoc :lib/internal-remap :lib/external-remap)))))
+
+(defn- result-metadata-in
+  [metadata]
+  (json-in (without-remap-dictionaries metadata)))
+
 (defn- result-metadata-out
   "Transform the Card result metadata as it comes out of the DB. Convert columns to keywords where appropriate."
   [metadata]
   ;; TODO -- can we make this whole thing a lazy seq?
   (when-let [metadata (not-empty (json-out-with-keywordization metadata))]
-    (not-empty (mapv lib/normalize-result-metadata-column metadata))))
+    (not-empty (mapv lib/normalize-result-metadata-column (without-remap-dictionaries metadata)))))
 
 (def transform-result-metadata
   "Transform for card.result_metadata like columns."
-  {:in  json-in
+  {:in  result-metadata-in
    :out result-metadata-out})
 
 (def transform-keyword
@@ -247,11 +256,6 @@
   "Transform for booleans; a boolean computed in SQL comes back as a number from MySQL and MariaDB."
   {:in  identity
    :out (fn [v] (if (number? v) (pos? v) v))})
-
-(def transform-trim
-  "Transform that trims whitespace on input and output. Useful for fixed-width char columns that pad with spaces."
-  {:in  str/trim
-   :out str/trim})
 
 (def transform-json-no-keywordization
   "Transform for json-no-keywordization"
@@ -608,14 +612,6 @@
 (methodical/prefer-method! #'t2.before-insert/before-insert :hook/updated-at-timestamped? :hook/entity-id)
 (methodical/prefer-method! #'t2.before-insert/before-insert :hook/created-at-timestamped? :hook/entity-id)
 
-(defn prefer-hook-trait!
-  "Orders the hooks of `trait` after those of the timestamp and entity id traits, so they see the row those complete."
-  [trait]
-  (doseq [hook [:hook/timestamped? :hook/created-at-timestamped? :hook/updated-at-timestamped? :hook/entity-id]]
-    (methodical/prefer-method! #'t2.before-insert/before-insert hook trait))
-  (doseq [hook [:hook/timestamped? :hook/updated-at-timestamped?]]
-    (methodical/prefer-method! #'t2.before-update/before-update hook trait)))
-
 (methodical/defmethod t2.pipeline/results-transform :around [:toucan.result-type/instances :hook/worktree-id]
   "Leaves `worktree_id` out of the rows of a model with `:hook/worktree-id` before its after-select hooks see them."
   [query-type model]
@@ -733,13 +729,7 @@
   (install-uniform-update-guard!)
   (install-sql-string-guard!))
 
-;; --- helper fns
-(defn changes-with-pk
-  "The row merged with the changes in pre-update hooks.
-  This is to match the input of pre-update for toucan1 methods"
-  [row]
-  (t2.protocols/with-current row (merge (t2.model/primary-key-values-map row)
-                                        (t2.protocols/changes row))))
+;; --- helper fn
 
 (defn effective-changes
   "The columns of `changes` whose value differs from the one in `stored`, the row as read, compared as Toucan compares

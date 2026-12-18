@@ -830,6 +830,21 @@
                            (cc))))]
       (is (= (call-count 2) (call-count 6))))))
 
+(deftest root-collection-items-query-count-test
+  (testing "listing more root Collections, sample ones among them, issues no more statements"
+    (let [items!     #(mt/user-http-request :crowberto :get 200 "collection/root/items" :models "collection")
+          call-count (fn [n]
+                       (mt/with-model-cleanup [:model/Collection]
+                         (t2/insert! :model/Collection (for [i (range n)]
+                                                         {:name      (str "Root items " i)
+                                                          :location  "/"
+                                                          :is_sample (even? i)}))
+                         (items!)
+                         (t2/with-call-count [cc]
+                           (items!)
+                           (cc))))]
+      (is (= (call-count 2) (call-count 6))))))
+
 (deftest collection-items-metadata-query-count-test
   (testing "GET /api/collection/:id/items/metadata builds each type of item once per query it needs, for a non-admin too"
     (mt/when-ee-evailable
@@ -875,16 +890,17 @@
              (testing list-name
                (is (= (get small list-name) (get large list-name)))))))))))
 
-(deftest collection-items-based-on-upload-test
+(deftest ^:mb/driver-tests collection-items-based-on-upload-test
   (testing "GET /api/collection/:id/items"
     (testing "check that based_on_upload is returned for cards correctly"
-      (api.card-test/run-based-on-upload-test!
-       (fn [card]
-         (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
-              :data
-              (filter (fn [item]
-                        (= (:id item) (:id card))))
-              first))))))
+      (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+        (api.card-test/run-based-on-upload-test!
+         (fn [card]
+           (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
+                :data
+                (filter (fn [item]
+                          (= (:id item) (:id card))))
+                first)))))))
 
 (deftest collection-items-returns-collections-with-correct-collection-id-test
   (testing "GET /api/collection/:id/items?model=collection"
@@ -2147,6 +2163,17 @@
       (update :effective_ancestors (partial map #(update % :id integer?)))
       (update :effective_location collection-test/location-path-ids->names)))
 
+(defn- collection-ancestor
+  "A Collection named `collection-name` as [[format-ancestors]] returns it."
+  [collection-name]
+  {:name              collection-name
+   :type              nil
+   :id                true
+   :can_write         false
+   :personal_owner_id nil
+   :authority_level   nil
+   :is_remote_synced  false})
+
 (defn- api-get-collection-ancestors
   "Call the API with Rasta to fetch `collection-or-id` and put the `:effective_` results in a nice format for the tests
   below."
@@ -2192,7 +2219,7 @@
   (testing "does a second-level Collection have its parent and its children?"
     (with-collection-hierarchy! [a b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors c))))
       (testing "children"
@@ -2203,8 +2230,8 @@
   (testing "Does a third-level Collection? have its parent and its children?"
     (with-collection-hierarchy! [a b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}
-                                      {:name "C", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")
+                                      (collection-ancestor "C")]
                 :effective_location  "/A/C/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2216,7 +2243,7 @@
                 "and say we are a child of A")
     (with-collection-hierarchy! [a b d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2225,7 +2252,7 @@
   (testing "for D: If, on the other hand, we remove A, we should see C as the only ancestor and as a root-level Collection."
     (with-collection-hierarchy! [b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "C", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "C")]
                 :effective_location  "/C/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2236,7 +2263,7 @@
   (testing "for C: if we remove D we should get E and F as effective children"
     (with-collection-hierarchy! [a b c e f g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors c))))
       (testing "children"
@@ -2284,7 +2311,9 @@
                  :id                true,
                  :type              nil
                  :personal_owner_id root-owner-id,
-                 :can_write         true}]
+                 :can_write         true
+                 :authority_level   nil
+                 :is_remote_synced  false}]
                (:effective_ancestors (api-get-collection-ancestors collection))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -2312,6 +2341,24 @@
   (testing "GET /api/collection/root?namespace=data-actions names the root after data actions"
     (is (=? {:id "root" :name "Data actions" :namespace "data-actions"}
             (mt/user-http-request :crowberto :get 200 "collection/root" :namespace "data-actions")))))
+
+(deftest data-apps-root-collection-name-test
+  (testing "the root of the data-apps namespace is named after data apps"
+    (mt/with-temp [:model/Collection {collection-id :id} {:namespace "data-apps" :location "/"}]
+      (testing "in GET /api/collection/root"
+        (is (=? {:id "root" :name "Data apps" :namespace "data-apps"}
+                (mt/user-http-request :crowberto :get 200 "collection/root" :namespace "data-apps"))))
+      (testing "in GET /api/collection"
+        (is (=? {:id "root" :name "Data apps"}
+                (first (mt/user-http-request :crowberto :get 200 "collection" :namespace "data-apps")))))
+      (testing "in the effective ancestors of a collection"
+        (is (=? [{:id "root" :name "Data apps"}]
+                (:effective_ancestors (mt/user-http-request :crowberto :get 200 (str "collection/" collection-id))))))
+      (testing "as the effective parent of a top-level collection"
+        (mt/with-test-user :crowberto
+          (is (=? {:id "root" :name "Data apps"}
+                  (:effective_parent (t2/hydrate (t2/select-one :model/Collection :id collection-id)
+                                                 :effective_parent)))))))))
 
 (deftest fetch-root-collection-permissions-test
   (testing "GET /api/collection/root"
@@ -2917,6 +2964,52 @@
           (is (= []
                  (->> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items"))
                       (filter #(str/includes? (:name %) "Personal Collection"))))))))))
+
+(deftest fetch-root-items-include-personal-collection-test
+  (testing "GET /api/collection/root/items with and without include-personal-collection"
+    (let [own-collection   (collection/user->personal-collection (mt/user->id :crowberto))
+          other-collection (collection/user->personal-collection (mt/user->id :lucky))]
+      (mt/with-temp [:model/Collection _ {:name     "Crowberto's Sub-Collection"
+                                          :location (collection/children-location own-collection)}]
+        (let [ids-with-here (fn [& params]
+                              (->> (:data (apply mt/user-http-request :crowberto :get 200 "collection/root/items"
+                                                 :models "collection" params))
+                                   (map (juxt :id :here))
+                                   (into {})))]
+          (testing "The current user's own personal collection is included, with the types of the items it holds"
+            (is (= ["collection"]
+                   (get (ids-with-here :include-personal-collection true) (:id own-collection)))))
+          (testing "Other users' personal collections are not included"
+            (is (not (contains? (ids-with-here :include-personal-collection true) (:id other-collection)))))
+          (testing "Without the flag, no personal collection is included"
+            (is (=? {(:id own-collection)   (symbol "nil #_\"key is not present.\"")
+                     (:id other-collection) (symbol "nil #_\"key is not present.\"")}
+                    (ids-with-here)))))))))
+
+(deftest fetch-root-items-is-sample-test
+  (testing "GET /api/collection/root/items marks the collections that are part of the sample content"
+    (mt/with-temp [:model/Collection {sample-id :id}  {:name "Sample Collection" :is_sample true}
+                   :model/Collection {regular-id :id} {:name "Regular Collection"}]
+      (let [id->item (->> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items" :models "collection"))
+                          (map (juxt :id identity))
+                          (into {}))]
+        (is (true? (:is_sample (id->item sample-id))))
+        (is (not (contains? (id->item regular-id) :is_sample)))))))
+
+(deftest fetch-root-items-here-ignores-archived-child-collections-test
+  (testing "GET /api/collection/root/items lists `collection` in a collection's `here` only when it has a child collection that is not archived"
+    (mt/with-temp [:model/Collection {archived-parent-id :id :as archived-parent} {:name "Parent of an archived collection"}
+                   :model/Collection {regular-parent-id :id :as regular-parent}   {:name "Parent of a collection"}
+                   :model/Collection _ {:name     "Archived child"
+                                        :archived true
+                                        :location (collection/children-location archived-parent)}
+                   :model/Collection _ {:name     "Child"
+                                        :location (collection/children-location regular-parent)}]
+      (let [id->here (->> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items" :models "collection"))
+                          (map (juxt :id :here))
+                          (into {}))]
+        (is (not (some #{"collection"} (id->here archived-parent-id))))
+        (is (= ["collection"] (id->here regular-parent-id)))))))
 
 (deftest ^:parallel fetch-root-items-archived-test
   (testing "GET /api/collection/root/items"

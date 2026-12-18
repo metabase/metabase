@@ -16,7 +16,7 @@ Metabase supports user provisioning via the System for Cross-domain Identity Man
 
 ## Set up user provisioning via SCIM
 
-![Setting up user provisioning with SCIM in Metabase](./images/user-provisioning.png)
+![Setting up user provisioning with SCIM in Metabase](https://cdn.metabase.com/docs/2a756c966cdf0f05ee32ef734d94c86a16c1e4fdbb1557de9b64e1fbb57b402b/user-provisioning.png)
 
 To set up user provisioning:
 

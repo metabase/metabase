@@ -353,7 +353,8 @@ jobs:
       # The checked-out tree is the previous commit, which the current run's CLJS artifact was not built from,
       # so compile from source instead of downloading.
       - name: Compile CLJS
-        run: bun run build-pure:cljs
+        # shadow-cljs starts its JVM with the dev run mode, which would clash with the job's MB_RUN_MODE.
+        run: env -u MB_RUN_MODE bun run build-pure:cljs
 
       - name: Run Metabase
         run: node e2e/runner/run_cypress_ci.js start

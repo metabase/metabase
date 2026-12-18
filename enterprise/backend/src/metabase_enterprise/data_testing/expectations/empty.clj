@@ -4,9 +4,12 @@
   The query is the author's own SQL, rewritten so the tables it names resolve to the run's temp
   tables rather than to the real ones."
   (:require
+   [clojure.string :as str]
+   [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.expectations.report :as expectations.report]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
@@ -32,12 +35,27 @@
   "What an `empty` expectation found.
 
   A pass carries nothing beyond the shared keys. A failure adds the rows the query returned as
-  `:sample`, with `:columns` describing them; the sample is capped, and `:truncated` is how many
-  rows that cap dropped."
+  `:sample`, with `:columns` describing them. The sample holds at most `row-cap` rows. `:truncated`
+  is 0 when the sample holds every row the query returned, and positive when it leaves rows out: a
+  lower bound on how many."
   [:multi {:dispatch (comp keyword :status)}
    [:error  base]
    [:passed base]
    [:failed findings]])
+
+(mu/defn- check-distinct-columns :- :nil
+  "Throws `::data-testing.errors/expectation-failed`, naming the repeated names, when two of `column-names` are the
+  same: a sample row names its cells by column, so it would keep one value for both."
+  [column-names :- [:sequential :string]]
+  (when-let [repeated (seq (for [[column-name times] (frequencies column-names)
+                                 :when (> times 1)]
+                             column-name))]
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/expectation-failed
+            (tru (str "The query of this expectation returned more than one column with the same name: {0}. "
+                      "Give each column its own name, so that the rows can be shown.")
+                 (str/join ", " (sort repeated)))
+            {:columns (vec (sort repeated))}))))
 
 (defrecord Empty [type name sql]
   expectations.protocol/Expectation
@@ -47,13 +65,15 @@
   (probes [_this {:keys [expectation-query]}]
     {:violations {:query    expectation-query
                   :params   []
-                  :max-rows expectations.report/row-cap}})
+                  :max-rows (inc expectations.report/row-cap)}})
 
   (interpret [_this _context results]
     (let [{:keys [rows columns]} (:violations results)
           rows                   (vec rows)
           [sample dropped]       (expectations.report/capped rows)
           column-names           (mapv :name columns)]
+      (when (seq rows)
+        (check-distinct-columns column-names))
       (cond-> {:name name :type :empty :status (if (empty? rows) :passed :failed)}
         (seq rows)
         (assoc :sample    (mapv #(zipmap column-names (map expectations.report/cell %)) sample)

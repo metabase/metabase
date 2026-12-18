@@ -7,7 +7,7 @@ description: How admins can enable CSV uploads by connecting a database with wri
 
 This page covers how admins can set up data uploads so people can upload CSVs to your Metabase. For _how_ to upload data once this is set up, check out [Uploading data](../exploration-and-organization/uploads.md).
 
-![Upload CSV data to a collection in Metabase](./images/upload-to-collection.png)
+![Upload CSV data to a collection in Metabase](https://cdn.metabase.com/docs/430299c84ca64b9a1e744dd88c035a17173c89e7794244a9f092e8d8bdc32b35/upload-to-collection.png)
 
 Uploading CSV data is best suited for ad hoc analysis of spreadsheet data. If you have a lot of data, or will need to update or add to that data regularly, we recommend setting up a way to load that data into a database directly, then connecting Metabase to that database.
 
@@ -63,6 +63,13 @@ Admins can optionally specify a string of text to add in front of the table that
 In order to upload CSVs, a person must be in a group with **View data** access of "Can view" and **Create queries** of Query builder access or higher to the schema you've selected to store your uploaded data. See [groups](../people-and-groups/managing.md) and [data permissions](../permissions/data.md).
 
 People also need [Curate access](../permissions/collections.md#curate-access) to any collection they want to upload to. The upload icon only appears in collections where they have Curate access. Everyone has Curate access to their [personal collection](../permissions/collections.md#personal-collections) by default.
+
+## Limitations
+
+Some features block uploads:
+
+- **Row and column security** (Pro and Enterprise plans): If [row and column security](../permissions/row-and-column-security.md#other-features-arent-available-to-people-with-row-and-column-security) applies to a person on any table, in any database, that person can't upload CSVs.
+- **Database routing** (Pro and Enterprise plans): You can't store uploads in a database that has [database routing](../permissions/database-routing.md#functionality-limitations) turned on, and you can't turn on routing for a database that has uploads enabled.
 
 ## Note on uploading data to a MySQL database
 

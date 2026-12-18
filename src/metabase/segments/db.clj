@@ -1,4 +1,4 @@
-(ns metabase.segments.db
+(ns ^{:instrument/args true} metabase.segments.db
   "Application database queries for the segments module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -25,6 +25,20 @@
                       :from   [[(t2/table-name :model/TableUserSettings) :settings]]
                       :where  (remote-sync/synced-filter-clause :model/TableUserSettings :settings opts)}]])
 
+(mu/defn segment-ids-of-tables :- [:sequential ::lib.schema.id/segment]
+  "The ids of the Segments of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Segment :table_id [:in %]) table-ids))
+
+(mu/defn segment-ids-of-databases :- [:sequential ::lib.schema.id/segment]
+  "The ids of the Segments of the Tables of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched #(t2/select-pks-vec :model/Segment
+                                          :table_id [:in ^:allow-subquery {:select [:id]
+                                                                           :from   [(t2/table-name :model/Table)]
+                                                                           :where  [:in :db_id %]}])
+                      database-ids))
+
 (mu/defn segment
   "The Segment with `id`, or nil."
   [id :- ::lib.schema.id/segment]
@@ -49,11 +63,6 @@
   "Each of the Tables with `table-ids`, by Table id."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (mdb/select-batched-map #(t2/select-pk->fn identity :model/Table :id [:in %]) table-ids))
-
-(mu/defn table-perms-columns
-  "The Database id, schema, and id of the Table with `table-id`, or nil."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select-one [:model/Table :db_id :schema :id] :id table-id))
 
 (mu/defn synced-segment-items :- [:sequential ::segments.schema/segment]
   "The Segments with `ids`, with their Table and its Collection and ancestors, as remote sync lists them."

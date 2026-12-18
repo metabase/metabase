@@ -1,7 +1,6 @@
 (ns metabase.app-db.schema-worktrees-test
   "Tests of the remote sync worktree schema of the app DB: its keys, foreign keys, views and constraint names."
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
@@ -127,17 +126,24 @@
                                    #(lower-name (.getString ^ResultSet % "COLUMN_NAME")))))
             [relation (u/upper-case-en relation)]))))
 
+(def ^:private view-lookup-columns
+  "The columns a view has beyond those of its table and `worktree_id`: the indexed columns from which it computes a
+  column, for lookups by that column through their indexes."
+  {:v_worktree_field #{"field_fk_target_field_id" "settings_fk_target_field_id"}})
+
 (deftest worktree-views-have-table-columns-test
   (doseq [[table view] @#'mdb.worktree/view-substitutions]
-    (testing (str (name view) " has the columns of " (name table) " and worktree_id")
-      (is (= (conj (relation-columns (name table)) "worktree_id")
+    (testing (str (name view) " has the columns of " (name table) ", worktree_id and the view's lookup columns, if any")
+      (is (= (into (conj (relation-columns (name table)) "worktree_id") (view-lookup-columns view))
              (relation-columns (name view)))))))
 
 (def ^:private unique-key-allowlist
-  "The tables with `worktree_id` whose unique keys may leave it out; add one only when a row is unique across every
-  worktree."
-  #{;; A user has one checkout, whichever worktree it is in.
-    "remote_sync_worktree_user"})
+  "A map from each table with `worktree_id` that has unique keys leaving it out to those keys, as sets of lower-cased
+  column names. Add a key only when its rows are unique across every worktree."
+  {;; A user has one checkout, whichever worktree it is in.
+   "remote_sync_worktree_user" #{#{"user_id"}}
+   ;; A search index is a table of its own, whose name is unique in the schema.
+   "search_index_metadata"     #{#{"index_name"}}})
 
 (defn- primary-key
   "The column set of the primary key of `table`."
@@ -153,11 +159,12 @@
 (deftest worktree-unique-keys-include-worktree-id-test
   (testing "every unique key but the primary key of a table with worktree_id includes worktree_id"
     (let [schema (app-db-schema)
-          bad    (for [table      (sort (set/difference (worktree-tables schema) unique-key-allowlist))
+          bad    (for [table      (sort (worktree-tables schema))
                        :let       [pk (primary-key table)]
                        unique-key (get-in schema [table :unique-keys])
                        :when      (and (not= pk unique-key)
-                                       (not (contains? unique-key "worktree_id")))]
+                                       (not (contains? unique-key "worktree_id"))
+                                       (not (contains? (get unique-key-allowlist table) unique-key)))]
                    (format "%s: %s" table (str/join ", " (sort unique-key))))]
       (is (empty? bad) (str "Unique keys without worktree_id:\n" (str/join "\n" bad))))))
 

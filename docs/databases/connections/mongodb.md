@@ -75,13 +75,13 @@ If you are using Metabase Cloud, you'll need to whitelist [Metabase Cloud IP add
 
 2. Select the cluster you want to connect to, and click **Connect**.
 
-   ![Your cluster screengrab](../images/atlas-connect.png)
+   ![Your cluster screengrab](https://cdn.metabase.com/docs/48af8d6640ee0612ca834bc572abdd7386a275dd8d9b29eacf05bc9233565c06/atlas-connect.png)
 
 3. Select **Drivers**.
 
 4. Copy the connection string from **Add your connection string into your application code** section.
 
-   ![Connect screengrab](../images/connection-string.png)
+   ![Connect screengrab](https://cdn.metabase.com/docs/6e45831d3b4471ffef36769b5c6ca304c8fd179a580737dc2b601884c1a0a3cc/connection-string.png)
 
 5. In Metabase, go to Admin -> Databases, and click the **Add database** button.
 6. Select MongoDB from the dropdown, and enter a **Display name** for this database.
@@ -132,6 +132,15 @@ Metabase may not sync all of your fields. Since any document in a MongoDB collec
 Instead, Metabase gets a sample of the fields in a collection by scanning a sample of 1000 documents in each collection (the first 500 documents and the last 500 documents in each collection).
 
 If you're not seeing all of the fields show up for a collection in Metabase, one workaround is to include all possible keys in the first document of the collection, and give those keys null values. That way, Metabase will be able to recognize the correct schema for the entire collection.
+
+## Using questions and models as data sources
+
+You can build new questions on top of MongoDB questions and models. In the query builder, [pick the question or model](../../questions/query-builder/editor.md#pick-data) as your starting data. The source can be a query builder question or a native MongoDB query.
+
+There are some limitations with MongoDB:
+
+- You can't [reference a question or model in a native query](../../questions/native-editor/referencing-saved-questions-in-queries.md) with `{% raw %}{{#123}}{% endraw %}`. That syntax only works with SQL databases.
+- You can't use a question to set up row and column security. MongoDB [only supports row-level security](../../permissions/row-and-column-security.md#mongodb-only-supports-row-level-security).
 
 ## Writable connection
 

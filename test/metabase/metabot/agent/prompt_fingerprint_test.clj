@@ -104,6 +104,14 @@
                    (turn-fingerprint!))]
       (is (= before after)))))
 
+(deftest application-name-changes-only-tools-hash-test
+  (testing "a renamed application keeps the template hash; the tool declarations name it, so their hash changes"
+    (mt/with-premium-features #{:whitelabel}
+      (let [before (turn-fingerprint!)
+            after  (mt/with-temporary-setting-values [application-name "Betamase"]
+                     (turn-fingerprint!))]
+        (is (= [:tools-hash] (changed-keys before after)))))))
+
 (deftest research-plan-changes-nothing-test
   (testing "an explorations turn gives the same template hash for two different research plans"
     (let [plan (fn [plan-name]

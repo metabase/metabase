@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { SectionLayout } from "metabase/data-studio/app/components/SectionLayout";
 import {
   type LibrarySection,
@@ -14,7 +15,6 @@ import type {
   LibrarySectionType,
   TreeItem,
 } from "metabase/data-studio/common/types";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   Card,
@@ -45,6 +45,8 @@ type LibraryTreePageProps = {
   createMenu?: ReactNode;
   pageMenu?: LibraryPageMenuProps;
   emptyState?: ReactNode;
+  /** Replaces the table, but not the toolbar, when the list holds nothing at all. */
+  listEmptyState?: ReactNode;
   children?: ReactNode;
   renderRowMenu: (item: TreeItem) => ReactNode;
   isChildrenLoading?: (row: Row<TreeItem>) => boolean;
@@ -69,6 +71,7 @@ export function LibraryTreePage({
   createMenu,
   pageMenu,
   emptyState,
+  listEmptyState,
   children,
   renderRowMenu,
   isChildrenLoading,
@@ -77,9 +80,7 @@ export function LibraryTreePage({
   emptyStateActions,
   getTrashMessage,
 }: LibraryTreePageProps) {
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const { treeTableInstance, allRows, emptyMessage } =
     useLibraryTreeTableInstance({
       tree,
@@ -144,6 +145,8 @@ export function LibraryTreePage({
               <Card withBorder p={0}>
                 {isLoading ? (
                   <TreeTableSkeleton columnWidths={[0.6, 0.2, 0.05]} />
+                ) : listEmptyState ? (
+                  listEmptyState
                 ) : (
                   <TreeTable
                     instance={treeTableInstance}

@@ -16,10 +16,10 @@
 (defn- auto-import!
   "Pulls the synced branch into a read-only instance with auto-import on, when it moved on since the last sync."
   []
-  (let [branch (remote-sync.settings/remote-sync-branch)]
-    (when (and (remote-sync.settings/remote-sync-enabled)
-               (= :read-only (remote-sync.settings/remote-sync-type))
-               (remote-sync.settings/remote-sync-auto-import))
+  (let [branch (remote-sync.settings/git-sync-branch)]
+    (when (and (remote-sync.settings/git-sync-enabled)
+               (= :read-only (remote-sync.settings/git-sync-type))
+               (remote-sync.settings/git-sync-auto-import))
       (if (= (with-open [repo (remote-sync.settings/repository)]
                (protocol/fetch! repo)
                (protocol/version repo branch))
@@ -41,7 +41,7 @@
 (def ^:private trigger-key "metabase.task.remote-sync.auto-import.trigger")
 
 (defmethod task/init! ::AutoImport [_]
-  (let [rate (remote-sync.settings/remote-sync-auto-import-rate)]
+  (let [rate (remote-sync.settings/git-sync-auto-import-rate)]
     (when (pos-int? rate)
       (task/schedule-task! (jobs/build (jobs/of-type AutoImport) (jobs/with-identity (jobs/key job-key)))
                            (triggers/build

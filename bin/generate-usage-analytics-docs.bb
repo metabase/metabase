@@ -62,9 +62,11 @@
    :model/Database         "database"
    :model/Glossary         "glossary"
    :model/Measure          "measure"
+   :model/MeasureTest      "measure-test"
    :model/PermissionsGroup "group"
    :model/Segment          "segment"
    :model/SegmentTest      "segment-test"
+   :model/TestFixture      "test-fixture"
    :model/TestSuite        "test-suite"
    :model/TransformTest    "transform-test"})
 

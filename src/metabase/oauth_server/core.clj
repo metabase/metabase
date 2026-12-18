@@ -2,7 +2,6 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase.agent-api.api :as agent-api]
    [metabase.api-scope.core :as api-scope]
    [metabase.mcp.core :as mcp]
    [metabase.oauth-server.db :as oauth-server.db]
@@ -35,15 +34,8 @@
   []
   (-> (sorted-set)
       (into (mcp/v2-scopes))
-      (into (agent-api/defendpoint-scopes))
       (disj "mb:full") ;; mb:full should not appear so clients don't find it; they can still register with it (e.g., CLI)
       vec))
-
-(defn all-scopes-registered?
-  "True when every scope in the space-delimited `scope` string is registered via
-  [[metabase.api-scope.core/defscope]]. A nil or blank `scope` names none, so it is true."
-  [scope]
-  (every? api-scope/registered-scope? (api-scope/parse-scopes scope)))
 
 (defn registered-scopes-only
   "The space-delimited `scope` string with every scope that is not registered via
@@ -77,8 +69,9 @@
   ;;
   ;; The MCP scopes are added whatever the *registration* setting says: turning registration off blocks new clients, but
   ;; a client that registered with the baseline must still be able to step up, or its `/authorize` is a bare 400. Each
-  ;; scope still needs the user's consent. The rest of the ceiling -- the agent-API extras -- is added only while
-  ;; registration is enabled, so an admin who turned it off leaves existing clients without those.
+  ;; scope still needs the user's consent. The ceiling, [[supported-scopes]], is added only while registration is
+  ;; enabled. Since the Agent API was removed, [[supported-scopes]] holds only MCP scopes, so the ceiling adds a scope
+  ;; only when another surface advertises one.
   ;;
   ;; The MCP kill switch stops the MCP part of the widening: with MCP off, no surface serves those scopes.
   (reify oidc.proto/ClientStore

@@ -2681,7 +2681,7 @@
             (is (encryption/decryptable-string? (raw enc-id)))
             (is (= "enc_db" (:db-filters-patterns (json/decode+kw (encryption/maybe-decrypt (raw enc-id))))))))))))
 
-(deftest escape-existing-at-symbol-user-attributes-test
+(deftest ^:parallel escape-existing-at-symbol-user-attributes-test
   (testing "v58.2025-11-18T12:31:49 : rename any existing `@.+` user attrs to add a preceding underscore"
     (impl/test-migrations ["v58.2025-11-18T12:31:49"] [migrate!]
       (let [user-id (:id (new-instance-with-default :core_user {:login_attributes "{\"@foo\": \"bar\"}"}))
@@ -2735,7 +2735,7 @@
         (is (= {:value "7", :value_with_aad "7"}
                (select-keys (t2/select-one :setting :key "example-dashboard-id") [:value :value_with_aad])))))))
 
-(deftest backfill-transform-target-db-id-test
+(deftest ^:parallel backfill-transform-target-db-id-test
   (testing "v59.2026-01-31T12:01:23 : backfill target_db_id from target and source JSON"
     (impl/test-migrations ["v59.2026-01-31T12:01:23"] [migrate!]
       (let [db-id         (:id (new-instance-with-default :metabase_database))
@@ -2856,7 +2856,7 @@
                :active true
                :is_upload false} unrelated)))))))
 
-(deftest remove-legacy-incremental-strategies-test
+(deftest ^:parallel remove-legacy-incremental-strategies-test
   (testing "v59.2026-03-13T00:00:00: migrate legacy checkpoint-filter to checkpoint-filter-field-id"
     (impl/test-migrations ["v59.2026-03-13T00:00:00"] [migrate!]
       (let [db-id    (:id (new-instance-with-default :metabase_database))
@@ -2943,7 +2943,7 @@
         (testing "Native transform strategy is stripped (can't resolve source table)"
           (is (not (contains? (get-source native-id) :source-incremental-strategy))))))))
 
-(deftest backfill-transform-target-tables-test
+(deftest ^:parallel backfill-transform-target-tables-test
   (testing "v60.2026-03-07T00:00:04 : backfill transform target tables"
     (impl/test-migrations ["v60.2026-03-07T00:00:04"] [migrate!]
       (let [db-id     (:id (new-instance-with-default :metabase_database))
@@ -3001,7 +3001,7 @@
           (testing "pending (unconfirmed) enrollment stays null"
             (is (nil? (t2/select-one-fn :confirmed_at :auth_identity :id pending)))))))))
 
-(deftest retire-mcp-v1-oauth-scopes-test
+(deftest ^:parallel retire-mcp-v1-oauth-scopes-test
   (testing (str "v64.2026-09-09T12:00:00/01: a client connected to a shipped v0.60–v0.63 release holds a 17-scope "
                 "registration snapshot and tokens scoped to it. The v2 surface gates on six coarse scopes that no "
                 "legacy scope satisfies, so without this migration the client gets HTTP 200 with an empty tools list "
@@ -3075,7 +3075,7 @@
           (is (not (revoked? :oauth_access_token v2-access)))
           (is (not (revoked? :oauth_refresh_token v2-refresh))))))))
 
-(deftest move-data-app-resource-collections-to-their-namespace-test
+(deftest ^:parallel move-data-app-resource-collections-to-their-namespace-test
   (testing "v65.2026-10-06T00:00:01: every data app's resource collection is in the data-apps namespace"
     (impl/test-migrations ["v65.2026-10-06T00:00:01"] [migrate!]
       (let [insert-app! (fn [slug collection-id]
@@ -3104,7 +3104,7 @@
                     (t2/select-one :collection :id collection-id)))
             (is (= 21 (count (t2/select-one-fn :entity_id :collection :id collection-id))))))))))
 
-(deftest delete-data-app-drafts-test
+(deftest ^:parallel delete-data-app-drafts-test
   (testing "v65.2026-10-07T00:00:00: draft rows go with their assignments and empty collections"
     (impl/test-migrations ["v65.2026-10-07T00:00:00" "v65.2026-10-07T00:00:01"] [migrate!]
       (let [insert-collection! (fn [name]
@@ -3157,3 +3157,348 @@
           (is (t2/exists? :data_app_group_assignment :data_app_id real-app :permission_group_id shared-group)))
         (testing "the shared permission group survives draft deletion"
           (is (t2/exists? :permissions_group :id shared-group)))))))
+
+(def ^:private remote-sync-and-git-sync-setting-keys
+  ["remote-sync-url" "remote-sync-type" "remote-sync-branch" "remote-sync-token" "remote-sync-git-timeout-seconds"
+   "remote-sync-transforms" "git-sync-transforms" "git-sync-url" "git-sync-type" "git-sync-branch" "git-sync-token" "git-sync-timeout-seconds"
+   "git-sync-mark-official"])
+
+(defn- remote-sync-and-git-sync-setting-rows
+  "The `[value value_with_aad]` of each setting row stored under a key in [[remote-sync-and-git-sync-setting-keys]],
+  by key."
+  []
+  (into {}
+        (map (fn [{setting-key :key, value :value, value-with-aad :value_with_aad}]
+               [setting-key [value value-with-aad]]))
+        (t2/query {:select [:key :value :value_with_aad]
+                   :from   [:setting]
+                   :where  [:in :key remote-sync-and-git-sync-setting-keys]})))
+
+(defn- encrypted-setting-value
+  [value setting-key]
+  (encryption/encrypt value {:aad (mdb.setting/setting-aad setting-key)}))
+
+(defn- decrypted-setting-rows
+  "[[remote-sync-and-git-sync-setting-rows]], with each `value_with_aad` decrypted under the AAD of its key."
+  []
+  (into {}
+        (map (fn [[setting-key [value value-with-aad]]]
+               [setting-key [value (encryption/decrypt value-with-aad {:aad (mdb.setting/setting-aad setting-key)})]]))
+        (remote-sync-and-git-sync-setting-rows)))
+
+(deftest rename-remote-sync-settings-to-git-sync-test
+  (testing "tes70v : without an encryption key, the rows move to the git-sync-* keys unchanged"
+    (encryption-test/with-secret-key nil
+      (impl/test-migrations "tes70v" [migrate!]
+        (t2/insert! :setting [{:key            "remote-sync-url"
+                               :value          "https://example.com/repo.git"
+                               :value_with_aad "https://example.com/repo.git"}
+                              {:key "remote-sync-git-timeout-seconds" :value "7" :value_with_aad "7"}
+                              {:key "remote-sync-transforms" :value "true" :value_with_aad "true"}
+                              {:key "remote-sync-branch" :value "main"}
+                              {:key "git-sync-branch" :value "stale" :value_with_aad "stale"}])
+        (migrate!)
+        (is (= {"git-sync-url"             ["https://example.com/repo.git" "https://example.com/repo.git"]
+                "git-sync-timeout-seconds" ["7" "7"]
+                "git-sync-transforms"      ["true" "true"]
+                "git-sync-branch"          ["main" nil]}
+               (remote-sync-and-git-sync-setting-rows)))
+        (testing "and a rollback moves them back"
+          (migrate! :down 64)
+          (is (= {"remote-sync-url"                 ["https://example.com/repo.git" "https://example.com/repo.git"]
+                  "remote-sync-git-timeout-seconds" ["7" "7"]
+                  "remote-sync-transforms"          ["true" "true"]
+                  "remote-sync-branch"              ["main" nil]}
+                 (remote-sync-and-git-sync-setting-rows))))))))
+
+(deftest rename-remote-sync-settings-to-git-sync-reencrypts-test
+  (testing "tes70v : with an encryption key, value_with_aad is decrypted under the AAD of the old setting key and
+           encrypted under the AAD of the new one, and the legacy value moves unchanged, ciphertext or plaintext"
+    (encryption-test/with-secret-key "remote-sync-rename-key-1234"
+      (impl/test-migrations "tes70v" [migrate!]
+        (let [encrypted-url   (encryption/encrypt "https://example.com/repo.git")
+              encrypted-token (encryption/encrypt "github_pat_example")]
+          (t2/insert! :setting [{:key            "remote-sync-url"
+                                 :value          encrypted-url
+                                 :value_with_aad (encrypted-setting-value "https://example.com/repo.git"
+                                                                          "remote-sync-url")}
+                                {:key            "remote-sync-token"
+                                 :value          encrypted-token
+                                 :value_with_aad (encrypted-setting-value "github_pat_example" "remote-sync-token")}
+                                {:key            "remote-sync-type"
+                                 :value          "read-write"
+                                 :value_with_aad (encrypted-setting-value "read-write" "remote-sync-type")}])
+          (migrate!)
+          (is (= {"git-sync-url"   [encrypted-url "https://example.com/repo.git"]
+                  "git-sync-token" [encrypted-token "github_pat_example"]
+                  "git-sync-type"  ["read-write" "read-write"]}
+                 (decrypted-setting-rows)))
+          (testing "and a rollback moves them back under the old keys"
+            (migrate! :down 64)
+            (is (= {"remote-sync-url"   [encrypted-url "https://example.com/repo.git"]
+                    "remote-sync-token" [encrypted-token "github_pat_example"]
+                    "remote-sync-type"  ["read-write" "read-write"]}
+                   (decrypted-setting-rows)))))))))
+
+(deftest rename-remote-sync-settings-to-git-sync-keeps-plaintext-test
+  (testing "tes70v : with an encryption key, a plaintext value_with_aad stays plaintext"
+    (encryption-test/with-secret-key "remote-sync-rename-key-1234"
+      (impl/test-migrations "tes70v" [migrate!]
+        (t2/insert! :setting [{:key "remote-sync-branch" :value "feature/x" :value_with_aad "feature/x"}])
+        (migrate!)
+        (is (= {"git-sync-branch" ["feature/x" "feature/x"]}
+               (remote-sync-and-git-sync-setting-rows)))))))
+
+(deftest rename-remote-sync-settings-to-git-sync-undecryptable-test
+  (testing "tes70v : with an encryption key, a value_with_aad that looks encrypted but does not decrypt under the AAD
+           of the old setting key fails the migration and changes nothing"
+    (encryption-test/with-secret-key "remote-sync-rename-key-1234"
+      (impl/test-migrations "tes70v" [migrate!]
+        (let [moved-value-with-aad (encrypted-setting-value "secret" "llm-openai-api-key")]
+          (t2/insert! :setting [{:key "remote-sync-token" :value "" :value_with_aad moved-value-with-aad}])
+          (is (thrown? Exception (migrate!)))
+          (is (= {"remote-sync-token" ["" moved-value-with-aad]}
+                 (remote-sync-and-git-sync-setting-rows))))))))
+
+(def ^:private git-sync-url
+  "A repository URL that git integration is set up with."
+  "https://example.com/repo.git")
+
+(defn- insert-official-collection!
+  "Inserts an Official collection with the column values `values`."
+  ([]
+   (insert-official-collection! {}))
+  ([values]
+   (t2/insert! :collection (merge {:name            "Official"
+                                   :slug            "official"
+                                   :location        "/"
+                                   :authority_level "official"
+                                   :entity_id       (u/generate-nano-id)
+                                   :created_at      [:now]}
+                                  values))))
+
+(defn- insert-reviewed-item!
+  "Inserts a card or dashboard, as `item-type` says, with the column values `values`, and a moderation review of it for
+  each of `statuses`, the last one most recent, all by one new user with a fixed email: call it once per app DB."
+  [item-type values statuses]
+  (let [user-id (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                     :last_name   "User"
+                                                     :email       "user@example.com"
+                                                     :password    "superstrong"
+                                                     :entity_id   (u/generate-nano-id)
+                                                     :date_joined [:now]})
+        item-id (case item-type
+                  "card"      (t2/insert-returning-pk!
+                               :report_card
+                               (merge {:name                   "Card"
+                                       :entity_id              (u/generate-nano-id)
+                                       :display                "table"
+                                       :dataset_query          "{}"
+                                       :visualization_settings "{}"
+                                       :creator_id             user-id
+                                       :database_id            (t2/insert-returning-pk! :metabase_database
+                                                                                        {:name       "DB"
+                                                                                         :engine     "h2"
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
+                                                                                         :details    "{}"})
+                                       :created_at             [:now]
+                                       :updated_at             [:now]}
+                                      values))
+                  "dashboard" (t2/insert-returning-pk!
+                               :report_dashboard
+                               (merge {:name       "Dashboard"
+                                       :creator_id user-id
+                                       :parameters "[]"
+                                       :entity_id  (u/generate-nano-id)
+                                       :created_at [:now]
+                                       :updated_at [:now]}
+                                      values)))]
+    (t2/insert! :moderation_review (map-indexed (fn [i status]
+                                                  {:status              status
+                                                   :moderated_item_id   item-id
+                                                   :moderated_item_type item-type
+                                                   :moderator_id        user-id
+                                                   :most_recent         (= i (dec (count statuses)))
+                                                   :created_at          [:now]
+                                                   :updated_at          [:now]})
+                                                statuses))))
+
+(deftest turn-git-sync-mark-official-off-over-official-content-test
+  (mt/with-empty-h2-app-db!
+    (encryption-test/with-secret-key nil
+      (doseq [[label {:keys [url-row insert-content!]} expected]
+              [["a URL and an Official collection turn the setting off"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! insert-official-collection!}
+                ["false" "false"]]
+               ["a URL only in the legacy value column counts as set"
+                {:url-row {:value git-sync-url} :insert-content! insert-official-collection!}
+                ["false" "false"]]
+               ["a blank URL doesn't count as set"
+                {:url-row {:value "" :value_with_aad ""} :insert-content! insert-official-collection!}
+                nil]
+               ["an Official collection in another namespace counts"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! #(insert-official-collection! {:namespace "snippets"})}
+                ["false" "false"]]
+               ["an archived Official collection doesn't count"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! #(insert-official-collection! {:archived true})}
+                nil]
+               ["a verified card counts"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! #(insert-reviewed-item! "card" {} ["verified"])}
+                ["false" "false"]]
+               ["a verified dashboard counts"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! #(insert-reviewed-item! "dashboard" {} ["verified"])}
+                ["false" "false"]]
+               ["an archived verified card doesn't count"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! #(insert-reviewed-item! "card" {:archived true} ["verified"])}
+                nil]
+               ["an archived verified dashboard doesn't count"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! #(insert-reviewed-item! "dashboard" {:archived true} ["verified"])}
+                nil]
+               ["a card whose most recent review removed its verification doesn't count"
+                {:url-row         {:value git-sync-url :value_with_aad git-sync-url}
+                 :insert-content! #(insert-reviewed-item! "card" {} ["verified" nil])}
+                nil]
+               ["without official content, the setting stays unset"
+                {:url-row {:value git-sync-url :value_with_aad git-sync-url}}
+                nil]
+               ["without a URL, the setting stays unset"
+                {:insert-content! insert-official-collection!}
+                nil]]]
+        (testing (str "yhzlh0 : " label)
+          (impl/test-migrations "yhzlh0" [migrate!]
+            (when url-row
+              (t2/insert! :setting (assoc url-row :key "git-sync-url")))
+            (when insert-content!
+              (insert-content!))
+            (migrate!)
+            (is (= expected (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official")))))))))
+
+(deftest turn-git-sync-mark-official-off-keeps-saved-value-test
+  (testing "yhzlh0 : a saved git-sync-mark-official is kept"
+    (mt/with-empty-h2-app-db!
+      (encryption-test/with-secret-key nil
+        (impl/test-migrations "yhzlh0" [migrate!]
+          (t2/insert! :setting [{:key "git-sync-url" :value git-sync-url :value_with_aad git-sync-url}
+                                {:key "git-sync-mark-official" :value "true" :value_with_aad "true"}])
+          (insert-official-collection!)
+          (migrate!)
+          (is (= ["true" "true"] (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))
+
+(deftest turn-git-sync-mark-official-off-env-var-test
+  (testing "yhzlh0 : a URL set by MB_GIT_SYNC_URL counts as set"
+    (mt/with-temp-env-var-value! [mb-git-sync-url git-sync-url]
+      (mt/with-empty-h2-app-db!
+        (encryption-test/with-secret-key nil
+          (impl/test-migrations "yhzlh0" [migrate!]
+            (insert-official-collection!)
+            (migrate!)
+            (is (= ["false" "false"] (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))
+  (testing "yhzlh0 : a URL set by MB_REMOTE_SYNC_URL counts as set"
+    (mt/with-temp-env-var-value! [mb-remote-sync-url git-sync-url]
+      (mt/with-empty-h2-app-db!
+        (encryption-test/with-secret-key nil
+          (impl/test-migrations "yhzlh0" [migrate!]
+            (insert-official-collection!)
+            (migrate!)
+            (is (= ["false" "false"] (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official")))))))))
+
+(deftest turn-git-sync-mark-official-off-encrypted-test
+  (testing "yhzlh0 : with an encryption key, an encrypted URL counts as set, and value_with_aad is encrypted under the
+           AAD of git-sync-mark-official"
+    (mt/with-empty-h2-app-db!
+      (encryption-test/with-secret-key "git-sync-mark-official-key-1234"
+        (impl/test-migrations "yhzlh0" [migrate!]
+          (t2/insert! :setting {:key            "git-sync-url"
+                                :value          (encryption/encrypt git-sync-url)
+                                :value_with_aad (encrypted-setting-value git-sync-url "git-sync-url")})
+          (insert-official-collection!)
+          (migrate!)
+          (is (= ["false" "false"] (get (decrypted-setting-rows) "git-sync-mark-official"))))))))
+
+(defn- test-migration-over-official-collection!
+  "Runs yhzlh0 over an Official collection, without a `git-sync-url` row, and checks that it leaves the
+  `[value value_with_aad]` of git-sync-mark-official at `expected`."
+  [expected]
+  (mt/with-empty-h2-app-db!
+    (encryption-test/with-secret-key nil
+      (impl/test-migrations "yhzlh0" [migrate!]
+        (insert-official-collection!)
+        (migrate!)
+        (is (= expected (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official")))))))
+
+(deftest turn-git-sync-mark-official-off-reads-env-vars-as-git-sync-url-does-test
+  (testing "yhzlh0 : a URL in MB_GIT_SYNC_URL counts as set"
+    (mt/with-temp-env-var-value! [mb-git-sync-url git-sync-url]
+      (test-migration-over-official-collection! ["false" "false"])))
+  (testing "yhzlh0 : an MB_GIT_SYNC_URL of spaces counts as set, as it sets git-sync-url"
+    (mt/with-temp-env-var-value! [mb-git-sync-url "   "]
+      (test-migration-over-official-collection! ["false" "false"])))
+  (testing "yhzlh0 : an MB_REMOTE_SYNC_URL of spaces, without MB_GIT_SYNC_URL, counts as set, as it sets git-sync-url"
+    (mt/with-temp-env-var-value! [mb-remote-sync-url "   "]
+      (test-migration-over-official-collection! ["false" "false"])))
+  (testing "yhzlh0 : an empty MB_GIT_SYNC_URL keeps MB_REMOTE_SYNC_URL from counting, as it keeps it from setting
+           git-sync-url"
+    (mt/with-temp-env-var-value! [mb-git-sync-url "" mb-remote-sync-url git-sync-url]
+      (test-migration-over-official-collection! nil))))
+
+(deftest turn-git-sync-mark-official-off-review-of-other-item-type-test
+  (mt/with-empty-h2-app-db!
+    (encryption-test/with-secret-key nil
+      (doseq [[reviewed-type other-type] [["dashboard" "card"] ["card" "dashboard"]]]
+        (testing (str "yhzlh0 : a verification of an archived " reviewed-type " doesn't count for the " other-type
+                      " that has the same id")
+          (impl/test-migrations "yhzlh0" [migrate!]
+            (t2/insert! :setting {:key "git-sync-url" :value git-sync-url :value_with_aad git-sync-url})
+            (let [user-id      (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                                    :last_name   "User"
+                                                                    :email       "user@example.com"
+                                                                    :password    "superstrong"
+                                                                    :entity_id   (u/generate-nano-id)
+                                                                    :date_joined [:now]})
+                  database-id  (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                            :engine     "h2"
+                                                                            :created_at [:now]
+                                                                            :updated_at [:now]
+                                                                            :details    "{}"})
+                  insert-item! (fn [item-type archived?]
+                                 (case item-type
+                                   "card"      (t2/insert-returning-pk! :report_card
+                                                                        {:name                   "Card"
+                                                                         :entity_id              (u/generate-nano-id)
+                                                                         :display                "table"
+                                                                         :dataset_query          "{}"
+                                                                         :visualization_settings "{}"
+                                                                         :creator_id             user-id
+                                                                         :database_id            database-id
+                                                                         :archived               archived?
+                                                                         :created_at             [:now]
+                                                                         :updated_at             [:now]})
+                                   "dashboard" (t2/insert-returning-pk! :report_dashboard
+                                                                        {:name       "Dashboard"
+                                                                         :creator_id user-id
+                                                                         :parameters "[]"
+                                                                         :entity_id  (u/generate-nano-id)
+                                                                         :archived   archived?
+                                                                         :created_at [:now]
+                                                                         :updated_at [:now]})))
+                  reviewed-id  (insert-item! reviewed-type true)
+                  other-id     (insert-item! other-type false)]
+              (testing "premise: the two items share an id"
+                (is (= reviewed-id other-id)))
+              (t2/insert! :moderation_review {:status              "verified"
+                                              :moderated_item_id   reviewed-id
+                                              :moderated_item_type reviewed-type
+                                              :moderator_id        user-id
+                                              :most_recent         true
+                                              :created_at          [:now]
+                                              :updated_at          [:now]})
+              (migrate!)
+              (is (nil? (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))))

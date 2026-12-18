@@ -39,6 +39,8 @@
    [metabase.metabot.self.zai :as zai]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools.charts.create :as create-chart-tools]
+   [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.search :as metabot-search]
@@ -274,13 +276,14 @@
   (metabot-row metabot.config/internal-metabot-id))
 
 (defn- declares-show-chart?
-  "Whether the turn's `tools` declare `show_chart` on the tool named `tool-name`."
+  "How the turn's `tools` declare `show_chart` on the tool named `tool-name`: `:required`, `:optional`, or false when
+   the model is not told about it."
   [tools tool-name]
-  (-> (get tools tool-name)
-      :declaration
-      deref
-      (get-in [:parameters :properties])
-      (contains? :show_chart)))
+  (let [{:keys [properties required]} (-> (get tools tool-name) :declaration deref :parameters)]
+    (cond
+      (not (contains? properties :show_chart))         false
+      (some #{:show_chart "show_chart"} required)       :required
+      :else                                            :optional)))
 
 (defn- init-agent-as-admin
   "Initializes a turn with every Metabot permission, as the agent loop would for an admin. Returns its tools and
@@ -325,8 +328,8 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "the user's own conversation offers run_query, says results can be read, and declares show_chart"
-            (is (= {:tool? true, :prompt? true, :show-chart? true} (offered own))))
+          (testing "the user's own conversation offers run_query, says results can be read, and requires show_chart"
+            (is (= {:tool? true, :prompt? true, :show-chart? :required} (offered own))))
           (testing "a conversation other people can read does none of them"
             (testing "a Slack thread"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered thread))))
@@ -356,6 +359,29 @@
                 (is (=? {:tool? false, :prompt? false}
                         (run-query-offered-at-turn-start own [] embedded profile-id)))))))))))
 
+;; The model is told show_chart is required, but a call that leaves it out must still run, and show its query.
+(deftest required-show-chart-still-accepts-a-call-without-it-test
+  (let [rasta (mt/user->id :rasta)]
+    (mt/with-temp [:model/MetabotConversation {own :id} {:user_id rasta}]
+      (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+        (mt/with-current-user rasta
+          (mt/with-dynamic-fn-redefs [construct/execute-representations-query
+                                      (fn [_ & _]
+                                        {:structured-output {:query-id       "q-1"
+                                                             :query          {:database 1}
+                                                             :result-columns []}})
+                                      create-chart-tools/create-chart
+                                      (fn [_] {:chart-id "c-1", :chart-type :table})]
+            (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal)
+                  construct!      (:fn (get tools "construct_notebook_query"))
+                  result          (construct! {:query       {:lib/type "mbql/query", :stages []}
+                                               :title       "Seat check"
+                                               :description "Total order count."})]
+              (is (= :required (declares-show-chart? tools "construct_notebook_query")))
+              (testing "the call passes validation and shows its query"
+                (is (=? [{:data {:type "card", :id "c-1", :query {:id "q-1"}}}]
+                        (:data-parts result)))))))))))
+
 (deftest sql-tools-declare-show-chart-only-where-sql-results-can-be-read-test
   (let [rasta     (mt/user->id :rasta)
         sql-tools ["create_sql_query" "edit_sql_query" "replace_sql_query"]
@@ -368,9 +394,9 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "with SQL execution on, the user's own conversation declares show_chart on every SQL tool"
+          (testing "with SQL execution on, the user's own conversation requires show_chart on every SQL tool"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
-              (is (= (all-of true) (declared own)))))
+              (is (= (all-of :required) (declared own)))))
           (testing "with SQL execution off, no SQL tool declares it"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
               (is (= (all-of false) (declared own)))))
@@ -1724,9 +1750,10 @@
               (is (=? {:type :tool-output :function "search" :duration-ms number?}
                       (first (filter #(= :tool-output (:type %)) result))))
               (is (= 2 (count @requests)))
+              ;; `test-provider` is a Claude model on OpenRouter, which sends each message as text blocks.
               (is (=? [{:role       "assistant"
                         :tool_calls [{:id "call-search-1" :function {:name "search"}}]}
-                       {:role "tool" :tool_call_id "call-search-1" :content string?}]
+                       {:role "tool" :tool_call_id "call-search-1" :content [{:type "text" :text string?}]}]
                       (filterv #(or (:tool_calls %) (= "tool" (:role %))) (:messages replay-body))))
               (is (=? {:type :text :text "The orders table has what you need."}
                       (last (filter #(= :text (:type %)) result)))))))))))
@@ -1811,7 +1838,8 @@
                                                   (mut/mock-llm-response [{:type      :tool-input
                                                                            :id        "call-1"
                                                                            :function  "load_skill"
-                                                                           :arguments {:ids ["read-resource"]}}]))
+                                                                           :arguments
+                                                                           {:ids ["construct-notebook-query-core"]}}]))
                                               (mut/mock-llm-response [{:type :text :text "Done."}])))]
                 (run-agent-loop! {:messages   [{:role :user :content "Help me with this dashboard."}]
                                   :state      {}
@@ -2927,60 +2955,3 @@
                                                                               :chart-type :bar}}}])
                  memory/turn-state
                  :client-ids))))))
-
-;;; ──────────────────────────────────────────────────────────────────
-;;; Profile permission checks
-;;; ──────────────────────────────────────────────────────────────────
-
-(deftest check-metabot-access-test
-  (let [check! #'agent/check-metabot-access!]
-    (testing "base metabot permission"
-      (testing "metabot :no blocks any profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :internal {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :sql {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :slackbot {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :embedding_next {:permission/metabot :no}))))
-      (testing "the 403 carries only the permission-denied tag and status, so the
-                exception middleware keeps the body a plain message"
-        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                                      (check! :slackbot {:permission/metabot :no})))]
-          (is (= {:status-code 403 :type :metabot/permission-denied} (ex-data e)))))
-      (testing "metabot :yes allows non-gated profiles"
-        (is (nil? (check! :internal {:permission/metabot :yes})))
-        (is (nil? (check! :slackbot {:permission/metabot :yes})))
-        (is (nil? (check! :embedding_next {:permission/metabot :yes})))))
-    (testing "profile-specific permissions (with metabot :yes)"
-      (testing "sql profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))
-        (is (nil? (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :yes}))))
-      (testing "nlq profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :no})))
-        (is (nil? (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :yes}))))
-      (testing "document-generate-content profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :no})))
-        (is (nil? (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :yes}))))
-      (testing "explorations profile (gated on NLQ permission)"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :no})))
-        (is (nil? (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :yes})))))))
-
-(deftest eval-only-profile-needs-an-eval-instance-test
-  (let [check!  #'agent/check-metabot-access!
-        sql-yes {:permission/metabot :yes :permission/metabot-sql-generation :yes}]
-    (testing "without the eval setting, internal-sql is refused as an unknown profile, even with every permission"
-      (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown profile$" (check! :internal-sql sql-yes)))]
-        (is (= {:status-code 400} (ex-data e)))))
-    (testing "on an eval instance it needs the SQL generation permission, as before"
-      (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
-        (is (nil? (check! :internal-sql sql-yes)))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :internal-sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))))
-    (testing "the setting changes nothing for a profile the product offers"
-      (is (nil? (check! :internal {:permission/metabot :yes}))))))
