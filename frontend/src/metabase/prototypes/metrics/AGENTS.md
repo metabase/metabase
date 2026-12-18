@@ -45,7 +45,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   the notebook's Summarize block (`MeasureAggregationPicker`) or Filter block (`SegmentFilterEditor`),
   asked for through `CreatePanelContext`. The page has one side panel (`useSidePanel`): opening a measure,
   metric, New measure or New segment replaces it. That, closing it and leaving the page ask first if what's open is filled in (`DiscardPanelModal`, `LeaveRouteConfirmModal`). The name is the panel's editable title, suggested
-  from the definition; before a table is picked, the Summarize block shows disabled. A segment's conditions are the filters' display
+  from the definition; before a table is picked, the Summarize block shows disabled, and picking one opens its function picker (`useFormulaFocus`). A segment's conditions are the filters' display
   names. Any side panel hides About's panel; About's panel has its About title (`withAboutTitle`).
 - V8 notebook picker (`v8-notebook-picker`, iteration 8) is V8, but New measure's table is picked as in a
   question's Data step (`NotebookPickerContext` → `pill_filters_v3/NotebookTablePicker.tsx`, the real

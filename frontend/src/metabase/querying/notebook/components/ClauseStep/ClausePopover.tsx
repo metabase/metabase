@@ -1,5 +1,12 @@
 import { useDndContext } from "@dnd-kit/core";
-import { type JSX, useCallback, useLayoutEffect, useState } from "react";
+import {
+  type JSX,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Box, Popover, useStablePopoverPosition } from "metabase/ui";
 import { PreventPopoverExitProvider } from "metabase/ui/components/utils/PreventPopoverExit";
@@ -25,7 +32,11 @@ export function ClausePopover({
   const stablePositionProps = useStablePopoverPosition("bottom-start");
   const { active } = useDndContext();
 
+  const openerRef = useRef<Element | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
   const handleOpen = useCallback(() => {
+    openerRef.current = document.activeElement;
     setIsOpen(true);
   }, []);
 
@@ -42,6 +53,19 @@ export function ClausePopover({
       setIsOpen(false);
     }
   }, [active]);
+
+  // Popover's returnFocus would go back to the content's own autofocused input.
+  useEffect(() => {
+    const opener = openerRef.current;
+    if (isOpen || !(opener instanceof HTMLElement)) {
+      return;
+    }
+    openerRef.current = null;
+    const focused = document.activeElement;
+    if (focused === document.body || dropdownRef.current?.contains(focused)) {
+      opener.focus({ preventScroll: true });
+    }
+  }, [isOpen]);
 
   const content = renderPopover(handleClose);
   const hasPopover = content !== null && !disabled;
@@ -62,7 +86,7 @@ export function ClausePopover({
         <Popover.Target>
           {renderItem(disabled ? noop : handleOpen, hasPopover)}
         </Popover.Target>
-        <Popover.Dropdown data-testid="clause-popover">
+        <Popover.Dropdown ref={dropdownRef} data-testid="clause-popover">
           <Box className={S.dropdownContent} data-testid="popover-content">
             {content}
           </Box>

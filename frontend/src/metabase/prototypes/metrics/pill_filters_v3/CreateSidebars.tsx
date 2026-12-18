@@ -3,6 +3,7 @@ import {
   createContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -35,6 +36,7 @@ import {
   Textarea,
 } from "metabase/ui";
 import * as Lib from "metabase-lib";
+import type { TableId } from "metabase-types/api";
 import type { IconName } from "metabase-types/api/icon";
 
 import { MEASURE_TABLES } from "../explorer_v3/catalog";
@@ -179,7 +181,49 @@ function useTableQuery(initialTable: string) {
       onChange={setPickedId}
     />
   );
-  return { table, query, setQuery, tableSelect };
+  return {
+    table,
+    query,
+    setQuery,
+    tableSelect,
+    isTablePicked: pickedId != null,
+  };
+}
+
+/**
+ * Moves the keyboard on as New measure is filled in: picking a table opens the
+ * function picker, and picking a function focuses it, so Tab goes on from there.
+ */
+function useFormulaFocus({
+  pickedTableId,
+  hasFormula,
+}: {
+  /** Null until a table is picked here and its columns are loaded. */
+  pickedTableId: TableId | null;
+  hasFormula: boolean;
+}) {
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const hadFormula = useRef(hasFormula);
+  const getButton = () =>
+    fieldRef.current?.querySelector<HTMLElement>('[role="button"]');
+
+  useEffect(() => {
+    if (hadFormula.current !== hasFormula) {
+      hadFormula.current = hasFormula;
+      getButton()?.focus();
+    }
+  }, [hasFormula]);
+
+  useEffect(() => {
+    if (pickedTableId != null && !hadFormula.current) {
+      const button = getButton();
+      // Focused first, so closing the picker comes back to it.
+      button?.focus();
+      button?.click();
+    }
+  }, [pickedTableId]);
+
+  return fieldRef;
 }
 
 /** The side panel's frame for making something: title, close, body, footer. */
@@ -286,7 +330,8 @@ export function NewMeasureSidebar({
   onClose: () => void;
   onCreated: (measureId: string) => void;
 }) {
-  const { table, query, setQuery, tableSelect } = useTableQuery(initialTable);
+  const { table, query, setQuery, tableSelect, isTablePicked } =
+    useTableQuery(initialTable);
   const hasNotebookPicker = useHasNotebookPicker();
   const [typedName, setTypedName] = useState<string | null>(
     initialName === "" ? null : initialName,
@@ -301,6 +346,10 @@ export function NewMeasureSidebar({
     query && aggregation
       ? Lib.displayInfo(query, STAGE_INDEX, aggregation).displayName
       : "";
+  const formulaRef = useFormulaFocus({
+    pickedTableId: isTablePicked && query && table ? table.id : null,
+    hasFormula: aggregation != null,
+  });
   const name = typedName ?? autoName;
   const canSave = aggregation != null && name.trim() !== "";
   const isDirty =
@@ -328,20 +377,24 @@ export function NewMeasureSidebar({
     onCreated(`measure:${result.data.id}`);
   };
 
-  const aggregationPicker = query ? (
-    <MeasureAggregationPicker query={query} onChange={setQuery} />
-  ) : (
-    <ClauseStep
-      items={[]}
-      color="core-summarize"
-      initialAddText="Pick an aggregation function"
-      hasAddButton
-      isAddButtonDisabled
-      renderName={() => ""}
-      renderPopover={() => null}
-      onRemove={() => undefined}
-      onReorder={() => undefined}
-    />
+  const aggregationPicker = (
+    <Box ref={formulaRef}>
+      {query ? (
+        <MeasureAggregationPicker query={query} onChange={setQuery} />
+      ) : (
+        <ClauseStep
+          items={[]}
+          color="core-summarize"
+          initialAddText="Pick an aggregation function"
+          hasAddButton
+          isAddButtonDisabled
+          renderName={() => ""}
+          renderPopover={() => null}
+          onRemove={() => undefined}
+          onReorder={() => undefined}
+        />
+      )}
+    </Box>
   );
 
   return (
