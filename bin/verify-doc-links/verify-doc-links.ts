@@ -120,7 +120,10 @@ const main = () => {
   const files = (
     staged.length
       ? staged
-      : globSync("{enterprise/,}frontend/src/**/*.{js,jsx,ts,tsx}")
+      : // Sort for a stable output order.
+        globSync("{enterprise/,}frontend/src/**/*.{js,jsx,ts,tsx}").sort(
+          (a, b) => a.localeCompare(b, "en"),
+        )
   ).filter(isChecked);
 
   let checked = 0;
