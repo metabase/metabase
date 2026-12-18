@@ -164,7 +164,7 @@
   "List `conn`'s models. `config-override` stands in for the stored credentials when validating a connection that has
   not been saved yet. Returns `{:models [...]}` or `{:models [...] :error msg}` for a client-level failure.
 
-  The managed provider is answered from the registry — it serves one model through the proxy, there is nothing to
+  The managed provider is answered from the registry — it serves fixed models through the proxy, there is nothing to
   fetch, and calling out would fail on instances that cannot reach it.
 
   A type whose catalog is fixed but whose credentials are its own (Google, whose listing endpoint reports models
