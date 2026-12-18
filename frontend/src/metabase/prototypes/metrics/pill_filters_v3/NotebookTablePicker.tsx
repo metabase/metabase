@@ -55,6 +55,7 @@ export function NotebookTablePicker({
         {isOpened || !query || !table ? (
           <NotebookDataPicker
             title="Pick a table"
+            searchPlaceholder="Select a table where the measure will be saved"
             query={query ?? emptyQuery}
             stageIndex={STAGE_INDEX}
             table={table}

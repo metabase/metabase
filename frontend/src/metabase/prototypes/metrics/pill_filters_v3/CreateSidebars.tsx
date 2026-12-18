@@ -368,7 +368,7 @@ export function NewMeasureSidebar({
       {hasNotebookPicker ? (
         <>
           <NotebookSection
-            label="Data"
+            label="Table"
             color="background_surface-brand-strong"
             query={query}
             previewUpTo="data"
