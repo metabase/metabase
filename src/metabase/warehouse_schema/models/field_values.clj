@@ -961,6 +961,7 @@
 (defmethod serialization/spec :model/FieldValues [_]
   {:schema              ::warehouse-schema.schema/external-field-values
    :identity            [:field_id :type]
+   :entity-ref          warehouse-schema.serialization/field-values-entity-ref
    :copy                [:type :values :human_readable_values :has_more_values :hash_key]
    :skip                [:last_used_at :last_scanned_at]
    :transform           {:field_id serialization/field-transform}
