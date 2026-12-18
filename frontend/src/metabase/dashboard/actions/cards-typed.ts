@@ -4,6 +4,12 @@ import _ from "underscore";
 
 import { cardApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
+import {
+  NEW_CARD_SIZE,
+  PROTOTYPE_VERSION,
+  getPrototypeSetting,
+  isVersionCOrLater,
+} from "metabase/prototype";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
 import type { Dispatch, GetState } from "metabase/redux/store";
@@ -38,6 +44,10 @@ import {
   trackQuestionReplaced,
   trackSectionAdded,
 } from "../analytics";
+import {
+  generateAdhocCardId,
+  hasUnsavedQuery,
+} from "../components/CardQuerySidebar/adhoc-card";
 import type { SectionLayout } from "../sections";
 import {
   getCurrentDashcards,
@@ -94,9 +104,16 @@ export const addDashCardToDashboard =
   ({ dashId, tabId, dashcardOverrides }: AddDashCardOpts) =>
   (dispatch: Dispatch, getState: GetState) => {
     const display = dashcardOverrides?.card?.display;
-    const dashCardSize = display
+    // PROTOTYPE: in Version C, a new card that shows data, or is waiting for its data, starts
+    // at one size. Text, links and the like keep their own.
+    const isDataCard =
+      dashcardOverrides.card_id != null || display === "placeholder";
+    const hasOneNewCardSize =
+      isDataCard && isVersionCOrLater(getPrototypeSetting(PROTOTYPE_VERSION));
+    const defaultSize = display
       ? getRegisteredDefaultSize(display) || DEFAULT_CARD_SIZE
       : DEFAULT_CARD_SIZE;
+    const dashCardSize = hasOneNewCardSize ? NEW_CARD_SIZE : defaultSize;
 
     const dashboardState = getState().dashboard;
     const dashcards = getExistingDashCards(
@@ -115,6 +132,10 @@ export const addDashCardToDashboard =
         dashCardSize.width,
         dashCardSize.height,
       ),
+      ...(hasOneNewCardSize && {
+        size_x: NEW_CARD_SIZE.width,
+        size_y: NEW_CARD_SIZE.height,
+      }),
 
       ...dashcardOverrides,
     });
@@ -161,10 +182,12 @@ export const addSectionToDashboard =
 
 export type AddCardToDashboardOpts = NewDashCardOpts & {
   cardId: CardId;
+  /** PROTOTYPE: where a question dragged onto the grid was dropped */
+  position?: { col: number; row: number };
 };
 
 export const addCardToDashboard =
-  ({ dashId, tabId, cardId }: AddCardToDashboardOpts) =>
+  ({ dashId, tabId, cardId, position }: AddCardToDashboardOpts) =>
   async (dispatch: Dispatch) => {
     const card = await runRtkEndpoint(
       { id: cardId },
@@ -178,7 +201,12 @@ export const addCardToDashboard =
       addDashCardToDashboard({
         dashId,
         tabId,
-        dashcardOverrides: { id: dashcardId, card, card_id: cardId },
+        dashcardOverrides: {
+          id: dashcardId,
+          card,
+          card_id: cardId,
+          ...position,
+        },
       }),
     ) as DashboardCard;
 
@@ -389,9 +417,50 @@ export const replaceCardWithVisualization =
   };
 
 export const DUPLICATE_CARD = "metabase/dashboard/DUPLICATE_CARD";
+/**
+ * PROTOTYPE: the questions that the dashboard owns (built or written on it) are copied too, as new
+ * unsaved questions. Then a change to the copy doesn't change the original card.
+ */
+function copyBuiltQuestions<T extends DashboardCard>(dashcard: T): T {
+  if (!isQuestionDashCard(dashcard)) {
+    return dashcard;
+  }
+  const newIds = new Map<CardId, CardId>();
+  const copy = (card: Card): Card => {
+    if (!hasUnsavedQuery(card) && card.dashboard_id == null) {
+      return card;
+    }
+    const id = generateAdhocCardId();
+    newIds.set(card.id, id);
+    return { ...card, id, dashboard_id: null };
+  };
+  const card = copy(dashcard.card);
+  return {
+    ...dashcard,
+    card,
+    card_id: card.id,
+    series: dashcard.series?.map(copy),
+    parameter_mappings: dashcard.parameter_mappings?.map((mapping) =>
+      "card_id" in mapping && typeof mapping.card_id === "number"
+        ? {
+            ...mapping,
+            card_id: newIds.get(mapping.card_id) ?? mapping.card_id,
+          }
+        : mapping,
+    ),
+  };
+}
+
 export const duplicateCard = createThunkAction(
   DUPLICATE_CARD,
-  ({ id }: { id: DashCardId }) =>
+  ({
+    id,
+    position: droppedAt,
+  }: {
+    id: DashCardId;
+    /** Where the copy goes. Without it, the copy goes in the first free place. */
+    position?: { col: number; row: number };
+  }) =>
     (dispatch, getState) => {
       const dashboard = getDashboard(getState());
       const originalDashcard = getDashCardById(getState(), id);
@@ -403,14 +472,16 @@ export const duplicateCard = createThunkAction(
       const dashcards = getDashcards(getState());
       const tabId = getSelectedTabId(getState());
 
-      const position = getPositionForNewDashCard(
-        getExistingDashCards(dashboards, dashcards, dashboard.id, tabId),
-        originalDashcard.size_x,
-        originalDashcard.size_y,
-      );
+      const position =
+        droppedAt ??
+        getPositionForNewDashCard(
+          getExistingDashCards(dashboards, dashcards, dashboard.id, tabId),
+          originalDashcard.size_x,
+          originalDashcard.size_y,
+        );
 
       const dashcard = {
-        ...originalDashcard,
+        ...copyBuiltQuestions(originalDashcard),
         ...position,
         id: generateTemporaryDashcardId(),
       };

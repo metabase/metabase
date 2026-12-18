@@ -1,6 +1,7 @@
 import cx from "classnames";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { isInstanceAnalyticsCollection } from "metabase/common/collections/utils";
 import { EditBar } from "metabase/common/components/EditBar";
@@ -28,6 +29,7 @@ import { Box, Flex } from "metabase/ui";
 import type { Collection, Dashboard as IDashboard } from "metabase-types/api";
 
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
+import { EditToolbar, useEditBarSlot } from "../DashboardMode";
 import { DashboardTabs } from "../DashboardTabs";
 import { DashboardTitle } from "../DashboardTitle";
 
@@ -56,6 +58,10 @@ export function DashboardHeaderView({
   const { titled } = useDashboardContext();
 
   const isEditing = useSelector(getIsEditing);
+  // PROTOTYPE: while editing, the header has the card builder's toolbar, and
+  // the side panel is next to the header, not below it
+  const isBuildingCards = isEditing;
+  const editBarSlot = useEditBarSlot();
 
   const [showSubHeader, setShowSubHeader] = useState(true);
   const header = useRef<HTMLDivElement>(null);
@@ -99,7 +105,16 @@ export function DashboardHeaderView({
 
   return (
     <div className={S.DashboardHeader}>
-      {isEditing && <EditBar title={editingTitle} buttons={editingButtons} />}
+      {isEditing &&
+        (isBuildingCards ? (
+          editBarSlot &&
+          createPortal(
+            <EditBar title={editingTitle} buttons={editingButtons} />,
+            editBarSlot,
+          )
+        ) : (
+          <EditBar title={editingTitle} buttons={editingButtons} />
+        ))}
       {editWarning && (
         <Flex className={cx(CS.wrapper, S.EditWarning)}>
           <span>{editWarning}</span>
@@ -109,7 +124,10 @@ export function DashboardHeaderView({
         className={cx(S.HeaderContainer, {
           [S.isFixedWidth]: dashboard?.width === "fixed",
           [S.offsetSidebar]:
-            isSidebarOpen && !isInfoSidebarOpen && !isSettingsSidebarOpen,
+            isSidebarOpen &&
+            !isInfoSidebarOpen &&
+            !isSettingsSidebarOpen &&
+            !isBuildingCards,
         })}
         style={
           // Unjustified type cast. FIXME
@@ -172,7 +190,9 @@ export function DashboardHeaderView({
                 </Box>
               )}
 
-              <Flex className={S.HeaderButtonsContainer}>{_headerButtons}</Flex>
+              <Flex className={S.HeaderButtonsContainer}>
+                {isBuildingCards ? <EditToolbar /> : _headerButtons}
+              </Flex>
             </FixedWidthContainer>
           </FullWidthContainer>
         )}

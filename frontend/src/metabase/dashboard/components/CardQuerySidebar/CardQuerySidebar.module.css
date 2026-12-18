@@ -1,0 +1,126 @@
+/*
+ * PROTOTYPE: the side panel that builds a dashboard card's query.
+ * Figma: "Replace the visualizer", nodes 151:18466 (the panel) and 64:6448 (display).
+ */
+
+/* The panel: a fixed-width column on the right of the dashboard */
+.Sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 22.5rem;
+  min-height: 0;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+/* Wider while a new query is written in the notebook, which needs the room */
+.Sidebar.isWide {
+  width: 36rem;
+}
+
+/* The notebook in the panel: its own padding is made for a page */
+.QueryEditor > * {
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+/* The top bar: the title on the left, "…" and close on the right */
+.Header {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--mantine-spacing-lg);
+}
+
+/* The title ("Card") */
+.Title {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* "…" and close, in the top bar */
+.HeaderButton {
+  width: 2rem;
+  height: 2rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* The "pick data" step: a label above its field; `gap` is the space between them */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
+
+/* The label above the data field ("Data") */
+.Label {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+/* The Chart / Display / Axes switch under the title, in "Style"; it stays in place while the settings scroll */
+.TabBar {
+  flex: none;
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+/* The content of a tab fills the panel below the switch, and scrolls when it's taller */
+.TabPanel {
+  flex: 1;
+  min-height: 0;
+}
+
+/* PROTOTYPE: a SQL card's query: the database, the editor, and "Run" */
+.SqlEditor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  min-height: 0;
+  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+.SqlCode {
+  flex: 1;
+  min-height: 12rem;
+  overflow: auto;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+}
+
+/* The error of the SQL's last run */
+.SqlError {
+  max-height: 8rem;
+  overflow: auto;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-error-subtle);
+  font-family: var(--mb-default-monospace-font-family);
+  font-size: var(--mantine-font-size-sm);
+  white-space: pre-wrap;
+  color: var(--mb-color-feedback-negative-strong);
+}
+
+/* PROTOTYPE: the panel on a standalone card, e.g. a chart in a document: it fills the height of its place */
+.Sidebar.isStandalone {
+  height: 100%;
+}
+
+/* The Chart / Display / Axes tabs of the standalone panel, in "Style" */
+.Tabs {
+  flex: none;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg) 0;
+  box-shadow: 0 1px 0 var(--mb-color-border-neutral);
+}
+
+/* "Done", at the bottom of the standalone panel */
+.Footer {
+  flex: none;
+  padding: var(--mantine-spacing-lg);
+  border-top: 1px solid var(--mb-color-border-neutral);
+}

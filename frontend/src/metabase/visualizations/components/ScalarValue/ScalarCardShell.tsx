@@ -10,6 +10,8 @@ import type {
   VisualizationProps,
 } from "metabase/visualizations/types";
 
+import { useCardTitleLink } from "../legend/card-title-link";
+
 import { ScalarActionButtons } from "./ScalarActionButtons";
 import { ScalarTitle } from "./ScalarTitle";
 import { ScalarWrapper } from "./ScalarValue";
@@ -62,6 +64,7 @@ export function useScalarCardShell(
   const canSelectTitle =
     onChangeCardAndRun != null &&
     (!isVisualizerCard || Children.count(titleMenuItems) === 1);
+  const titleTarget = useCardTitleLink()?.target;
   const handleSelectTitle = () =>
     onChangeCardAndRun?.({
       nextCard: (visualizerRawSeries ?? rawSeries)[0].card,
@@ -72,8 +75,16 @@ export function useScalarCardShell(
       size={isCompact ? "sm" : "md"}
       maxLines={wrapsTitle && !isCompact ? 2 : 1}
       icon={headerIcon}
-      getHref={canSelectTitle ? getHref : undefined}
-      onSelectTitle={canSelectTitle ? handleSelectTitle : undefined}
+      getHref={
+        titleTarget != null
+          ? () => titleTarget.href
+          : canSelectTitle
+            ? getHref
+            : undefined
+      }
+      onSelectTitle={
+        titleTarget?.onOpen ?? (canSelectTitle ? handleSelectTitle : undefined)
+      }
       onTruncatedChange={setIsTitleTruncated}
     >
       {title}

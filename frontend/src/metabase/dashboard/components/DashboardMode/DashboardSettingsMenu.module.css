@@ -1,0 +1,116 @@
+/*
+ * PROTOTYPE (Version D): the menu with the dashboard's settings, in the editing toolbar.
+ * Figma: "Replace the visualizer", nodes 257:3103 and 257:4046.
+ */
+
+.Target {
+  width: 2rem;
+  min-width: 2rem;
+  height: 2rem;
+  min-height: 2rem;
+}
+
+/* Holds the focus when a step replaces the other; it is not a control, so it shows no ring */
+.Steps {
+  outline: none;
+}
+
+/* A run of items; `gap` is the space between two items. A line separates two runs */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--mantine-spacing-sm);
+}
+
+.Section + .Section,
+.Header + .Section {
+  border-top: 0.5px solid var(--mb-color-border-neutral-strong);
+}
+
+.SectionTitle {
+  padding: var(--mantine-spacing-sm);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1rem;
+  color: var(--mb-color-text-secondary);
+}
+
+.Switch {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+}
+
+.Item {
+  display: flex;
+  align-items: center;
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+
+  &:hover,
+  &:focus-visible {
+    background-color: var(--mb-color-background_surface-hover);
+  }
+}
+
+.ItemChevron {
+  margin-left: auto;
+}
+
+.Message {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+}
+
+/* The second step's top: the button back to the first step, then the title */
+.Header {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-sm);
+}
+
+.BackButton {
+  width: 1.5rem;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  min-height: 1.5rem;
+  border: 0.5px solid var(--mb-color-border-neutral-strong);
+  border-radius: var(--mantine-radius-xxs);
+  box-shadow: var(--mantine-shadow-xs);
+  color: var(--mb-color-text-primary);
+}
+
+.HeaderTitle {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1.22;
+}
+
+/* One policy: its name, with its description below; `gap` is the space between them */
+.Policy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xxs);
+  padding: 7.5px var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+
+  &:hover,
+  &:focus-visible {
+    background-color: var(--mb-color-background_surface-hover);
+  }
+
+  &[aria-selected="true"] {
+    background-color: var(--mb-color-background_surface-selected);
+  }
+}
+
+.PolicyDescription {
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  color: var(--mb-color-text-secondary);
+}

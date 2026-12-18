@@ -8,6 +8,7 @@ import { useDashboardContext } from "metabase/dashboard/context/context";
 import { useRefreshDashboard } from "metabase/dashboard/hooks";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { PLUGIN_CACHING, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { useLocation } from "metabase/router";
 import { Icon, Menu } from "metabase/ui";
@@ -101,6 +102,9 @@ const LoadedDashboardActionMenu = ({
     },
   ]);
 
+  // PROTOTYPE: Version D has these settings in a menu of the editing toolbar
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const hasEditSettings = version !== "vd";
   const canConfigureCaching =
     dashboard.can_set_cache_policy && PLUGIN_CACHING.isGranularCachingEnabled();
 
@@ -154,7 +158,7 @@ const LoadedDashboardActionMenu = ({
               </Menu.Item>
             )}
 
-            {(canEdit || canConfigureCaching) && (
+            {hasEditSettings && (canEdit || canConfigureCaching) && (
               <Menu.Item
                 leftSection={<Icon name="gear" />}
                 onClick={openSettingsSidebar}

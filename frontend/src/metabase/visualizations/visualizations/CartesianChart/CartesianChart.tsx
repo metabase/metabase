@@ -246,7 +246,9 @@ function CartesianChartInner(props: VisualizationProps) {
     >
       {showTitle && (
         <LegendCaption
-          title={settings["card.title"] ?? card.name}
+          // PROTOTYPE: a card of several questions is named after its first question, and not
+          // after the first value that question is broken out by ("Revenue: Gizmo")
+          title={settings["card.title"] ?? rawSeries[0]?.card.name ?? card.name}
           description={description}
           icon={headerIcon}
           actionButtons={actionButtons}

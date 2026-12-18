@@ -1,0 +1,428 @@
+/*
+ * PROTOTYPE: the card panel in "Build": the "Data" and "Group by" parts.
+ * Figma: "Replace the visualizer", nodes 151:18466 to 151:24022 (the panel) and 151:23209 to
+ * 151:23333 (the pills and the grouping container).
+ */
+
+/* A part of the panel ("Data", "Group by"); `gap` is the space between its label, its containers and "Add" */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-lg);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg)
+    var(--mantine-spacing-xl);
+
+  /* "Group by" has a line above it and room between the line and its label */
+  & + & {
+    padding-top: var(--mantine-spacing-xl);
+    border-top: 0.5px solid var(--mb-color-border-neutral-strong);
+  }
+}
+
+/* A part's label ("Data") */
+.SectionLabel {
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  color: var(--mb-color-text-secondary);
+}
+
+/* The row of the "Data" label, with "Filter" at its other end. Figma: node 188:19105 */
+.SectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* "Filter": opens the segments to filter the card's data by */
+.FilterButton {
+  flex: none;
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-core-purple-saturated);
+
+  &:hover,
+  &[data-active] {
+    color: var(--mb-color-core-filter-strong);
+  }
+
+  /* Can't be used now; its tooltip says why */
+  &[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.4;
+    color: var(--mb-color-core-purple-saturated);
+  }
+}
+
+/* The grey container of "Data"; `gap` is the space between two pills */
+.Well {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-secondary);
+}
+
+/* A white pill: a thing the card measures, or the column picked for a grouping; `gap` is the space between its icon and its name */
+.Pill {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  width: 100%;
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-md);
+  overflow: hidden;
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 7%),
+    0 1px 3px 0 rgb(0 0 0 / 7%);
+}
+
+/* A pill's name; a long one is cut with "…" */
+.PillLabel,
+.PillPlaceholder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary);
+}
+
+/* "Select column", in a pill with no column yet */
+.PillPlaceholder {
+  color: var(--mb-color-text-disabled);
+}
+
+/* The small grey text on a pill's right: the table of a data pill, or what a column pill is for. The margin adds to the pill's gap */
+.PillOrigin {
+  flex: none;
+  width: 6rem;
+  margin-left: var(--mantine-spacing-md);
+  overflow: hidden;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-text-secondary);
+}
+
+/* The small "x" that removes a data pill or a grouping */
+.RemoveButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-xxs);
+  color: var(--mb-color-text-primary);
+
+  &:hover,
+  &:focus-visible {
+    background-color: var(--mb-color-background_surface-secondary-hover);
+  }
+}
+
+/* A data pill shows its "x" only while pointed at, in place of where it comes from */
+.Well .Pill {
+  & .RemoveButton {
+    display: none;
+  }
+
+  &:hover,
+  &:focus-within {
+    padding-right: var(--mantine-spacing-sm);
+
+    & .PillOrigin {
+      display: none;
+    }
+
+    & .RemoveButton {
+      display: flex;
+    }
+  }
+}
+
+/* The grey container of one grouping */
+.Dimension {
+  overflow: hidden;
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-secondary);
+}
+
+/* A grouping with a thing it has no column for */
+.Dimension:has(.Pill[data-error]) {
+  background-color: var(--mb-color-background_surface-warning);
+}
+
+/* The top of a grouping: its icon, its name and its "x"; `gap` is the space between the icon and the name */
+.DimensionHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-lg) 1.25rem var(--mantine-spacing-xs)
+    var(--mantine-spacing-xl);
+
+  /* The "x" keeps its place, and shows while the grouping is pointed at */
+  & .RemoveButton {
+    opacity: 0;
+  }
+}
+
+/* A grouping's name ("Time") */
+.DimensionTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1.22;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary);
+}
+
+/* The column pills of a grouping; `gap` is the space between two pills */
+.DimensionColumns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md)
+    var(--mantine-spacing-md);
+
+  & .Pill {
+    cursor: pointer;
+  }
+}
+
+/* The up-and-down arrows that mark a column pill as a select */
+.ExpandIcon {
+  display: none;
+  flex: none;
+  margin-left: var(--mantine-spacing-md);
+}
+
+/* Pointing at a grouping, or at anything in it, shows its "x" and turns every column pill into a select; so does an open menu */
+.Dimension:hover,
+.Dimension:focus-within,
+.Dimension:has([data-active]) {
+  & .DimensionHeader .RemoveButton {
+    opacity: 1;
+  }
+
+  & .Pill {
+    padding-right: 0.625rem;
+  }
+
+  & .PillOrigin {
+    display: none;
+  }
+
+  & .ExpandIcon {
+    display: flex;
+  }
+}
+
+/* "Add", under the containers of a part */
+.AddButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 2rem;
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-button-light-neutral-default);
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+
+  &:hover,
+  &[data-active] {
+    background-color: var(--mb-color-button-light-neutral-hover);
+  }
+
+  &:active {
+    background-color: var(--mb-color-button-light-neutral-pressed);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+    background-color: var(--mb-color-button-light-neutral-default);
+  }
+}
+
+/* PROTOTYPE: the "Edit in the notebook" button of a data pill, next to "Remove": hidden until the pill is pointed at */
+.PillButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-xxs);
+  color: var(--mb-color-text-primary);
+}
+
+.PillButton:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+.Well .Pill .PillButton {
+  display: none;
+}
+
+.Well .Pill:hover .PillButton,
+.Well .Pill:focus-within .PillButton {
+  display: flex;
+}
+
+/*
+ * A segment that filters the series above it: under it, to the right of its icon; `gap` is the
+ * space between its icon and its name. Figma: "Replace the visualizer", node 190:19585.
+ */
+.SegmentPill {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: calc(100% - 1.75rem);
+  height: 1.5rem;
+  margin-left: 1.75rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  background-color: var(--mb-color-button-light-filter-default);
+
+  /* The "x" keeps its place, and shows while the segment is pointed at */
+  & .RemoveButton {
+    margin-left: calc(var(--mantine-spacing-xl) - var(--mantine-spacing-xs));
+    opacity: 0;
+    color: var(--mb-color-core-purple-saturated);
+  }
+
+  &:hover .RemoveButton,
+  &:focus-within .RemoveButton {
+    opacity: 1;
+  }
+}
+
+/* A segment's name; a long one is cut with "…" */
+.SegmentLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mb-color-core-purple-saturated);
+}
+
+/*
+ * A column pill with no column yet: what it stands for is off the chart until one is picked.
+ * Figma: "Replace the visualizer", nodes 151:24022 and 151:22941.
+ */
+.Pill[data-error] {
+  border: 0.5px solid var(--mb-color-feedback-warning-strong);
+}
+
+.Pill[data-error] .PillOrigin {
+  color: var(--mb-color-feedback-warning-strong);
+}
+
+.WarningIcon {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  background-color: var(--mb-color-feedback-warning-strong);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+/* PROTOTYPE: a filter's settings button, in its container's header: shown on hover, and while its settings are open */
+.FilterSettingsButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: var(--mantine-spacing-md);
+  visibility: hidden;
+  border-radius: var(--mantine-radius-xxs);
+  color: var(--mb-color-text-primary);
+}
+
+.FilterSettingsButton:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+.Dimension:hover .FilterSettingsButton,
+.Dimension:focus-within .FilterSettingsButton,
+.Dimension[data-active] .FilterSettingsButton {
+  visibility: visible;
+}
+
+/* PROTOTYPE (Version C): the "+" buttons below the sections, for the parts the card has nothing in yet */
+.AddChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+}
+
+.AddChips:empty {
+  display: none;
+}
+
+/* One of them, in the notebook's color for what it adds */
+.AddChip {
+  --add-chip-color: var(--mb-color-text-primary);
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background-color: color-mix(in srgb, var(--add-chip-color) 10%, transparent);
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--add-chip-color);
+}
+
+.AddChip[data-tone="data"] {
+  --add-chip-color: var(--mb-color-core-brand);
+}
+
+.AddChip[data-tone="filter"] {
+  --add-chip-color: var(--mb-color-core-filter);
+}
+
+.AddChip[data-tone="summarize"] {
+  --add-chip-color: var(--mb-color-core-summarize);
+}
+
+.AddChip:hover,
+.AddChip[data-active] {
+  background-color: color-mix(in srgb, var(--add-chip-color) 18%, transparent);
+}
+
+.AddChip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

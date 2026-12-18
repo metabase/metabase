@@ -28,6 +28,7 @@ import {
 } from "metabase/dashboard/utils";
 import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
 import { useMetadataProvider } from "metabase/metadata-store";
+import { PrototypeIcon } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import type { Path } from "metabase/router";
 import { useNavigate } from "metabase/router";
@@ -39,6 +40,10 @@ import { measureTextWidth } from "metabase/utils/measure-text";
 import Visualization from "metabase/visualizations/components/Visualization";
 import { DashCardLoadingView } from "metabase/visualizations/components/Visualization/LoadingView/DashCardLoadingView";
 import type { LoadingViewProps } from "metabase/visualizations/components/Visualization/LoadingView/LoadingView";
+import {
+  type CardTitleLink,
+  CardTitleLinkProvider,
+} from "metabase/visualizations/components/legend/card-title-link";
 import {
   LEGEND_LABEL_FONT_SIZE,
   LEGEND_LABEL_FONT_WEIGHT,
@@ -101,6 +106,7 @@ import type {
   DashCardGetCardHref,
   DashCardOnChangeCardAndRunHandler,
 } from "./types";
+import { useCardAssetLinks } from "./use-card-asset-links";
 import {
   getCardsFromSeries,
   getMissingColumnsFromVisualizationSettings,
@@ -477,7 +483,44 @@ export function DashCardVisualization({
     [findCardById, handleChangeCardAndRun],
   );
 
-  const titleMenuItems = useMemo(
+  const assetLinks = useCardAssetLinks(
+    dashcard,
+    !isEditing &&
+      onChangeCardAndRun != null &&
+      !isVisualizerDashboardCard(dashcard),
+  );
+  const titleLink = useMemo((): CardTitleLink | null => {
+    const [link] = assetLinks;
+    if (assetLinks.length > 1) {
+      return { menuLabel: t`In this card` };
+    }
+    return link?.kind === "saved" ? { target: link } : null;
+  }, [assetLinks]);
+  const assetMenuItems = useMemo(
+    () =>
+      assetLinks.length > 1
+        ? assetLinks.map((link) => (
+            <DashCardSeriesMenuItem
+              key={link.key}
+              name={link.name}
+              icon={<PrototypeIcon name={link.icon} />}
+              getHref={
+                link.kind === "saved"
+                  ? () => link.href
+                  : getNextCardHref && (() => getNextCardHref(link.card))
+              }
+              onOpen={
+                link.kind === "saved"
+                  ? link.onOpen
+                  : () => onOpenQuestion(link.card.id)
+              }
+            />
+          ))
+        : undefined,
+    [assetLinks, getNextCardHref, onOpenQuestion],
+  );
+
+  const visualizerMenuItems = useMemo(
     () =>
       !isEditing &&
       isVisualizerDashboardCard(dashcard) &&
@@ -493,6 +536,8 @@ export function DashCardVisualization({
         : undefined,
     [dashcard, rawSeries, onOpenQuestion, getNextCardHref, isEditing],
   );
+
+  const titleMenuItems = assetMenuItems ?? visualizerMenuItems;
 
   const cardTitle = useMemo(() => {
     const settings = getComputedSettingsForSeries(sanitizeSeriesData(series));
@@ -673,64 +718,66 @@ export function DashCardVisualization({
       ref={containerRef}
     >
       <EmbeddingEntityContextProvider uuid={uuid ?? null} token={token ?? null}>
-        <Visualization
-          className={cx(S.Visualization, CS.flexFull, {
-            [CS.overflowAuto]: visualizationOverlay,
-            [CS.overflowHidden]: !visualizationOverlay && !isActionButton,
-          })}
-          dashboard={dashboard ?? undefined}
-          dashcard={dashcard}
-          rawSeries={series}
-          visualizerRawSeries={
-            isVisualizerDashboardCard(dashcard) &&
-            isDashCardDataSeries(rawSeries)
-              ? rawSeries
-              : undefined
-          }
-          mode={clickActionMode ?? dashboardClickActionMode}
-          getHref={getHref}
-          getCardHref={getNextCardHref}
-          gridSize={gridSize}
-          totalNumGridCols={totalNumGridCols}
-          headerIcon={headerIcon}
-          expectedDuration={expectedDuration}
-          error={error?.message}
-          errorIcon={error?.icon}
-          showTitle={cardTitled}
-          canToggleSeriesVisibility={!isEditing}
-          isAction={isAction}
-          isDashboard
-          isSlow={isSlow}
-          isFullscreen={isFullscreen}
-          isEditing={isEditing}
-          isPreviewing={isPreviewing}
-          isEditingParameter={isEditingParameter}
-          isMobile={isMobile}
-          actionButtons={actionButtons}
-          cardLevelFilters={cardLevelFilters}
-          replacementContent={visualizationOverlay}
-          getExtraDataForClick={getExtraDataForClick}
-          transformClickObject={transformClickObject}
-          onUpdateVisualizationSettings={handleOnUpdateVisualizationSettings}
-          onTogglePreviewing={onTogglePreviewing}
-          onChangeCardAndRun={
-            onChangeCardAndRun ? handleChangeCardAndRun : null
-          }
-          onChangeLocation={onChangeLocation}
-          renderLoadingView={renderLoadingView}
-          titleMenuItems={titleMenuItems}
-          errorMessageOverride={visualizerErrMsg}
-          timelineEvents={timelineEvents}
-          timelineEventsVisibility={timelineEventsVisibility}
-          selectedTimelineEventIds={selectedTimelineEventIds}
-          onOpenTimelines={onOpenTimelines}
-          onSelectTimelineEvents={onSelectTimelineEvents}
-          onDeselectTimelineEvents={onDeselectTimelineEvents}
-          onTimelineEventsShown={onTimelineEventsShown}
-          onTimelineEventsEnabledChange={handleTimelineEventsEnabledChange}
-          enableEntityNavigation={enableEntityNavigation}
-          onSameOriginNavigation={onSameOriginNavigation}
-        />
+        <CardTitleLinkProvider value={titleLink}>
+          <Visualization
+            className={cx(S.Visualization, CS.flexFull, {
+              [CS.overflowAuto]: visualizationOverlay,
+              [CS.overflowHidden]: !visualizationOverlay && !isActionButton,
+            })}
+            dashboard={dashboard ?? undefined}
+            dashcard={dashcard}
+            rawSeries={series}
+            visualizerRawSeries={
+              isVisualizerDashboardCard(dashcard) &&
+              isDashCardDataSeries(rawSeries)
+                ? rawSeries
+                : undefined
+            }
+            mode={clickActionMode ?? dashboardClickActionMode}
+            getHref={getHref}
+            getCardHref={getNextCardHref}
+            gridSize={gridSize}
+            totalNumGridCols={totalNumGridCols}
+            headerIcon={headerIcon}
+            expectedDuration={expectedDuration}
+            error={error?.message}
+            errorIcon={error?.icon}
+            showTitle={cardTitled}
+            canToggleSeriesVisibility={!isEditing}
+            isAction={isAction}
+            isDashboard
+            isSlow={isSlow}
+            isFullscreen={isFullscreen}
+            isEditing={isEditing}
+            isPreviewing={isPreviewing}
+            isEditingParameter={isEditingParameter}
+            isMobile={isMobile}
+            actionButtons={actionButtons}
+            cardLevelFilters={cardLevelFilters}
+            replacementContent={visualizationOverlay}
+            getExtraDataForClick={getExtraDataForClick}
+            transformClickObject={transformClickObject}
+            onUpdateVisualizationSettings={handleOnUpdateVisualizationSettings}
+            onTogglePreviewing={onTogglePreviewing}
+            onChangeCardAndRun={
+              onChangeCardAndRun ? handleChangeCardAndRun : null
+            }
+            onChangeLocation={onChangeLocation}
+            renderLoadingView={renderLoadingView}
+            titleMenuItems={titleMenuItems}
+            errorMessageOverride={visualizerErrMsg}
+            timelineEvents={timelineEvents}
+            timelineEventsVisibility={timelineEventsVisibility}
+            selectedTimelineEventIds={selectedTimelineEventIds}
+            onOpenTimelines={onOpenTimelines}
+            onSelectTimelineEvents={onSelectTimelineEvents}
+            onDeselectTimelineEvents={onDeselectTimelineEvents}
+            onTimelineEventsShown={onTimelineEventsShown}
+            onTimelineEventsEnabledChange={handleTimelineEventsEnabledChange}
+            enableEntityNavigation={enableEntityNavigation}
+            onSameOriginNavigation={onSameOriginNavigation}
+          />
+        </CardTitleLinkProvider>
       </EmbeddingEntityContextProvider>
     </div>
   );

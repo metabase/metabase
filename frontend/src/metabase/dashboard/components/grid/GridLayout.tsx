@@ -7,6 +7,7 @@ import {
 } from "react-grid-layout";
 
 import { useHasPaintedSinceMount } from "metabase/common/hooks/use-has-painted-since-mount";
+import { DOT_PATTERN_URL } from "metabase/prototype";
 import { useMantineTheme } from "metabase/ui";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
@@ -54,6 +55,11 @@ type OwnProps<T extends { id: number | null }> = {
   isEditing: boolean;
 
   /**
+   * PROTOTYPE: draws a pattern of dots behind the cards in editing mode, in place of the grid's cells
+   */
+  hasDotBackground?: boolean;
+
+  /**
    * Called when the layout changes
    * @param layout - the new layout
    * @param breakpoint - the current breakpoint
@@ -82,6 +88,7 @@ export function GridLayout<T extends { id: number | null }>(
     margin: marginMap = {},
     rowHeight,
     isEditing,
+    hasDotBackground = false,
     onLayoutChange,
     className,
     ...otherProps
@@ -176,7 +183,9 @@ export function GridLayout<T extends { id: number | null }>(
     // Once `localLayout` is set, use it instead of the prop layout.
     // The prop layout includes all cards (visible and hidden), causing
     // incorrect y/height calculations. `localLayout` only includes visible cards.
+    // 0 for a grid with no cards: `Math.max()` of nothing is -Infinity
     let lowestLayoutCellPoint = Math.max(
+      0,
       ...(localLayout ?? layout).map((l) => l.y + l.h),
     );
     if (isEditing) {
@@ -207,9 +216,14 @@ export function GridLayout<T extends { id: number | null }>(
     () => ({
       width: gridWidth,
       height,
-      background: isEditing ? background : "",
+      background: !isEditing
+        ? ""
+        : hasDotBackground
+          ? // tiled at half its size
+            `url("${DOT_PATTERN_URL}") top left / 8px 8px`
+          : background,
     }),
-    [gridWidth, height, background, isEditing],
+    [gridWidth, height, background, isEditing, hasDotBackground],
   );
 
   const isMobile = currentBreakpoint === "mobile";

@@ -82,7 +82,9 @@ export const Grid = ({
     return <Loader size="lg" label={t`Loading…`} />;
   }
 
-  if (isEmpty) {
+  // PROTOTYPE: while the dashboard is edited, an empty one shows its canvas, so that things
+  // can be dragged onto it from the "Add" side panel
+  if (isEmpty && !isEditing) {
     if (!dashboardHasCards) {
       return isEditableDashboard ? (
         <DashboardEmptyState

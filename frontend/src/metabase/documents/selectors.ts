@@ -30,6 +30,7 @@ export const getSelectedEmbedIndex = createSelector(
   (sidebar): number | null => {
     if (
       sidebar?.mode === "viz-settings" ||
+      sidebar?.mode === "card-panel" ||
       sidebar?.mode === "timeline-events"
     ) {
       return sidebar.embedIndex;
@@ -44,6 +45,7 @@ export const getSelectedQuestionId = createSelector(
     const { sidebar, cardEmbeds } = documents;
     if (
       sidebar?.mode !== "viz-settings" &&
+      sidebar?.mode !== "card-panel" &&
       sidebar?.mode !== "timeline-events"
     ) {
       return null;

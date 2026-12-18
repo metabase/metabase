@@ -1,22 +1,37 @@
 import { useCallback } from "react";
+import { t } from "ttag";
 
-import { Sidebar } from "metabase/common/components/Sidebar";
+import {
+  canUserCreateNativeQueries,
+  canUserCreateQueries,
+} from "metabase/current-user";
 import { useDashboardContext } from "metabase/dashboard/context";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import { useDispatch, useSelector } from "metabase/redux";
+import { Button, Icon } from "metabase/ui";
 import type { CardId } from "metabase-types/api";
 
-import { QuestionPicker } from "../QuestionPicker";
+import {
+  addEmptyCard,
+  addMeasureCard,
+  addQuestionPartToDashboard,
+} from "../CardQuerySidebar";
+
+import { AddPanel, NewCardMenu } from "./AddPanel";
 
 export function AddCardSidebar() {
-  const { dashboard, selectedTabId, addCardToDashboard } =
+  const { dashboard, selectedTabId, addCardToDashboard, closeSidebar } =
     useDashboardContext();
-
+  const canCreateQueries = useSelector(canUserCreateQueries);
+  const canCreateNativeQueries = useSelector(canUserCreateNativeQueries);
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const dispatch = useDispatch();
   const handleAddCard = useCallback(
-    (cardId: string | number) => {
+    (cardId: CardId) => {
       if (dashboard) {
         addCardToDashboard({
           dashId: dashboard.id,
-          // Unjustified type cast. FIXME
-          cardId: cardId as CardId,
+          cardId,
           tabId: selectedTabId,
         });
       }
@@ -24,9 +39,34 @@ export function AddCardSidebar() {
     [addCardToDashboard, dashboard, selectedTabId],
   );
 
+  // a new card whose query is written here, in the notebook
+  const handleNewQuestion = () => dispatch(addEmptyCard({ isNewQuery: true }));
+  const handleNewSql = () => dispatch(addEmptyCard({ isNewSql: true }));
+
   return (
-    <Sidebar data-testid="add-card-sidebar">
-      <QuestionPicker onSelect={handleAddCard} />
-    </Sidebar>
+    <AddPanel
+      dashboardId={dashboard?.id}
+      newButton={
+        canCreateQueries &&
+        (version === "a" ? (
+          <Button
+            variant="subtle"
+            size="compact-md"
+            leftSection={<Icon name="add" />}
+            onClick={handleNewQuestion}
+          >{t`New`}</Button>
+        ) : (
+          // Version B and later: a new card from the notebook, or from SQL
+          <NewCardMenu
+            onNewQuestion={handleNewQuestion}
+            onNewSql={canCreateNativeQueries ? handleNewSql : undefined}
+          />
+        ))
+      }
+      onAdd={handleAddCard}
+      onAddMeasure={(measure) => dispatch(addMeasureCard(measure))}
+      onAddPart={(added) => dispatch(addQuestionPartToDashboard(added))}
+      onClose={closeSidebar}
+    />
   );
 }

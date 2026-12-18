@@ -42,3 +42,96 @@
     opacity: 1;
   }
 }
+
+/* PROTOTYPE: the "Card builder" toolbar. BuilderToolbar positions it. */
+.BuilderToolbar {
+  display: flex;
+  align-items: center;
+  background: var(--mb-color-background_surface-primary-inverse);
+  border-radius: var(--mantine-radius-lg);
+  box-shadow: var(--mantine-shadow-sm);
+  cursor: default;
+}
+
+.BuilderToolbarButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 2rem;
+
+  &:first-child {
+    border-start-start-radius: var(--mantine-radius-lg);
+    border-end-start-radius: var(--mantine-radius-lg);
+  }
+
+  &:last-child {
+    border-start-end-radius: var(--mantine-radius-lg);
+    border-end-end-radius: var(--mantine-radius-lg);
+  }
+
+  & + & {
+    border-left: 0.5px solid var(--mb-color-border-on_dark);
+  }
+
+  &:hover {
+    background: var(--mb-color-background_surface-primary-inverse-hover);
+  }
+
+  &:active {
+    background: var(--mb-color-background_surface-primary-inverse-pressed);
+  }
+}
+
+/* A button that opens a menu and names what is picked in it: the name, then a chevron */
+.BuilderToolbarButton.isSelect {
+  gap: var(--mantine-spacing-xs);
+  width: auto;
+  padding: 0 var(--mantine-spacing-sm) 0 var(--mantine-spacing-md);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 700;
+  line-height: 1.22;
+  white-space: nowrap;
+  color: var(--mb-color-text-primary-inverse);
+}
+
+/* The chevron of such a button, drawn as a mask of the icon file */
+.BuilderToolbarSelectIcon {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  background-color: var(--mb-color-icon-secondary-inverse);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+/* An icon of the app, not from the new icon files: it takes the text color */
+.BuilderToolbarAppIcon {
+  color: var(--mb-color-text-primary-inverse);
+}
+
+/* In a menu of the toolbar, the item picked now */
+.MenuItemSelected {
+  background-color: var(--mb-color-background_surface-selected);
+}
+
+/* the icon files are dark, and the toolbar needs them white */
+.BuilderToolbarIcon {
+  filter: brightness(0) invert(1);
+}
+
+/* An action that can't be used now; its tooltip says why */
+.BuilderToolbarButton[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* PROTOTYPE (Version B): the point on the card that its right-click menu opens from. Placed
+   against the card, not the page: the grid moves a card with a transform */
+.ContextMenuAnchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}

@@ -1,5 +1,5 @@
 import cx from "classnames";
-import React, { useCallback, useState } from "react";
+import React, { useState } from "react";
 import { t } from "ttag";
 
 import { Markdown } from "metabase/common/components/Markdown";
@@ -12,6 +12,7 @@ import { SAVING_DOM_IMAGE_OVERFLOW_VISIBLE_CLASS } from "metabase/viz-core";
 
 import { LegendActions } from "./LegendActions";
 import { LegendLabel } from "./LegendLabel";
+import { useCardTitleLink } from "./card-title-link";
 import { LEGEND_LABEL_FONT_SIZE } from "./constants";
 
 function shouldHideDescription(width: number | undefined) {
@@ -43,14 +44,19 @@ export const LegendCaption = ({
   className,
   title,
   description,
-  getHref,
+  getHref: getCardHref,
   icon,
   actionButtons,
   hasInfoTooltip = true,
-  onSelectTitle,
+  onSelectTitle: onSelectCardTitle,
   width,
   titleMenuItems,
 }: LegendCaptionProps) => {
+  const titleLink = useCardTitleLink();
+  const target = titleLink?.target;
+  const getHref = target != null ? () => target.href : getCardHref;
+  const onSelectTitle = target?.onOpen ?? onSelectCardTitle;
+
   /*
    * Optimization: lazy computing the href on title focus & mouseenter only.
    * Href computation uses getNewCardUrl, which makes a few Lib calls,
@@ -63,17 +69,17 @@ export const LegendCaption = ({
 
   const tc = useTranslateContent();
 
-  const handleFocus = useCallback(() => {
+  const handleFocus = () => {
     if (getHref) {
       setHref(getHref());
     }
-  }, [getHref]);
+  };
 
-  const handleMouseEnter = useCallback(() => {
+  const handleMouseEnter = () => {
     if (getHref) {
       setHref(getHref());
     }
-  }, [getHref]);
+  };
 
   const hasTitleMenuItems =
     titleMenuItems && React.Children.count(titleMenuItems) > 1;
@@ -130,7 +136,9 @@ export const LegendCaption = ({
         <Menu>
           <Menu.Target>{titleElement}</Menu.Target>
           <Menu.Dropdown data-testid="legend-caption-menu">
-            <Menu.Label>{t`Questions in this card`}</Menu.Label>
+            <Menu.Label>
+              {titleLink?.menuLabel ?? t`Questions in this card`}
+            </Menu.Label>
             {titleMenuItems}
           </Menu.Dropdown>
         </Menu>
