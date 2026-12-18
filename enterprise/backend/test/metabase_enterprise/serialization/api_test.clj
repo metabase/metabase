@@ -183,6 +183,23 @@
     (is (=? {:status "failed", :results [{:file collection-path}]}
             (ts/post-archive 200 "lint" {collection-path (collection-file {:name 1})})))))
 
+(deftest duplicate-entity-test
+  (testing "two files that hold the same entity are an error that names both, where an import used to read one"
+    (let [files {collection-path              (collection-file {})
+                 "collections/main/copy.yaml" (collection-file {})}
+          both  "collections/main/copy.yaml, collections/main/first.yaml"]
+      (mt/with-premium-features #{:serialization}
+        (testing "lint"
+          (is (=? {:status  "failed"
+                   :results [{:rule_id "read-error" :file collection-path :message (re-pattern (str ".*" both))}]}
+                  (ts/post-archive 200 "lint" files))))
+        (testing "normalize"
+          (is (str/includes? (ts/post-archive 422 "normalize" files) both))))
+      (do-in-empty-app-db
+       (testing "import"
+         (is (str/includes? (import-log 500 "" files) "collections/main/first.yaml"))
+         (is (not (t2/exists? :model/Collection :entity_id first-id))))))))
+
 (deftest normalize-errors-test
   (mt/with-premium-features #{:serialization}
     (testing "files that do not read or do not match their schema"
