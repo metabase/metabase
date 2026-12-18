@@ -1,8 +1,10 @@
 (ns metabase-enterprise.data-apps.generate
-  "The TypeScript files of a data app, generated from the questions and implicit actions of its YAML files."
+  "The TypeScript files of a data app, generated from the questions and actions of its YAML files."
   (:require
    [clojure.string :as str]
    [flatland.ordered.map :as ordered-map]
+   [metabase-enterprise.http-actions.schema :as http-actions.schema]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
@@ -50,12 +52,14 @@
 
 (defn- file
   "The text of a generated file, which `mb data-app <command>` writes from the app's `source` files, with an export for
-  each of `definitions`, pairs of an export name and the map that `define` takes."
-  [command source define definitions]
+  each of `definitions`, each `[export-name define definition]`: its name, the function that defines it, and the map
+  that function takes."
+  [command source definitions]
   (str "// Generated from the app's " source " files by `mb data-app " command " <slug>`. "
        "Do not edit: change those files and run the command again.\n"
-       "import { " define " } from \"@metabase/embedding-sdk-react/data-app\";\n"
-       (str/join (for [[export-name definition] definitions]
+       "import { " (str/join ", " (sort (distinct (map second definitions))))
+       " } from \"@metabase/embedding-sdk-react/data-app\";\n"
+       (str/join (for [[export-name define definition] definitions]
                    (str "\nexport const " export-name " = " define "(" (literal "" definition) ");\n")))))
 
 (defn queries
@@ -65,9 +69,9 @@
   (lib-be/with-metadata-provider-cache
     (file "generate-queries"
           "question"
-          "defineQuery"
           (for [{export-name :name, :keys [entity_id query]} questions]
             [export-name
+             "defineQuery"
              {:entityId entity_id
               :columns  (into (ordered-map/ordered-map)
                               (for [{column-name :name, :as column} (qp.preprocess/query->expected-cols query)]
@@ -76,39 +80,91 @@
                                               :displayName (:display_name column)
                                               :jsType      (column-js-type column)}]))}]))))
 
-(defn actions
-  "The text of the `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with the
-  parameters its runs take as its form settings leave them: none for a field they hide, and an optional one for a
-  field they give a default. An action that updates a row requires only its row key, since it leaves alone the columns
-  it is not given."
+(defn- implicit-action-definitions
+  "The `defineAction` definition of each of `implicit-actions`, with the parameters its runs take as its form settings
+  leave them: none for a field they hide, and an optional one for a field they give a default. An action that updates
+  a row requires only its row key, since it leaves alone the columns it is not given."
   [implicit-actions]
   (let [adhoc (for [{:keys [name kind table_id visualization_settings]} implicit-actions]
                 (cond-> {:name name, :type :implicit, :kind kind, :table_id table_id}
                   visualization_settings (assoc :visualization_settings visualization_settings)))]
     (actions/check-implicit-actions-table-pk adhoc)
+    (map (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters], :as action}]
+           (when (empty? parameters)
+             (throw (ex-info (tru (str "The action {0} has no parameters: its table has no column it can write, or "
+                                       "two columns whose names differ only in case or punctuation.")
+                                  export-name)
+                             {:status-code 400})))
+           (let [visible-ids (actions/visible-parameter-ids action)
+                 defaults    (actions/parameter-defaults action)]
+             {:entityId   entity_id
+              :kind       (u/qualified-name kind)
+              :parameters (into (ordered-map/ordered-map)
+                                (for [{:keys [id required], param-type :type, :as parameter} parameters
+                                      :when (contains? visible-ids id)]
+                                  [id {:jsType   (parameter-js-types param-type "unknown")
+                                       ;; A run that leaves out a field with a default writes the default, which on
+                                       ;; an update replaces the column's value.
+                                       :required (if (= :row/update kind)
+                                                   (or (actions/row-key-parameter? parameter)
+                                                       (contains? defaults id))
+                                                   (and (boolean required) (not (contains? defaults id))))}]))}))
+         implicit-actions
+         (actions/adhoc-actions adhoc))))
+
+(defn- check-http-action
+  "Throws a 400 for the HTTP action `item` whose definition the schema of an HTTP action refuses, which a pull checks
+  against its service too."
+  [{export-name :name, :keys [http_action]}]
+  (when-let [problems (seq (http-request/schema-problems ::http-actions.schema/http-action http_action []))]
+    (throw (http-request/refusal (tru "The HTTP action {0} is invalid:" export-name)
+                                 (http-request/problem-errors problems)))))
+
+(defn- service-results
+  "The `response.result` of each service that the HTTP action `items` name and the instance has, by entity ID."
+  [items]
+  (into {}
+        (keep (fn [[entity-id service]] (some->> (get-in service [:response :result]) (vector entity-id))))
+        (http-request/services-by-entity-id (into #{} (map #(get-in % [:http_action :service])) items))))
+
+(defn- http-action-definition
+  "The `defineHttpAction` definition of `http-action`: its entity ID, the type of each parameter a caller sets, required
+  when a call needs it, with an enum's values, and the type of each field of the result it returns, its own or else its
+  service's from `service-results`, by name."
+  [{:keys [entity_id http_action]} service-results]
+  (let [{:keys [parameters response service]} http_action
+        ;; as a run merges the action's response over its service's
+        result (if (contains? response :result) (:result response) (get service-results service))]
+    (cond-> {:entityId   entity_id
+             :parameters (into (ordered-map/ordered-map)
+                               (for [{:keys [slug hidden required default values], param-type :type} parameters
+                                     :when (not hidden)]
+                                 [slug (cond-> {:type param-type}
+                                         (and required (nil? default)) (assoc :required true)
+                                         values                        (assoc :values values))]))}
+      (seq result)
+      (assoc :result (into (ordered-map/ordered-map)
+                           (for [[field-name field] (sort-by (comp u/qualified-name key) result)]
+                             [(u/qualified-name field-name)
+                              (cond
+                                (string? field) field
+                                (:values field) {:type (:type field) :values (:values field)}
+                                :else           (:type field))]))))))
+
+(defn actions
+  "The text of the `metabase.actions.ts` file with an export for each of `items`, in their order: a `defineAction` for
+  an implicit action, and a `defineHttpAction` for an HTTP action, which declares the types of its parameters and result
+  but nothing of its request."
+  [items]
+  (let [http?    #(= "http_action" (some-> (:type %) u/qualified-name))
+        http     (filter http? items)
+        _        (run! check-http-action http)
+        results  (when (seq http) (service-results http))
+        implicit (remove http? items)
+        defined  (zipmap (map :name implicit) (when (seq implicit) (implicit-action-definitions implicit)))]
     (file "generate-actions"
           "action"
-          "defineAction"
-          (map (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters], :as action}]
-                 (when (empty? parameters)
-                   (throw (ex-info (tru (str "The action {0} has no parameters: its table has no column it can write, or "
-                                             "two columns whose names differ only in case or punctuation.")
-                                        export-name)
-                                   {:status-code 400})))
-                 (let [visible-ids (actions/visible-parameter-ids action)
-                       defaults    (actions/parameter-defaults action)]
-                   [export-name
-                    {:entityId   entity_id
-                     :kind       (u/qualified-name kind)
-                     :parameters (into (ordered-map/ordered-map)
-                                       (for [{:keys [id required], param-type :type, :as parameter} parameters
-                                             :when (contains? visible-ids id)]
-                                         [id {:jsType   (parameter-js-types param-type "unknown")
-                                              ;; A run that leaves out a field with a default writes the default,
-                                              ;; which on an update replaces the column's value.
-                                              :required (if (= :row/update kind)
-                                                          (or (actions/row-key-parameter? parameter)
-                                                              (contains? defaults id))
-                                                          (and (boolean required) (not (contains? defaults id))))}]))}]))
-               implicit-actions
-               (actions/adhoc-actions adhoc)))))
+          (for [{export-name :name, :as item} items]
+            (if (http? item)
+              [export-name "defineHttpAction" (http-action-definition item results)]
+              [export-name "defineAction" (defined export-name)])))))
