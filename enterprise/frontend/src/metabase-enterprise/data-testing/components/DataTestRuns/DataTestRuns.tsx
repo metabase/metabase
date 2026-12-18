@@ -2,7 +2,6 @@ import { useState } from "react";
 
 import { skipToken } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useLocation, useNavigate } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { Group, Stack } from "metabase/ui";
@@ -140,26 +139,14 @@ export function DataTestRuns<K extends DataTestType>({
       {data == null || isLoading || error != null ? (
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
       ) : (
-        <>
-          <DataTestRunTable
-            runs={runs}
-            hasFilters={hasFilters}
-            getRunUrl={(runId) => Urls.dataTestRun(getTestUrl(test), runId)}
-          />
-          {data.total > PAGE_SIZE && (
-            <Group justify="end">
-              <PaginationControls
-                page={page}
-                pageSize={PAGE_SIZE}
-                itemsLength={runs.length}
-                total={data.total}
-                showTotal
-                onPreviousPage={() => handlePageChange(page - 1)}
-                onNextPage={() => handlePageChange(page + 1)}
-              />
-            </Group>
-          )}
-        </>
+        <DataTestRunTable
+          runs={runs}
+          total={data.total}
+          page={page}
+          onPageChange={handlePageChange}
+          hasFilters={hasFilters}
+          getRunUrl={(runId) => Urls.dataTestRun(getTestUrl(test), runId)}
+        />
       )}
     </Stack>
   );

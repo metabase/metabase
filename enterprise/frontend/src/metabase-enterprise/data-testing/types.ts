@@ -9,7 +9,9 @@ import type {
   DataTestId,
   DataTestRun,
   DataTestType,
+  IconName,
   MeasureTest,
+  ReadableTestSuiteMember,
   RunTransformTestResponse,
   SegmentTest,
   TransformTest,
@@ -89,7 +91,11 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   }) => DataTestReadOnlyResult;
   getSubjectId: (test: T) => DataTestSubjectId;
   useTestUrls: () => DataTestUrls<T>;
+  getSuiteMemberUrl: (member: ReadableTestSuiteMember) => string | undefined;
+  useSubjectName: (subjectId: DataTestSubjectId) => string | undefined;
   testType: DataTestType;
+  icon: IconName;
+  getTypeLabel: () => string;
   getListLabel: () => string;
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;

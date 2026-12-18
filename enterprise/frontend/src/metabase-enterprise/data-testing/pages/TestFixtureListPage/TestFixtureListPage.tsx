@@ -5,9 +5,7 @@ import { t } from "ttag";
 import { DateTime } from "metabase/common/components/DateTime";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useNavigate } from "metabase/router";
 import type { TreeTableColumnDef } from "metabase/ui";
@@ -24,17 +22,15 @@ import * as Urls from "metabase/urls";
 import { useListTestFixturesQuery } from "metabase-enterprise/api";
 import type { TestFixture } from "metabase-types/api";
 
+import { TestsHeader } from "../../components/TestsHeader";
+
 export function TestFixtureListPage() {
   usePageTitle(t`Test fixtures`);
   const { data: fixtures, isLoading, error } = useListTestFixturesQuery();
 
   return (
     <PageContainer gap={0} data-testid="test-fixture-list-page">
-      <PaneHeader
-        breadcrumbs={
-          <DataStudioBreadcrumbs role="heading">{t`Test fixtures`}</DataStudioBreadcrumbs>
-        }
-      />
+      <TestsHeader selectedTab="fixtures" />
       {fixtures !== undefined ? (
         <TestFixtureTable fixtures={fixtures} />
       ) : (

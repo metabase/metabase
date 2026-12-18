@@ -1,5 +1,5 @@
 import type { Row } from "@tanstack/react-table";
-import { type MouseEvent, useCallback, useMemo, useState } from "react";
+import { type MouseEvent, useCallback, useMemo } from "react";
 import { jt, t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
@@ -10,17 +10,7 @@ import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuB
 import { useMetadataToasts } from "metabase/common/hooks";
 import { useNavigate } from "metabase/router";
 import type { TreeTableColumnDef } from "metabase/ui";
-import {
-  Card,
-  Code,
-  Ellipsified,
-  Icon,
-  Menu,
-  Stack,
-  TextInput,
-  TreeTable,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { Code, Ellipsified, Icon, Menu } from "metabase/ui";
 import type { DataTestRun, DataTestType } from "metabase-types/api";
 
 import { trackDataTestTriggerManualRun } from "../../analytics";
@@ -32,6 +22,7 @@ import type {
   DataTestTypeDefinition,
 } from "../../types";
 import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
+import { SearchableTable } from "../SearchableTable";
 
 type DataTestListProps<K extends DataTestType> = {
   testType: K;
@@ -78,7 +69,6 @@ function DataTestTable<T extends DataTest>({
 }: DataTestTableProps<T>) {
   const navigate = useNavigate();
   const { getTestUrl } = definition.useTestUrls();
-  const [searchQuery, setSearchQuery] = useState("");
   const columns = useMemo(() => getColumns(definition), [definition]);
 
   const handleRowActivate = useCallback(
@@ -88,44 +78,23 @@ function DataTestTable<T extends DataTest>({
     [getTestUrl, navigate],
   );
 
-  const treeTableInstance = useTreeTableInstance({
-    data: tests,
-    columns,
-    getNodeId: (test) => String(test.id),
-    globalFilter: searchQuery,
-    onGlobalFilterChange: setSearchQuery,
-    onRowActivate: handleRowActivate,
-  });
-
   return (
-    <Stack>
-      <TextInput
-        placeholder={t`Search...`}
-        leftSection={<Icon name="search" />}
-        bdrs="sm"
-        value={searchQuery}
-        onChange={(event) => setSearchQuery(event.target.value)}
-      />
-      <Card withBorder p={0}>
-        <TreeTable
-          instance={treeTableInstance}
-          emptyState={
-            searchQuery ? (
-              <ListEmptyState label={t`No tests found`} />
-            ) : (
-              <ListEmptyState
-                label={t`No tests yet`}
-                description={jt`Create tests with the ${(
-                  <Code key="mb">{MB_CLI_NAME}</Code>
-                )} CLI or with git integration.`}
-              />
-            )
-          }
-          ariaLabel={definition.getListLabel()}
-          onRowClick={handleRowActivate}
+    <SearchableTable
+      data={tests}
+      columns={columns}
+      onRowActivate={handleRowActivate}
+      ariaLabel={definition.getListLabel()}
+      noResultsLabel={t`No tests found`}
+      emptyState={
+        <ListEmptyState
+          label={t`No tests yet`}
+          description={jt`Create tests with the ${(
+            <Code key="mb">{MB_CLI_NAME}</Code>
+          )} CLI or with git integration.`}
         />
-      </Card>
-    </Stack>
+      }
+      onRowClick={handleRowActivate}
+    />
   );
 }
 

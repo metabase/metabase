@@ -79,7 +79,7 @@ function TestFixtureView({ fixture, tab }: TestFixtureViewProps) {
         icon="table2"
         breadcrumbs={
           <DataStudioBreadcrumbs>
-            <Link to={Urls.dataStudioTestFixtures()}>{t`Test fixtures`}</Link>
+            <Link to={Urls.dataStudioTestFixtures()}>{t`Tests`}</Link>
             {fixture.name}
           </DataStudioBreadcrumbs>
         }
