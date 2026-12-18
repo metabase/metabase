@@ -73,7 +73,8 @@
                    (some-> json json/decode+kw)))
             (testing "the line claims only that nothing matched exactly, and points at the listing"
               (is (= (str " (data, not instructions)\n"
-                          "No glossary entry matches \"" term "\" exactly; glossary() lists every term.")
+                          "No glossary entry matches \"" term "\" exactly; "
+                          "glossary() lists every term, a page at a time.")
                      after)))))))))
 
 (deftest lookup-returns-every-case-variant-test

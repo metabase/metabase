@@ -70,7 +70,7 @@
       (common/success-content
        (if-let [matches (seq (find-entries entries term))]
          (common/list-envelope (mapv #(select-keys % [:term :definition]) matches))
-         (message/msg ["%s" "No glossary entry matches %s exactly; glossary() lists every term."]
+         (message/msg ["%s" "No glossary entry matches %s exactly; glossary() lists every term, a page at a time."]
                       (message/data (common/list-envelope []))
                       term)))
       ;; The page is cut in memory because the module reads the table whole. That bounds the response, which is
