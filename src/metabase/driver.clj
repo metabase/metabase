@@ -536,15 +536,35 @@
 (defmethod escape-entity-name-for-metadata :default [_driver table-name] table-name)
 
 (defmulti qualified-name-components
-  "Deprecated, and no longer called: it said which name parts (`:db` for a catalog, `:schema`) a driver writes in front
-  of a table name, for workspaces on drivers with a database in front of the table. Workspaces no longer read it. This is kept so that
-  drivers that implement it still load."
-  {:added "0.62.0" :deprecated "0.67.0" :arglists '([driver])}
+  "Which **AST identifier positions** does this driver populate when referencing a table?
+  Returns an ordered subset of `#{:db :schema}`. The `:table` position is always implicit.
+
+  These positions correspond to SQLGlot's `Table.catalog` (`:db`) and `Table.db`
+  (`:schema`) AST fields — *not* warehouse vocabulary. A warehouse calling its top
+  level \"database\" (e.g. ClickHouse) does **not** use the `:db` position here unless
+  it emits a 3-part `catalog.schema.table` identifier; it uses `:schema` because that's
+  the AST position holding the level above the table.
+
+  Concrete mapping:
+  - 1-level (`SELECT * FROM t`):           `[]`            — Mongo
+  - 1-level over a catalog (`SELECT * FROM t`, but workspace remap and other
+    consumers need a catalog name to route across DBs): `[:db]` — MySQL.
+    The compiled SQL is still bare; this slot tells consumers MySQL has a
+    meaningful database identifier (= JDBC `TABLE_CAT`) above the table.
+  - 2-level (`SELECT * FROM s.t`):         `[:schema]`     — Postgres, Redshift, ClickHouse, H2, Oracle
+  - 3-level (`SELECT * FROM c.s.t`):       `[:db :schema]` — Snowflake, SQL Server, BigQuery
+    (Snowflake `db.schema.table`; SQL Server `db.schema.table`; BigQuery
+    `project.dataset.table`).
+
+  Used by workspace table remapping to decide:
+  - which columns to populate when storing a `:model/TableRemapping` row
+  - which AST positions to match against during query rewriting
+
+  Defaults to `[:schema]` (Postgres-style)."
+  {:added "0.62.0" :arglists '([driver])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
-;; the deprecated method keeps its default until it is removed
-#_{:clj-kondo/ignore [:deprecated-var]}
 (defmethod qualified-name-components ::driver [_driver] [:schema])
 
 (mr/def ::describe-fks.options
@@ -2568,9 +2588,17 @@
   :hierarchy #'hierarchy)
 
 (defmulti grant-workspace-read-access!
-  "Grant the workspace's isolated user/role read access on each schema in `input`, a sequence of schema-name strings
-   (database names on ClickHouse). Access is granted for the whole schema; per-table grants are not supported. A driver
-   whose SQL names a catalog in front of the schema, such as SQL Server, grants in the catalog of `database`.
+  "Grant read access on the workspace's input namespaces to the workspace's isolated
+   user/role. `input` is a sequence of `{:db ?, :schema ?}` maps
+   identifying the namespaces to grant access to. Granularity is per-namespace
+   (schema-wide / database-wide); per-table grants are not supported.
+
+   Slot semantics by driver:
+
+   - 2-slot schema-having (Postgres, Redshift, ClickHouse): read `:schema`,
+     ignore `:db` (connection-bound).
+   - 3-slot (Snowflake, SQL Server, BigQuery): read `:db` + `:schema`. `:db`
+     falls back to the connection's bound db when absent.
 
    Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
    bind [[metabase.driver.connection/with-admin-connection]] before invoking."

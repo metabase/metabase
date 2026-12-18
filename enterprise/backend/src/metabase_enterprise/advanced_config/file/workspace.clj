@@ -69,6 +69,11 @@
       (throw (ex-info (str "Workspace config references unknown database: " (pr-str db-name))
                       {:database-name db-name}))))
 
+(defn- workspace-schema
+  "The schema the `workspace` section names for a database: `:output`'s `:schema`."
+  [{:keys [output]}]
+  (:schema output))
+
 (defn check-schemas-agree!
   "Throw when, for one database, the `databases` section's `database-workspace-schema` and the `workspace` section name
   different schemas. Each boot would write both in turn, and each write of a different schema deletes the database's
@@ -76,7 +81,7 @@
   [config]
   (let [section-schemas (into {}
                               (map (fn [[db-name database]]
-                                     [(clojure.core/name db-name) (get-in database [:output :schema])]))
+                                     [(clojure.core/name db-name) (workspace-schema database)]))
                               (:databases (ordered->plain (:workspace config))))]
     (doseq [{db-name :name settings :settings} (:databases config)
             :let [settings-schema (:database-workspace-schema settings)
@@ -110,7 +115,7 @@
         schemas (into {}
                       (map (fn [[db-name-kw database]]
                              [(:id (resolve-db (clojure.core/name db-name-kw)))
-                              (get-in database [:output :schema])]))
+                              (workspace-schema database)]))
                       databases)]
     (ws/set-instance-workspace! schemas)
     (log/infof "Loaded workspace %s from config.yml with %d database(s)"

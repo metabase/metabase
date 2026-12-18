@@ -26,7 +26,8 @@
      and `:database_details` from [[details]].")
   (grant!   [this driver database workspace schemas]
     "Grant read access on `schemas` to the workspace user/role. `schemas` is a
-     vector of schema-name strings. SQL Server grants in the catalog of `database`.")
+     vector of driver-opaque schema-name strings. 3-slot drivers (SQL Server,
+     BigQuery) derive the catalog from `database.details`.")
   (revoke!  [this driver database workspace schemas]
     "Revoke the read access [[grant!]] gave on `schemas`. Idempotent.")
   (destroy! [this driver database workspace]
