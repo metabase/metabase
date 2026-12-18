@@ -310,7 +310,7 @@
 
   Throws an HTTP exception when params are invalid, AI is unavailable, access is denied, or the LLM call fails."
   [{:keys [database_id prompt] :as request} :- ::request-schema
-   audience                                  :- :keyword]
+   audience                                 :- :keyword]
   (check-inputs! request)
   ;; A fresh id makes the usage-limit check skip its cache, and the LLM call reuses the pre-check's answer.
   (let [request-id (str (random-uuid))]
