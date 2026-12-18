@@ -1601,10 +1601,14 @@
                  (json/decode+kw (json/encode query))))
 
 (defn- as-sent-back
-  "`query` as the browser sends it back: JSON, with a new `:lib/uuid` in each clause."
+  "`query` as the browser sends it back: JSON, with a new `:lib/uuid` in each clause. A ref to a clause by its uuid
+  gets the clause's new uuid."
   [query]
-  (let [new-uuid #(cond-> % (and (map? %) (:lib/uuid %)) (assoc :lib/uuid (str (random-uuid))))]
-    (json/decode+kw (json/encode (walk/postwalk new-uuid query)))))
+  (let [new-uuids (into {}
+                        (keep #(when-let [old (and (map? %) (:lib/uuid %))]
+                                 [old (str (random-uuid))]))
+                        (tree-seq coll? seq query))]
+    (json/decode+kw (json/encode (walk/postwalk #(get new-uuids % %) query)))))
 
 (deftest comparable-query-of-a-join-a-custom-column-and-a-filter-test
   (let [query  (orders-with-a-join-a-custom-column-and-a-filter 2 100)
@@ -1619,3 +1623,39 @@
       (is (not= stored (sent (orders-with-a-join-a-custom-column-and-a-filter 2 200)))))
     (testing "a query without the join is another query"
       (is (not= stored (sent (update-in query [:stages 0] dissoc :joins)))))))
+
+(defn- orders-top-10-by-an-aggregation
+  "The count and the total of ORDERS by month, with a custom column named `column-name`, sorted by the aggregation at
+  `sort-index` and limited to 10 rows, as MBQL 5 with no metadata provider."
+  [sort-index column-name]
+  (let [mp    (mt/metadata-provider)
+        field #(lib.metadata/field mp (mt/id :orders %))
+        query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                  (lib/expression column-name (lib/* (field :total) 2))
+                  (lib/aggregate (lib/count))
+                  (lib/aggregate (lib/sum (field :total)))
+                  (lib/breakout (lib/with-temporal-bucket (field :created_at) :month)))]
+    (-> query
+        (lib/order-by (lib/aggregation-ref query sort-index) :desc)
+        (lib/limit 10)
+        (dissoc :lib/metadata))))
+
+(deftest comparable-query-of-a-query-sorted-by-an-aggregation-test
+  (let [query  (orders-top-10-by-an-aggregation 0 "Total x2")
+        stored (user-context/comparable-query (as-stored query))
+        sent   #(user-context/comparable-query (as-sent-back %))]
+    (testing "the browser's copy with new uuids is the same query, though the sort names the aggregation by its uuid"
+      (is (some? stored))
+      (is (= stored (sent query))))
+    (testing "a sort on the other aggregation is another query"
+      (is (not= stored (sent (orders-top-10-by-an-aggregation 1 "Total x2")))))
+    (testing "a custom column with another name is another query"
+      (is (not= stored (sent (orders-top-10-by-an-aggregation 0 "Double total")))))
+    (testing "a legacy query, which gets new uuids each time it normalizes, is the same query as itself"
+      (let [legacy {:database (mt/id)
+                    :type     :query
+                    :query    {:source-table (mt/id :orders)
+                               :aggregation  [[:count]]
+                               :order-by     [[:desc [:aggregation 0]]]}}]
+        (is (some? (user-context/comparable-query legacy)))
+        (is (= (user-context/comparable-query legacy) (user-context/comparable-query legacy)))))))

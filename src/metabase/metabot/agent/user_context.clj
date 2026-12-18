@@ -10,6 +10,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.util :as lib.schema.util]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.query-export :as query-export]
@@ -541,11 +542,17 @@
 
 (defn comparable-query
   "`query` normalized to MBQL 5, without its metadata provider and without the keys in [[query-noise-keys]], or nil
-  when it cannot be normalized. Two queries are the same query when their comparable forms are equal."
+  when it cannot be normalized. Two queries are the same query when their comparable forms are equal.
+
+  An aggregation ref names its aggregation by position, not by uuid, because a copy of the query can have new uuids."
   [query]
   (try
     ;; Strict, so that a failure throws here and logs no error. An empty query normalizes to `{}` without a throw.
     (some->> (some-> (lib-be/normalize-query nil query {:strict? true}) not-empty (dissoc :lib/metadata))
+             ;; Before the uuids go: a stage finds the position of each aggregation from its uuid.
+             (walk/postwalk #(cond-> %
+                               (and (map? %) (= :mbql.stage/mbql (:lib/type %)))
+                               lib.schema.util/indexed-aggregation-refs-for-stage))
              (walk/postwalk #(if (map? %) (apply dissoc % query-noise-keys) %)))
     (catch Exception e
       (log/debug e "Cannot compare a query")
