@@ -48,6 +48,7 @@ jobs:
     # ONLY run on internal metabase org forks — NEVER on the public repo or external forks
     if: github.repository_owner == 'metabase' && github.repository != 'metabase/metabase'
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -103,8 +104,12 @@ jobs:
 
   list-release-branches:
     # ONLY run on internal metabase org forks — NEVER on the public repo or external forks
-    if: github.repository_owner == 'metabase' && github.repository != 'metabase/metabase'
+    # Skip when a manual run asks for 0 release branches.
+    if: >-
+      github.repository_owner == 'metabase' && github.repository != 'metabase/metabase' &&
+      (inputs.release_branch_count || 5) != 0
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 15
     outputs:
       branches: ${{ steps.discover.outputs.branches }}
     steps:
@@ -141,6 +146,7 @@ jobs:
     needs: list-release-branches
     if: needs.list-release-branches.outputs.branches != '[]'
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
