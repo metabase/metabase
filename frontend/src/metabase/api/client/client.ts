@@ -92,10 +92,7 @@ export class ApiClient extends EventEmitter<EventMap> {
    * events, and throw `{ status, data }` on a non-2xx response. The single
    * attempt lives in `attempt` so `retry` can re-run it.
    */
-  private async _send(
-    init: RequestInit,
-    withRetries: boolean,
-  ): Promise<unknown> {
+  private async _send(init: RequestInit, maxRetries: number): Promise<unknown> {
     if (!isRequestMethod(init.method)) {
       throw new Error("Invalid HTTP method");
     }
@@ -123,9 +120,9 @@ export class ApiClient extends EventEmitter<EventMap> {
     };
 
     try {
-      if (withRetries) {
+      if (maxRetries > 0) {
         return await retry(attempt, {
-          maxRetries: MAX_RETRIES,
+          maxRetries,
           shouldRetry: isRetriableError,
           signal: init.signal,
         });
@@ -259,6 +256,8 @@ export class ApiClient extends EventEmitter<EventMap> {
    * `rawResponse: true` to resolve with the raw `Response` instead. Pass
    * `retry: true` to retry on transient transport failures (used by
    * fire-and-forget callers like internal analytics); RTK callers leave it off.
+   * `maxRetries` caps those retries, which default to ten with exponential
+   * backoff, about 17 minutes in all.
    */
   async request<Raw extends boolean = false>(
     options: {
@@ -267,11 +266,15 @@ export class ApiClient extends EventEmitter<EventMap> {
       body?: unknown;
       params?: Record<string, unknown>;
       retry?: boolean;
+      maxRetries?: number;
     } & RequestOptions<Raw>,
   ): Promise<ResponseFor<Raw>> {
     const init = await this._prepareRequest(options);
     // Unjustified type cast. FIXME
-    return this._send(init, options.retry ?? false) as ResponseFor<Raw>;
+    return this._send(
+      init,
+      options.retry ? (options.maxRetries ?? MAX_RETRIES) : 0,
+    ) as ResponseFor<Raw>;
   }
 
   /**

@@ -122,10 +122,21 @@ function isInCollection(
   );
 }
 
-export function setupSearchErrorEndpoint({ status = 400 } = {}) {
+export function setupSearchErrorEndpoint({
+  status = 400,
+  message,
+}: {
+  status?: number;
+  /** The plain-text body the API sends for an error with a message. */
+  message?: string;
+} = {}) {
   const name = "search";
   fetchMock.removeRoute(name);
-  fetchMock.get("path:/api/search", { status }, { name });
+  fetchMock.get(
+    "path:/api/search",
+    message === undefined ? { status } : { status, body: message },
+    { name },
+  );
 }
 
 export function setupEmbeddingDataPickerDecisionEndpoints(

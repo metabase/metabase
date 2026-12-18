@@ -26,7 +26,11 @@ export function useDebouncedSearch({
     [searchText],
   );
 
-  const { data: response, isLoading } = useSearchQuery(
+  const {
+    data: response,
+    error,
+    isLoading,
+  } = useSearchQuery(
     debouncedSearchText
       ? {
           q: debouncedSearchText,
@@ -42,6 +46,7 @@ export function useDebouncedSearch({
     results: response?.data ?? [],
     total: response?.total ?? 0,
     isTotalCapped: response?.total_capped ?? false,
+    error,
     isLoading: isLoading || searchText !== debouncedSearchText,
   };
 }
