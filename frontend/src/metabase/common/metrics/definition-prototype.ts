@@ -158,13 +158,13 @@ export function useDefinitionVariant(): DefinitionVariant {
 }
 
 /**
- * The New metric page's own choice. The `v7…` values are V8 now; they keep
- * their names so everyone's stored choice still applies.
+ * The New metric page's own choice. The `v7…` values are V8 now; `v7` is
+ * the one with the stepper.
  */
 export const NEW_METRIC_VARIANTS = [
+  { value: "v7", label: "V8", iteration: 8 },
   { value: "v7-step-title", label: "V8 step title", iteration: 8 },
   { value: "v7-bottom-bar", label: "V8 bottom bar", iteration: 8 },
-  { value: "v7", label: "V8", iteration: 8 },
   { value: "v7-one-page", label: "V8 one page", iteration: 8 },
   { value: "v7-tabs", label: "V8 tabs", iteration: 8 },
   { value: "v6", label: "V6", iteration: 6 },
@@ -179,9 +179,10 @@ export type NewMetricVariant = (typeof NEW_METRIC_VARIANTS)[number]["value"];
 export const isV8NewMetricVariant = (variant: NewMetricVariant) =>
   NEW_METRIC_VARIANTS.find(({ value }) => value === variant)?.iteration === 8;
 
+// A new default gets a new key, so it also shows to whoever picked a variant before.
 const NEW_METRIC_STORAGE_KEY =
-  "metabase.prototypes.new-metric-variant-v7-step-title";
-const DEFAULT_NEW_METRIC_VARIANT: NewMetricVariant = "v7-step-title";
+  "metabase.prototypes.new-metric-variant-v8-stepper";
+const DEFAULT_NEW_METRIC_VARIANT: NewMetricVariant = "v7";
 
 function readNewMetricVariant(): NewMetricVariant {
   const stored = window.localStorage.getItem(NEW_METRIC_STORAGE_KEY);
