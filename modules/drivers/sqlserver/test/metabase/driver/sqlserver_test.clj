@@ -2551,3 +2551,24 @@
                     {:status status, :error (some-> error ex-message)})))
            (is (= [{:run 1}]
                   (jdbc/query conn-spec [(format "SELECT run FROM %s.target" schema)])))))))))
+
+(deftest ^:synchronized rename-table-keeps-names-outside-the-code-page-test
+  (mt/test-driver :sqlserver
+    (doseq [[label from to] [["a new name outside the code page" "old_t" "新しい"]
+                             ["both names outside the code page" "古い" "新しい"]]
+            :let [suffix  (subs (str (random-uuid)) 0 8)
+                  from    (str from suffix)
+                  to      (str to suffix)
+                  db-id   (mt/id)
+                  exists? #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
+                                                 {:schema "dbo", :name %})]]
+      (testing label
+        (driver/create-table! :sqlserver db-id (keyword "dbo" from) {"id" "INTEGER"} {})
+        (try
+          (driver/rename-table! :sqlserver db-id (keyword "dbo" from) (keyword "dbo" to))
+          (is (exists? to))
+          (is (not (exists? from)))
+          (finally
+            (doseq [table-name [from to]
+                    :when      (exists? table-name)]
+              (driver/drop-table! :sqlserver db-id (keyword "dbo" table-name)))))))))
