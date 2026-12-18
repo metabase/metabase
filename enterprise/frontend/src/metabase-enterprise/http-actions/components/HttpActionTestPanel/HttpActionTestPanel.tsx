@@ -26,6 +26,8 @@ type HttpActionTestPanelProps = {
   parameters: readonly HttpActionParameter[];
   /** The conditions that fail a success status of the action, defaults included. */
   failureWhen: readonly HttpActionFailureCondition[];
+  /** Whether the action caches its result, which a test doesn't read. */
+  isCaching: boolean;
   state: HttpActionTestState;
   onStateChange: Dispatch<SetStateAction<HttpActionTestState>>;
 };
@@ -34,6 +36,7 @@ export function HttpActionTestPanel({
   actionId,
   parameters,
   failureWhen,
+  isCaching,
   state,
   onStateChange,
 }: HttpActionTestPanelProps) {
@@ -54,7 +57,7 @@ export function HttpActionTestPanel({
         run,
         failureWhen,
       };
-      onStateChange((current) => ({ ...current, outcome }));
+      onStateChange((current) => ({ ...current, outcome, lastRun: outcome }));
     } catch (error) {
       onStateChange((current) => ({
         ...current,
@@ -101,6 +104,9 @@ export function HttpActionTestPanel({
               <Text c="text-secondary">{t`Enter a number in each number field.`}</Text>
             )}
           </Group>
+          {isCaching && (
+            <Text c="text-secondary">{t`A test always calls the service, even though the action caches its result.`}</Text>
+          )}
         </Stack>
       </DataTestSection>
       {state.outcome !== undefined && (

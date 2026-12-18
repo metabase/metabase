@@ -27,4 +27,6 @@ export type HttpActionTestOutcome =
 export type HttpActionTestState = {
   values: HttpActionTestValues;
   outcome?: HttpActionTestOutcome;
+  /** The last test that ran, which a refused one after it doesn't replace, so that the Response tab can still read it. */
+  lastRun?: HttpActionTestRunOutcome;
 };
