@@ -25,7 +25,8 @@
    [metabase.util.string :as string]
    [toucan2.core :as t2])
   (:import
-   (java.util.concurrent.atomic AtomicBoolean)))
+   (java.util Set)
+   (java.util.concurrent ConcurrentHashMap)))
 
 (comment
   h2/keep-me
@@ -114,11 +115,11 @@
       (track-tables! indexes))))
 
 (defn sync-from-restored-db!
-  "Forget the tracked index tables of every worktree, so each syncs on its next read, and sync those of the worktree
-  this thread works in now.
+  "Mark the tracked index tables of every worktree stale, so each syncs on its next read, and sync those of the
+  worktree this thread works in now. Until its sync, a worktree's writes go to the tables it tracked before.
   Used after a snapshot restore, where the index tables are already present."
   []
-  (mc/reset! indexes-component {})
+  (mc/swap! indexes-component update-vals #(assoc % :next-sync-at nil))
   (sync-tracking-atoms!))
 
 ;; This exists only to be mocked.
@@ -127,12 +128,12 @@
 ;; True while a thread is claiming a sync that has come due, in any worktree.
 ;; The claim is a write, so it waits for the slot lock.
 ;; A reindex can hold that lock for as long as its database work takes.
-;; Only the thread that sets this flag waits, and it syncs once it has the lock.
-;; The others read the state as it is.
-;; The flag is one for the process, so a binding of the index state shares it with the root.
+;; Only the thread that adds its worktree's id to this set waits, and it syncs once it has the lock.
+;; The others in that worktree read its state as it is. A thread of another worktree claims that worktree's sync.
+;; The set is one for the process, so a binding of the index state shares it with the root.
 ;; TODO (Chris 2026-11-13) -- This stands in for a write that gives up when the slot lock is held, which a monitor
-;; cannot do. If a second component needs one, make the slot locks `ReentrantLock`s and drop this flag.
-(defonce ^:private ^AtomicBoolean claiming-sync? (AtomicBoolean. false))
+;; cannot do. If a second component needs one, make the slot locks `ReentrantLock`s and drop this set.
+(defonce ^:private ^Set claiming-syncs (ConcurrentHashMap/newKeySet))
 
 (defn- stale?
   "Whether the index state `state` is due a sync at `now-ns`."
@@ -141,16 +142,18 @@
 
 (defn- claim-sync!
   "Claim the sync that is due at `now-ns`, and return whether this thread claimed it.
-   Returns false at once while another thread is claiming, so only one thread waits for the slot lock.
+   Returns false at once while another thread is claiming the sync of the same worktree's indexes, so only one thread
+   of each worktree waits for the slot lock.
    Of the threads that see a stale state, only the one whose swap moves the time on claims it."
   [now-ns]
-  (and (.compareAndSet claiming-sync? false true)
-       (try
-         (let [[old] (swap-tracked-vals! #(cond-> %
-                                            (stale? now-ns %) (assoc :next-sync-at (+ now-ns sync-tracking-period))))]
-           (stale? now-ns old))
-         (finally
-           (.set claiming-sync? false)))))
+  (let [worktree-id (index-worktree-id)]
+    (and (.add claiming-syncs worktree-id)
+         (try
+           (let [[old] (swap-tracked-vals! #(cond-> %
+                                              (stale? now-ns %) (assoc :next-sync-at (+ now-ns sync-tracking-period))))]
+             (stale? now-ns old))
+           (finally
+             (.remove claiming-syncs worktree-id))))))
 
 (defn- sync-tracking-atoms-if-stale! []
   (when-not *mocking-tables*

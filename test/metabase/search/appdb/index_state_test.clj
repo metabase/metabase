@@ -9,7 +9,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u])
   (:import
-   (java.util.concurrent.atomic AtomicBoolean)))
+   (java.util Set)))
 
 (set! *warn-on-reflection* true)
 
@@ -72,7 +72,7 @@
 (deftest ^:synchronized one-stale-read-waits-for-the-slot-lock-test
   (testing "when a sync is due while a writer holds the slot lock, one reader waits to sync and the others read on"
     (let [handle   (search.index/indexes-handle)
-          claiming ^AtomicBoolean @#'search.index/claiming-sync?
+          claiming ^Set @#'search.index/claiming-syncs
           syncs    (atom 0)
           release  (promise)
           held     (promise)]
@@ -85,7 +85,7 @@
                 waiter (future (search.index/active-table))]
             (try
               ;; the second reader starts only once the first has claimed the sync, so it cannot claim it
-              (let [claimed?    (boolean (u/poll {:thunk       #(.get claiming)
+              (let [claimed?    (boolean (u/poll {:thunk       #(.contains claiming mdb/default-worktree-id)
                                                   :done?       true?
                                                   :timeout-ms  5000
                                                   :interval-ms 10}))
@@ -103,3 +103,28 @@
                 @holder))
             (is (= {:first ::active, :syncs 1}
                    {:first (deref waiter 5000 ::waited), :syncs @syncs}))))))))
+
+(deftest ^:synchronized another-worktrees-claim-does-not-stop-a-sync-test
+  (testing "a stale read claims its worktree's sync while a thread of another worktree claims that worktree's"
+    (let [claiming ^Set @#'search.index/claiming-syncs
+          syncs    (atom 0)
+          other-id Integer/MAX_VALUE]
+      (mc/with-bindings {(search.index/indexes-handle) {mdb/default-worktree-id {:active ::active, :next-sync-at nil}}}
+        (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! #(swap! syncs inc)]
+          (.add claiming other-id)
+          (try
+            (search.index/active-table)
+            (is (= 1 @syncs))
+            (finally
+              (.remove claiming other-id))))))))
+
+(deftest ^:synchronized restoring-a-snapshot-keeps-the-tracked-tables-test
+  (testing "after a snapshot restore, each worktree writes to the tables it tracked until its next read syncs them"
+    (let [handle (search.index/indexes-handle)]
+      (mc/with-bindings {handle {mdb/default-worktree-id {:active ::main, :next-sync-at Long/MAX_VALUE}
+                                 Integer/MAX_VALUE       {:active ::other, :next-sync-at Long/MAX_VALUE}}}
+        (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (constantly nil)]
+          (search.index/sync-from-restored-db!)
+          (is (= {mdb/default-worktree-id {:active ::main, :next-sync-at nil}
+                  Integer/MAX_VALUE       {:active ::other, :next-sync-at nil}}
+                 @handle)))))))
