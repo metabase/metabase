@@ -200,6 +200,57 @@
 
 (malli.registry/set-default-registry! registry)
 
+#?(:clj
+   (do
+     (defn- cacheable-schema-map? [m]
+       (or (nil? m) (instance? clojure.lang.IPersistentMap m)))
+
+     (defn- merge-maps-preserving-identity [acc m]
+       (cond
+         (nil? m)   acc
+         (nil? acc) m
+         :else      (reduce-kv (fn [a k v]
+                                 (if (identical? (get a k ::not-found) v)
+                                   a
+                                   (assoc a k v)))
+                               acc
+                               m)))
+
+     (defn- same-identical-maps? [a b]
+       (let [n (count a)]
+         (and (= n (count b))
+              (loop [i 0]
+                (if (< i n)
+                  (if (identical? (nth a i) (nth b i))
+                    (recur (inc i))
+                    false)
+                  true)))))
+
+     (defn- cached-composite-registry [& ?registries]
+       (let [registries     (mapv malli.registry/registry ?registries)
+             rev-registries (vec (reverse registries))
+             cache*         (atom nil)]
+         (reify
+           malli.registry/Registry
+           (-schema [_ type] (some #(malli.registry/-schema % type) registries))
+           (-schemas [_]
+             (let [maps   (mapv malli.registry/-schemas rev-registries)
+                   cached @cache*]
+               (if (and cached (same-identical-maps? (nth cached 0) maps))
+                 (nth cached 1)
+                 (let [merged (reduce merge-maps-preserving-identity nil maps)]
+                   (when (every? cacheable-schema-map? maps)
+                     (reset! cache* [maps merged]))
+                   merged)))))))
+
+     ;; Temporary in-repo patch to benchmark Malli ref-scope lookup and composite-registry caching on CI before
+     ;; upstreaming to metosin/malli.
+     (alter-var-root #'malli.registry/composite-registry (constantly cached-composite-registry))
+     (when-let [v (find-var 'malli.core/-identify-ref-schema)]
+       (alter-var-root v (constantly (fn [schema]
+                                       {:name  (mc/-ref schema)
+                                        :scope (-> schema mc/-options mc/-registry malli.registry/-schemas)}))))))
+
 #?(:cljs
    (defn- remove-descriptions
      "Remove `:description`s from a schema form. They are only read by [[metabase.util.malli.describe]] for API docs,
