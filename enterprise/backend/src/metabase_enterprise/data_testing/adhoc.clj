@@ -108,6 +108,8 @@
                  (pr-str (first shared)))}
     (try
       {:from :archive :transform (transform-definition entity)}
+      (catch InterruptedException e
+        (throw e))
       (catch Exception e
         {:from :archive :error (ex-message e)}))))
 

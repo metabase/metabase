@@ -612,6 +612,22 @@
             (finally
               (Thread/interrupted))))))))
 
+(deftest adhoc-run-stops-on-interrupt-during-import-test
+  (testing "an interrupt while the archive's transform is imported stops the run, and is not read as an `error`"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [archive {"collections/transforms/people_summary.yaml" (transform-entity)
+                       (str dir "t.yaml")                           (test-entity "adhocTestInterrupt100" transform-eid
+                                                                                 [(people-input [{"id" 1 "name" "Ann"}])]
+                                                                                 [(no-null-names)])}]
+          (try
+            (mt/with-dynamic-fn-redefs [data-testing.adhoc/import-column (fn [& _]
+                                                                           (throw (InterruptedException. "interrupted")))]
+              (is (thrown? InterruptedException
+                           (mt/with-test-user :crowberto (run-below-endpoint! archive)))))
+            (finally
+              (Thread/interrupted))))))))
+
 (deftest adhoc-run-uses-current-check-readable-test
   (testing "a redefinition of the fixture readability check reaches an ad hoc run, as it reaches validation"
     (mt/test-driver :postgres

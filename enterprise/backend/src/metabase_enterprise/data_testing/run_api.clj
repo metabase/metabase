@@ -159,8 +159,9 @@
   every result is `passed`, so an archive with no tests gives `passed`.
 
   Takes an archive that `POST /api/ee/serialization/lint` reports no errors for. Responds 400 when the archive holds no
-  directory of serialization data, and 422 when it cannot be unpacked, when a file cannot be read, or when a
-  transform test, or a transform or fixture that one names, does not match the schema of its model.
+  directory of serialization data, or more than one; and 422 when it cannot be unpacked, when a file cannot be read,
+  when two files hold one entity, or when a transform test, or a transform or fixture that one names, does not match
+  the schema of its model.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required).
