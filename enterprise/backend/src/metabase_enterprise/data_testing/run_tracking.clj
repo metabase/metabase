@@ -27,8 +27,9 @@
   (atom #{}))
 
 (mu/defn start-run! :- ::data-testing.schema/data-test-run
-  "Create a started run of the `test-type` test `test-id` that reads `database-id`, publish the start event of
-  `test-type`, and register the run as owned by this process."
+  "Create a started run of the `test-type` test `test-id` that reads `database-id` and tests `tested`, publish the start
+  event of `test-type`, and register the run as owned by this process. A run with no `tested` records no revisions or
+  hashes."
   ([test-type :- ::data-testing.schema/test-type
     test-id   :- ms/PositiveInt]
    (start-run! test-type test-id nil))
@@ -40,7 +41,13 @@
     test-id      :- ms/PositiveInt
     initiated-by :- [:maybe ::lib.schema.id/user]
     database-id  :- [:maybe ::lib.schema.id/database]]
-   (let [run (data-testing.models.data-test-run/start-data-test-run! test-type test-id initiated-by database-id)]
+   (start-run! test-type test-id initiated-by database-id nil))
+  ([test-type    :- ::data-testing.schema/test-type
+    test-id      :- ms/PositiveInt
+    initiated-by :- [:maybe ::lib.schema.id/user]
+    database-id  :- [:maybe ::lib.schema.id/database]
+    tested       :- [:maybe ::data-testing.schema/tested-definition]]
+   (let [run (data-testing.models.data-test-run/start-data-test-run! test-type test-id initiated-by database-id tested)]
      (events/publish-event! (get-in (data-testing.test-type/spec test-type) [:run-topics :start])
                             (-> {:object run}
                                 (m/assoc-some :user-id initiated-by)))

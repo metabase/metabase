@@ -7,6 +7,7 @@
    [metabase-enterprise.data-testing.expectations.report :as expectations.report]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase.driver :as driver]
@@ -16,6 +17,8 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
    [metabase.query-processor :as qp]
+   [metabase.revisions.core :as revisions]
+   [metabase.revisions.models.revision :as revision]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.settings :as sql-tools.settings]
    [metabase.test :as mt]
@@ -831,3 +834,60 @@
                      :card card
                      {:inputs       [(data-testing.test-util/people-rows-input "ID")]
                       :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]})))))))))
+
+;;; ------------------------------------------------ What a run tested -----------------------------------------------
+
+(defn- record-revision!
+  "Record a Revision of the `model` row `id` as it is now, as a user's edit records one, and return its id."
+  [model id]
+  (revision/create-revisions! [(revision/revision-row {:id      id
+                                                       :entity  model
+                                                       :user-id (mt/user->id :crowberto)
+                                                       :object  (t2/select-one model :id id)})])
+  (:id (revisions/latest-revision (name model) id)))
+
+(deftest run-names-the-revisions-it-tested-of-every-test-type-test
+  (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                    {:keys [action-id]} {}]
+    ;; Every key of a definition is set, so that each one goes through a Revision's snapshot and back.
+    (let [definition {:inputs       [(data-testing.test-util/people-rows-input "id")]
+                      :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]
+                      :now          #t "2026-10-13T00:00:00Z"}]
+      (mt/with-temp [:model/Transform     {transform-id :id} (data-testing.test-util/id-transform :people)
+                     :model/Card          {card-id :id}      {:dataset_query (data-testing.test-util/table-query :people)}
+                     :model/Segment       {segment-id :id}   (data-testing.test-util/from-google-segment)
+                     :model/Measure       {measure-id :id}   (data-testing.test-util/from-google-measure)
+                     :model/TransformTest {transform-test :id} (assoc definition :transform_id transform-id)
+                     :model/CardTest      {card-test :id}      (assoc definition :card_id card-id)
+                     :model/SegmentTest   {segment-test :id}   (assoc definition :segment_id segment-id)
+                     :model/MeasureTest   {measure-test :id}   (assoc definition :measure_id measure-id)
+                     :model/ActionTest    {action-test :id}    (-> definition
+                                                                   (dissoc :now)
+                                                                   (assoc :action_id action-id
+                                                                          :parameters {"id" 1 "name" "Wood"}))]
+        (doseq [[test-type test-id] [[:transform transform-test]
+                                     [:card card-test]
+                                     [:segment segment-test]
+                                     [:measure measure-test]
+                                     [:action action-test]]]
+          (testing test-type
+            (let [{test-model :model :keys [subject subject-model subject-key]} (data-testing.test-type/spec test-type)
+                  saved-test       #(t2/select-one test-model :id test-id)
+                  tested           #(#'data-testing.runner/tested test-type (subject (saved-test)) (saved-test))
+                  ;; Actions have no Revisions.
+                  subject-revision (when-not (= :action test-type)
+                                     (record-revision! subject-model (get (saved-test) subject-key)))
+                  test-revision    (record-revision! test-model test-id)]
+              (testing "a run names the newest Revisions of its subject and its test, which are what it reads"
+                (is (some? test-revision))
+                (is (= (some? subject-revision) (not= :action test-type)))
+                (is (=? {:subject_revision_id subject-revision :test_revision_id test-revision}
+                        (tested))))
+              (testing "a run after an edit of the test that records no Revision names no Revision of the test"
+                (let [before (tested)]
+                  (t2/update! test-model :id test-id {:expectations [{:type :empty :name "other" :sql "SELECT 2 WHERE 1 = 0"}]})
+                  (is (=? {:subject_revision_id     subject-revision
+                           :test_revision_id        nil
+                           :subject_definition_hash (:subject_definition_hash before)}
+                          (tested)))
+                  (is (not= (:test_definition_hash before) (:test_definition_hash (tested)))))))))))))

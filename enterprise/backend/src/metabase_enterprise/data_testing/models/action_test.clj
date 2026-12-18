@@ -171,6 +171,10 @@
    :run-topics {:start   :event/action-test-run-start
                 :timeout :event/action-test-run-timeout}
    :subject    #(data-testing.db/action (:action_id %))
+   ;; Actions have no Revisions, so a run records none.
+   :subject-model           :model/Action
+   :subject-key             :action_id
+   :subject-definition-keys [:type :dataset_query :parameters]
    ;; The lint does not report actions with no test.
    :untested   (constantly [])})
 

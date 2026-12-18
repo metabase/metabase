@@ -2,6 +2,8 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase.api.common :as api]
@@ -115,18 +117,47 @@
             (has-run-permissions? saved-test)
             (some-> (:database_id run) can-read-rows-of-database?)))))
 
+(mu/defn- with-changes :- [:map
+                           [:subject_changed [:maybe :boolean]]
+                           [:test_changed    [:maybe :boolean]]]
+  "`run`, a run of `saved-test`, with whether what a run reads of the subject and of the test and its fixtures differs
+  now from what `run` read, in place of the hashes of what it read. Both are nil for a run that recorded no hashes. A
+  subject that is gone has changed."
+  [{test-type :test_type :as run} :- [:map
+                                      [:subject_definition_hash [:maybe ::data-testing.schema/definition-hash]]
+                                      [:test_definition_hash    [:maybe ::data-testing.schema/definition-hash]]]
+   saved-test                    :- ::data-testing.schema/saved-test]
+  (let [{test-model :model :keys [subject-key]} (data-testing.test-type/spec test-type)
+        subject                                 ((:subject (data-testing.models/saved-test-spec test-model))
+                                                 (get saved-test subject-key))
+        now                                     (data-testing.runner/definition-hashes
+                                                  test-type subject saved-test
+                                                  (data-testing.fixture/fixtures-by-entity-id [(:inputs saved-test)]))
+        changed?                                (fn [k]
+                                                  (when-let [then (get run k)]
+                                                    (not= then (get now k))))]
+    (-> run
+        (dissoc :subject_definition_hash :test_definition_hash)
+        (assoc :subject_changed (when (:subject_definition_hash run)
+                                  (or (nil? subject) (changed? :subject_definition_hash)))
+               :test_changed    (changed? :test_definition_hash)))))
+
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail
   "Get a run with the user who started it and its stored result. The caller needs read access to the run's test. The
   run of a deleted test is not found.
 
-  `:result` is nil and `:can_read_result` false unless the caller may see the result."
+  `:result` is nil and `:can_read_result` false unless the caller may see the result. `:subject_revision_id` and
+  `:test_revision_id` name the Revisions the run tested; `:subject_changed` and `:test_changed` say whether what a run
+  reads of each changed since."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [{test-type :test_type, test-id :test_id, :as run} (api/check-404 (data-testing.db/test-run id))
         model                                             (:model (data-testing.test-type/spec test-type))]
     (api/check-404 (and model test-id))
-    (let [readable? (can-read-result? run (api/read-check model test-id))]
+    (let [saved-test (api/read-check model test-id)
+          readable?  (can-read-result? run saved-test)]
       (-> (api/check-404 (data-testing.db/test-run-detail test-type test-id id readable?))
+          (with-changes saved-test)
           (t2/hydrate :initiated_by_user)
           (cond-> (not readable?) (assoc :result nil))
           (assoc :can_read_result readable?)))))

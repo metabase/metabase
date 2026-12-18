@@ -528,6 +528,10 @@
    :run-topics {:start   :event/transform-test-run-start
                 :timeout :event/transform-test-run-timeout}
    :subject    #(data-testing.db/transform (:transform_id %))
+   :subject-model           :model/Transform
+   :subject-key             :transform_id
+   ;; the source query, and the target, whose table expectations read
+   :subject-definition-keys [:source :target]
    :untested   data-testing.db/untested-transforms})
 
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
