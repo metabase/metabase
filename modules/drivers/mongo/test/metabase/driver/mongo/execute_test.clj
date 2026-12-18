@@ -71,29 +71,29 @@
                    (mt/rows+column-names (qp/process-query query))))))))))
 
 (defn- running-on-server?
-  "Whether the server has an operation in progress for `session`."
-  [^MongoClient client ^ClientSession session]
-  (let [lsid (.. session getServerSession getIdentifier (get "id"))
-        cmd  (doto (BsonDocument. "currentOp" BsonBoolean/TRUE)
-               (.append "lsid.id" lsid))]
-    (boolean (seq (.getList (.runCommand (.getDatabase client "admin") cmd) "inprog" Object)))))
+  "Whether the server has an operation in progress for the session with ID `lsid`."
+  [^MongoClient client lsid]
+  (let [cmd (doto (BsonDocument. "currentOp" BsonBoolean/TRUE)
+              (.append "lsid.id" lsid))]
+    (boolean (seq (.get (.runCommand (.getDatabase client "admin") cmd) "inprog")))))
 
 (defn- cancel-when-running
-  "Wait for `started` to hold the client and session of the query, wait until the server is running it, then cancel
-  it through `canceled-chan`. Give up once `done` is realized."
+  "Cancel the query through `canceled-chan` once the server is running it.
+  Runs in a future that returns whether it sent the cancel.
+  Waits for `started` to hold the client and session ID of the query, and gives up once `done` is realized."
   [started done canceled-chan]
   (future
-    (when-let [[client session] (deref started 60000 nil)]
+    (when-let [[client lsid] @started]
       (loop []
         (cond
-          (realized? done)                    nil
-          (running-on-server? client session) (a/>!! canceled-chan ::streaming-response/request-canceled)
-          :else                               (do (Thread/sleep 10) (recur)))))))
+          (realized? done)                 false
+          (running-on-server? client lsid) (a/>!! canceled-chan ::streaming-response/request-canceled)
+          :else                            (do (Thread/sleep 10) (recur)))))))
 
 (deftest ^:parallel kill-an-in-flight-query-test
   (mt/test-driver :mongo
     (mt/dataset test-data
-      ;; Cancel only once the aggregate is running on the server. A cancel that comes sooner is taken by the
+      ;; Cancel only once the aggregate is running on the server. A cancel that comes sooner is either taken by the
       ;; pipeline's own `canceled?` check, so the query returns nil without reaching Mongo, or it kills the session
       ;; before the aggregate is sent, and the aggregate then runs to completion.
       (let [canceled-chan (a/promise-chan)
@@ -101,26 +101,31 @@
             done          (promise)
             aggregate     @#'mongo.execute/*aggregate*
             query         (mt/mbql-query orders
-                            {:aggregation [[:sum $total]],
-                             :breakout    [!month.created_at],
-                             :order-by    [[:asc !month.created_at]],
-                             :joins       [{:alias        "People_User",
-                                            :strategy     :left-join,
-                                            :condition    [:!= $user_id &People_User.people.id],
-                                            :source-table $$people}]})]
-        (cancel-when-running started done canceled-chan)
+                            {:aggregation [[:sum $total]]
+                             :breakout    [!month.created_at]
+                             :order-by    [[:asc !month.created_at]]
+                             :joins       [{:alias        "People_User"
+                                            :strategy     :left-join
+                                            :condition    [:!= $user_id &People_User.people.id]
+                                            :source-table $$people}]})
+            canceller     (cancel-when-running started done canceled-chan)]
         (binding [qp.pipeline/*canceled-chan* canceled-chan
-                  mongo.execute/*aggregate*   (fn [db coll session stages timeout-ms]
-                                                (let [result (aggregate db coll session stages timeout-ms)]
-                                                  (deliver started [mongo.connection/*mongo-client* session])
-                                                  result))]
+                  mongo.execute/*aggregate*   (fn [db coll ^ClientSession session stages timeout-ms]
+                                                ;; Read the session ID here: the driver creates the server session
+                                                ;; lazily, and not safely across threads.
+                                                (let [lsid (.. session getServerSession getIdentifier (get "id"))]
+                                                  (deliver started [mongo.connection/*mongo-client* lsid])
+                                                  (aggregate db coll session stages timeout-ms)))]
           (testing "Cancel signal kills the in progress query"
             (try
               (is (thrown-with-msg? Throwable
                                     #"Command.*failed.*11601"
                                     (qp/process-query query)))
               (finally
-                (deliver done true)))))))))
+                (deliver started nil)
+                (deliver done true)))
+            (is (true? @canceller)
+                "The cancel was sent while the aggregate was running")))))))
 
 (deftest ^:synchronized question-base-on-native-model-cache-test
   (testing "Question based on native model is cacheable (#43901)"
