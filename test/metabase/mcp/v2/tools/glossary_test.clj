@@ -51,9 +51,9 @@
         (is (str/includes? (text-of result) "An org that pays us"))))
     (testing "GHY-4522: the lookup is case-insensitive — a model echoes a term as it appeared in prose, not as stored"
       (is (str/includes? (text-of (call {:term "account"})) "An org that pays us")))
-    (testing "GHY-4522: an unknown term is a teaching error naming the term that was asked for"
+    (testing "an unknown term is an empty result naming the term, not an error: most words have no entry"
       (let [result (call {:term "not-a-term"})]
-        (is (:isError result))
+        (is (not (:isError result)) (text-of result))
         (is (str/includes? (text-of result) "No glossary entry for"))
         (is (str/includes? (text-of result) "not-a-term"))))))
 
@@ -111,11 +111,11 @@
                    (:data (json/decode+kw json))))))))))
 
 (deftest lookup-against-an-empty-glossary-test
-  (testing "GHY-4522: an unknown term against a glossary with nothing in it is the same teaching error as any other
+  (testing "GHY-4522: an unknown term against a glossary with nothing in it gets the same answer as any other
             unknown term — nothing defined is not special-cased into a different answer"
     (mt/with-empty-h2-app-db!
       (let [result (call {:term "not-a-term"})]
-        (is (:isError result))
+        (is (not (:isError result)) (text-of result))
         (is (str/includes? (text-of result) "No glossary entry for"))
         (is (str/includes? (text-of result) "not-a-term"))))))
 

@@ -64,11 +64,15 @@
   [{:keys [term limit offset]} _context]
   (let [entries (glossary/entries)]
     (if term
+      ;; A miss is the usual answer, not a failure: most words have no company definition, and the description
+      ;; tells the model to look terms up before it knows which are defined. As an error it would count against the
+      ;; tool in MCP analytics and read to the model as a call it got wrong.
       (common/success-content
        (if-let [matches (seq (find-entries entries term))]
          (common/list-envelope (mapv #(select-keys % [:term :definition]) matches))
-         (common/throw-teaching-error
-          (message/msg ["No glossary entry for %s."] term))))
+         (message/msg ["%s" "No glossary entry for %s, so read it in its ordinary sense."]
+                      (message/data (common/list-envelope []))
+                      term)))
       ;; The page is cut in memory because the module reads the table whole. That bounds the response, which is
       ;; what a client pays for and what the definitions can make arbitrarily large, not the query.
       (let [limit  (or limit default-limit)
