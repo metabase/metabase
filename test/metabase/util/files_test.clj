@@ -90,8 +90,8 @@
                (#'u.files/code-location->path uri)))))))
 
 (defn- do-with-context-class-loader
-  "Run `f` with the context class loader set to a loader with no parent on `jars`, in that order."
-  [jars f]
+  "Run `thunk` with the context class loader set to a loader with no parent on `jars`, in that order."
+  [jars thunk]
   (let [thread (Thread/currentThread)
         loader (.getContextClassLoader thread)]
     ;; No parent, so resources come from `jars` and not from the resources directory of the test run.
@@ -99,7 +99,7 @@
                                              nil)]
       (try
         (.setContextClassLoader thread jars-loader)
-        (f)
+        (thunk)
         (finally
           (.setContextClassLoader thread loader))))))
 
@@ -111,12 +111,16 @@
             foreign (str (u.files/get-path dir "foreign.jar"))]
         (write-test-zip! jar "metabase/.keep-me")
         (write-test-zip! foreign ".keep-me")
-        (testing "the jar's path is where the class loader reads the jar's resources from, not the code source of a class"
+        (testing "the jar's path is where the class loader reads the jar's resources, not the code source of a class"
           (do-with-context-class-loader [jar] #(is (= jar (u.files/get-jar-path)))))
         (testing "a jar with a `.keep-me` of its own, first on the classpath, is not taken for the Metabase jar"
           (do-with-context-class-loader [foreign jar] #(is (= jar (u.files/get-jar-path))))))
       (finally
         (fs/delete-tree root)))))
+
+(deftest ^:parallel running-from-jar?-test
+  (testing "from source the sentinel is a file in `resources/`, not a jar entry"
+    (is (false? (u.files/running-from-jar?)))))
 
 (deftest ^:parallel jar-holding-test
   (testing "a resource in a jar gives the jar's path"

@@ -119,7 +119,7 @@
   []
   (= "jar" (.. (Thread/currentThread)
                getContextClassLoader
-               ;; Under `metabase/`, so another jar on the classpath cannot shadow it.
+               ;; Under `metabase/`, where only a Metabase jar has reason to ship it.
                (getResource "metabase/.keep-me")
                getProtocol)))
 

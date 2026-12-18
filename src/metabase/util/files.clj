@@ -112,7 +112,8 @@
   (str (Paths/get uri)))
 
 (defn jar-holding
-  "Filesystem path of the jar a `jar:file:/...app.jar!/...` resource lives in, or nil for any other URL or nil."
+  "Filesystem path of the local jar a `jar:file:/...app.jar!/...` resource lives in. Nil for nil, and for a URL that is
+  not a `jar:` URL."
   ^String [^URL url]
   (when (= "jar" (some-> url .getProtocol))
     (let [path (.getFile url)]
@@ -200,8 +201,8 @@
   (fs/relativize (fs/absolutize ".") path))
 
 (defn- jar-marker-resource
-  "A resource only Metabase ships: in the Metabase jar when Metabase runs from one. Another jar on the classpath cannot
-  shadow it the way it can shadow a resource at the root."
+  "The jar sentinel: in the Metabase jar when Metabase runs from one. It is under `metabase/`, where only a Metabase jar
+  has reason to ship it, so a jar earlier on the classpath does not shadow it as it can a resource at the root."
   ^URL []
   (.. (Thread/currentThread)
       getContextClassLoader
