@@ -301,13 +301,15 @@
   [task-id args]
   (if-let [row (task-history/task-history-with-logs task-id)]
     (task-logs-text row args)
-    (str "There is no task " task-id ". Call database_status for the task ids of the tasks of a database.")))
+    (str "There is no task " task-id ". Call database_status, task_history or notification_task_history for task "
+         "ids.")))
 
 (defrecord ReadTaskLogsTool []
   tools/Tool
   (declaration [_]
     {:name        "read_task_logs"
-     :description (str "Read the log lines that one task kept, by its task id from database_status. A task keeps "
+     :description (str "Read the log lines that one task kept, by its task id from database_status or the id of a "
+                       "row of task_history or notification_task_history. A task keeps "
                        "the lines that it logged while it ran, on the node that ran it, so they also cover other "
                        "nodes and older runs than read_logs. A sync operation keeps the lines of its steps too, "
                        "also of a step that failed for one table while the sync says success. A task stores its "
@@ -318,7 +320,8 @@
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:task_id [:int {:min         1
-                                    :description "The task id, from database_status."}]]
+                                    :description (str "The task id from database_status, or the id of a row of "
+                                                      "task_history or notification_task_history.")}]]
                    [:level {:optional true}
                     [:maybe (into [:enum {:description "Only events at this level or more severe. The default is warn."}]
                                   task-log-levels)]]
