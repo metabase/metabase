@@ -123,11 +123,11 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
-    (testing "the doctor's catalog has the database, notification and sign-in troubleshooting skills"
+    (testing "the doctor's catalog has the read-resource skill and its own troubleshooting skills"
       (is (= (conj doctor-skill-ids "read-resource")
              (catalog-ids :doctor))))
     (testing "other profiles do not get them"
@@ -154,6 +154,32 @@
             (str id ": " page " is not a metabase.com/docs/latest URL"))
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
+
+(deftest doctor-prompt-docs-pages-test
+  (testing "each docs page that the how-to lines of the prompt name is a page of the docs"
+    (let [pages (re-seq #"https://www\.metabase\.com/docs/latest/[\w/#-]+\.html" (render-doctor-prompt {}))]
+      (is (seq pages))
+      (doseq [page pages]
+        (is (some? (:text (doctor.docs/read-doc page))) page)))))
+
+(deftest doctor-prompt-rules-test
+  (let [prompt (render-doctor-prompt {})]
+    (testing "the doctor lists the databases, subscriptions, sign-in methods or users that have a problem, and asks"
+      (is (str/includes? prompt "list them, with the name and the error of each, and ask which one the admin means")))
+    (testing "the support email holds the setup of the content"
+      (is (str/includes? prompt (str "the setup when the problem is about content (a dashboard or a question, "
+                                     "built with the query builder or in SQL, embedded or not)"))))
+    (testing "the one rule of each how-to topic"
+      (doseq [line ["to restrict access, start with the All Users group"
+                    "ask whether the viewers log in, and whether each viewer must see only their own data"
+                    "the first step is always a backup of the application database"
+                    "sends only when its results meet a condition"
+                    "Say how a field filter differs from a basic variable"]]
+        (is (str/includes? prompt line) line)))))
+
+(deftest doctor-slow-dashboards-skill-test
+  (testing "the skill says that the logs do not show ordinary slowness, so that an empty log does not rule it out"
+    (is (str/includes? (:body (skills/get-skill :troubleshoot-slow-dashboards)) "Ordinary slowness isn't logged"))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}
