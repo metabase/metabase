@@ -287,8 +287,8 @@ describe("ConversationDetailPage", () => {
       },
     });
 
-    expect(await screen.findByText("Tokens")).toBeInTheDocument();
-    expect(screen.getByText("5,556")).toBeInTheDocument();
+    expect(await screen.findByText("5,556")).toBeInTheDocument();
+    expect(screen.getByText("Tokens")).toBeInTheDocument();
     expect(screen.getByText("Cached tokens")).toBeInTheDocument();
     expect(screen.getByText("6,789")).toBeInTheDocument();
     expect(screen.queryByText("Total tokens")).not.toBeInTheDocument();

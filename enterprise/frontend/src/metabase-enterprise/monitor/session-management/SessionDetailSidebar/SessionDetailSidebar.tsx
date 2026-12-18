@@ -13,6 +13,7 @@ import * as Urls from "metabase/urls";
 
 import { getSessionUserName } from "../utils";
 
+import { SessionDetailSkeleton } from "./SessionDetailSkeleton";
 import { SessionDetails } from "./SessionDetails";
 import { SidebarFooter } from "./SidebarFooter";
 import type { SessionDetailSidebarProps } from "./types";
@@ -66,7 +67,12 @@ export const SessionDetailSidebar = ({
         onNavigate={onNavigate}
         onClose={onClose}
       />
-      <LoadingAndErrorWrapper loading={isLoading} error={error} noWrapper>
+      <LoadingAndErrorWrapper
+        loading={isLoading}
+        error={error}
+        loader={<SessionDetailSkeleton />}
+        noWrapper
+      >
         {session ? (
           <>
             <DetailSidebarTitle

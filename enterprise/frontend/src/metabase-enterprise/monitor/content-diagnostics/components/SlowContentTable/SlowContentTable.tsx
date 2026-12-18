@@ -2,6 +2,7 @@ import type { OnChangeFn, Row, RowSelectionState } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop } from "metabase/common/hooks";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
@@ -9,7 +10,6 @@ import {
   Card,
   LoadingOverlay,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import type { Sorting } from "metabase/utils/sorting";
@@ -91,26 +91,24 @@ export function SlowContentTable({
       withBorder
       data-testid="slow-content-list"
     >
-      {isLoading ? (
-        <TreeTableSkeleton
+      <TreeTableSkeletonSwap
+        loading={isLoading}
+        rowCount={treeTableInstance.rows.length}
+        showCheckboxes
+        columnWidths={SKELETON_COLUMN_WIDTHS}
+      >
+        <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
+        <TreeTable
+          instance={treeTableInstance}
           showCheckboxes
-          columnWidths={SKELETON_COLUMN_WIDTHS}
+          onHeaderCheckboxClick={() =>
+            treeTableInstance.table.toggleAllRowsSelected()
+          }
+          headerCheckboxAriaLabel={t`Select all`}
+          emptyState={<MonitorEmptyState label={t`No slow content found`} />}
+          onRowClick={handleRowActivate}
         />
-      ) : (
-        <>
-          <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
-          <TreeTable
-            instance={treeTableInstance}
-            showCheckboxes
-            onHeaderCheckboxClick={() =>
-              treeTableInstance.table.toggleAllRowsSelected()
-            }
-            headerCheckboxAriaLabel={t`Select all`}
-            emptyState={<MonitorEmptyState label={t`No slow content found`} />}
-            onRowClick={handleRowActivate}
-          />
-        </>
-      )}
+      </TreeTableSkeletonSwap>
     </Card>
   );
 }

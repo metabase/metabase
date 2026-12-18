@@ -37,10 +37,10 @@ export function ArchivedActionListPage() {
     [sendErrorToast, sendSuccessToast, updateAction],
   );
 
-  if (isLoading || error) {
+  if (error) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+        <LoadingAndErrorWrapper error={error} />
       </Center>
     );
   }
@@ -74,6 +74,7 @@ export function ArchivedActionListPage() {
         <Card withBorder p={0}>
           <ArchivedActionTable
             tree={tree}
+            isLoading={isLoading}
             searchQuery={searchQuery}
             readOnly={remoteSyncReadOnly}
             onSearchQueryChange={setSearchQuery}

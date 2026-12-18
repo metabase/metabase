@@ -1,12 +1,17 @@
 import { useDisclosure } from "@mantine/hooks";
 import type { Row } from "@tanstack/react-table";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import {
   CollectionRowModal,
   type CollectionRowModalState,
 } from "metabase/common/collections/components/CollectionRowModal";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+  useRememberedEmptiness,
+} from "metabase/common/components/Skeletons";
 import { useHasTokenFeature } from "metabase/common/hooks";
 import { LibraryTreePage } from "metabase/data-studio/common/components/LibraryTreePage";
 import { useErrorHandling } from "metabase/data-studio/common/hooks/use-error-handling";
@@ -64,6 +69,16 @@ function LibraryPageContent() {
     tableCollection,
     metricCollection,
   } = useLibraryCollections();
+  const { wasEmpty, rememberEmptiness } = useRememberedEmptiness();
+  const isLandingShown = isLoadingCollections
+    ? wasEmpty === true
+    : !libraryCollection;
+
+  useEffect(() => {
+    if (!isLoadingCollections) {
+      rememberEmptiness(!libraryCollection);
+    }
+  }, [isLoadingCollections, libraryCollection, rememberEmptiness]);
   const writableMetricCollection = useMemo(
     () =>
       libraryCollection &&
@@ -158,8 +173,17 @@ function LibraryPageContent() {
       defaultExpandedIds={defaultExpandedIds}
       defaultMoveCollectionIds={defaultMoveCollectionIds}
       emptyState={
-        !libraryCollection && !isLoadingCollections ? (
-          <LibraryEmptyState />
+        isLandingShown ? (
+          <SkeletonSwap
+            loading={isLoadingCollections}
+            skeleton={
+              <MeasuredSkeleton>
+                <LibraryEmptyState />
+              </MeasuredSkeleton>
+            }
+          >
+            <LibraryEmptyState />
+          </SkeletonSwap>
         ) : undefined
       }
       createMenu={

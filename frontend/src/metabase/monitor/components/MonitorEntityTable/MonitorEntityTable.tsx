@@ -9,6 +9,7 @@ import { useCallback, useEffect } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -17,7 +18,6 @@ import {
   LoadingOverlay,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 
@@ -125,27 +125,25 @@ export function MonitorEntityTable<TRow extends MonitorEntityRow>({
 
   return (
     <MonitorTableCard aria-busy={isFetching} data-testid={dataTestId}>
-      {rows === undefined ? (
-        <TreeTableSkeleton
+      <TreeTableSkeletonSwap
+        loading={rows === undefined}
+        rowCount={instance.rows.length}
+        showCheckboxes={showCheckboxes}
+        columnWidths={skeletonColumnWidths}
+      >
+        <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
+        <TreeTable
+          instance={instance}
+          hierarchical={false}
           showCheckboxes={showCheckboxes}
-          columnWidths={skeletonColumnWidths}
+          onHeaderCheckboxClick={() => instance.table.toggleAllRowsSelected()}
+          headerCheckboxAriaLabel={t`Select all`}
+          ariaLabel={ariaLabel}
+          onRowClick={handleRowActivate}
+          getRowProps={getRowProps}
+          emptyState={<MonitorEmptyState label={emptyLabel} />}
         />
-      ) : (
-        <>
-          <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
-          <TreeTable
-            instance={instance}
-            hierarchical={false}
-            showCheckboxes={showCheckboxes}
-            onHeaderCheckboxClick={() => instance.table.toggleAllRowsSelected()}
-            headerCheckboxAriaLabel={t`Select all`}
-            ariaLabel={ariaLabel}
-            onRowClick={handleRowActivate}
-            getRowProps={getRowProps}
-            emptyState={<MonitorEmptyState label={emptyLabel} />}
-          />
-        </>
-      )}
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 }
