@@ -17,6 +17,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.server.middleware.security :as mw.security]
@@ -123,12 +124,19 @@
 (def ^:private GenerateActionsRequest
   [:map {:closed true}
    [:actions (exports-schema
-              [:map {:closed true}
-               [:name      ::data-apps.schema/export-name]
-               [:entity_id ms/NanoIdString]
-               [:kind      ::actions.schema/implicit-action.kind]
-               [:table_id  ::lib.schema.id/table]
-               [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]])]])
+              [:multi {:dispatch #(if (= "http_action" (some-> (:type %) name)) :http_action :implicit)}
+               [:http_action [:map {:closed true}
+                              [:name        ::data-apps.schema/export-name]
+                              [:entity_id   ms/NanoIdString]
+                              [:type        [:= "http_action"]]
+                              [:http_action ::lib.schema.common/open-json.object]]]
+               [:implicit [:map {:closed true}
+                           [:name      ::data-apps.schema/export-name]
+                           [:entity_id ms/NanoIdString]
+                           [:kind      ::actions.schema/implicit-action.kind]
+                           [:table_id  ::lib.schema.id/table]
+                           [:visualization_settings {:optional true}
+                            [:maybe ::lib.schema.visualization/visualization-settings]]]]])]])
 
 (def ^:private AddGroupsRequest
   [:map {:closed true}
@@ -197,9 +205,9 @@
   (generated-file-response (data-apps.generate/queries queries)))
 
 (api.macros/defendpoint :post "/generate/actions" :- :any
-  "The `src/metabase.actions.ts` file of a data app, as plain text, which declares each implicit action in `actions`
-  under its `name`, with its `entity_id` and the parameters of its `kind` on its Table. Nothing is saved. Superusers
-  only."
+  "The `src/metabase.actions.ts` file of a data app, as plain text, which declares each action in `actions` under its
+  `name`, with its `entity_id`: an implicit action with the parameters of its `kind` on its Table, and an HTTP action
+  with the types of its parameters and result, from its `http_action`. Nothing is saved. Superusers only."
   [_route-params
    _query-params
    {:keys [actions]} :- GenerateActionsRequest]

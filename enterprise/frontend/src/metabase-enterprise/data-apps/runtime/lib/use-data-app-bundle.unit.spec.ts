@@ -1,5 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 
+import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
+
 import {
   DataAppBundleError,
   fetchDataAppBundleCode,
@@ -36,6 +38,7 @@ type SetupOpts = {
   code?: string;
   allowedHosts?: string[];
   contentSecurityPolicy?: string | null;
+  runnableActions?: string[];
   embedded?: boolean;
   installContentSecurityPolicy?: boolean;
   error?: Error;
@@ -46,6 +49,7 @@ function setup({
   code = "CODE",
   allowedHosts = [],
   contentSecurityPolicy = null,
+  runnableActions = [],
   embedded = false,
   installContentSecurityPolicy,
   error,
@@ -58,6 +62,7 @@ function setup({
       code,
       allowedHosts,
       contentSecurityPolicy,
+      runnableActions,
     });
   }
   if (app) {
@@ -95,6 +100,18 @@ describe("useDataAppBundle", () => {
       "https://x",
     ]);
     expect(mockedReport).not.toHaveBeenCalled();
+  });
+
+  it("stores the runnable actions for the app's hooks", async () => {
+    const { result } = setup({
+      runnableActions: ["requestDiscount000001"],
+      app: LOADED_APP,
+    });
+
+    await waitFor(() => expect(result.current.data).toEqual(LOADED_APP));
+    expect(
+      ensureMetabaseProviderPropsStore().getState().internalProps.dataApp,
+    ).toEqual({ name: "sales", runnableActions: ["requestDiscount000001"] });
   });
 
   it("does not install CSP meta tag when not embedded", async () => {
@@ -195,6 +212,7 @@ describe("useDataAppBundle", () => {
         code: "BUNDLE",
         allowedHosts: [],
         contentSecurityPolicy: CSP_POLICY,
+        runnableActions: [],
       });
 
       mockedInstantiate.mockResolvedValue(LOADED_APP);
@@ -269,6 +287,7 @@ describe("useDataAppBundle", () => {
           code: "BUNDLE",
           allowedHosts: [],
           contentSecurityPolicy: CSP_POLICY,
+          runnableActions: [],
         });
       });
 

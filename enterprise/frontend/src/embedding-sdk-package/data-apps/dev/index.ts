@@ -30,12 +30,14 @@ function dataAppVitePlugin(): PluginOption[] {
   const envDir = findEnvRoot(appRoot);
 
   const appSlug = path.basename(appRoot);
-  const allowedHosts = readManifest(appRoot)?.manifest.allowed_hosts ?? [];
+  const manifest = readManifest(appRoot)?.manifest;
+  const allowedHosts = manifest?.allowed_hosts ?? [];
+  const allowedActions = manifest?.allowed_actions ?? [];
 
   return [
     react(),
     ...dataAppBuildPlugins(),
-    dataAppSandboxDevPlugin(appSlug, allowedHosts),
+    dataAppSandboxDevPlugin(appSlug, allowedHosts, allowedActions),
     {
       name: "metabase-data-app",
       // Merged over the user's config, so these win — the bundle Metabase loads

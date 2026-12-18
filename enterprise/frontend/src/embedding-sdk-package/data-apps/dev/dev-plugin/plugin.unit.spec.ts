@@ -195,6 +195,7 @@ function makePlugin(appSlug: string, allowedHosts: string[] = []): TestPlugin {
   return dataAppSandboxDevPlugin(
     appSlug,
     allowedHosts,
+    [],
   ) as unknown as TestPlugin;
 }
 
