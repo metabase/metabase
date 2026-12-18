@@ -12,6 +12,7 @@ import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type {
   Card,
+  CardId,
   DashCardId,
   DashboardId,
   GoalSourceResults,
@@ -84,12 +85,16 @@ function getRtkStore() {
   return getMainStore(createMockState());
 }
 
-async function setupRunQuestionQuery(question: Question) {
+async function setupRunQuestionQuery(
+  question: Question,
+  { editedQuestionId }: { editedQuestionId?: CardId } = {},
+) {
   const mockResult = createMockDataset();
   fetchMock.post(getQueryEndpointPath(question), mockResult);
   const result = await runQuestionQuery(question, {
     dispatch: getRtkStore().dispatch,
     signal: new AbortController().signal,
+    editedQuestionId,
   });
   return { result, mockResult };
 }
@@ -192,6 +197,33 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
         show_column_totals: true,
         show_row_totals: true,
       });
+    });
+
+    it.each(["default", "pivot"] as const)(
+      "sends the edited question as question-id (%s)",
+      async (display) => {
+        const question = createMockAdHocQuestion({
+          display: display === "pivot" ? "pivot" : "table",
+        });
+
+        await setupRunQuestionQuery(question, { editedQuestionId: 12 });
+
+        const call = fetchMock.callHistory.lastCall(
+          getQueryEndpointPath(question),
+        );
+        expect(
+          new URL(call?.request?.url ?? "").searchParams.get("question-id"),
+        ).toBe("12");
+      },
+    );
+
+    it("sends no question-id for a new question", async () => {
+      const question = createMockAdHocQuestion();
+
+      await setupRunQuestionQuery(question);
+
+      const call = fetchMock.callHistory.lastCall("path:/api/dataset");
+      expect(new URL(call?.request?.url ?? "").search).toBe("");
     });
 
     it("should return query results", async () => {

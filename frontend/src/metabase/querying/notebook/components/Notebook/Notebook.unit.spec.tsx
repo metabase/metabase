@@ -17,11 +17,13 @@ import {
   within,
 } from "__support__/ui";
 import type { DataPickerValue } from "metabase/common/components/Pickers/DataPicker";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
+import { createNewRequiredFilterQuestion } from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type { CardType, RecentItem } from "metabase-types/api";
+import type { CardType, RecentItem, Table } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -48,6 +50,7 @@ type SetupOpts = Pick<NotebookProps, "question"> &
       | "isResultDirty"
       | "hasVisualizeButton"
       | "modelsFilterList"
+      | "requiredFilter"
     >
   > & {
     hasRecents?: boolean;
@@ -116,6 +119,7 @@ function setup({
   isResultDirty = false,
   hasVisualizeButton = false,
   modelsFilterList = undefined,
+  requiredFilter,
   hasRecents = true,
 }: SetupOpts) {
   setupDatabasesEndpoints([MOCK_DATABASE]);
@@ -171,6 +175,7 @@ function setup({
       runQuestionQuery={runQuestionQuery}
       setQueryBuilderMode={setQueryBuilderMode}
       modelsFilterList={modelsFilterList}
+      requiredFilter={requiredFilter}
     />,
   );
 
@@ -191,7 +196,43 @@ function createSummarizedQuestion(type: CardType) {
   );
 }
 
+function createRequiredFilterQuestion(ordersOpts?: Partial<Table>) {
+  const { question } = createNewRequiredFilterQuestion(ordersOpts);
+  return { question, requiredFilter: getRequiredFilterState(question, null) };
+}
+
 describe("Notebook", () => {
+  describe("required filter", () => {
+    it("asks for a value and blocks Visualize when the rule has no default value", async () => {
+      setup({
+        ...createRequiredFilterQuestion({ required_filter_default: null }),
+        hasVisualizeButton: true,
+      });
+
+      const step = screen.getByTestId("step-filter-0-0");
+      expect(
+        within(step).getByText("Add a filter on Created At (required)"),
+      ).toBeInTheDocument();
+      const visualize = screen.getByRole("button", { name: "Visualize" });
+      expect(visualize).toBeDisabled();
+      await userEvent.hover(visualize);
+      expect(
+        await screen.findByText(
+          "Pick a value for Created At to run this question",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("cannot remove the filter step that holds the required filter", () => {
+      setup({ ...createRequiredFilterQuestion(), hasVisualizeButton: true });
+
+      const step = screen.getByTestId("step-filter-0-0");
+      expect(
+        within(step).queryByLabelText("Remove step"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it.each<CardType>(["question", "model"])(
     "should have regular copy for the summarize step for %s queries",
     (type) => {

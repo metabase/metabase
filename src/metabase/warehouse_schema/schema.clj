@@ -4,6 +4,7 @@
    [metabase.driver :as driver]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.schema :as models.schema]
@@ -366,6 +367,11 @@
    :points_of_interest_set  :boolean
    :data_layer_set          [:boolean {:default false}]
    :data_source_set         [:boolean {:default false}]
+   :required_filter_field_id ::lib.schema.id/field
+   :required_filter_default :map
+   :required_filter_set_at  ms/TemporalInstant
+   :required_filter_set     [:boolean {:default false}]
+   :default_segment_id      ::lib.schema.id/segment
    :table                   [:ref ::table]
    :collection              :metabase.collections.schema/collection-or-root
    :serdes/meta             ::models.schema/external-meta})
@@ -376,8 +382,11 @@
    table-user-settings-properties
    {:optional         [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
                        :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
-                       :show_in_getting_started :data_authority :is_published :collection_id :table :collection]
-    :optional-not-nil [:id :description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
+                       :show_in_getting_started :data_authority :is_published :collection_id :table :collection
+                       :required_filter_field_id :required_filter_default :required_filter_set_at
+                       :default_segment_id]
+    :optional-not-nil [:id :description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set
+                       :required_filter_set]}))
 
 (mr/def ::table-user-settings.update
   "What an update of a TableUserSettings takes: its `:id` and the columns of `:metabase_table_user_settings` to
@@ -387,8 +396,11 @@
    {:required         [:id]
     :optional         [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
                        :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
-                       :show_in_getting_started :data_authority :is_published :collection_id]
-    :optional-not-nil [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
+                       :show_in_getting_started :data_authority :is_published :collection_id
+                       :required_filter_field_id :required_filter_default :required_filter_set_at
+                       :default_segment_id]
+    :optional-not-nil [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set
+                       :required_filter_set]}))
 
 (mr/def ::table-user-settings.create
   "What a caller gives to create a TableUserSettings: the columns of an update without the `:id`, and its Table."
@@ -397,8 +409,11 @@
    {:required         [:table_id]
     :optional         [:created_at :updated_at :display_name :description :entity_type :caveats :points_of_interest
                        :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
-                       :data_authority :is_published :collection_id]
-    :optional-not-nil [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
+                       :data_authority :is_published :collection_id
+                       :required_filter_field_id :required_filter_default :required_filter_set_at
+                       :default_segment_id]
+    :optional-not-nil [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set
+                       :required_filter_set]}))
 
 (def ^:private table-properties
   "The schema of each property of a Table, with the keys that hydration and serialization add."
@@ -431,6 +446,10 @@
    :owner_email             :string
    :owner_user_id           ::lib.schema.id/user-or-older-export-id
    :transform_target        :boolean
+   :required_filter_field_id ::lib.schema.id/field
+   :required_filter_default :map
+   :required_filter_set_at  ms/TemporalInstant
+   :default_segment_id      ::lib.schema.id/segment
    :unique_table_helper     :string
    :db                      [:ref :metabase.warehouses.schema/database]
    :fields                  [:sequential ::field]
@@ -456,7 +475,8 @@
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
                :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
                :transform_target :unique_table_helper :db :fields :transform :collection :can_query :can_write
-               :owner]}))
+               :owner :required_filter_field_id :required_filter_default :required_filter_set_at
+               :default_segment_id]}))
 
 (mr/def ::table.update
   "What an update of a Table takes: its `:id` and the columns of `:metabase_table` to change, each optional."
@@ -467,7 +487,8 @@
                :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
                :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-               :transform_target]}))
+               :transform_target :required_filter_field_id :required_filter_default
+               :required_filter_set_at]}))
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."
@@ -478,7 +499,8 @@
                :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
                :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-               :transform_target]}))
+               :transform_target :required_filter_field_id :required_filter_default
+               :required_filter_set_at]}))
 
 (mr/def ::external-dimension
   "A Dimension as serialization writes it, with portable references in place of ids."
@@ -566,11 +588,12 @@
   "A TableUserSettings as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    table-user-settings-properties
-    {:required [:table_id :description_set :data_layer_set :data_source_set]
+    (assoc table-user-settings-properties :required_filter_default ::lib.schema.metadata/table.required-filter-default)
+    {:required [:table_id :description_set :data_layer_set :data_source_set :required_filter_set]
      :optional [:display_name :description :entity_type :caveats :points_of_interest :data_layer :data_source
                 :owner_email :owner_user_id :field_order :show_in_getting_started :data_authority :is_published
-                :collection_id :serdes/meta]})])
+                :collection_id :serdes/meta :required_filter_field_id :required_filter_default
+                :default_segment_id]})])
 
 (mr/def ::external-table
   "A Table as serialization writes it, with portable references in place of ids."
@@ -580,7 +603,9 @@
     (mu/map-of
      (assoc table-properties
             :deactivated_at ::models.schema/external-date
-            :archived_at    ::models.schema/external-date)
+            :archived_at    ::models.schema/external-date
+            :required_filter_default ::lib.schema.metadata/table.required-filter-default)
      {:required [:name :active :db_id :show_in_getting_started :is_upload :field_order :data_authority :data_layer]
       :optional [:description :entity_type :display_name :schema :points_of_interest :caveats :database_require_filter
-                 :deactivated_at :archived_at :is_writable :data_source :owner_email :owner_user_id :serdes/meta]})]])
+                 :deactivated_at :archived_at :is_writable :data_source :owner_email :owner_user_id :serdes/meta
+                 :required_filter_field_id :required_filter_default]})]])

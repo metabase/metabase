@@ -1,7 +1,11 @@
 (ns metabase.warehouse-schema.models.table-user-settings-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
@@ -190,3 +194,122 @@
         (is (= {:settings nil, :table :ingested}
                {:settings (t2/select-one-fn :data_authority :model/TableUserSettings :table_id table-id)
                 :table    (t2/select-one-fn :data_authority :model/Table :id table-id)}))))))
+
+(deftest required-filter-and-default-segment-test
+  (let [rule {:type "relative-date" :value -30 :unit "day"}]
+    (mt/with-temp [:model/Table   {table-id :id :as table} {}
+                   :model/Field   {field-id :id}           {:table_id table-id :base_type :type/DateTime}
+                   :model/Segment {segment-id :id}         {:table_id table-id}]
+      (table-user-settings/upsert-table-user-settings!
+       table {:required_filter_field_id field-id
+              :required_filter_default  rule
+              :required_filter_set_at   (t/offset-date-time)
+              :default_segment_id       segment-id})
+      (testing "the Table row holds the required filter"
+        (is (=? {:required_filter_field_id field-id :required_filter_default rule :required_filter_set_at some?}
+                (user-table table-id))))
+      (testing "the settings hold the required filter and the default segment, which the Table row does not"
+        (is (=? {:required_filter_field_id field-id :required_filter_default rule :required_filter_set_at some?
+                 :default_segment_id segment-id}
+                (t2/select-one :model/TableUserSettings :table_id table-id)))
+        (is (not (contains? (user-table table-id) :default_segment_id)))))))
+
+(deftest required-filter-in-worktree-test
+  (when config/ee-available?
+    (let [rule {:type "relative-date" :value -7 :unit "day"}]
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Table {table-id :id} {}
+                       :model/Field {field-id :id} {:table_id table-id :base_type :type/DateTime}]
+          (mdb/with-worktree-scope worktree-id
+            (table-user-settings/upsert-table-user-settings!
+             (t2/select-one :model/Table :id table-id)
+             {:required_filter_field_id field-id
+              :required_filter_default  rule
+              :required_filter_set_at   (t/offset-date-time)})
+            (testing "a worktree reads the required filter it set through v_worktree_table"
+              (is (=? {:required_filter_field_id field-id :required_filter_default rule :required_filter_set_at some?}
+                      (user-table table-id)))))
+          (testing "the main app's Table is as it was"
+            (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                    (user-table table-id)))))))))
+
+(deftest required-filter-in-worktree-after-field-deleted-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Table {table-id :id} {}
+                     :model/Field {main-field :id} {:table_id table-id :base_type :type/DateTime}
+                     :model/Field {worktree-field :id} {:table_id table-id :base_type :type/DateTime}]
+        (t2/update! :model/Table :id table-id {:required_filter_field_id main-field})
+        (mdb/with-worktree-scope worktree-id
+          (table-user-settings/upsert-table-user-settings!
+           (t2/select-one :model/Table :id table-id)
+           {:required_filter_field_id worktree-field
+            :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+            :required_filter_set_at   (t/offset-date-time)})
+          ;; a delete that bypasses the Field write function, as in another remote sync worktree, where
+          ;; ON DELETE SET NULL clears only the required field
+          (t2/delete! :model/Field :id worktree-field)
+          (testing "a worktree whose own required field is deleted has no rule, not the rule of the main app"
+            (is (=? {:required_filter_field_id nil
+                     :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+                     :required_filter_set_at   some?}
+                    (user-table table-id))))
+          (testing "the main app keeps its rule"
+            (mdb/with-default-worktree-scope
+              (is (= main-field (:required_filter_field_id (user-table table-id)))))))))))
+
+(deftest required-filter-clear-import-test
+  (mt/with-temp [:model/Table {table-id :id :as table} {}
+                 :model/Field {field-id :id}           {:table_id table-id :base_type :type/DateTime}]
+    (let [set-rule! #(table-user-settings/upsert-table-user-settings!
+                      table {:required_filter_field_id field-id
+                             :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+                             :required_filter_set_at   (t/offset-date-time)})]
+      (set-rule!)
+      (table-user-settings/upsert-table-user-settings!
+       table {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil})
+      (let [cleared (first (serialization/export-batch
+                            :model/TableUserSettings
+                            [(t2/select-one :model/TableUserSettings :table_id table-id)]))]
+        (set-rule!)
+        (testing "an import of only the settings that clear the rule clears it on the Table"
+          (is (= field-id (:required_filter_field_id (user-table table-id))))
+          (serialization/load :model/TableUserSettings [cleared])
+          (is (=? {:required_filter_set true :required_filter_field_id nil :required_filter_set_at nil}
+                  (t2/select-one :model/TableUserSettings :table_id table-id)))
+          (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                  (user-table table-id))))))))
+
+(deftest required-filter-set-at-import-test
+  (mt/with-temp [:model/Table {table-id :id :as table} {}
+                 :model/Field {field-id :id}           {:table_id table-id :base_type :type/DateTime}]
+    (table-user-settings/upsert-table-user-settings!
+     table {:required_filter_field_id field-id
+            :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+            :required_filter_set_at   (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0))})
+    (let [set-ats #(vector (t2/select-one-fn :required_filter_set_at :model/TableUserSettings :table_id table-id)
+                           (:required_filter_set_at (user-table table-id)))
+          entity  (first (serialization/export-batch
+                          :model/TableUserSettings
+                          [(t2/select-one :model/TableUserSettings :table_id table-id)]))
+          stored  (set-ats)]
+      (testing "an import of the settings that keeps the required filter field keeps the time it was set, on the Table too"
+        (serialization/load :model/TableUserSettings [entity])
+        (is (= stored (set-ats))))
+      (testing "an import of the settings that sets the field sets the time to the import time, on the Table too"
+        (table-user-settings/upsert-table-user-settings!
+         table {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil})
+        (let [before (t/minus (t/offset-date-time) (t/seconds 1))]
+          (serialization/load :model/TableUserSettings [entity])
+          (is (=? [#(t/after? % before) #(t/after? % before)] (set-ats))))))))
+
+(deftest default-segment-change-skips-publication-check-test
+  (mt/with-temp [:model/Table      {table-id :id :as table} {}
+                 :model/Segment    {segment-id :id}         {:table_id table-id}
+                 :model/Collection {collection-id :id}      {}]
+    (table-user-settings/upsert-table-user-settings! table {:caveats "c"})
+    ;; A settings row that is in a Collection without being published, which only a write that skips the model can make.
+    (t2/update! :metabase_table_user_settings :table_id table-id {:is_published false :collection_id collection-id})
+    (testing "a change of the default segment does not check the publication the change leaves as it is"
+      (table-user-settings/upsert-table-user-settings! table {:default_segment_id segment-id})
+      (is (= segment-id (t2/select-one-fn :default_segment_id :model/TableUserSettings :table_id table-id))))))

@@ -31,7 +31,8 @@ import { getInitialEditorHeight } from "metabase/querying/components/NativeQuery
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
 import { SnippetSidebar } from "metabase/querying/components/SnippetSidebar";
 import { MODAL_TYPES } from "metabase/querying/constants";
-import { connect, useDispatch } from "metabase/redux";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
+import { connect, useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
 import { Box, Button, Flex, Icon, Tooltip } from "metabase/ui";
@@ -70,6 +71,7 @@ import {
   getIsResultDirty,
   getMetadataDiff,
   getOriginalQuestion,
+  getRequiredFilterState,
   getResultsMetadata,
   getVisualizationSettings,
   isResultsMetadataDirty,
@@ -318,6 +320,11 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     isShowingListViewConfiguration,
     rawSeries,
   } = props;
+
+  const requiredFilter = useSelector(getRequiredFilterState);
+  const editedQuestionId = getPreExistingQuestionId(
+    useSelector(getOriginalQuestion),
+  );
 
   const dispatch = useDispatch();
   const visualizationResultProps = useVisualizationResultQBProps();
@@ -732,6 +739,8 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
               // @ts-expect-error TODO: Fix types in DatasetQueryEditor
               <DatasetQueryEditor
                 {...props}
+                requiredFilter={requiredFilter}
+                editedQuestionId={editedQuestionId}
                 isActive={isEditingQuery}
                 height={editorHeight}
                 availableHeight={height}

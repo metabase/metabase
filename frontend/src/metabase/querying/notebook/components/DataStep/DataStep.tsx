@@ -29,7 +29,7 @@ export const DataStep = ({
   color,
   updateQuery,
 }: NotebookStepProps) => {
-  const { dataPickerOptions } = useNotebookContext();
+  const { dataPickerOptions, requiredFilter } = useNotebookContext();
   const { question, stageIndex } = step;
   const table = getPrimarySourceMetadata(query) ?? undefined;
   const [isOpened, setIsOpened] = useState(() => !table && !readOnly);
@@ -49,7 +49,13 @@ export const DataStep = ({
     table: Lib.TableMetadata | Lib.CardMetadata,
     metadataProvider: Lib.MetadataProvider,
   ) => {
-    const newQuery = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
+    const tableQuery = Lib.queryFromTableOrCardMetadata(
+      metadataProvider,
+      table,
+    );
+    const newQuery = requiredFilter
+      ? Lib.applyNewQueryDefaults(tableQuery).query
+      : tableQuery;
     const newAggregations = Lib.aggregations(newQuery, stageIndex);
     if (isMetric && newAggregations.length === 0) {
       await updateQuery(Lib.aggregateByCount(newQuery, stageIndex));

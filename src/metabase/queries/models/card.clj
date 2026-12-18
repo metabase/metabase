@@ -1829,6 +1829,35 @@
   (check-field-filter-fields-are-from-correct-database
    (into [] (keep #(when (:dataset_query %) {:dataset_query (lib-be/normalize-query (:dataset_query %))})) rows)))
 
+(defn- required-filter-violations
+  "The violation of Lib's `required-filter-violation` of each of `queries`, in order, nil for a query with no violation.
+  A query that does not start from a Table reads nothing, and the queries of one Database share one metadata provider,
+  so that each Table is read once."
+  [queries]
+  (lib-be/with-metadata-provider-cache
+    (mapv (fn [query]
+            (when (:source-table (lib-be/query-first-stage query))
+              (when-let [query (not-empty (lib-be/normalize-query (dissoc query :lib/metadata)))]
+                (lib/required-filter-violation query))))
+          queries)))
+
+(defn- check-required-filters
+  "Throw the error of Lib's `required-filter-violation-error` for the first of `queries`, each a query and the stored
+  Card it replaces or nil, that breaks this rule:
+
+  - a query that starts from a Table with a required filter in effect has a first-stage filter on the required field,
+    unless its stored Card is pre-existing for the Table"
+  [queries]
+  (when-let [violation (some (fn [[violation before]]
+                               (when (and violation
+                                          (not (lib-be/pre-existing-question? (:table violation)
+                                                                              (:created_at before)
+                                                                              (:dataset_query before))))
+                                 violation))
+                             (map vector (required-filter-violations (mapv first queries)) (map second queries)))]
+    (analytics/inc! :metabase-required-filter/rejections {:source "question-save"})
+    (throw (lib/required-filter-violation-error violation (perms/sandbox-keeps-field? (:field violation))))))
+
 (defn- insert-cards!
   "Inserts `rows`, the checked new Cards of one batch, and what depends on them, and returns the new Cards."
   [rows]
@@ -1840,17 +1869,20 @@
 
 (defn- create-card-batch!
   "Checks and inserts the Cards of `batch`, up to one partition of the call, and returns the new Cards."
-  [batch importing?]
+  [batch importing? check-required-filters?]
   (let [rows       (cond->> batch importing? (mapv queries.serialization/new-card-row))
         dashboards (queries.db/dashboards-for-placement (into #{} (keep :dashboard_id) rows))
         rows       (derive-new-card-rows rows dashboards)
         placement  (load-placement rows dashboards)]
     (check-new-cards rows placement)
+    (when check-required-filters?
+      (check-required-filters (mapv (fn [row] [(:dataset_query row) nil]) rows)))
     (insert-cards! rows)))
 
 (mu/defn create-cards! :- [:sequential :map]
   "Create a Card from each of `rows` and return the new Cards in order, after checking that each can go where it is
-  put and that its Field filters are on Fields of its Database, a user's write computing the result metadata of each
+  put and that its Field filters are on Fields of its Database, a user's write that is not a copy (`:copy?` in `opts`)
+  checking the required filter of the Table its query starts from, a user's write computing the result metadata of each
   query first and saving what is not ready soon enough afterwards on one background thread, and publishing the
   creation of the Cards as the last step."
   ([rows :- [:sequential ::queries.schema/card.create]]
@@ -1858,13 +1890,14 @@
   ([rows :- [:sequential ::queries.schema/card.create]
     opts :- :metabase.events.schema/write-opts]
    (let [importing?     (= :import (:writer opts))
+         check-filters? (not (or (:writer opts) (:copy? opts)))
          rows           (cond->> rows
                           (not importing?) (mapv new-row-with-defaults))
          [rows futures] (if (nil? (:writer opts))
                           (assoc-new-result-metadata rows)
                           [(vec rows) {}])
          cards          (t2/with-transaction [_conn]
-                          (let [cards (into [] (mapcat #(create-card-batch! % importing?))
+                          (let [cards (into [] (mapcat #(create-card-batch! % importing? check-filters?))
                                             (partition-all mdb/create-partition-size rows))]
                             (when (seq cards)
                               (events/publish-event! :event/card-create (events/create-event cards opts)))
@@ -2444,6 +2477,12 @@
         entries     (card-entries (cond->> updates (= :import (:writer opts)) (import-updates id->stored)) id->stored)
         placement   (load-update-placement entries)
         _           (check-card-updates entries placement)
+        _           (when (nil? (:writer opts))
+                      (check-required-filters (into []
+                                                    (keep (fn [{:keys [before changes]}]
+                                                            (when (contains? changes :dataset_query)
+                                                              [(:dataset_query changes) before])))
+                                                    entries)))
         id->updated (write-card-updates! entries opts)]
     {:updates     (into []
                         (keep (fn [{:keys [before changes]}] (when (seq changes) (assoc changes :id (:id before)))))
@@ -2461,9 +2500,10 @@
 
 (mu/defn update-cards! :- :nil
   "Apply `updates`, each the `:id` of a Card with the columns to give it, which may differ from one to the next, after
-  checking that each can go where it is put, in one pass that reads the Cards, what their changes need to know and
-  the rows that depend on them together and writes the Cards that get the same changes with one statement, publishing
-  the event of the writes as the last step with the `:context` of `opts`, such as
+  checking that each can go where it is put and, on a user's write, that a changed query has a filter on the required
+  field of the Table it starts from unless the Card is pre-existing for that Table, in one pass that reads the Cards,
+  what their changes need to know and the rows that depend on them together and writes the Cards that get the same
+  changes with one statement, publishing the event of the writes as the last step with the `:context` of `opts`, such as
   `{:archived-with [:model/Dashboard 1]}` for the Cards that the archive of Dashboard 1 carries."
   ([updates :- [:sequential ::queries.schema/card.update]]
    (update-cards! updates nil))

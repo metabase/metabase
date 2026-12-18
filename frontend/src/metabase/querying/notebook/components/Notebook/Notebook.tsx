@@ -1,8 +1,10 @@
 import type { DataPickerValue } from "metabase/common/components/Pickers/DataPicker";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { useDispatch } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { Box } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
+import type { CardId } from "metabase-types/api";
 
 import type {
   NotebookDataPickerOptions,
@@ -29,6 +31,8 @@ export type NotebookProps = {
   readOnly?: boolean;
   modelsFilterList?: DataPickerValue["model"][];
   dataPickerOptions?: NotebookDataPickerOptions;
+  requiredFilter?: RequiredFilterState;
+  editedQuestionId?: CardId;
 };
 
 export const Notebook = ({
@@ -44,6 +48,8 @@ export const Notebook = ({
   setQueryBuilderMode,
   modelsFilterList,
   dataPickerOptions,
+  requiredFilter,
+  editedQuestionId,
 }: NotebookProps) => {
   const dispatch = useDispatch();
 
@@ -59,6 +65,8 @@ export const Notebook = ({
     <NotebookProvider
       modelsFilterList={modelsFilterList}
       dataPickerOptions={dataPickerOptions}
+      requiredFilter={requiredFilter}
+      editedQuestionId={editedQuestionId}
     >
       <Box pos="relative" p={{ base: "1rem", sm: "2rem" }}>
         <NotebookStepList
@@ -73,6 +81,7 @@ export const Notebook = ({
             isDirty={isDirty}
             isRunnable={isRunnable}
             isResultDirty={isResultDirty}
+            requiredFilterViolation={requiredFilter?.violation}
             updateQuestion={updateQuestion}
             runQuestionQuery={runQuestionQuery}
             setQueryBuilderMode={setQueryBuilderMode}

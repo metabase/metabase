@@ -4,7 +4,8 @@ import type { Database, DatabaseId, InitialSyncStatus } from "./database";
 import type { DatasetData } from "./dataset";
 import type { Field, FieldId } from "./field";
 import type { Measure } from "./measure";
-import type { Segment } from "./segment";
+import type { DateTimeAbsoluteUnit } from "./query";
+import type { Segment, SegmentId } from "./segment";
 import type { Transform } from "./transform";
 import type { UserId, UserInfo } from "./user";
 
@@ -64,6 +65,25 @@ export type Table = {
 
   collection?: Collection | null;
   can_write?: boolean;
+
+  required_filter_field_id?: FieldId | null;
+  required_filter_default?: TableRequiredFilterDefault | null;
+  required_filter_set_at?: string | null;
+  default_segment_id?: SegmentId | null;
+};
+
+export type TableRequiredFilterDefaultUnit =
+  | "millisecond"
+  | "second"
+  | DateTimeAbsoluteUnit;
+
+export type TableRequiredFilterDefault = {
+  type: "relative-date";
+  value: number;
+  unit: TableRequiredFilterDefaultUnit;
+  offset_value?: number;
+  offset_unit?: TableRequiredFilterDefaultUnit;
+  include_current?: boolean;
 };
 
 export type TableOwner = Pick<
@@ -149,6 +169,9 @@ export interface UpdateTableRequest {
   owner_email?: string | null;
   owner_user_id?: UserId | null;
   collection_id?: CollectionId | null;
+  required_filter_field_id?: FieldId | null;
+  required_filter_default?: TableRequiredFilterDefault | null;
+  default_segment_id?: SegmentId | null;
 }
 
 export interface UpdateTableListRequest {

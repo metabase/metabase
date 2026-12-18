@@ -38,3 +38,7 @@ owner_email:
   unexpected: true
 owner_user_id:
   unexpected: true
+required_filter_default:
+  unexpected: true
+required_filter_field_id:
+  unexpected: true

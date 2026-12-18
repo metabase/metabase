@@ -16,6 +16,11 @@
   [field-id :- ::lib.schema.id/field]
   (t2/select-one :model/Field :id field-id))
 
+(mu/defn segment
+  "The Segment with `segment-id`, or nil."
+  [segment-id :- ::lib.schema.id/segment]
+  (t2/select-one :model/Segment :id segment-id))
+
 (mu/defn fields-by-ids
   "The Fields with `field-ids`."
   [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]

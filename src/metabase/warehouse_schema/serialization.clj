@@ -2,6 +2,7 @@
   "The SerDes of Fields, their Dimensions, FieldValues and user settings, and the user settings of Tables."
   (:require
    [clojure.string :as str]
+   [java-time.api :as t]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]))
 
@@ -76,9 +77,9 @@
         entities))
 
 (defn table-import-dependencies
-  "The Database each of the Table `entities` depends on."
+  "The Database, and the required filter Field, if any, each of the Table `entities` depends on."
   [entities]
-  (column-dependencies {:db_id :model/Database} entities))
+  (column-dependencies {:db_id :model/Database, :required_filter_field_id :model/Field} entities))
 
 (defn field-import-dependencies
   "The Table, parent Field and foreign key target each of the Field `entities` depends on."
@@ -104,6 +105,26 @@
   (column-dependencies {:field_id :model/Field, :fk_target_field_id :model/Field} entities))
 
 (defn table-user-settings-import-dependencies
-  "The Table and the Collection, if any, each of the TableUserSettings `entities` depends on."
+  "The Table, and the Collection, the required filter Field and the default Segment, if any, each of the
+  TableUserSettings `entities` depends on."
   [entities]
-  (column-dependencies {:table_id :model/Table, :collection_id :model/Collection} entities))
+  (column-dependencies {:table_id                 :model/Table
+                        :collection_id            :model/Collection
+                        :required_filter_field_id :model/Field
+                        :default_segment_id       :model/Segment}
+                       entities))
+
+(defn stamp-required-filter-set-at
+  "The load `items` of Tables or TableUserSettings, each `:row` with its `required_filter_set_at`, which serialization
+  does not export: the import time when the row sets or changes the required filter field, the stored time when it
+  keeps the field, and nil when it has none."
+  [items]
+  (let [now (t/offset-date-time)]
+    (mapv (fn [{:keys [row local] :as item}]
+            (let [field-id (:required_filter_field_id row)]
+              (assoc-in item [:row :required_filter_set_at]
+                        (cond
+                          (nil? field-id)                                nil
+                          (= field-id (:required_filter_field_id local)) (:required_filter_set_at local)
+                          :else                                          now))))
+          items)))

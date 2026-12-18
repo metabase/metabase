@@ -521,7 +521,9 @@
   [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
    :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
    :data_authority :is_published :collection_id :description_set
-   :data_layer_set :data_source_set])
+   :data_layer_set :data_source_set :required_filter_set :required_filter_field_id :required_filter_default
+   :required_filter_set_at
+   :default_segment_id])
 
 (mu/defn table-user-settings
   "The TableUserSettings of the ::warehouse-schema.schema/table with `table-id`, or nil (also for a nil `table-id`,
@@ -833,6 +835,13 @@
                                                collection-ids))
         root      (delay (collection.root/hydrated-root-collection))]
     (update-vals published #(if % (get by-id %) @root))))
+
+(mu/defn table-ids-requiring-filters-on-fields :- [:maybe [:set ::lib.schema.id/table]]
+  "The ids of the Tables whose settings require a filter on one of the Fields with `field-ids`, nil when there are
+  none."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched-set #(t2/select-fn-set :table_id :model/TableUserSettings :required_filter_field_id [:in %])
+                             field-ids))
 
 (mu/defn tables-by-ids :- [:map-of ::lib.schema.id/table :map]
   "The Tables with `table-ids`, by id."

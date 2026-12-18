@@ -18,6 +18,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.audit :as warehouse-schema.audit]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
@@ -44,7 +45,8 @@
                      mi/transform-keyword
                      (partial mi/assert-optional-enum table/data-sources)
                      (some-fn keyword identity))
-   :data_authority  table/transform-data-authority})
+   :data_authority  table/transform-data-authority
+   :required_filter_default mi/transform-json})
 
 (doto :model/TableUserSettings
   (derive :metabase/model)
@@ -86,7 +88,7 @@
 (t2/define-before-update :model/TableUserSettings
   [settings]
   (let [changes (t2/changes settings)]
-    (when (some #(contains? changes %) user-settings/settings-only-table-columns)
+    (when (some #(contains? changes %) user-settings/publication-columns)
       (check-publication settings))
     (with-set-flags settings changes changes)))
 
@@ -280,6 +282,13 @@
           (user-settings-writes/publish-writes! writes writes-spec)
           (count table-ids))))))
 
+(defmethod field/clear-for-deleted-fields! :model/TableUserSettings
+  [_model field-ids]
+  (when-let [table-ids (warehouse-schema.db/table-ids-requiring-filters-on-fields field-ids)]
+    (upsert-table-user-settings-for-tables! table-ids {:required_filter_field_id nil
+                                                       :required_filter_default  nil
+                                                       :required_filter_set_at   nil})))
+
 (defn- valid-field-order?
   "Field ordering is valid if all the fields from a given table are present and only from that table."
   [table field-ordering]
@@ -359,7 +368,8 @@
    :track-redacted [:caveats :caveats_set :collection_id :data_authority :data_layer :data_layer_set :data_source
                     :data_source_set :description :description_set :display_name :entity_type :field_order
                     :is_published :owner_email :owner_user_id :points_of_interest :points_of_interest_set
-                    :show_in_getting_started]
+                    :show_in_getting_started :required_filter_set :required_filter_field_id
+                    :required_filter_default :required_filter_set_at :default_segment_id]
    :skip           []
    :topics         {}
    :subject        (fn [{:keys [object previous-object]}]
@@ -367,6 +377,8 @@
    :moments        [{:topic :table-publish, :when warehouse-schema.audit/published?
                      :details warehouse-schema.audit/moment-details}
                     {:topic :table-unpublish, :when warehouse-schema.audit/unpublished?
+                     :details warehouse-schema.audit/moment-details}
+                    {:topic :table-filter-settings-update, :when warehouse-schema.audit/filter-settings-changed?
                      :details warehouse-schema.audit/moment-details}]})
 
 (defn- import-data-authorities
@@ -383,17 +395,22 @@
    :copy                [:display_name :description :entity_type :field_order :caveats
                          :points_of_interest :show_in_getting_started :data_source :data_layer
                          :owner_email :is_published :description_set :data_layer_set
-                         :data_source_set]
-   :skip                [:caveats_set :points_of_interest_set]
+                         :data_source_set :required_filter_set :required_filter_default]
+   :skip                [:caveats_set :points_of_interest_set :required_filter_set_at]
    :defaults            {:description_set     false
                          :data_layer_set      false
-                         :data_source_set     false}
-   :transform           {:collection_id  (serialization/fk-transform :model/Collection)
-                         :owner_user_id  serialization/user-transform
-                         :table_id       serialization/table-transform
-                         :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
+                         :data_source_set     false
+                         :required_filter_set false}
+   :transform           {:collection_id            (serialization/fk-transform :model/Collection)
+                         :owner_user_id            serialization/user-transform
+                         :table_id                 serialization/table-transform
+                         :data_authority           {:export serialization/export-unchanged
+                                                    :import import-data-authorities}
+                         :required_filter_field_id serialization/field-transform
+                         :default_segment_id       (serialization/fk-transform :model/Segment)}
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
+   :before-load         warehouse-schema.serialization/stamp-required-filter-set-at
    :insert!             create-table-user-settings!
    :update!             #(do (update-table-user-settings! %) %)
    :delete!             delete-table-user-settings!

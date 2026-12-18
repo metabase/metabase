@@ -7,6 +7,37 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `PUT /api/table/:id` and `PUT /api/table/by-name` accept `required_filter_field_id`, `required_filter_default` and
+  `default_segment_id`. `required_filter_default` is `{"type": "relative-date", "value": -30, "unit": "day"}`, where
+  `unit` is a datetime interval unit. The default can also hold `offset_value` and `offset_unit`, together, or
+  `include_current`, but not both an offset and `include_current`. These endpoints return `400 Bad Request` for a
+  required field that is inactive, sensitive, retired or on another table, for a default segment that is archived or on
+  another table, for a default of another type, with a missing part, with only one part of an offset or with an offset
+  and `include_current`, and for a default without a required field or on a field that is not a date or datetime field.
+  `null` clears the required field or the default segment. Clearing the required field, or deleting its field, also
+  clears the default.
+  Table responses, such as `GET /api/table/:id`, `GET /api/table/:id/query_metadata`, `GET /api/database/:id/metadata`
+  and the Tables of `GET /api/database` and `GET /api/database/:id` with `include=tables`, return these keys and
+  `required_filter_set_at`, the time the server last set or changed the required field. They return a
+  `default_segment_id` of `null` while the default segment is archived. They return a `required_filter_field_id` and
+  a `required_filter_default` of `null` to a user whose column sandbox hides the required field. `PUT /api/table` does
+  not accept the new keys.
+
+- Endpoints that save a question, model or metric return `400 Bad Request` when the new or changed query starts from a
+  table with a required field and has no first-stage filter on that field. The error message names the table, and the
+  field unless the user's column sandbox hides it. This applies to `POST /api/card`, `PUT /api/card/:id`,
+  Metabot, the MCP tools, and dashboards and documents that create questions. `POST /api/card` with `source_card_id` is
+  checked too. A question created before the table's `required_filter_set_at`, whose stored query starts from that
+  table, is not checked. Copies are not checked: `POST /api/card/:id/copy`, the MCP duplicate tool, dashboard and
+  document copies, and a saved question that a document embeds.
+
+- Endpoints that run a query return `400 Bad Request` when an ad-hoc query starts from a table with a required field and
+  has no first-stage filter on that field. The error message names the table, and the field unless the user's column
+  sandbox hides it. This applies to `POST /api/dataset`, `POST /api/dataset/pivot`, `POST /api/dataset/:export-format`,
+  and the Metabot and MCP query tools. These three dataset endpoints take an optional `question-id` query
+  parameter, the id of the question being edited. The query is not checked when the user can read that question, and the
+  question was created before the table's `required_filter_set_at` with a stored query that starts from that table.
+
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
   these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these

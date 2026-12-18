@@ -1,6 +1,7 @@
 data_layer_set: null
 data_source_set: null
 description_set: null
+required_filter_set: null
 table_id:
 - Fixture Database
 - PUBLIC

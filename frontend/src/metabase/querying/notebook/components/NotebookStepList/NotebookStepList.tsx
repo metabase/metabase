@@ -11,6 +11,7 @@ import type {
   NotebookQueryUpdateOptions,
   OpenSteps,
 } from "../../types";
+import { useRequiredFilterState } from "../Notebook/context";
 import { NotebookStep } from "../NotebookStep";
 
 interface NotebookStepListProps {
@@ -45,6 +46,7 @@ export function NotebookStepList({
   updateQuestion,
   readOnly = false,
 }: NotebookStepListProps) {
+  const requiredFilter = useRequiredFilterState();
   const databaseInfo = Lib.databaseDisplayInfo(question.query());
   const [openSteps, setOpenSteps] = useState<OpenSteps>(
     getInitialOpenSteps(question, readOnly),
@@ -57,8 +59,14 @@ export function NotebookStepList({
     if (!question) {
       return [];
     }
-    return getQuestionSteps(question, databaseInfo ?? undefined, openSteps);
-  }, [databaseInfo, question, openSteps]);
+    return getQuestionSteps(
+      question,
+      databaseInfo ?? undefined,
+      requiredFilter?.violation
+        ? { ...openSteps, "0:filter": true }
+        : openSteps,
+    );
+  }, [databaseInfo, question, openSteps, requiredFilter]);
 
   const handleStepOpen = useCallback((id: INotebookStep["id"]) => {
     setOpenSteps((openSteps) => ({ ...openSteps, [id]: true }));

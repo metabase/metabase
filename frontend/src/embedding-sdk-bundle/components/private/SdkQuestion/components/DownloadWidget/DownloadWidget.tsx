@@ -8,6 +8,7 @@ import {
   useDownloadData,
 } from "metabase/common/components/QuestionDownloadWidget";
 import { useEmbeddingEntityContext } from "metabase/embedding/context";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import type { StackProps } from "metabase/ui";
 import { getComputedSettingsForSeries } from "metabase/viz-core";
 
@@ -26,7 +27,8 @@ const DownloadWidgetInner = ({
   ...rest
 }: DownloadWidgetProps &
   Pick<UseDownloadDataParams, "question" | "result">) => {
-  const { withDownloads, parameterValues } = useSdkQuestionContext();
+  const { withDownloads, parameterValues, originalQuestion } =
+    useSdkQuestionContext();
   const { token } = useEmbeddingEntityContext();
 
   const visualizationSettings = useMemo(
@@ -51,6 +53,7 @@ const DownloadWidgetInner = ({
     token,
     params,
     visualizationSettings,
+    editedQuestionId: getPreExistingQuestionId(originalQuestion),
   });
 
   return (

@@ -15,6 +15,10 @@ import {
   getRowName,
   getTableQuery,
 } from "metabase/detail-view/utils";
+import {
+  RequiredFilterEmptyState,
+  withRequiredFilterDefault,
+} from "metabase/querying/required-filter";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setDetailView } from "metabase/redux/app";
 import { useParams } from "metabase/router";
@@ -37,11 +41,15 @@ export function TableDetailPage() {
   const { data: tableForeignKeys } = useListTableForeignKeysQuery(tableId);
 
   const tableQuery = useSelector((state) => getTableQuery(state, table));
+  const tableQueryWithDefault = useMemo(
+    () => (tableQuery ? withRequiredFilterDefault(tableQuery) : undefined),
+    [tableQuery],
+  );
   const objectQuery = useMemo(() => {
-    return tableQuery && table
-      ? filterByPk(tableQuery, table.fields ?? [], rowId)
+    return tableQueryWithDefault?.type === "query" && table
+      ? filterByPk(tableQueryWithDefault.query, table.fields ?? [], rowId)
       : undefined;
-  }, [rowId, table, tableQuery]);
+  }, [rowId, table, tableQueryWithDefault]);
 
   const {
     data: dataset,
@@ -77,6 +85,15 @@ export function TableDetailPage() {
     dispatch(setDetailView(null));
   });
 
+  if (table && tableQueryWithDefault?.type === "needs-value") {
+    return (
+      <RequiredFilterEmptyState
+        query={tableQueryWithDefault.query}
+        violation={tableQueryWithDefault.violation}
+      />
+    );
+  }
+
   if (!table || !dataset || !row || error || isLoading) {
     const rowError = !row && !isLoading ? t`Row not found` : undefined;
 
@@ -93,6 +110,11 @@ export function TableDetailPage() {
       rowId={rowId}
       entityType={table.entity_type}
       tableForeignKeys={tableForeignKeys}
+      defaultFilterName={
+        tableQueryWithDefault?.type === "query"
+          ? tableQueryWithDefault.defaultFilterName
+          : null
+      }
     />
   );
 }

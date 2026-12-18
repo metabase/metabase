@@ -2,8 +2,10 @@ import { useState } from "react";
 import { ResizableBox } from "react-resizable";
 
 import { Notebook } from "metabase/querying/notebook/components/Notebook";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { Box, Flex } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
+import type { CardId } from "metabase-types/api";
 
 import S from "./MetricEditorBody.module.css";
 import { MetricEditorSidebar } from "./MetricEditorSidebar";
@@ -17,6 +19,8 @@ type MetricEditorBodyProps = {
   isDirty: boolean;
   isResultDirty: boolean;
   isRunnable: boolean;
+  requiredFilter?: RequiredFilterState;
+  editedQuestionId?: CardId;
   onChange: (question: Question) => Promise<void>;
   onRunQuery: () => Promise<void>;
 };
@@ -27,6 +31,8 @@ export function MetricEditorBody({
   isDirty,
   isResultDirty,
   isRunnable,
+  requiredFilter,
+  editedQuestionId,
   onChange,
   onRunQuery,
 }: MetricEditorBodyProps) {
@@ -53,6 +59,8 @@ export function MetricEditorBody({
             updateQuestion={onChange}
             runQuestionQuery={onRunQuery}
             hasVisualizeButton={false}
+            requiredFilter={requiredFilter}
+            editedQuestionId={editedQuestionId}
           />
         </Box>
         <MetricEditorSidebar />

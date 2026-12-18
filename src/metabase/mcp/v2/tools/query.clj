@@ -98,7 +98,7 @@
                             "\"stages\":[{\"lib/type\":\"mbql.stage/mbql\",\"source-table\":<TABLE_ID>}]}. "
                             "Use a numeric table ID from browse_data or a numeric card ID in source-card.")])))
       (query-guards/reject-native-query! query)
-      {:query  (-> (v2.queries/execute-representations-query query)
+      {:query  (-> (v2.queries/execute-representations-query query {:required-filter-default? true})
                    (get-in [:structured-output :query])
                    lib/prepare-for-serialization
                    v2.query/strip-caller-keyset-markers)

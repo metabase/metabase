@@ -19,12 +19,14 @@
    [clojure.math.combinatorics :as math.combo]
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -79,12 +81,33 @@
     #{:type/CreationTimestamp} :fail}
    #{:type/Integer}))
 
+(mu/defn apply-query-defaults :- ::ads/query
+  "Adds the starting Table's defaults that the `:query-defaults` of `root` names to `query`. Throws a 400 when the rule
+  has no default value that fits the field, or when the user's column sandbox hides the field, which the default would
+  show. Never throws under `:deferred`, which adds nothing."
+  [query                                                   :- ::ads/query
+   {:keys [query-defaults required-field-visible?] :as _root} :- ::ads/root]
+  (let [violation (when-not (= query-defaults :deferred)
+                    (lib/required-filter-violation query))
+        hidden?   (some-> violation :field ((or required-field-visible? perms/sandbox-keeps-field?)) not)
+        {query       :query
+         needs-value :needs-value} (if hidden?
+                                     {:needs-value violation}
+                                     (case (or query-defaults :new-query)
+                                       :new-query       (lib/apply-new-query-defaults query)
+                                       :required-filter (lib/apply-required-filter-default query)
+                                       :deferred        {:query query}))]
+    (when needs-value
+      (analytics/inc! :metabase-required-filter/rejections {:source "x-ray"})
+      (throw (lib/required-filter-violation-error needs-value (not hidden?))))
+    query))
+
 (mu/defn- add-dataset-query :- [:map
                                 [:dataset_query ::ads/query]]
   "Add the `:dataset_query` key to this metric. Requires both the current metric-definition (from the grounded metric)
   and the database and table ids (from the source object)."
   [{:keys [metric-definition] :as ground-metric-with-dimensions} :- ::ads/grounded-metric
-   {{:keys [database]} :root :keys [source query-filter]} :- ::ads/context]
+   {{:keys [database] :as root} :root :keys [source query-filter]} :- ::ads/context]
   (let [model? (and (mi/instance-of? :model/Card source)
                     (queries/model? source))
         mp     (lib-be/application-database-metadata-provider database)
@@ -94,7 +117,8 @@
                  (reduce lib/aggregate $query (:xrays/aggregations metric-definition))
                  (reduce lib/breakout  $query (:xrays/breakouts metric-definition))
                  (reduce lib/filter    $query (:xrays/filters metric-definition))
-                 (reduce lib/filter    $query (when (not model?) query-filter)))]
+                 (reduce lib/filter    $query (when (not model?) query-filter))
+                 (apply-query-defaults $query root))]
     (assoc ground-metric-with-dimensions :dataset_query query)))
 
 (defn- instantiate-visualization

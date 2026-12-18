@@ -8,6 +8,8 @@ data_layer:
   unexpected: true
 data_source:
   unexpected: true
+default_segment_id:
+  unexpected: true
 description:
   unexpected: true
 display_name:
@@ -23,6 +25,10 @@ owner_email:
 owner_user_id:
   unexpected: true
 points_of_interest:
+  unexpected: true
+required_filter_default:
+  unexpected: true
+required_filter_field_id:
   unexpected: true
 show_in_getting_started:
   unexpected: true

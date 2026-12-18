@@ -35,6 +35,7 @@
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.util :as tools.u]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.core :as qp]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.protocol.mp :as serialization.protocol.mp]
@@ -1271,6 +1272,14 @@
                     :usable-sources usable-sources
                     :status-code    400))))
 
+(defn- apply-visible-required-filter-default
+  "Adds the default of the starting Table's required filter to `query`, unless the current user's column sandbox
+  hides the required field, which the filter would show to them."
+  [query]
+  (if (some-> (lib/required-filter-violation query) :field perms/sandbox-keeps-field? not)
+    query
+    (:query (lib/apply-required-filter-default query))))
+
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
 
@@ -1305,6 +1314,10 @@
        definition can't run on the stage's source ([[incompatible-metrics]]). Any of these
        failing is a retryable `:agent-error?` - success on a query the editor rejects is
        BOT-1442.
+    6.6. With `:required-filter-default?`, add the default of the starting Table's required filter when the query
+       has no filter on the required field ([[apply-visible-required-filter-default]]). With no default value that
+       fits, or a required field that the user's column sandbox hides, add nothing: running the query returns the
+       error of the required filter.
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 
@@ -1317,7 +1330,7 @@
   everything needed. Per the step-14 follow-up, there is also no top-level `database:` in the
   LLM-facing contract: the database is derived from the first stage's source, and a repair
   pass stamps `database:` into the portable form before lib.schema / resolve need it."
-  [external-query]
+  [external-query {:keys [required-filter-default?]}]
   (let [parsed      (try
                       (repr/normalize-stage-keys (repr/external-query->portable external-query))
                       (catch clojure.lang.ExceptionInfo e
@@ -1366,6 +1379,8 @@
             ;; Check sources after schema validation so an incompatible metric produces a retryable error before execution.
             _metrics-ok   (when-let [bad (incompatible-metrics mp pmbql-query)]
                             (throw (metric-source-error mp {:error :incompatible-metric} incompatible-metric-explanation bad)))
+            pmbql-query   (cond-> pmbql-query
+                            required-filter-default? apply-visible-required-filter-default)
             exported-repr (repr.resolve/export-query mp pmbql-query permission-aware-content-store)
             _validated'   (try
                             (repr/validate-query exported-repr)
@@ -1446,12 +1461,15 @@
   agent error's message. Omitting it leaves agent errors with the pipeline's bare statement.
 
   `:preprocess-check?` checks the built query before returning it. Known query errors become
-  agent errors; other preprocessing failures are logged and ignored."
+  agent errors; other preprocessing failures are logged and ignored.
+
+  `:required-filter-default?` adds the default of the starting Table's required filter, for a tool that builds a new
+  query."
   ([external-query]
    (execute-representations-query external-query nil))
-  ([external-query {:keys [recovery-hint preprocess-check?]}]
+  ([external-query {:keys [recovery-hint preprocess-check?] :as opts}]
    (try
-     (u/prog1 (execute-representations-query* external-query)
+     (u/prog1 (execute-representations-query* external-query opts)
        (when preprocess-check?
          (check-query-preprocessing! (get-in <> [:structured-output :query]))))
      (catch clojure.lang.ExceptionInfo e
@@ -1552,7 +1570,8 @@
     (let [chart-type (shared/visualization-chart-type visualization)
           ;; Declared pipeline errors and refusals are recoverable; anything else is `:internal`.
           structured (:structured-output (tools/with-pipeline-errors
-                                           (execute-representations-query query {:preprocess-check? true})))
+                                           (execute-representations-query query {:preprocess-check?        true
+                                                                                 :required-filter-default? true})))
           ;; A query built only to be read needs run_query to read it, so without that the chart is the one way
           ;; the user sees anything and is always shown. Readability reads the app DB, so it is checked only when
           ;; it can change the delivery.

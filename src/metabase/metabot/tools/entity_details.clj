@@ -16,6 +16,7 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
+   [metabase.metabot.tools.shared.required-filter :as shared.required-filter]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.parameters.field-values :as params.field-values]
@@ -698,7 +699,11 @@
                                                       (lib/available-measures table-query))))
                          :segments (when with-segments?
                                      (not-empty (mapv #(convert-measure-or-segment % :filters)
-                                                      (lib/available-segments table-query)))))
+                                                      (lib/available-segments table-query))))
+                         :new_query_rule (some-> table-query
+                                                 (shared.required-filter/table-rule-details
+                                                  #(boolean (seq (context-permission-filter-columns
+                                                                  column-context [%] nil))))))
            (merge related))))))
 
 (defn- fk-related-table-groups

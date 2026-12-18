@@ -101,6 +101,7 @@
    [metabase.lib.ref :as lib.ref]
    [metabase.lib.referenced-columns :as lib.referenced-columns]
    [metabase.lib.remove-replace :as lib.remove-replace]
+   [metabase.lib.required-filter]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -215,6 +216,7 @@
          lib.ref/keep-me
          lib.referenced-columns/keep-me
          lib.remove-replace/keep-me
+         metabase.lib.required-filter/keep-me
          lib.schema/keep-me
          metabase.lib.schema.util/keep-me
          lib.segment/keep-me
@@ -1686,6 +1688,15 @@
   rename-join
   replace-clause
   replace-join]
+ [metabase.lib.required-filter
+  apply-new-query-defaults
+  apply-required-filter-default
+  pre-existing-for-table?
+  pre-existing-question?
+  required-filter-clause?
+  required-filter-violation
+  required-filter-violation-error
+  required-filter-rule]
  [lib.schema
   native-only-query?]
  [metabase.lib.schema.util

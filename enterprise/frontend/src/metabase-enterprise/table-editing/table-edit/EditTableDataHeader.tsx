@@ -2,6 +2,7 @@ import { useDisclosure } from "@mantine/hooks";
 import { t } from "ttag";
 
 import { QuestionFiltersHeader } from "metabase/query_builder";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { Box, Button, Icon, Stack } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
@@ -14,6 +15,7 @@ interface EditTableDataHeaderProps {
   databaseId: number;
   tableId: number;
   question?: Question;
+  requiredFilter?: RequiredFilterState;
   onQuestionChange: (newQuestion: Question) => void;
   onCreate: () => void;
 }
@@ -22,6 +24,7 @@ export const EditTableDataHeader = ({
   databaseId,
   tableId,
   question,
+  requiredFilter,
   onQuestionChange,
   onCreate,
 }: EditTableDataHeaderProps) => {
@@ -55,6 +58,7 @@ export const EditTableDataHeader = ({
           <QuestionFiltersHeader
             expanded={areFiltersExpanded}
             question={question}
+            requiredFilter={requiredFilter}
             updateQuestion={onQuestionChange}
           />
         </Box>

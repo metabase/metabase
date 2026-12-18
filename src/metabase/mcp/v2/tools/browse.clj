@@ -13,11 +13,15 @@
    and total node budget."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.collection-items.core :as collection-items]
    [metabase.collections.children :as collections.children]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
@@ -26,6 +30,7 @@
    [metabase.mcp.v2.resolve :as v2.resolve]
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.tools.shared.required-filter :as metabot.required-filter]
    [metabase.models.interface :as mi]
    [metabase.parameters.field-values :as params.field-values]
    [metabase.request.core :as request]
@@ -71,7 +76,10 @@
    :measures       [{:id 1 :name "x" :description "x"}]
    :segments       [{:id 1 :name "x" :description "x"}]
    :metrics        [{:id 1 :name "x" :description "x"}]
-   :related_tables [{:id 1 :name "x" :display_name "x" :schema "x" :fields ["x"]}]})
+   :related_tables [{:id 1 :name "x" :display_name "x" :schema "x" :fields ["x"]}]
+   :new_query_rule {:note            "x"
+                    :required_filter {:field_id 1 :field_name "x" :field_display_name "x" :default_filter "x"}
+                    :default_segment {:id 1 :name "x"}}})
 
 ;; Registered for the `fields` dot-path catalog; the row itself is built by
 ;; [[table-metadata-row]] (the projection needs the batch-fetched hydrations, not a plain row).
@@ -365,6 +373,57 @@
                 (update :fields (partial mapv #(dissoc % :fingerprint)))))
             tables))))
 
+(defn- rule-metadata-provider
+  "The Lib metadata provider of Database `db-id`, with what the rules of `db-tables` read loaded in one bulk read per
+  kind."
+  [db-id db-tables]
+  (u/prog1 (lib-be/application-database-metadata-provider db-id)
+    (lib.metadata/bulk-metadata <> :metadata/table (map :id db-tables))
+    (when-let [field-ids (seq (keep :required_filter_field_id db-tables))]
+      (lib.metadata/bulk-metadata <> :metadata/column field-ids))
+    (when-let [segment-ids (seq (keep :default_segment_id db-tables))]
+      (lib.metadata/bulk-metadata <> :metadata/segment segment-ids))))
+
+(defn- database-new-query-rules
+  "`[table-id rule]` pairs for `db-tables`, Tables of the Database of `mp` that have a rule. `visible-field?` says
+  whether the current user can see a column."
+  [mp db-tables visible-field?]
+  (for [{:keys [id]} db-tables
+        :let  [table (lib.metadata/table mp id)
+               rule  (when table
+                       (metabot.required-filter/table-rule-details (lib/query mp table) visible-field?))]
+        :when rule]
+    [id rule]))
+
+(defn- attach-new-query-rules
+  "Assoc `:new_query_rule` onto each table in `tables` that has a required field or a default segment in effect. Tables
+  with neither setting cost nothing. A rule masks a required field that the user's column sandbox hides, by the same
+  filter as the columns of related tables."
+  [tables]
+  ;; a table whose required field the user's column sandbox hides comes with only `:required_filter_set_at`
+  (let [tables-by-db   (group-by :db_id (filter (some-fn :required_filter_field_id :required_filter_set_at
+                                                         :default_segment_id)
+                                                tables))
+        mps            (into {} (map (fn [[db-id db-tables]] [db-id (rule-metadata-provider db-id db-tables)]))
+                             tables-by-db)
+        required       (for [[db-id db-tables] tables-by-db
+                             {field-id :required_filter_field_id} db-tables
+                             :let  [column (some->> field-id (lib.metadata/field (mps db-id)))]
+                             :when column]
+                         column)
+        visible-ids    (when (seq required)
+                         (into #{}
+                               (comp cat (map :id))
+                               (vals (schema.table/batch-filter-sandboxed-fields
+                                      (update-vals (group-by :table-id required)
+                                                   (partial mapv #(select-keys % [:id :name])))))))
+        visible-field? #(contains? visible-ids (:id %))
+        rules          (into {}
+                             (mapcat (fn [[db-id db-tables]]
+                                       (database-new-query-rules (mps db-id) db-tables visible-field?)))
+                             tables-by-db)]
+    (mapv #(m/assoc-some % :new_query_rule (rules (:id %))) tables)))
+
 (defn- brief-row
   [row]
   (u/select-non-nil-keys row [:id :name :description]))
@@ -383,7 +442,8 @@
                :measures       (mapv brief-row (:measures table))
                :segments       (mapv brief-row (:segments table))
                :metrics        (mapv brief-row (:metrics table))
-               :related_tables (get related (:id table) [])))))
+               :related_tables (get related (:id table) []))
+        (m/assoc-some :new_query_rule (:new_query_rule table)))))
 
 (defn- project-table
   [args related table]
@@ -472,7 +532,7 @@
           missing   (into (vec missing) (comp (remove browsable?) (map :id)) fetched)
           detailed? (or (contains? args :fields)
                         (= :detailed (common/response-format args)))
-          rows      (cond-> rows
+          rows      (cond-> (attach-new-query-rules rows)
                       detailed? attach-inline-values
                       detailed? withhold-restricted-fingerprints)
           related   (related-tables-by-requested-table browsable-db-ids rows)
@@ -524,7 +584,7 @@
     [:maybe [:sequential [:string {:min 1 :description "Dot-paths picked from the detailed row shape, item-relative (e.g. \"fields.name\"). Mutually exclusive with response_format. Not supported for list_schemas."}]]]]])
 
 (registry/deftool browse-data
-  "Browse the data hierarchy: databases → schemas → tables → fields. Actions: list_databases — databases you can see; list_schemas — schema names in a database; list_tables — tables in a database, scoped to `schema` (omit it for databases without schemas) and optionally narrowed with `search`; list_models — models built on a database; get_fields — field metadata for up to 20 tables in one call, each table carrying its measures, segments, metrics, and related tables (FK targets with column names) for query construction. list_* actions return the {data, returned, total} envelope paged with limit/offset. get_fields returns whole tables within a response byte budget and names any tables it had to omit; a single table too large for the budget comes back as a position-ordered field slice with a continuation offset."
+  "Browse the data hierarchy: databases → schemas → tables → fields. Actions: list_databases — databases you can see; list_schemas — schema names in a database; list_tables — tables in a database, scoped to `schema` (omit it for databases without schemas) and optionally narrowed with `search`; list_models — models built on a database; get_fields — field metadata for up to 20 tables in one call, each table carrying its measures, segments, metrics, related tables (FK targets with column names), and new_query_rule (the required filter and default segment of new queries, when it has them) for query construction. list_* actions return the {data, returned, total} envelope paged with limit/offset. get_fields returns whole tables within a response byte budget and names any tables it had to omit; a single table too large for the budget comes back as a position-ordered field slice with a continuation offset."
   {:name           "browse_data"
    :default-access :allowed
    :scope          metabot.scope/agent-content-read

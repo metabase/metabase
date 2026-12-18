@@ -6489,3 +6489,137 @@
       (t2/query "DROP TABLE remote_sync_object_for_downgrade")
       (migrate! :down 64)
       (is (= 0 (t2/count :remote_sync_object))))))
+
+(deftest table-required-filter-and-default-segment-test
+  (testing "md2bxw..rz1wjg: the required filter columns of metabase_table and metabase_table_user_settings, the default
+           segment of metabase_table_user_settings, v_worktree_table, and the rollback"
+    (impl/test-migrations ["md2bxw" "rz1wjg"] [migrate!]
+      (let [db-id      (t2/insert-returning-pk! :metabase_database {:name       "Required Filter Test DB"
+                                                                    :engine     "h2"
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]
+                                                                    :details    "{}"})
+            table-id   (t2/insert-returning-pk! :metabase_table {:active     true
+                                                                 :db_id      db-id
+                                                                 :name       "orders"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]})
+            field!     (fn [table-id field-name]
+                         (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                                   :name          field-name
+                                                                   :active        true
+                                                                   :base_type     "type/DateTime"
+                                                                   :database_type "TIMESTAMP"
+                                                                   :created_at    [:now]
+                                                                   :updated_at    [:now]}))
+            created-at (field! table-id "created_at")
+            shipped-at (field! table-id "shipped_at")
+            user-id    (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                            :last_name     "Owner"
+                                                            :email         "required-filter-owner@test.com"
+                                                            :entity_id     (u/generate-nano-id)
+                                                            :date_joined   [:now]
+                                                            :password      "password"
+                                                            :password_salt "salt"})
+            segment-id (t2/insert-returning-pk! :segment {:name       "Recent orders"
+                                                          :entity_id  (u/generate-nano-id)
+                                                          :table_id   table-id
+                                                          :creator_id user-id
+                                                          :definition "{}"
+                                                          :created_at [:now]
+                                                          :updated_at [:now]})
+            boundary   (with-open [conn (.getConnection (mdb/data-source))]
+                         (liquibase/with-liquibase [liquibase conn]
+                           (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            main-value "{\"type\":\"relative-date\",\"value\":-30,\"unit\":\"day\"}"
+            wt-value   "{\"type\":\"relative-date\",\"value\":-7,\"unit\":\"day\"}"
+            view-row   (fn [worktree-id]
+                         (t2/select-one [:v_worktree_table :required_filter_field_id :required_filter_default
+                                         :required_filter_set_at]
+                                        :id table-id :worktree_id worktree-id))]
+        (migrate!)
+        (testing "an existing Table has no required filter, and nothing is backfilled"
+          (is (= {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                 (t2/select-one [:metabase_table :required_filter_field_id :required_filter_default
+                                 :required_filter_set_at]
+                                :id table-id)))
+          (testing "in the app DB, not only as read back"
+            (is (= 1 (t2/count :metabase_table :id table-id :required_filter_set_at nil)))))
+        (t2/update! :metabase_table :id table-id {:required_filter_field_id created-at
+                                                  :required_filter_default  main-value
+                                                  :required_filter_set_at   [:now]})
+        (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "required-filter-branch"})]
+          (t2/insert! :metabase_table_user_settings {:table_id                 table-id
+                                                     :worktree_id              worktree-id
+                                                     :required_filter_set      true
+                                                     :required_filter_field_id shipped-at
+                                                     :required_filter_default  wt-value
+                                                     :required_filter_set_at   [:now]
+                                                     :default_segment_id       segment-id
+                                                     :created_at               [:now]
+                                                     :updated_at               [:now]})
+          (testing "the default worktree reads the required filter of the Table"
+            (is (=? {:required_filter_field_id created-at :required_filter_default main-value
+                     :required_filter_set_at some?}
+                    (view-row mdb/default-worktree-id))))
+          (testing "a worktree reads the required filter its settings set"
+            (is (=? {:required_filter_field_id shipped-at :required_filter_default wt-value
+                     :required_filter_set_at some?}
+                    (view-row worktree-id))))
+          (testing "an update of other columns leaves required_filter_set_at as it is"
+            (let [past (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0))]
+              (doseq [[table where changes] [[:metabase_table [:id table-id] {:description "changed"}]
+                                             [:metabase_table_user_settings
+                                              [:table_id table-id :worktree_id worktree-id]
+                                              {:caveats "changed"}]]]
+                (apply t2/update! table (conj where {:required_filter_set_at past}))
+                (let [set-at #(apply t2/select-one-fn :required_filter_set_at table where)
+                      before (set-at)]
+                  (apply t2/update! table (conj where changes))
+                  (is (some? before))
+                  (is (= before (set-at)))))))
+          (testing "a settings row that sets no required filter has a NULL required_filter_set_at"
+            (t2/insert! :metabase_table_user_settings {:table_id   table-id
+                                                       :caveats    "only caveats"
+                                                       :created_at [:now]
+                                                       :updated_at [:now]})
+            (is (= 1 (t2/count :metabase_table_user_settings :table_id table-id
+                               :worktree_id mdb/default-worktree-id :required_filter_set_at nil
+                               :required_filter_set false))))
+          (testing "a worktree whose settings clear the required filter reads no rule"
+            (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
+                        {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil})
+            (is (= {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                   (view-row worktree-id))))
+          (testing "a worktree whose settings do not set the required filter reads the whole rule of the Table"
+            (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
+                        {:required_filter_set      false
+                         :required_filter_field_id shipped-at
+                         :required_filter_default  wt-value
+                         :required_filter_set_at   [:now]})
+            (is (=? {:required_filter_field_id created-at :required_filter_default main-value
+                     :required_filter_set_at some?}
+                    (view-row worktree-id))))
+          (testing "deleting the Segment clears the default segment"
+            (t2/delete! :segment :id segment-id)
+            (is (nil? (t2/select-one-fn :default_segment_id :metabase_table_user_settings
+                                        :table_id table-id :worktree_id worktree-id))))
+          (testing "deleting the Field clears the required filter Field of the Table and of the settings"
+            (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
+                        {:required_filter_set true :required_filter_field_id created-at})
+            (t2/delete! :metabase_field :id created-at)
+            (is (nil? (t2/select-one-fn :required_filter_field_id :metabase_table :id table-id)))
+            (is (nil? (t2/select-one-fn :required_filter_field_id :metabase_table_user_settings
+                                        :table_id table-id :worktree_id worktree-id)))))
+        (testing "a Table whose required filter Field is one of its own Fields can be deleted"
+          (t2/update! :metabase_table :id table-id {:required_filter_field_id shipped-at})
+          (t2/delete! :metabase_table :id table-id)
+          (is (zero? (t2/count :metabase_table :id table-id))))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "rollback drops the columns and restores v_worktree_table without them"
+          (is (thrown? Exception (t2/select-one [:metabase_table :required_filter_field_id])))
+          (is (thrown? Exception (t2/select-one [:metabase_table_user_settings :default_segment_id])))
+          (is (thrown? Exception (t2/select-one [:v_worktree_table :required_filter_field_id])))
+          (is (= [] (t2/select [:v_worktree_table :id] :id table-id))))))))
