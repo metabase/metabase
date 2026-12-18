@@ -141,3 +141,8 @@ Anti-hallucination:
 - **Never write `metabase://...` URIs as `source-table` or `source-card` values.** Those URIs are for `read_resource`, not for query sources.
 - **Never write `[aggregate, ...]`, `[filter, ...]`, `[order-by, ...]`, `[breakout, ...]`, `[limit, ...]` as clause heads** — those are stage *container keys*, not clauses. Place inner clauses directly inside the stage's `aggregation:` / `filters:` / etc. arrays.
 - Common typos (`count-if`, `variance`, `stddev-pop`, `count-distinct`, `dayofweek`, `hour-of-day`, `month-of-year`, `quarter-of-year`, `temporal-diff`, `relative-date`) are auto-corrected, but write the canonical name (`count-where`, `var`, `stddev`, `distinct`, `get-day-of-week`, `get-hour`, `get-month`, `get-quarter`, `datetime-diff`, `relative-datetime`) so the tool output matches what later inspection will show.
+
+Percentages and rates:
+- **Return a percentage as a fraction from 0 to 1. Never multiply by 100.** A saved question that stores 42.7 instead of 0.427 gives wrong answers when it is reused in another calculation.
+- **For "what percentage / share / fraction of rows …", aggregate with `["share", {}, <bool-pred>]`**, not `count-where` divided by `count`. Its result is typed as a percentage, so 0.427 displays as 42.7%.
+- **For other ratios, divide the aggregations** and keep the fraction. See "Rates and ratios" in the **construct-notebook-query-advanced** skill.
