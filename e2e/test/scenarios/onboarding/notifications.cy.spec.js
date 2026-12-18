@@ -72,6 +72,18 @@ describe("scenarios > account > notifications", () => {
     });
 
     it("should be able to delete an alert when the user created it and he is a single recipient", () => {
+      // the alert from beforeEach also goes to the admin, so a creator who is
+      // offered delete after unsubscribing needs an alert of their own
+      cy.get("@user_id").then((user_id) =>
+        cy.get("@card_id").then((card_id) => {
+          H.createQuestionAlert({
+            user_id,
+            card_id,
+            cron_schedule: "0 0 4 * * ?",
+          });
+        }),
+      );
+
       openUserNotifications();
 
       cy.intercept("GET", "/api/notification/*").as("getAlert");
@@ -82,11 +94,17 @@ describe("scenarios > account > notifications", () => {
 
       cy.findByTestId("notifications-list")
         .should("contain", "Question")
-        .and("contain", "Check daily at 9:00 AM")
+        .and("contain", "Check daily at 4:00 AM")
         .and("contain", "Created by you");
       checkNotificationHelp();
 
-      clickUnsubscribe();
+      cy.findByTestId("notifications-list").within(() => {
+        cy.findByText("Check daily at 4:00 AM")
+          .closest("[data-testid=notification-alert-item]")
+          .within(() => {
+            cy.findByLabelText("close icon").click();
+          });
+      });
 
       cy.wait("@getAlert");
 
@@ -111,7 +129,9 @@ describe("scenarios > account > notifications", () => {
         .should("exist");
 
       H.modal().should("not.exist");
-      cy.findByTestId("notifications-list").should("not.exist");
+      cy.findByTestId("notifications-list")
+        .findByText("Check daily at 4:00 AM")
+        .should("not.exist");
     });
 
     it("should be able to unsubscribe from an alert when the user has not created it", () => {
