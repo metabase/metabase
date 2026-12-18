@@ -123,10 +123,14 @@
     (is (false? (u.files/running-from-jar?)))))
 
 (deftest ^:parallel jar-holding-test
-  (testing "a resource in a jar gives the jar's path"
-    (is (= "/tmp/jar location/app.jar"
-           (u.files/jar-holding (URL. "jar:file:/tmp/jar%20location/app.jar!/metabase/.keep-me")))))
-  (testing "a real file gives nil, even under a directory whose name ends in `!`"
-    (is (nil? (u.files/jar-holding (URL. "file:/tmp/wow!/classes/metabase/.keep-me")))))
+  (let [jar (u.files/get-path (System/getProperty "java.io.tmpdir") "jar location" "app.jar")
+        dir (u.files/get-path (System/getProperty "java.io.tmpdir") "wow!" "classes")]
+    (testing "a resource in a jar gives the jar's native path"
+      (is (= (str jar)
+             (u.files/jar-holding (URL. (str "jar:" (.toUri jar) "!/metabase/.keep-me"))))))
+    (testing "a real file gives nil, even under a directory whose name ends in `!`"
+      (is (nil? (u.files/jar-holding (.toURL (.toUri (.resolve dir "metabase/.keep-me"))))))))
+  (testing "a resource in a jar that is not a local file gives nil"
+    (is (nil? (u.files/jar-holding (URL. "jar:https://example.com/app.jar!/metabase/.keep-me")))))
   (testing "no resource gives nil"
     (is (nil? (u.files/jar-holding nil)))))

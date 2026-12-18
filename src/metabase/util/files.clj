@@ -112,13 +112,15 @@
   (str (Paths/get uri)))
 
 (defn jar-holding
-  "Filesystem path of the local jar a `jar:file:/...app.jar!/...` resource lives in. Nil for nil, and for a URL that is
-  not a `jar:` URL."
+  "Filesystem path of the local jar a `jar:file:/...app.jar!/...` resource lives in. Nil for nil, for a URL that is not
+  a `jar:` URL, and for a jar that is not a local file."
   ^String [^URL url]
   (when (= "jar" (some-> url .getProtocol))
     (let [path (.getFile url)]
       (when-let [separator (str/index-of path "!/")]
-        (code-location->path (URI. (subs path 0 separator)))))))
+        (let [jar-uri (URI. (subs path 0 separator))]
+          (when (= "file" (.getScheme jar-uri))
+            (code-location->path jar-uri)))))))
 
 (defn nio-fs
   "Open a fresh NIO zip filesystem for the file at `path`."
@@ -202,7 +204,7 @@
 
 (defn- jar-marker-resource
   "The jar sentinel: in the Metabase jar when Metabase runs from one. It is under `metabase/`, where only a Metabase jar
-  has reason to ship it, so a jar earlier on the classpath does not shadow it as it can a resource at the root."
+  has reason to ship it, unlike a resource at the root that any jar earlier on the classpath can hold."
   ^URL []
   (.. (Thread/currentThread)
       getContextClassLoader
