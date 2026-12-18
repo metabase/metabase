@@ -49,6 +49,24 @@ Use one `MetabaseUIProvider` at the root of your app. It supplies the theme, col
 
 `theme` extends Metabase's Mantine theme. The provider owns `fontFamily`, `colors`, `fn` and `other.colorScheme`. Use the top-level props for font family and color scheme. The provider raises the default tooltip z-index above a custom `other.popover.zIndex` when needed. An explicit tooltip z-index takes precedence. Other keys, such as `components`, `headings`, `fontFamilyMonospace` and `primaryColor`, can still be overridden. `fonts.css` doesn't include the default monospace font.
 
+### Icons
+
+If you know which icon you need, import it directly to avoid loading the full icon registry. The icon is an SVG component, so use `width` and `height` to size it. Here the text already labels the button, so the icon is decorative:
+
+```tsx
+import TableIcon from "@metabase/ui/icons/table";
+
+export function ViewTableButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button onClick={onClick} type="button">
+      <TableIcon width={16} height={16} aria-hidden="true" /> View table
+    </button>
+  );
+}
+```
+
+If the icon name is only known at runtime, use the name-based `Icon` component instead.
+
 ### Colors
 
 Color names are the ones in Metabase's theme, such as `core-brand` and `text-primary`:
