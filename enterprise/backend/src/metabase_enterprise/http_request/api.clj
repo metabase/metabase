@@ -4,6 +4,7 @@
   only, and outside the data-app scope."
   (:require
    [clojure.string :as str]
+   [malli.util :as mut]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.models :as models]
@@ -12,7 +13,6 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.users.schema]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -20,20 +20,30 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::service
-  "A service as the API returns it: its columns, how many actions name it, archived ones left out, and whether a secret
-  or variable that it or its actions use has no value. Nobody can change it."
+  "A service as the API returns it: its columns, how many actions name it, archived ones left out, whether it can run,
+  and why not as `:status_reasons`: a secret or variable that it or its actions use has no value, or this instance
+  can't sign the user's identity it sends. Nobody can change it."
   [:merge ::http-request.schema/service
    [:map
-    [:action_count [:int {:min 0}]]
-    [:status       [:enum "ok" "needs-setup"]]
-    [:can_write    [:= false]]]])
+    [:secrets        {:optional true} [:maybe [:sequential ::http-request.schema/service.secret]]]
+    [:variables      {:optional true} [:maybe [:sequential ::http-request.schema/service.variable]]]
+    [:request        ::http-request.schema/service.request]
+    [:response       {:optional true} [:maybe ::http-request.schema/response]]
+    [:created_at     ms/TemporalInstant]
+    [:updated_at     ms/TemporalInstant]
+    [:action_count   [:int {:min 0}]]
+    [:status         [:enum "ok" "needs-setup"]]
+    [:status_reasons [:sequential :string]]
+    [:can_write      [:= false]]]])
 
 (mr/def ::stored
   "What a response adds to the columns of a stored secret or variable: whether it is set, which one that a service or
   its items use but nobody gave a value isn't, its creator, and the actions that use its name, archived ones left out."
   [:map {:closed true}
    [:set     :boolean]
-   [:creator {:optional true} [:maybe :metabase.users.schema/user]]
+   [:creator {:optional true} [:maybe [:map
+                                       [:id          ms/PositiveInt]
+                                       [:common_name :string]]]]
    [:actions [:sequential [:map {:closed true}
                            [:id   ms/PositiveInt]
                            [:name :string]]]]])
@@ -47,35 +57,33 @@
 
 (mr/def ::secret
   "A secret as the API returns it, without its value."
-  [:merge ::http-request.schema/secret ::stored])
+  [:merge (mut/required-keys ::http-request.schema/secret [:name :allowed_hosts :created_at :updated_at]) ::stored])
 
 (mr/def ::variable
   "A variable as the API returns it."
-  [:merge ::http-request.schema/variable ::stored])
+  [:merge (mut/required-keys ::http-request.schema/variable [:name :value :created_at :updated_at]) ::stored])
 
 (defn- presented-services
-  "`services` as the API returns them, reading for all of them at once the actions that name them, and which of the
-  names they use have a value."
+  "`services` as the API returns them, reading for all of them at once the actions that name them, which of the names
+  they use have a value, and whether this instance can sign the user's identity."
   [services]
-  (let [usages        (http-request/usages #{})
-        names         (into {} (map (juxt :entity_id #(http-request.service/names % usages))) services)
-        set-names     (fn [kind]
-                        (into #{}
-                              (map (juxt :service_entity_id :name))
-                              (http-request.db/rows-named (:model (models/kinds kind))
-                                                          (for [[eid used] names, n (kind used)] [eid n])
-                                                          {:set? true})))
-        set-secrets   (set-names :secrets)
-        set-variables (set-names :variables)]
-    (for [{:keys [entity_id variables] :as service} services
-          :let [used     (names entity_id)
-                defaults (into #{} (comp (filter #(contains? % :default)) (map :name)) variables)
-                unset?   (or (some #(not (set-secrets [entity_id %])) (:secrets used))
-                             (some #(not (or (set-variables [entity_id %]) (defaults %))) (:variables used)))]]
+  (let [usages          (http-request/usages #{})
+        names           (into {} (map (juxt :entity_id #(http-request.service/names % usages))) services)
+        set-names       (http-request/set-names names)
+        identity-errors (delay (http-request/identity-setup-errors))]
+    (for [{:keys [entity_id request variables] :as service} services
+          :let [reasons (http-request/setup-reasons
+                         {:service-eid     entity_id
+                          :used            (names entity_id)
+                          :defaults        (into #{} (comp (filter #(contains? % :default)) (map :name)) variables)
+                          :sign-identity?  (:sign_identity request)
+                          :set-names       set-names
+                          :identity-errors identity-errors})]]
       (assoc service
-             :action_count (get-in usages [entity_id :action-count] 0)
-             :status       (if unset? "needs-setup" "ok")
-             :can_write    false))))
+             :action_count   (get-in usages [entity_id :action-count] 0)
+             :status         (if (seq reasons) "needs-setup" "ok")
+             :status_reasons reasons
+             :can_write      false))))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::service]
   "The services of this worktree, in name order."

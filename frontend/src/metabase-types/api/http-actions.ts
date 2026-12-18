@@ -1,3 +1,39 @@
+import type {
+  WritebackAction,
+  WritebackActionId,
+  WritebackParameter,
+} from "./actions";
+import type { CollectionId } from "./collection";
+import type { BaseEntityId } from "./entity-id";
+import type { UserId, UserInfo } from "./user";
+
+export type HttpActionType = HttpAction["type"];
+
+type HttpRequestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+type HttpActionBody =
+  | { type: "json"; content: unknown }
+  | { type: "form"; content: Record<string, string> }
+  | { type: "text"; content: string }
+  | { type: "none" };
+
+type HttpActionRunSettings = {
+  timeout_ms?: number;
+  sign_identity?: boolean;
+};
+
+/**
+ * The part of the request an HTTP action adds to its service's: the path after the service's URL, and the rest. Whether
+ * the user's identity is sent is the service's alone.
+ */
+type HttpActionRequest = Pick<HttpActionRunSettings, "timeout_ms"> & {
+  method: HttpRequestMethod;
+  path?: string;
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+  body?: HttpActionBody;
+};
+
 type HttpActionParameterBase = {
   slug: string;
   name?: string;
@@ -33,6 +69,66 @@ export type HttpActionResultFieldType =
   | "number"
   | "boolean"
   | "json";
+
+type HttpActionResultField =
+  | HttpActionResultFieldType
+  | { type: HttpActionResultFieldType; path?: string }
+  | { type: "enum"; path?: string; values: string[] };
+
+type HttpActionResponse = {
+  success_status?: number[];
+  error_message?: string;
+  result?: Record<string, HttpActionResultField>;
+};
+
+type HttpActionDefinition = {
+  /** The entity id of the service it calls. */
+  service: BaseEntityId;
+  parameters?: HttpActionParameter[];
+  request: HttpActionRequest;
+  /** Each key replaces the service's. */
+  response?: HttpActionResponse;
+};
+
+export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
+
+type HttpActionStatus = {
+  status: HttpActionStatusValue;
+  reasons: string[];
+};
+
+export type HttpAction = {
+  id: WritebackActionId;
+  type: "http_action";
+  name: string;
+  description: string | null;
+  http_action: HttpActionDefinition;
+  /** Computed by the server from the definition. */
+  parameters?: WritebackParameter[];
+  status?: HttpActionStatus;
+  archived: boolean;
+  collection_id: CollectionId | null;
+  creator_id: UserId;
+  creator?: UserInfo;
+  created_at: string;
+  updated_at: string;
+  entity_id: BaseEntityId;
+  can_write?: boolean;
+};
+
+/** Any action `GET /api/action/:id` serves a superuser. */
+export type DataStudioAction = WritebackAction | HttpAction;
+
+/**
+ * An HTTP action in `GET /api/action`'s list, which leaves out its definition when the instance lacks the Data apps
+ * feature.
+ */
+export type HttpActionListItem = Omit<HttpAction, "http_action"> & {
+  http_action?: HttpActionDefinition;
+};
+
+/** An action of the Data actions tree's list. */
+export type DataActionListItem = WritebackAction | HttpActionListItem;
 
 /**
  * An HTTP action as its YAML file holds it, but its collection: what a data app's dev preview runs. The server checks

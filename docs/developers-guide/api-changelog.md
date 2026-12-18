@@ -170,9 +170,16 @@ summary: Breaking changes to the Metabase API, listed by release.
   - A `data-actions` collection that holds an HTTP action, itself or in a collection below it, is read-only: its
     `can_write` is `false`, as is that of every action in it. Its permissions stay editable.
   - `GET /api/action` leaves HTTP actions out, unless `type` is `http_action`, which needs the Data Apps premium
-    feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
-    `GET /api/collection/:id/items` for a `data-actions` collection or its root. A data app never reads them:
-    `GET /api/action/:id` answers `403`.
+    feature, or `include-http=true` asks a superuser's list, outside a data app, for them with the other actions.
+    Without the Data Apps premium feature, the HTTP actions it lists have no definition. Only superusers read HTTP
+    actions, there, with `GET /api/action/:id`, and among the items of `GET /api/collection/:id/items` for a
+    `data-actions` collection or its root. A data app never reads them: `GET /api/action/:id` answers `403`. `GET /api/action/:id` returns an archived HTTP action, where it answers `404` for an archived action
+    of any other type.
+  - `GET /api/action` and `GET /api/action/:id` return each HTTP action with `status: {status, reasons}`. `status` is
+    `ok`, `needs-setup` when a secret or variable it uses has no value on its service (a variable with a `default`
+    counts as set) or it signs the user's identity and JWT SSO isn't set up, or `broken` when its service is missing,
+    or its definition was stored unchecked, by an import without the data apps feature, and doesn't pass the checks.
+    `reasons` say what is missing or wrong.
   - `POST /api/action/:id/execute` runs an HTTP action only for a data app that lists it in its `allowed_actions`,
     called by a user who can open the app and read the action's collection. It answers `403` with the `error-code`
     `not-allowed` to an app that doesn't list it or a request that isn't an app's, `404` with the `error-code`
@@ -214,8 +221,10 @@ summary: Breaking changes to the Metabase API, listed by release.
     lists them and `GET /:id` reads one. Nobody writes a service through the API: a remote-sync import writes the
     custom ones, and Metabase ships the built-in ones. A service has `name`, `description`, `request` (`url`, and maybe
     `headers`, `timeout_ms` and `sign_identity`), `response`, and the details of its secrets and variables as `secrets`
-    and `variables`. Responses add `action_count`, `status` (`ok`, or `needs-setup` while a secret or variable that the
-    service or its actions use has no value and no default) and `can_write`, which is always `false`.
+    and `variables`. Responses add `action_count`, `status`, `status_reasons` and `can_write`, which is always
+    `false`. `status` is `needs-setup` while a secret or variable that the service or its actions use has no value
+    and no default, or while the service sends the user's identity and this instance can't sign it (no JWT SSO, or no
+    JWT SSO secret), and `ok` otherwise. `status_reasons` says why, in that order, and is empty for `ok`.
   - The new `/api/ee/http-service/:id/secret` and `/api/ee/http-service/:id/variable` endpoints manage, for
     superusers only, the secrets and variables of a service: `GET` lists them, `GET /:secret-id` (`/:variable-id`)
     reads one, `POST` creates one, `PUT` changes one and `DELETE` deletes one. Each has the `service_entity_id` of
