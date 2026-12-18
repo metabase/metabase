@@ -1,5 +1,6 @@
 export { CodeField } from "./CodeField";
 export {
+  DefinitionItem,
   DescriptionRow,
   getValueInEffect,
   NamedValueRow,
