@@ -84,8 +84,9 @@
              events))
 
 (defn with-typed-date-range
-  "`analysis` with the types of the fields its date range names, from its base query's metadata provider, on the
-  fields' refs that lack them. Lib's date filter parts functions read a column's type from its ref."
+  "Returns `analysis` with types added to the field refs in its date range that lack them. Lib's date filter parts
+  functions, like `lib/relative-date-filter-parts`, read a column's type from its ref, so they don't recognize a date
+  range on a ref without types."
   [{:keys [base-query date-range] :as analysis}]
   (cond-> analysis
     date-range (assoc :date-range (-> (lib/filter base-query date-range)
@@ -94,8 +95,7 @@
                                       last))))
 
 (defn- date-range?
-  "Whether Lib's relative or specific date filter parts functions read `date-range`, a condition on a column of
-  `base-query`."
+  "Whether `date-range`, a condition on a column of `base-query`, is a valid date range for an analysis."
   [base-query date-range]
   ;; A date range is one span of time, because some analyses look back from where it starts or ends: Cohorts reads
   ;; them to know which periods it observes. An exclusion, like weekends, isn't one span, but it works as a filter.
@@ -112,17 +112,16 @@
            {:status-code 400, :date-range date-range}))
 
 (defn- replace-date-range-column
-  "`date-range`, a condition on a column of `base-query`, with `column` in place of that column. The planner puts the
-  date range on the Event time column, which may have changed since the date range was set. Throws when `date-range`
-  isn't a [[date-range?]]."
-  [base-query date-range column]
+  "Returns `date-range` with its column ref replaced using `new-column`. The planner passes the Event time column,
+  which may be different from the column the date range was set on. Throws when `date-range` isn't a [[date-range?]]."
+  [base-query date-range new-column]
   (when-not (date-range? base-query date-range)
     (throw (invalid-date-range date-range)))
   ;; Every date range has its column right after its options. The operator, options, other arguments and the column's
   ;; temporal unit stay as they are.
   (let [[operator options old-column-ref & args] date-range
         unit           (:temporal-unit (lib.options/options old-column-ref))
-        new-column-ref (lib/ref (lib/with-temporal-bucket column unit))]
+        new-column-ref (lib/ref (lib/with-temporal-bucket new-column unit))]
     (lib/fresh-uuids (into [operator options new-column-ref] args))))
 
 (defmulti ->mbql
@@ -227,9 +226,9 @@
           (add-breakout "periods" nil)))))
 
 (defn validate!
-  "Returns `analysis`, whose base query has a metadata provider, or throws when it doesn't match the schema or Lib's
-  date filter parts functions don't read its date range. It doesn't check that the columns it names exist, so that an
-  analysis whose column is gone can still be opened and changed: [[->mbql]] throws for those."
+  "Returns `analysis`, or throws when it doesn't match the schema or its date range isn't a [[date-range?]]. Its base
+  query needs a metadata provider. A column it names that the base query lacks isn't an error here, so such an
+  analysis can still be opened and changed: [[->mbql]] throws for it."
   [{:keys [base-query date-range] :as analysis}]
   ;; An explicit check, because `mu/defn` doesn't check its schemas in cljs.
   (when-let [error (mr/explain ::analysis analysis)]
