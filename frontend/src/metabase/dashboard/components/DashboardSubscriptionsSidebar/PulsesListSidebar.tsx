@@ -8,8 +8,7 @@ import CS from "metabase/css/core/index.css";
 import {
   getCronSchedule,
   getEditableHandler,
-  getHandlerChannelType,
-  getShownHandlers,
+  getListedHandler,
 } from "metabase/notifications/dashboard-subscription";
 import {
   buildFilterText,
@@ -31,7 +30,6 @@ import {
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   ChannelApiResponse,
-  ChannelType,
   DashboardNotification,
   DashboardNotificationHandler,
   IconName,
@@ -48,7 +46,10 @@ type PulsesListSidebarOwnProps = {
   formInput: ChannelApiResponse;
   createSubscription: () => void;
   onCancel: () => void;
-  editPulse: (pulse: DashboardNotification, channelType: ChannelType) => void;
+  editPulse: (
+    pulse: DashboardNotification,
+    handler: DashboardNotificationHandler,
+  ) => void;
 };
 
 type PulsesListSidebarStateProps = {
@@ -117,7 +118,7 @@ function _PulsesListSidebar({
       </div>
       <div className={cx(CS.my2, CS.mx4)}>
         {pulses.map((pulse) => {
-          const [shownHandler] = getShownHandlers(pulse.handlers);
+          const shownHandler = getListedHandler(pulse.handlers);
           const editableHandler = getEditableHandler(shownHandler, formInput);
           const canEdit = editableHandler != null;
 
@@ -131,8 +132,7 @@ function _PulsesListSidebar({
               shadow="none"
               withBorder
               onClick={() =>
-                editableHandler != null &&
-                editPulse(pulse, getHandlerChannelType(editableHandler))
+                editableHandler != null && editPulse(pulse, editableHandler)
               }
             >
               <div

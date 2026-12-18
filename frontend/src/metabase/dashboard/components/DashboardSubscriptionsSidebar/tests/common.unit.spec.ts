@@ -104,6 +104,74 @@ describe("DashboardSubscriptionsSidebar", () => {
       expect(await screen.findByText("Emailed hourly")).toBeInTheDocument();
       expect(screen.getByText("Emailed daily at 8:00 AM")).toBeInTheDocument();
     });
+
+    it("should list and open the Slack channel of a subscription whose email channel is turned off", async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            active: false,
+            recipients: [
+              createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+            ],
+          }),
+          createMockNotificationHandlerSlack({
+            id: 13,
+            details: createMockNotificationHandlerDetails(),
+            recipients: [
+              {
+                id: 41,
+                type: "notification-recipient/raw-value",
+                details: { value: "#general", channel_id: "C001" },
+              },
+            ],
+          }),
+        ],
+      });
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByText("Sent to #general hourly"));
+
+      expect(
+        await screen.findByPlaceholderText("Pick a user or channel..."),
+      ).toHaveValue("#general");
+    });
+
+    it("should open the email channel that the list shows", async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [
+              createMockNotificationRecipientUser({
+                id: 40,
+                user_id: 99,
+                user: null,
+              }),
+            ],
+          }),
+          createMockNotificationDashboardHandlerEmail({
+            id: 14,
+            recipients: [
+              {
+                id: 42,
+                type: "notification-recipient/raw-value",
+                details: { value: "listed@example.com" },
+              },
+            ],
+          }),
+        ],
+      });
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByText("Emailed hourly"));
+
+      expect(await screen.findByText("listed@example.com")).toBeInTheDocument();
+    });
   });
 
   it("should apply a schedule change to every handler and keep their ids", async () => {

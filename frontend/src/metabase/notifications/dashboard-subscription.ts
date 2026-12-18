@@ -169,6 +169,20 @@ export function getShownHandlers<T extends DashboardNotificationHandler>(
 }
 
 /**
+ * The handler that a subscription's card in the list shows and opens: the
+ * first shown handler that is active, else the first shown handler.
+ */
+export function getListedHandler<T extends DashboardNotificationHandler>(
+  handlers: T[],
+): T | undefined {
+  const shownHandlers = getShownHandlers(handlers);
+  return (
+    shownHandlers.find((handler) => handler.active !== false) ??
+    shownHandlers[0]
+  );
+}
+
+/**
  * The first handler the sidebar shows when it can edit it: an email or Slack
  * handler of a channel the form input lists, set up or not.
  */
