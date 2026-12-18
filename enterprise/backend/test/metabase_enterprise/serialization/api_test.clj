@@ -198,7 +198,10 @@
       (do-in-empty-app-db
        (testing "import"
          (is (str/includes? (import-log 500 "" files) "collections/main/first.yaml"))
-         (is (not (t2/exists? :model/Collection :entity_id first-id))))))))
+         (is (not (t2/exists? :model/Collection :entity_id first-id))))
+       (testing "import with `continue_on_error`, which reads the first file by path and logs the error, naming both"
+         (is (str/includes? (import-log 200 "?continue_on_error=true" files) both))
+         (is (t2/exists? :model/Collection :entity_id first-id)))))))
 
 (deftest normalize-errors-test
   (mt/with-premium-features #{:serialization}
