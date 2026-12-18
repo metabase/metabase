@@ -360,7 +360,7 @@ export function NewMeasureSidebar({
             loading={isSaving}
             onClick={handleSave}
           >
-            Save and add
+            Save and use
           </Button>
         </>
       }
