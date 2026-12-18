@@ -6,7 +6,8 @@
    [metabase-enterprise.harbormaster.client :as hm.client]
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -198,3 +199,16 @@
                     {:errors {:no-tables true, :no-quota false, :invalid-schema-filters-pattern false}
                      :can-set-replication false})
              (api/preview-replication quotas []))))))
+
+(deftest stub-database-with-replication-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details {:host "db.example.com", :dbname "birds"}}]
+    (testing "a database with replication cannot be turned into a stub, whatever the token says now"
+      (mt/with-premium-features #{}
+        (mt/with-temporary-setting-values [database-replication-connections {db-id {:connection-id "conn-1"}}]
+          (is (= "A database with replication cannot be turned into a stub."
+                 (mt/user-http-request :crowberto :post 400 (format "database/%d/stub" db-id))))
+          (is (=? {:is_stub false, :details {:host "db.example.com"}}
+                  (t2/select-one :model/Database :id db-id))))))
+    (testing "without replication it can"
+      (is (=? {:is_stub true}
+              (mt/user-http-request :crowberto :post 200 (format "database/%d/stub" db-id)))))))

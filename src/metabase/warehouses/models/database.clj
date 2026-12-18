@@ -1023,14 +1023,22 @@
   "The models that implement [[check-stub-for-databases]], which only an EE build has."
   (if config/ee-available? [:model/WorkspaceDatabase :model/DatabaseRouter] []))
 
+(defenterprise replicated-database-ids
+  "The ids among `database-ids` of the Databases with database replication. OSS has none."
+  metabase-enterprise.database-replication.settings
+  [_database-ids]
+  #{})
+
 (defn- check-stubbable
   "Throw unless every one of `databases` satisfies these rules, the routers read in one query:
 
   - it is not the Sample Database, the audit Database or an attached data warehouse (400)
   - it is not a destination database, nor the router of one (400)
+  - it has no database replication (400)
   - no row of another model keeps it from becoming a stub (see [[check-stub-for-databases]])"
   [databases]
-  (let [router-ids (warehouses.db/router-ids-among (mapv :id databases))]
+  (let [router-ids     (warehouses.db/router-ids-among (mapv :id databases))
+        replicated-ids (replicated-database-ids (mapv :id databases))]
     (doseq [{:keys [id] :as database} databases]
       (when-let [message (cond
                            (:is_sample database)
@@ -1046,7 +1054,10 @@
                            (tru "A destination database cannot be turned into a stub.")
 
                            (contains? router-ids id)
-                           (tru "A database with destination databases cannot be turned into a stub."))]
+                           (tru "A database with destination databases cannot be turned into a stub.")
+
+                           (contains? replicated-ids id)
+                           (tru "A database with replication cannot be turned into a stub."))]
         (throw (ex-info message {:status-code 400 :database-id id})))))
   (doseq [model stub-refusing-models]
     (t2/resolve-model model)
