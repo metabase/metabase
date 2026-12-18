@@ -9,6 +9,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
+   [metabase.app-db.custom-migrations.util :as custom-migrations.util]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -19,7 +20,9 @@
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.json :as json]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.sql SQLException SQLTransientConnectionException)))
 
 (set! *warn-on-reflection* true)
 
@@ -561,8 +564,8 @@
         (is (=? [{:payload {:parameters [{:id "p1" :value "2024-01-01"}]}}] (notifications-of pulse-id)))))))
 
 (deftest migrate-subscription-invalid-parameters-test
-  (testing "an entry whose value is not a scalar or a list of scalars is dropped and logged, and so is a key whose
-            value a notification refuses"
+  (testing "an entry whose value is not a scalar or a list of scalars is dropped and turns the subscription off, and a
+            key whose value a notification refuses is dropped and logged"
     (with-subscriptions-setup! [dash-id card-id]
       (let [pulse-id (create-subscription!
                       dash-id
@@ -575,12 +578,120 @@
                       [(email-channel)])]
         (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :warn]]
           (migrate!)
-          (is (=? [{:level :warn :message #(str/includes? % (format "Pulse %d: dropped" pulse-id))}]
-                  (filter #(str/includes? (:message %) (format "Pulse %d:" pulse-id)) (messages)))))
+          (is (=? [{:level :warn :message #(str/includes? % "the parameter keys [\"default\" \"name\" \"slug\" \"type\"]")}
+                   {:level :error :message #(str/includes? % "the values of its filters [\"p2\" \"p3\"] cannot be converted")}]
+                  (filter #(str/includes? (:message %) (format "Pulse %d" pulse-id)) (messages)))))
         (is (= [[{:id "p1" :type "category" :value ["a"]} {:id "p4" :value ["c"]}]]
                (migrated-parameters pulse-id)))
-        (is (=? [{:payload {:parameters [{:id "p1" :value ["a"]} {:id "p4" :value ["c"]}]}}]
+        (is (=? [{:active  false
+                  :payload {:parameters [{:id "p1" :value ["a"]} {:id "p4" :value ["c"]}]}}]
                 (notifications-of pulse-id)))))))
+
+(defn- migrate-logged!
+  "Run [[migrate!]], and return its outcomes and the ERROR messages it logged."
+  []
+  (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :error]]
+    {:outcomes (migrate!)
+     :errors   (mapv :message (messages))}))
+
+(defn- errors-of
+  "The ERROR messages among `errors` about the pulse `pulse-id`."
+  [errors pulse-id]
+  (filterv #(str/starts-with? % (format "Pulse %d (" pulse-id)) errors))
+
+(deftest migrate-subscription-turned-off-parameters-test
+  (testing "a filter value that cannot be converted turns the subscription off, and the readable filters are kept"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card    [{:card_id card-id :position 0}]
+            entry   {:id "p1" :type "category" :value ["a"]}
+            bad     (create-subscription! dash-id {:parameters (json/encode [entry {:id "p2" :value {:a 1}}])}
+                                          card [(email-channel)])
+            control (create-subscription! dash-id {:parameters (json/encode [entry])} card [(email-channel)])
+            {:keys [outcomes errors]} (migrate-logged!)]
+        (is (= {bad :turned-off control :migrated} (select-keys outcomes [bad control])))
+        (is (=? [{:active   false
+                  :payload  {:parameters [{:id "p1" :value ["a"]}]}
+                  :handlers [{:active true :recipients [{:user_id (mt/user->id :rasta)}]}]}]
+                (notifications-of bad)))
+        (is (=? [{:active true :payload {:parameters [{:id "p1" :value ["a"]}]}}]
+                (notifications-of control)))
+        (is (=? [#(and (str/includes? % (format "(dashboard %d): migrated turned off" dash-id))
+                       (str/includes? % "[\"p2\"]"))]
+                (errors-of errors bad)))
+        (is (empty? (errors-of errors control)))
+        (testing "the turned-off subscription sends nothing, its control does"
+          (is (empty? (notification.tu/send-dashboard-notification! (first (notifications-of bad)))))
+          (is (= 1 (count (:channel/email (notification.tu/send-dashboard-notification!
+                                           (first (notifications-of control)))))))))))
+  (testing "parameters that cannot be read as a list turn it off, and empty ones do not"
+    (doseq [[parameters active?] [["not json" false] ["{\"a\":1}" false] ["42" false]
+                                  ["{}" true] ["null" true] ["" true] ["[]" true]]]
+      (testing (pr-str parameters)
+        (with-subscriptions-setup! [dash-id card-id]
+          (let [pulse-id (create-subscription! dash-id {:parameters parameters} [{:card_id card-id :position 0}]
+                                               [(email-channel)])
+                {:keys [outcomes errors]} (migrate-logged!)]
+            (is (= (if active? :migrated :turned-off) (get outcomes pulse-id)))
+            (is (=? [{:active active? :payload {:parameters []}}] (notifications-of pulse-id)))
+            (is (= (if active? 0 1) (count (errors-of errors pulse-id)))))))))
+  (testing "a default that cannot be converted turns it off when the entry has no value, as the default applies"
+    (doseq [[entry active?] [[{:id "p1" :type "category" :default {:x 1}} false]
+                             [{:id "p1" :type "category" :value nil :default {:x 1}} false]
+                             [{:id "p1" :type "category" :default ["b"]} true]
+                             [{:id "p1" :type "category" :value ["a"] :default {:x 1}} true]]]
+      (testing (pr-str entry)
+        (with-subscriptions-setup! [dash-id card-id]
+          (let [pulse-id (create-subscription! dash-id {:parameters (json/encode [entry])}
+                                               [{:card_id card-id :position 0}] [(email-channel)])]
+            (migrate!)
+            (is (=? [{:active active? :payload {:parameters [{:id "p1"}]}}] (notifications-of pulse-id))))))))
+  (testing "an archived pulse with a bad filter stays inactive"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {:archived   true
+                                                    :parameters (json/encode [{:id "p2" :value {:a 1}}])}
+                                           [{:card_id card-id :position 0}] [(email-channel)])]
+        (is (= :turned-off (get (migrate!) pulse-id)))
+        (is (=? [{:active false :payload {:parameters []}}] (notifications-of pulse-id)))))))
+
+(deftest migrate-subscription-unreadable-details-test
+  (testing "channel details that cannot be decrypted turn the subscription off"
+    (doseq [migration-key ["dashboard-subscription-migration-other-key" nil]]
+      (with-subscriptions-setup! [dash-id card-id]
+        (let [card    [{:card_id card-id :position 0}]
+              slack   {:channel_type "slack" :details {:channel "#general"}}
+              [mixed slack-only]
+              (encryption-test/with-secret-key "dashboard-subscription-migration-key"
+                [(create-subscription! dash-id {} card [(email-channel :details {:emails          ["x@metabase.com"]
+                                                                                 :attachment_only true})
+                                                        slack])
+                 (create-subscription! dash-id {} card [slack])])
+              control (encryption-test/with-secret-key nil
+                        (create-subscription! dash-id {} card [(email-channel :details {:emails ["x@metabase.com"]})]))
+              pc-ids  #(t2/select-fn-vec :id :pulse_channel :pulse_id % {:order-by [[:id :asc]]})]
+          (encryption-test/with-secret-key migration-key
+            (let [{:keys [outcomes errors]} (migrate-logged!)
+                  [email-pc slack-pc]       (pc-ids mixed)]
+              (is (= {mixed :turned-off slack-only :failed control :migrated}
+                     (select-keys outcomes [mixed slack-only control])))
+              (testing "the email channel keeps its user recipient, and the Slack channel, left with none, is dropped"
+                (is (=? [{:active   false
+                          :handlers [{:channel_type :channel/email
+                                      :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}]
+                        (notifications-of mixed)))
+                (is (= 1 (count (:handlers (first (notifications-of mixed))))))
+                (is (= 1 (count (:recipients (first (:handlers (first (notifications-of mixed)))))))))
+              (is (=? [#(and (str/includes? % (format "(dashboard %d): migrated turned off" dash-id))
+                             (str/includes? % (format "the details of its channels [%d %d] cannot be read" email-pc slack-pc))
+                             (str/includes? % (format "its channels [%d]" slack-pc))
+                             (not (str/includes? % "x@metabase.com")))]
+                      (errors-of errors mixed)))
+              (testing "a pulse left with no channel is not migrated, and logged"
+                (is (empty? (notifications-of slack-only)))
+                (is (=? [#(str/includes? % (format "not migrated, the details of its channels [%d]"
+                                                   (first (pc-ids slack-only))))]
+                        (errors-of errors slack-only))))
+              (is (=? [{:active true :handlers [{:recipients [{} {:details {:value "x@metabase.com"}}]}]}]
+                      (notifications-of control))))))))))
 
 (deftest migrate-subscription-subject-test
   (testing "the subject is cleaned to what a handler accepts, and a valid one is kept as it is"
@@ -597,7 +708,13 @@
                (subject-of "  a\nb\r\nc  ")))
         (is (= {:subject (apply str (repeat 255 "x")) :attachment_only false :include_pdf false}
                (subject-of (apply str (repeat 300 "x")))))
-        (is (= {:attachment_only false :include_pdf false} (subject-of "  \n ")))))))
+        (is (= {:attachment_only false :include_pdf false} (subject-of "  \n ")))
+        (testing "a cleaned subject is logged by its length, without its text"
+          (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :info]]
+            (subject-of "  Secret\nrevenue  ")
+            (let [logged (filter #(str/includes? % "subject") (map :message (messages)))]
+              (is (some #(str/includes? % "from 18 to 14 characters") logged))
+              (is (not-any? #(str/includes? % "Secret") logged)))))))))
 
 (deftest migrate-subscription-handler-details-test
   (testing "attachment_only and include_pdf are copied, and false when absent"
@@ -745,6 +862,173 @@
           (is (= 1 (count (:notification_dashboard rows))))
           (is (= 1 (count (:notification_dashboard_card rows))))
           (is (= 0 (t2/count :notification :creator_id creator-id)) "the failed pulse left no notification"))))))
+
+(defn- migrate-through-changeset!
+  "Run [[pulse-to-notification/migrate-dashboard-subscriptions!]] as the changeset does, with the test scheduler as
+  its temporary one. Return the outcome of each pulse, by pulse id, and the ERROR messages it logged."
+  []
+  (let [outcomes (atom {})]
+    (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :error]]
+      (mt/with-dynamic-fn-redefs [custom-migrations.util/do-with-temp-schedule (fn [f] (f (task/scheduler)))
+                                  pulse-to-notification/migrate-pulse!
+                                  (fn [pulse ctx]
+                                    (let [result ((mt/original-fn #'pulse-to-notification/migrate-pulse!) pulse ctx)]
+                                      (swap! outcomes assoc (:id pulse) (:outcome result))
+                                      result))]
+        (pulse-to-notification/migrate-dashboard-subscriptions!))
+      {:outcomes @outcomes
+       :errors   (mapv :message (messages))})))
+
+(defn- throwing-for
+  "The function `var-sym` that throws `e` for the pulse `pulse-id`, its first argument."
+  [fn-var pulse-id e]
+  (let [f (mt/original-fn fn-var)]
+    (fn [pulse & args]
+      (when (= pulse-id (:id pulse))
+        (throw e))
+      (apply f pulse args))))
+
+(deftest migrate-subscription-failure-logged-test
+  (testing "a pulse that fails is logged at ERROR with its dashboard and in the summary, and the others migrate"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card       [{:card_id card-id :position 0}]
+            bad-insert (create-subscription! dash-id {} card [(email-channel)])
+            bad-group  (create-subscription! dash-id {} card [(email-channel)])
+            off        (create-subscription! dash-id {:parameters (json/encode [{:id "p1" :value {:a 1}}])} card
+                                             [(email-channel)])
+            good       (create-subscription! dash-id {} card [(email-channel)])
+            errors     (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                   (throwing-for #'pulse-to-notification/insert-group! bad-insert
+                                                                 (ex-info "boom" {}))
+                                                   pulse-to-notification/channel->handler
+                                                   (throwing-for #'pulse-to-notification/channel->handler bad-group
+                                                                 (ex-info "boom" {}))]
+                         (:errors (migrate-through-changeset!)))]
+        (is (= [0 0 1 1] (map (comp count notifications-of) [bad-insert bad-group off good])))
+        (doseq [pulse-id [bad-insert bad-group]]
+          (is (=? [#(str/includes? % (format "(dashboard %d): not migrated" dash-id))] (errors-of errors pulse-id))))
+        (is (some #{(format "Dashboard subscriptions to check: 2 not migrated, pulse ids [%d %d]; 1 migrated turned off, pulse ids [%d]"
+                            bad-insert bad-group off)}
+                  errors))
+        (is (= [1 1 0 0] (map (comp count send-pulse-triggers) [bad-insert bad-group off good]))
+            "only the triggers of the migrated pulses are deleted"))))
+  (testing "no summary when every pulse migrates"
+    (with-subscriptions-setup! [dash-id card-id]
+      (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
+      (is (not-any? #(str/starts-with? % "Dashboard subscriptions to check") (:errors (migrate-through-changeset!))))))
+  (testing "a constraint violation fails only its pulse"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card     [{:card_id card-id :position 0}]
+            bad      (create-subscription! dash-id {} card [(email-channel)])
+            good     (create-subscription! dash-id {} card [(email-channel)])
+            outcomes (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                 (throwing-for #'pulse-to-notification/insert-group! bad
+                                                               (SQLException. "duplicate key" "23505"))]
+                       (migrate!))]
+        (is (= {bad :failed good :migrated} (select-keys outcomes [bad good])))
+        (is (= [0 1] (map (comp count notifications-of) [bad good])))))))
+
+(deftest migrate-subscription-connection-failure-test
+  (testing "the app DB going away stops the migration, the pulses migrated before stay, and no trigger is deleted"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card   [{:card_id card-id :position 0}]
+            before (create-subscription! dash-id {} card [(email-channel)])
+            gone   (create-subscription! dash-id {} card [(email-channel)])
+            after  (create-subscription! dash-id {} card [(email-channel)])]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"connection is gone"
+                              (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                          (throwing-for #'pulse-to-notification/insert-group! gone
+                                                                        (ex-info "connection is gone" {}
+                                                                                 (SQLTransientConnectionException. "gone")))]
+                                (migrate-through-changeset!))))
+        (is (=? [{:active true}] (notifications-of before)))
+        (is (= [0 0] (map (comp count notifications-of) [gone after])))
+        (is (= [1 1 1] (map (comp count send-pulse-triggers) [before gone after])))))))
+
+(deftest migrate-subscription-orphaned-notification-dashboard-test
+  (testing "a notification_dashboard row without its notification does not mark its pulse migrated"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
+            orphan   (t2/insert-returning-pk! :notification_dashboard {:dashboard_id    dash-id
+                                                                       :parameters      "[]"
+                                                                       :legacy_pulse_id pulse-id
+                                                                       :created_at      [:now]
+                                                                       :updated_at      [:now]})]
+        (is (= :migrated (get (migrate!) pulse-id)))
+        (let [rows (migrated-rows [pulse-id])]
+          (is (= 2 (count (:notification_dashboard rows))))
+          (is (=? [{:active true :payload_id #(not= orphan %)}] (:notification rows)))
+          (is (=? [{:user_id (mt/user->id :rasta)}] (:notification_recipient rows))))
+        (is (= 0 (count (send-pulse-triggers pulse-id))))))))
+
+(deftest migrate-subscription-half-run-test
+  (testing "a migration that stopped midway, run again, migrates the rest and nothing twice"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card      [{:card_id card-id :position 0}]
+            pulse-ids (vec (repeatedly 3 #(create-subscription! dash-id {} card [(email-channel)])))
+            [done gone rest*] pulse-ids]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                 (throwing-for #'pulse-to-notification/insert-group! gone
+                                                               (ex-info "connection is gone" {}
+                                                                        (SQLTransientConnectionException. "gone")))]
+                       (migrate-through-changeset!))))
+        (is (= [1 0 0] (map (comp count notifications-of) pulse-ids)))
+        (is (= [1 1 1] (map (comp count send-pulse-triggers) pulse-ids)) "no trigger is deleted yet")
+        (is (= {done :already-migrated gone :migrated rest* :migrated}
+               (select-keys (:outcomes (migrate-through-changeset!)) pulse-ids)))
+        (is (= [1 1 1] (map #(t2/count :notification_dashboard :legacy_pulse_id %) pulse-ids)))
+        (doseq [pulse-id pulse-ids]
+          (is (=? [{:active true :handlers [{:recipients [{:user_id (mt/user->id :rasta)}]}]}]
+                  (notifications-of pulse-id))))
+        (is (= [0 0 0] (map (comp count send-pulse-triggers) pulse-ids)))))))
+
+(deftest migrate-subscription-changeset-triggers-test
+  (testing "the changeset deletes the SendPulse triggers of migrated pulses, again for one already migrated, and keeps
+            those of a skipped pulse"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card     [{:card_id card-id :position 0}]
+            migrated (create-subscription! dash-id {} card [(email-channel) (email-channel :schedule_hour 9)])
+            off      (create-subscription! dash-id {:parameters (json/encode [{:id "p1" :value {:a 1}}])} card
+                                           [(email-channel)])
+            skipped  (create-subscription! dash-id {} card [(email-channel :recipients [])])]
+        (is (= [2 1 1] (map (comp count send-pulse-triggers) [migrated off skipped])))
+        (is (= {migrated :migrated off :turned-off skipped :no-channel}
+               (select-keys (:outcomes (migrate-through-changeset!)) [migrated off skipped])))
+        (is (= [0 0 1] (map (comp count send-pulse-triggers) [migrated off skipped])))
+        (add-send-pulse-trigger! migrated (t2/select-one :pulse_channel :pulse_id migrated {:order-by [[:id :asc]]}))
+        (is (= :already-migrated (get (:outcomes (migrate-through-changeset!)) migrated)))
+        (is (= [0 0 1] (map (comp count send-pulse-triggers) [migrated off skipped])))))))
+
+(deftest migrate-subscription-pages-test
+  (testing "more pulses than a page holds are each migrated once"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [n         (inc @#'pulse-to-notification/subscription-page-size)
+            pulse-ids (t2/insert-returning-pks! :pulse (repeatedly n #(assoc timestamp-now
+                                                                             :name         (mt/random-name)
+                                                                             :parameters   "[]"
+                                                                             :dashboard_id dash-id
+                                                                             :creator_id   (mt/user->id :crowberto)
+                                                                             :entity_id    (u/generate-nano-id)
+                                                                             :worktree_id  (mdb/worktree-id))))
+            _         (t2/insert! :pulse_card (for [id pulse-ids]
+                                                {:pulse_id id :card_id card-id :position 0
+                                                 :entity_id (u/generate-nano-id)}))
+            pc-ids    (t2/insert-returning-pks! :pulse_channel
+                                                (for [id pulse-ids]
+                                                  (merge schedule-daily-6-am timestamp-now
+                                                         {:pulse_id     id
+                                                          :channel_type "email"
+                                                          :enabled      true
+                                                          :details      (encryption/maybe-encrypt "{}")
+                                                          :entity_id    (u/generate-nano-id)})))
+            _         (t2/insert! :pulse_channel_recipient (for [pc-id pc-ids]
+                                                             {:pulse_channel_id pc-id :user_id (mt/user->id :rasta)}))
+            outcomes  (migrate!)]
+        (is (= 201 n))
+        (is (= {:migrated n} (frequencies (vals (select-keys outcomes pulse-ids)))))
+        (is (= {1 n} (frequencies (map #(t2/count :notification_dashboard :legacy_pulse_id %) pulse-ids))))
+        (is (= n (count (:notification_recipient (migrated-rows pulse-ids)))))))))
 
 (deftest migrate-subscription-worktree-test
   (testing "the rows go into the worktree of the pulse"
