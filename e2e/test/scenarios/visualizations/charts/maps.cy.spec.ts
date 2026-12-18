@@ -306,11 +306,10 @@ describe("scenarios > visualizations > maps", () => {
       H.openNotebook();
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().button("Filter").click();
-      H.popover().findByText("Count").click();
-      H.selectFilterOperator("Greater than");
-      H.popover().within(() => {
-        cy.findByPlaceholderText("Enter a number").type("2");
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "Count",
+        operator: "greater than",
+        values: ["2"],
       });
     };
 

@@ -149,18 +149,18 @@ describe("issue 28971", () => {
     cy.findByTestId("save-question-modal").button("Save").click();
     cy.wait("@createModel");
 
-    H.filter();
-    H.popover().within(() => {
-      cy.findByText("Quantity").click();
-      cy.findByText("20").click();
-      cy.button("Apply filter").click();
+    H.focusFilterBar();
+    H.addFilterBarFilter({
+      column: "Quantity",
+      operator: "equal to",
+      values: ["20"],
     });
     cy.wait("@dataset");
 
-    cy.findByTestId("filter-pill").should(
-      "have.text",
-      "Quantity is equal to 20",
-    );
+    H.filterPill("Quantity = 20").should("be.visible");
+    H.queryBuilderFiltersPanel()
+      .findAllByTestId("filter-pill")
+      .should("have.length", 1);
     cy.findByTestId("question-row-count").should("have.text", "Showing 4 rows");
   });
 });

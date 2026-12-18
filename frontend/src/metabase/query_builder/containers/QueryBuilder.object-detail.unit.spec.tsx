@@ -2,6 +2,11 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import _ from "underscore";
 
+import {
+  getPillTexts,
+  selectTextBeforeCaret,
+  typeText,
+} from "__support__/filter-bar";
 import { setupFieldValuesEndpoint } from "__support__/server-mocks";
 import {
   fireEvent,
@@ -828,23 +833,14 @@ describe("QueryBuilder > object detail", () => {
       within(detail).getByRole("heading", { name: "6" }),
     ).toBeInTheDocument();
 
-    const filtersPanel = screen.getByTestId("qb-filters-panel");
+    expect(getPillTexts()).toEqual(["Quantity=2"]);
     await userEvent.click(
-      within(filtersPanel).getByText("Quantity is equal to 2"),
+      within(screen.getByTestId("filter-pill")).getByText("2"),
     );
-    const popover = await screen.findByRole("dialog", {
-      name: /Quantity/,
-    });
-    await userEvent.click(within(popover).getByLabelText("3"));
-    await userEvent.click(
-      within(popover).getByRole("button", { name: "Update filter" }),
-    );
+    await typeText("3");
+    await userEvent.keyboard("{Enter}");
 
-    expect(
-      await within(screen.getByTestId("qb-filters-panel")).findByText(
-        "Quantity is equal to 2 selections",
-      ),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(getPillTexts()).toEqual(["Quantity=2, 3"]));
     await waitFor(() =>
       expect(getRunQuantityFilterValues().slice(0, 3)).toEqual([
         null,
@@ -853,6 +849,11 @@ describe("QueryBuilder > object detail", () => {
       ]),
     );
     // the row count is hidden while the detail view is open
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("object-detail")).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(await screen.findByText("Showing 8 rows")).toBeInTheDocument();
   });
@@ -904,17 +905,11 @@ describe("QueryBuilder > object detail", () => {
     expect(getDetailVisualizationValues().get("ID")).toBe("14");
 
     await userEvent.click(
-      within(screen.getByTestId("qb-filters-panel")).getByText(
-        "ID is less than 15",
-      ),
+      within(screen.getByTestId("filter-pill")).getByText("15"),
     );
-    const picker = await screen.findByTestId("number-filter-picker");
-    const input = within(picker).getByLabelText("Filter value");
-    await userEvent.clear(input);
-    await userEvent.type(input, "10");
-    await userEvent.click(
-      within(picker).getByRole("button", { name: "Update filter" }),
-    );
+    selectTextBeforeCaret(2);
+    await typeText("10");
+    await userEvent.keyboard("{Enter}");
 
     expect(
       await within(screen.getByTestId("pagination-footer")).findByText(

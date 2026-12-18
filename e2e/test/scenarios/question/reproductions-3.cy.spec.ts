@@ -303,12 +303,10 @@ describe("issue 40176", () => {
       });
       H.openNotebook();
       cy.findByTestId("action-buttons").findByText("Filter").click();
-      H.popover().within(() => {
-        cy.findByText("ID").click();
-        cy.findByLabelText("Filter value").type(
-          "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
-        );
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "ID",
+        operator: "is",
+        values: ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"],
       });
       H.visualize();
       cy.findByTestId("question-row-count")

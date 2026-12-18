@@ -55,39 +55,40 @@ describe("scenarios > question > custom column", () => {
     });
     H.expressionEditorWidget().button("Done").click();
     H.getNotebookStep("expression").button("Filter").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("If").click();
-    });
-    H.selectFilterOperator("Is");
-    H.clauseStepPopover().within(() => {
-      cy.findByPlaceholderText("Enter some text").type("Other");
-      cy.button("Add filter").click();
-    });
+    H.addFilterBarFilter({ column: "If", operator: "is", values: ["Other"] });
     H.visualize();
     H.assertQueryBuilderRowCount(198);
     H.openNotebook();
-    H.getNotebookStep("filter").findByText("If is Other").icon("close").click();
+    H.getNotebookStep("filter").within(() => {
+      H.filterPill("If is Other").findByLabelText("Remove filter").click();
+    });
+    H.getNotebookStep("filter")
+      .find(".ProseMirror")
+      .should("be.focused")
+      .blur();
     H.getNotebookStep("expression").findByText("If").icon("close").click();
 
     cy.log("filters");
-    H.getNotebookStep("data").button("Filter").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("Custom Expression").click();
-      H.enterCustomColumnDetails({
-        formula: 'if([Category] = "Gadget", 1, [Category] = "Widget", 2) = 2',
-      });
-      cy.button("Done").click();
+    H.getNotebookStep("filter").find(".ProseMirror").focus();
+    H.popover().findByText("Custom expression").click();
+    H.enterCustomColumnDetails({
+      formula: 'if([Category] = "Gadget", 1, [Category] = "Widget", 2) = 2',
     });
+    H.expressionEditorWidget().button("Done").click();
+    H.blurFilterBar();
     H.visualize();
     H.assertQueryBuilderRowCount(54);
     H.openNotebook();
+    H.getNotebookStep("filter").within(() => {
+      H.filterPill("If is equal to 2").findByLabelText("Remove filter").click();
+    });
     H.getNotebookStep("filter")
-      .findByText("If is equal to 2")
-      .icon("close")
-      .click();
+      .find(".ProseMirror")
+      .should("be.focused")
+      .blur();
 
     cy.log("aggregations");
-    H.getNotebookStep("data").button("Summarize").click();
+    H.getNotebookStep("filter").button("Summarize").click();
     H.clauseStepPopover().within(() => {
       cy.findByText("Custom Expression").click();
       H.enterCustomColumnDetails({

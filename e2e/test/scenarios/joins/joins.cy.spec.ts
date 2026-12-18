@@ -48,15 +48,11 @@ describe("scenarios > joins", () => {
       // Post-join filters on the joined table (metabase#12221, metabase#15570)
       H.openNotebook();
       H.filter({ mode: "notebook" });
-      H.popover().within(() => {
-        cy.findByText("Reviews").click();
-        cy.findByText("Rating").click();
-      });
-      H.selectFilterOperator("Equal to");
-      H.popover().within(() => {
-        cy.findByLabelText("2").click();
-        cy.button("Add filter").click();
-      });
+      H.popover().findAllByText("Rating").first().click();
+      H.popover().findByText("equal to").click();
+      cy.realType("2");
+      cy.realPress("Enter");
+      H.blurFilterBar();
 
       // Post-join aggregation (metabase#11452):
       H.summarize({ mode: "notebook" });
@@ -69,9 +65,7 @@ describe("scenarios > joins", () => {
 
       H.visualize();
 
-      cy.findByTestId("qb-filters-panel").findByText(
-        "Reviews - Product → Rating is equal to 2",
-      );
+      H.filterPill("Reviews - Product → Rating = 2").should("be.visible");
       H.assertQueryBuilderRowCount(89);
 
       // Make sure UI overlay doesn't obstruct viewing results after we save this question (metabase#13468)
@@ -85,9 +79,7 @@ describe("scenarios > joins", () => {
       H.entityPickerModal().button("Select this collection").click();
       cy.findByTestId("save-question-modal").button("Save").click();
 
-      cy.findByTestId("qb-filters-panel").findByText(
-        "Reviews - Product → Rating is equal to 2",
-      );
+      H.filterPill("Reviews - Product → Rating = 2").should("be.visible");
       H.assertQueryBuilderRowCount(89);
     });
 

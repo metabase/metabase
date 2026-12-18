@@ -5,6 +5,13 @@ import { setupJestCanvasMock } from "jest-canvas-mock";
 import _ from "underscore";
 
 import {
+  focusBar,
+  getEditor,
+  getPillTexts,
+  pickColumnAndOperator,
+  typeText,
+} from "__support__/filter-bar";
+import {
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
@@ -1263,18 +1270,10 @@ describe("QueryBuilder", () => {
         });
         await setup({ card });
 
-        await userEvent.click(
-          await screen.findByTestId("question-filter-header"),
-        );
-        const popover = await screen.findByRole("dialog");
-        await userEvent.click(within(popover).getByText("Summaries"));
-        await userEvent.click(within(popover).getByText(aggregationName));
-        await userEvent.click(
-          await within(popover).findByLabelText("Filter operator"),
-        );
-        await userEvent.click(
-          within(await screen.findByRole("menu")).getByText(filterOperator),
-        );
+        await focusBar();
+        await pickColumnAndOperator(aggregationName, filterOperator);
+        await typeText("abc");
+        await userEvent.keyboard("{Enter}");
 
         expect(getPillTexts()).toEqual([
           `${aggregationName}${filterOperator}abc`,
@@ -1314,31 +1313,30 @@ describe("QueryBuilder", () => {
       });
       const { router } = await setup({
         card: PRODUCTS_CARD,
+        database: createSampleDatabase({ auto_run_queries: true }),
         syncWindowLocation: true,
       });
 
-      await userEvent.click(
-        await screen.findByTestId("question-filter-header"),
-      );
-      const popover = await screen.findByRole("dialog");
-      expect(within(popover).getByPlaceholderText("Find...")).toHaveFocus();
+      const control = await screen.findByTestId("filters-visibility-control");
+      await userEvent.click(control);
+      await userEvent.click(control);
+      expect(getEditor()).toHaveFocus();
 
-      await userEvent.click(within(popover).getByText("Category"));
-      await userEvent.click(await within(popover).findByText("Widget"));
+      await pickColumnAndOperator("Category", "is");
       await userEvent.click(
-        within(popover).getByLabelText("Add another filter"),
+        await screen.findByRole("option", { name: "Widget" }),
       );
+      await userEvent.keyboard("{Enter}");
+      await waitForRunWith("Widget");
 
-      await userEvent.click(await within(popover).findByText("Vendor"));
-      await userEvent.click(await within(popover).findByText("Vendor 3"));
+      await pickColumnAndOperator("Vendor", "is");
       await userEvent.click(
-        within(popover).getByLabelText("Add another filter"),
+        await screen.findByRole("option", { name: "Vendor 3" }),
       );
+      await userEvent.keyboard("{Enter}");
+      await waitForRunWith("Vendor 3");
 
-      const filtersPanel = await screen.findByTestId("qb-filters-panel");
-      expect(
-        await within(filtersPanel).findByText("Vendor is Vendor 3"),
-      ).toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["CategoryisWidget", "VendorisVendor 3"]);
 
       const response = defer<Dataset>();
       fetchMock.modifyRoute("dataset-post", {
@@ -1356,13 +1354,7 @@ describe("QueryBuilder", () => {
           await screen.findByTestId("query-builder-main"),
         ).findByTestId("loading-indicator"),
       ).toBeInTheDocument();
-      const panelAfterBack = await screen.findByTestId("qb-filters-panel");
-      expect(
-        within(panelAfterBack).getByText("Category is Widget"),
-      ).toBeInTheDocument();
-      expect(
-        within(panelAfterBack).queryByText("Vendor is Vendor 3"),
-      ).not.toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(["CategoryisWidget"]));
 
       const runCalls = fetchMock.callHistory.calls("path:/api/dataset", {
         method: "POST",

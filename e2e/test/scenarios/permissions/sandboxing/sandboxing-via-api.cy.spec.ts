@@ -107,11 +107,10 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.log("Add filter to a question");
       H.openNotebook();
       H.filter({ mode: "notebook" });
-      H.popover().findByText("Total").click();
-      H.selectFilterOperator("Greater than");
-      H.popover().within(() => {
-        cy.findByPlaceholderText("Enter a number").type("100");
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "Total",
+        operator: "greater than",
+        values: ["100"],
       });
 
       H.visualize();

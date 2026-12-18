@@ -279,37 +279,31 @@ describe("scenarios > filters", () => {
     H.openOrdersTable({ mode: "notebook" });
 
     H.filter({ mode: "notebook" });
-    H.clauseStepPopover().findByText("Total").click();
-    H.selectFilterOperator("Equal to");
-    H.clauseStepPopover().within(() => {
-      cy.findByPlaceholderText("Enter a number").type("123");
-      cy.button("Add filter").click();
+    H.addFilterBarFilter({
+      column: "Total",
+      operator: "equal to",
+      values: ["123"],
     });
 
-    H.getNotebookStep("filter").icon("add").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("[Total] < [Product → Price]", {
-        allowFastSet: true,
-      }).blur();
-      cy.button("Done").click();
-    });
+    H.getNotebookStep("filter").find(".ProseMirror").focus();
+    H.popover().findByText("Custom expression").click();
+    H.CustomExpressionEditor.type("[Total] < [Product → Price]", {
+      allowFastSet: true,
+    }).blur();
+    H.expressionEditorWidget().button("Done").click();
+    H.blurFilterBar();
 
-    H.getNotebookStep("filter").icon("add").click();
-    H.clauseStepPopover().findByText(/^ID$/i).click();
-    cy.findByPlaceholderText("Enter an ID").type("1");
-    cy.button("Add filter").click();
-
-    H.getNotebookStep("filter")
-      .findByText("Total is equal to 123")
-      .parent()
-      .find(".Icon-close")
-      .click();
+    H.getNotebookStep("filter").find(".ProseMirror").focus();
+    H.addFilterBarFilter({ column: "ID", operator: "is", values: ["1"] });
 
     H.getNotebookStep("filter").within(() => {
-      cy.findByText("Total is equal to 123").should("not.exist");
-      cy.findByText(/^Total is less than/).should("be.visible");
-      cy.findByText("ID is 1").should("be.visible");
+      H.filterPill("Total = 123").findByLabelText("Remove filter").click();
+    });
+
+    H.getNotebookStep("filter").within(() => {
+      H.filterPill("Total = 123").should("not.exist");
+      H.filterPill(/^Total is less than/).should("be.visible");
+      H.filterPill("ID = 1").should("be.visible");
     });
 
     H.visualize((response) => {
