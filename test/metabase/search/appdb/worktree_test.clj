@@ -716,14 +716,16 @@
                    hits    (frequencies (map (juxt :model :id) results))]
                (testing "a worktree with an index is searched through the appdb engine"
                  (is (= :search.engine/appdb (#'search.impl/parse-engine "appdb"))))
-               (testing "a search finds the worktree's content and main's shared tables once each, not hidden tables"
-                 (is (=? {:hits     {["card" wt-card]       1
-                                     ["table" plain-table]  1
-                                     ["table" set-table]    1}
-                          :hidden?  false
-                          :set-name "Zqwk worktree display"}
-                         {:hits     hits
-                          :hidden?  (contains? hits ["table" hidden-table])
+               (testing "a search finds the worktree's content and main's shared tables once each, not main's own content or hidden tables"
+                 (is (=? {:hits       {["card" wt-card]       1
+                                       ["table" plain-table]  1
+                                       ["table" set-table]    1}
+                          :main-card? false
+                          :hidden?    false
+                          :set-name   "Zqwk worktree display"}
+                         {:hits       hits
+                          :main-card? (contains? hits ["card" main-card])
+                          :hidden?    (contains? hits ["table" hidden-table])
                           :set-name (some #(when (= ["table" set-table] ((juxt :model :id) %))
                                              (:display_name %))
                                           results)})))))))))))
@@ -782,15 +784,20 @@
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     ;; outside a transaction, which a query of a missing table would abort on Postgres
-    (do-with-worktree-index!
-     (fn [_worktree-id]
-       (let [handle (search.index/indexes-handle)
-             gone   :search_index__dropped_elsewhere]
-         (mc/swap! handle assoc-in [mdb/default-worktree-id :active] gone)
-         (testing "a worktree search re-syncs main's index table when another node has dropped the tracked one"
-           (is (=? {:results sequential?, :main-active #(not= gone %)}
-                   {:results     (search.tu/search-results "orders" {:search-engine "appdb"})
-                    :main-active (get-in @handle [mdb/default-worktree-id :active])}))))))))
+    (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "zqwr_shared"}]
+      (search.tu/with-sync-search-indexing
+        (written! :model/Table table-id))
+      (do-with-worktree-index!
+       (fn [_worktree-id]
+         (let [handle (search.index/indexes-handle)
+               gone   :search_index__dropped_elsewhere]
+           (mc/swap! handle assoc-in [mdb/default-worktree-id :active] gone)
+           (testing "a worktree search re-syncs main's index table when another node has dropped the tracked one, and reads it"
+             (is (=? {:hit? true, :main-active #(not= gone %)}
+                     {:hit?        (contains? (set (map (juxt :model :id)
+                                                        (search.tu/search-results "zqwr" {:search-engine "appdb"})))
+                                              ["table" table-id])
+                      :main-active (get-in @handle [mdb/default-worktree-id :active])})))))))))
 
 (deftest ^:synchronized worktree-search-without-main-index-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -861,34 +868,37 @@
 (deftest ^:synchronized failed-builds-wait-before-another-request-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "failed-build-test-branch"}]
-      (let [builds (atom 0)
-            handle @#'search.worktree/builds-component]
-        (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index!
-                                    (fn []
-                                      (swap! builds inc)
-                                      (throw (ex-info "Failed to obtain cluster lock: test" {:lock-names ["test"]})))]
-          (mdb/with-worktree-scope worktree-id
-            (some-> (search.worktree/request-index-build!) deref)
-            (let [again (search.worktree/request-index-build!)]
-              (mc/swap! handle update :retry-at dissoc worktree-id)
-              (some-> (search.worktree/request-index-build!) deref)
-              (testing "a build that fails is not requested again until its delay has passed"
-                (is (= {:again nil, :builds 2}
-                       {:again again, :builds @builds}))))))))))
+      (let [handle @#'search.worktree/builds-component]
+        (doseq [[failure e] {"finds the lock held" (ex-info "Failed to obtain cluster lock: test" {:lock-names ["test"]})
+                             "throws"              (ex-info "Index build failed: test" {})}]
+          ;; the build's future inherits the binding, so no state outlives the test
+          (mc/with-bindings {handle {:building #{}, :retry-at {}}}
+            (let [builds (atom 0)]
+              (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index! (fn [] (swap! builds inc) (throw e))]
+                (mdb/with-worktree-scope worktree-id
+                  (some-> (search.worktree/request-index-build!) deref)
+                  (let [again (search.worktree/request-index-build!)]
+                    (mc/swap! handle update :retry-at dissoc worktree-id)
+                    (some-> (search.worktree/request-index-build!) deref)
+                    (testing (str "a build that " failure " is not requested again until its delay has passed")
+                      (is (= {:again nil, :builds 2}
+                             {:again again, :builds @builds})))))))))))))
 
 (deftest ^:synchronized unserving-builds-wait-before-another-request-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "unserving-build-test-branch"}]
       (let [builds (atom 0)]
-        ;; as when no active engine indexes worktrees
-        (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index! (fn [] (swap! builds inc) nil)
-                                    search.worktree/served?               (constantly false)]
-          (mdb/with-worktree-scope worktree-id
-            (some-> (search.worktree/request-index-build!) deref)
-            (testing "a build that leaves the worktree unserved is not requested again until its delay has passed"
-              (is (= {:again nil, :builds 1}
-                     {:again  (search.worktree/request-index-build!)
-                      :builds @builds})))))))))
+        ;; the build's future inherits the binding, so no state outlives the test
+        (mc/with-bindings {@#'search.worktree/builds-component {:building #{}, :retry-at {}}}
+          ;; as when no active engine indexes worktrees
+          (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index! (fn [] (swap! builds inc) nil)
+                                      search.worktree/served?               (constantly false)]
+            (mdb/with-worktree-scope worktree-id
+              (some-> (search.worktree/request-index-build!) deref)
+              (testing "a build that leaves the worktree unserved is not requested again until its delay has passed"
+                (is (= {:again nil, :builds 1}
+                       {:again  (search.worktree/request-index-build!)
+                        :builds @builds}))))))))))
 
 (deftest ^:synchronized requested-builds-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
