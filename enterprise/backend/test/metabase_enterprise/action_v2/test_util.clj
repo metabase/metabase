@@ -73,10 +73,6 @@
   (let [current-settings (t2/select-one-fn :settings :model/Database :id db-id)]
     (database/update-databases! [{:id db-id :settings (assoc current-settings :database-enable-table-editing (boolean on-or-off))}])))
 
-(defmacro with-data-editing-enabled! [on-or-off & body]
-  `(mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {:database-enable-table-editing ~on-or-off}}
-     ~@body))
-
 (def default-test-table
   "The default test table config."
   [{:id    'auto-inc-type
