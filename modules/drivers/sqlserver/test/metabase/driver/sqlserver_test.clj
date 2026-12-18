@@ -2556,19 +2556,22 @@
   (mt/test-driver :sqlserver
     (doseq [[label from to] [["a new name outside the code page" "old_t" "新しい"]
                              ["both names outside the code page" "古い" "新しい"]]
-            :let [suffix  (subs (str (random-uuid)) 0 8)
-                  from    (str from suffix)
-                  to      (str to suffix)
-                  db-id   (mt/id)
-                  exists? #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
-                                                 {:schema "dbo", :name %})]]
+            :let [suffix    (subs (str (random-uuid)) 0 8)
+                  from      (str from suffix)
+                  to        (str to suffix)
+                  db-id     (mt/id)
+                  conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+                  exists?   #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
+                                                   {:schema "dbo", :name %})]]
       (testing label
         (driver/create-table! :sqlserver db-id (keyword "dbo" from) {"id" "INTEGER"} {})
         (try
           (driver/rename-table! :sqlserver db-id (keyword "dbo" from) (keyword "dbo" to))
-          (is (exists? to))
-          (is (not (exists? from)))
+          (is (= {from false, to true}
+                 {from (exists? from), to (exists? to)}))
           (finally
-            (doseq [table-name [from to]
-                    :when      (exists? table-name)]
+            ;; A name that lost its characters to `?` still ends with the ASCII suffix.
+            (doseq [{table-name :name} (jdbc/query conn-spec [(str "SELECT name FROM sys.tables"
+                                                                   " WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE ?")
+                                                              (str "%" suffix)])]
               (driver/drop-table! :sqlserver db-id (keyword "dbo" table-name)))))))))
