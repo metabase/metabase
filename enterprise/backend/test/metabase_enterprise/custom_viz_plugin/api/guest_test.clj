@@ -5,6 +5,8 @@
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
    [metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin :as custom-viz-plugin]
    [metabase-enterprise.custom-viz-plugin.test-util :as cvp.tu]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
@@ -145,7 +147,8 @@
      (fn [{model-plugin-id "guest-model"}]
        (mt/with-temp [:model/Dashboard {dashboard-id :id} {:enable_embedding true}
                       :model/Card {drawn :id} {:display "custom:guest-drawn"}
-                      :model/Card {model-id :id} {:type :model :dataset_query (mt/mbql-query venues)}
+                      :model/Card {model-id :id} {:type :model :dataset_query (lib/query (mt/metadata-provider)
+                                                                                         (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}
                       :model/Action {action-id :id} {:type :implicit :name "Create" :model_id model-id}
                       :model/ImplicitAction _ {:action_id action-id :kind "row/create"}
                       :model/DashboardCard _ {:dashboard_id dashboard-id :card_id drawn}
