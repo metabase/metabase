@@ -116,7 +116,6 @@
   registered-settings
   registered?
   resolve-setting
-  retired?
   set!
   set-many!
   set-string!

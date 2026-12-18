@@ -27,7 +27,6 @@
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.spec :as serialization.spec]
-   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.compress :as u.compress]
@@ -256,42 +255,25 @@
         (check-files exported (normalized exported))))))
 
 (deftest older-corpus-test
-  ;; Blank env vars: the older settings file sets `site-name`, and the test reads `site-url`.
-  (mt/with-temp-env-var-value! [mb-site-name "" mb-site-url ""]
-    (let [valid  (read-files "import_export")
-          older  (read-files "older/input")
-          output (read-files "older/output")]
-      (testing "files of older releases have no findings"
-        (is (= {} (findings (merge valid older)))))
-      (testing "files of older releases are imported, and exported in the current format"
-        (check-files output (round-trip-older! valid older)))
-      (testing "files of older releases import the same once normalized"
-        (check-files output (round-trip-older! valid (normalized older))))
-      (testing "settings this release retired are skipped, even one whose name normalizes to a live setting"
-        (is (= {:site-name "Older Site", :site-url nil}
-               (do-in-empty-app-db
-                (import-files! (merge valid older))
-                {:site-name (setting/get :site-name)
-                 :site-url  (setting/get :site-url)}))))
-      (testing "an import that turned on the removed Agent API says what replaces it"
-        (is (=? [{:level   :warn
-                  :message #"Skipping Setting deprecated-agent-api-enabled\?: .*Use the MCP server instead\."}]
-                (mt/with-log-messages-for-level [messages [metabase-enterprise.serialization.v2.load :warn]]
-                  (do-in-empty-app-db (import-files! (merge valid older)))
-                  (filter #(re-find #"Agent API" (:message %)) (messages))))))
-      (testing "a Database file with connection details is imported without their low-level keys"
-        (is (=? {:details                     {:host                        "localhost"
-                                               :port                        5432
-                                               :dbname                      "older"
-                                               :let-user-control-scheduling true}
-                 :metadata_sync_schedule      "0 10 * * * ? *"
-                 :cache_field_values_schedule "0 0 16 * * ? *"}
-                (do-in-empty-app-db
-                 (import-files! (merge valid older))
-                 (some #(when (= "Older Database" (:name %))
-                          (update % :details select-keys [:host :port :dbname :let-user-control-scheduling :subname
-                                                          :classname :connection-uri :INIT]))
-                       (:data (mt/user-http-request :crowberto :get 200 "database"))))))))))
+  (let [valid  (read-files "import_export")
+        older  (read-files "older/input")
+        output (read-files "older/output")]
+    (testing "files of older releases have no findings"
+      (is (= {} (findings (merge valid older)))))
+    (testing "files of older releases are imported, and exported in the current format"
+      (check-files output (round-trip-older! valid older)))
+    (testing "files of older releases import the same once normalized"
+      (check-files output (round-trip-older! valid (normalized older))))
+    (testing "a Database file with connection details is imported without their low-level keys"
+      (is (=? {:details                     {:host "localhost" :port 5432 :dbname "older" :let-user-control-scheduling true}
+               :metadata_sync_schedule      "0 10 * * * ? *"
+               :cache_field_values_schedule "0 0 16 * * ? *"}
+              (do-in-empty-app-db
+               (import-files! (merge valid older))
+               (some #(when (= "Older Database" (:name %))
+                        (update % :details select-keys [:host :port :dbname :let-user-control-scheduling :subname :classname
+                                                        :connection-uri :INIT]))
+                     (:data (mt/user-http-request :crowberto :get 200 "database")))))))))
 
 (defn- json-schema-validator
   "A function of an entity that returns the error of `json-schema` for it, or nil."
@@ -404,9 +386,7 @@
     (write-findings! by-file)
     (write-files! "normalize/input" input)
     (write-files! "normalize/output" (normalized input))
-    ;; Blank, as in [[older-corpus-test]]: the older settings file sets `site-name`.
-    (mt/with-temp-env-var-value! [mb-site-name ""]
-      (write-files! "older/output" (round-trip-older! valid (read-files "older/input"))))
+    (write-files! "older/output" (round-trip-older! valid (read-files "older/input")))
     (write-results! (do-in-empty-app-db
                      (import-files! valid)
                      (export-results (keys (read-edn "export.edn")))))

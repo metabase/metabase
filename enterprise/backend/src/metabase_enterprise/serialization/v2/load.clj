@@ -15,31 +15,14 @@
 
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips.
-  It never sets `workspaces-enabled`, and skips a setting this version retired, which an export from an older one
-  can still hold.
-  It logs a warning for each setting it skips."
+  errors of those it could not set, which it skips, and never setting `workspaces-enabled`."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (let [setting-name (u/->kebab-case-en (keyword key))]
-                    (cond
-                      (= setting-name :workspaces-enabled)
-                      (log/warnf "Skipping Setting %s: an import does not set it" key)
-
-                      ;; An admin who turned this on was still using the Agent API, so tell them what replaces it.
-                      (and (= setting-name :deprecated-agent-api-enabled?) (= "true" (some-> value str)))
-                      (log/warnf "Skipping Setting %s: this version removed the Agent API. Use the MCP server instead."
-                                 key)
-
-                      ;; The key as written too: normalizing drops the leading `-` of the retired `-site-url`, which
-                      ;; would otherwise load into the live `site-url`.
-                      (or (setting/retired? key) (setting/retired? setting-name))
-                      (log/warnf "Skipping Setting %s: this version of Metabase removed it" key)
-
-                      :else
-                      (setting/set-string! (keyword key) (some-> value str))))
+                  (if (= (u/->kebab-case-en (keyword key)) :workspaces-enabled)
+                    (log/warnf "Skipping Setting %s: an import does not set it" key)
+                    (setting/set-string! (keyword key) (some-> value str)))
                   nil
                   (catch Exception e
                     (if continue-on-error
