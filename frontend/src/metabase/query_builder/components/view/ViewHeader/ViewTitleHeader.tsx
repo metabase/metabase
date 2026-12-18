@@ -5,11 +5,10 @@ import { flushSync } from "react-dom";
 import { usePrevious } from "react-use";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
+import { getIsWebApp } from "metabase/embedding/selectors";
 import { getFilterItems } from "metabase/querying/filters/components/FilterPanel/utils";
-import {
-  type QueryFilterBarHandle,
-  useIsQueryFilterBarEnabled,
-} from "metabase/querying/filters/components/QueryFilterBar";
+import type { QueryFilterBarHandle } from "metabase/querying/filters/components/QueryFilterBar";
+import { useSelector } from "metabase/redux";
 import type {
   DatasetEditorTab,
   QueryBuilderMode,
@@ -123,7 +122,7 @@ export function ViewTitleHeader({
     { turnOn: expandFilters, turnOff: collapseFilters },
   ] = useToggle(!question?.isSaved());
 
-  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
+  const isFilterBarEnabled = useSelector(getIsWebApp);
   const previousQuestion = usePrevious(question);
 
   const query = question.query();

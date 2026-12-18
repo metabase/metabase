@@ -1323,7 +1323,6 @@ describe("View Header | Summarize sidebar entry point", () => {
 });
 
 describe("View Header | Filter bar", () => {
-  const FILTER_BAR_FLAG = "metabase-query-filter-bar";
   const FILTER_COUNT = 2;
 
   const setupFilterBar = async ({ card }: Pick<SetupOpts, "card">) => {
@@ -1340,14 +1339,6 @@ describe("View Header | Filter bar", () => {
     { name: "the button", open: clickFilterButton },
     { name: "the F key", open: pressFilterKey },
   ];
-
-  beforeEach(() => {
-    localStorage.setItem(FILTER_BAR_FLAG, "true");
-  });
-
-  afterEach(() => {
-    localStorage.removeItem(FILTER_BAR_FLAG);
-  });
 
   it("shows an open bar without the focus for an unsaved question", async () => {
     await setupFilterBar({ card: getAdHocQuestionCard() });

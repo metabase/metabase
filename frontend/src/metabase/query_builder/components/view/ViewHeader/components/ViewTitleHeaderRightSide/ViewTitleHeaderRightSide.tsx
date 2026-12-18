@@ -4,10 +4,10 @@ import { useCallback } from "react";
 import { t } from "ttag";
 
 import { getUserCanWriteToCollections } from "metabase/current-user";
+import { getIsWebApp } from "metabase/embedding/selectors";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { RunButtonWithTooltip } from "metabase/querying/components/QueryVisualization/RunButtonWithTooltip";
 import { MODAL_TYPES } from "metabase/querying/constants";
-import { useIsQueryFilterBarEnabled } from "metabase/querying/filters/components/QueryFilterBar";
 import { useSelector } from "metabase/redux";
 import type {
   DatasetEditorTab,
@@ -106,7 +106,7 @@ export function ViewTitleHeaderRightSide({
 }: ViewTitleHeaderRightSideProps): React.JSX.Element {
   const isShowingNotebook = queryBuilderMode === "notebook";
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
-  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
+  const isFilterBarEnabled = useSelector(getIsWebApp);
 
   const hasExploreResultsLink =
     canExploreResults(question) &&
