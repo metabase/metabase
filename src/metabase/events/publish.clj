@@ -1,7 +1,8 @@
 (ns metabase.events.publish
   "The builders of the lifecycle events that a write function publishes with `publish-event!`, inside its own
   transaction: [[create-event]] and [[update-event]] after its statements, [[delete-event]] right before the statement
-  that deletes the rows, and [[touch-event]] for an owner whose parts changed."
+  that deletes the rows, [[touch-event]] for an owner whose parts changed, and [[update-and-touch-event]] for a write
+  that does both."
   (:require
    [metabase.events.schema :as events.schema]
    [metabase.models.interface :as mi]
@@ -79,3 +80,16 @@
   ([rows    :- [:sequential :map]
     opts    :- [:maybe :map]]
    (event (mapv (fn [row] {:previous-object row :object row}) rows) opts)))
+
+(mu/defn update-and-touch-event :- ::events.schema/lifecycle
+  "The [[update-event]] of the update of the rows of `stored` by `rows`, with `opts` as it takes them, holding also the
+  [[touch-event]] changes of the rows of `stored` with `touched-ids` that it leaves out, owners whose parts the write
+  changed, so that an owner whose columns and parts both changed is in it once."
+  [stored      :- [:map-of [:or :int :string] :map]
+   rows        :- [:sequential [:map [:id [:or :int :string]]]]
+   touched-ids :- [:maybe [:or [:sequential [:or :int :string]] [:set [:or :int :string]]]]
+   opts        :- [:maybe :map]]
+  (let [event   (update-event stored rows opts)
+        updated (into #{} (map (comp :id :object)) (:changes event))
+        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)]
+    (update event :changes into (:changes (touch-event touched)))))

@@ -16,7 +16,7 @@
   "`entity` as its file stores it, without the `:serdes/meta` of the entities nested in it."
   [entity]
   (letfn [(without-meta [model entity]
-            (reduce-kv (fn [entity k child-model]
+            (reduce-kv (fn [entity k {child-model :model}]
                          (m/update-existing entity k (partial mapv (partial without-meta child-model))))
                        (dissoc entity :serdes/meta)
                        (serialization.spec/children model)))]
