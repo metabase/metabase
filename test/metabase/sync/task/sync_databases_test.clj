@@ -212,7 +212,7 @@
               (is (zero? @calls))))))
       (testing "UpdateFieldValues: field-values update is skipped when the flag is on"
         (let [calls (atom 0)]
-          (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values! (fn [_] (swap! calls inc))]
+          (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values! (fn [& _] (swap! calls inc))]
             (testing "default (flag=false): job proceeds and calls update-field-values!"
               (reset! calls 0)
               (#'task.sync-databases/update-field-values! (MockJobExecutionContext. {"db-id" db-id}))
@@ -438,3 +438,11 @@
                                     (throw (Exception. "connection refused")))]
         (#'task.sync-databases/sync-and-analyze-database*! (mt/id)))
       (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))
+
+(deftest update-field-values-job-runs-a-routine-scan-test
+  (testing "the scheduled value-list scan tells the scan it is routine"
+    (mt/with-temp [:model/Database {db-id :id} {:is_full_sync true}]
+      (let [opts (atom nil)]
+        (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values! (fn [_db-id scan-opts] (reset! opts scan-opts))]
+          (#'task.sync-databases/update-field-values! (MockJobExecutionContext. {"db-id" db-id}))
+          (is (= {:reason :routine} @opts)))))))

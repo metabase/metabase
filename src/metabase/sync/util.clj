@@ -34,6 +34,12 @@
 
 (set! *warn-on-reflection* true)
 
+(defn routine?
+  "Whether a sync or scan with `opts`, whose `:reason` is a :metabase.sync.schema/reason, is a routine run of a
+  scheduled job, so that a step may skip work that only a change of the data would need."
+  [opts]
+  (= :routine (:reason opts)))
+
 (def ^:private transform-temp-table-prefix
   "Prefix used for temporary tables created during transforms."
   "mb_transform_temp_table")
@@ -90,13 +96,6 @@
 
 ;; In-JVM only, same scope as `operation->db-ids`.
 (defonce ^:private external-busy-predicates (atom []))
-
-(defn register-busy-predicate!
-  "Register a 0-arity `pred` to be checked before each `do-sync-operation`.
-  `pred` returns nil to permit the sync, or `{:reason \"...\"}` to skip it
-  (logged at WARN by the caller)."
-  [pred]
-  (swap! external-busy-predicates conj pred))
 
 (defn- external-busy []
   (some (fn [p] (p)) @external-busy-predicates))
@@ -481,11 +480,6 @@
 ;; is complete (excluding analysis). This powers a UX that displays the progress of the initial sync to the admin who
 ;; added the database, and enables individual tables when they become usable for queries.
 
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic *batch-size*
-  "Size of table update partition."
-  20000)
-
 (defn set-initial-database-sync-complete!
   "Marks initial sync as complete for this database so that this is reflected in the UI, if not already set"
   [database]
@@ -827,16 +821,6 @@
                          :steps      step-metadata}]
       (log-sync-summary operation database sync-metadata)
       sync-metadata)))
-
-(defn sum-numbers
-  "Similar to a 2-arg call to `map`, but will add all numbers that result from the invocations of `f`. Used mainly for
-  logging purposes, such as to count and log the number of Fields updated by a sync operation. See also
-  `sum-for`, a `for`-style macro version."
-  [f coll]
-  (reduce + (for [item coll
-                  :let [result (f item)]
-                  :when (number? result)]
-              result)))
 
 (defn sum-for*
   "Impl for `sum-for` macro; see its docstring;"
