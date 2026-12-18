@@ -1,6 +1,5 @@
 import _ from "underscore";
 
-import type { UndoHistoryExtensions } from "metabase/common/undo-history";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { setUIControls } from "metabase/redux/query-builder";
 import type {
@@ -105,10 +104,7 @@ const restoreQuestionSnapshot =
 
 const moveInQuestionHistory =
   (move: HistoryMove) =>
-  async (
-    dispatch: Dispatch,
-    getState: GetState,
-  ): Promise<UndoHistoryExtensions | null> => {
+  async (dispatch: Dispatch, getState: GetState): Promise<void> => {
     const state = getState();
     const canMove =
       move === "undo"
@@ -116,7 +112,7 @@ const moveInQuestionHistory =
         : getCanRedoQuestionChange(state);
     const current = getQuestionHistorySnapshot(state);
     if (!canMove || current == null) {
-      return null;
+      return;
     }
 
     dispatch(
@@ -124,15 +120,14 @@ const moveInQuestionHistory =
     );
     const entry = getQuestionHistory(getState()).present;
     if (entry == null) {
-      return null;
+      return;
     }
 
     await dispatch(restoreQuestionSnapshot(entry.snapshot, current));
-    return entry.extensions;
   };
 
-/** Restores the question state before the last recorded change. Resolves to the extension state of that step, or `null` when there is nothing to undo. */
+/** Restores the question state before the last recorded change. Does nothing when there is nothing to undo. */
 export const undoQuestionChange = () => moveInQuestionHistory("undo");
 
-/** Restores the question state after the last undone change. Resolves to the extension state of that step, or `null` when there is nothing to redo. */
+/** Restores the question state after the last undone change. Does nothing when there is nothing to redo. */
 export const redoQuestionChange = () => moveInQuestionHistory("redo");

@@ -1,12 +1,8 @@
 export const MAX_UNDO_HISTORY_ENTRIES = 100;
 export const UNDO_HISTORY_COALESCE_WINDOW_MS = 500;
 
-/** State that editors keep outside the snapshot, keyed by the editor's name. */
-export type UndoHistoryExtensions = Record<string, unknown>;
-
 export type UndoHistoryEntry<S> = {
   snapshot: S;
-  extensions: UndoHistoryExtensions;
   source: string;
   coalesceKey?: string;
   recordedAt: number;
@@ -25,8 +21,6 @@ export type UndoHistoryRecordInput<S> = {
   source: string;
   /** Changes with the same key make one entry while each comes within `UNDO_HISTORY_COALESCE_WINDOW_MS` of the one before. */
   coalesceKey?: string;
-  /** Extension state to change. Extensions that are not listed keep their state. */
-  extensions?: UndoHistoryExtensions;
   recordedAt: number;
 };
 
@@ -44,34 +38,12 @@ export const canUndo = <S>(history: UndoHistoryState<S>) =>
 export const canRedo = <S>(history: UndoHistoryState<S>) =>
   history.future.length > 0;
 
-const isSameEntry = <S>(
-  entry: UndoHistoryEntry<S>,
-  otherEntry: UndoHistoryEntry<S>,
-  isSameSnapshot: IsSameSnapshot<S>,
-) =>
-  isSameSnapshot(entry.snapshot, otherEntry.snapshot) &&
-  areSameExtensions(entry.extensions, otherEntry.extensions);
-
-const areSameExtensions = (
-  extensions: UndoHistoryExtensions,
-  otherExtensions: UndoHistoryExtensions,
-) => {
-  const names = new Set([
-    ...Object.keys(extensions),
-    ...Object.keys(otherExtensions),
-  ]);
-  return [...names].every((name) =>
-    Object.is(extensions[name], otherExtensions[name]),
-  );
-};
-
 /**
  * Adds the change from `before` to `after` to the history, and clears the redo steps.
  *
  * When the page changed without a record after the last recorded entry (for example a save),
  * `before` replaces that entry. Then undo returns to the state that the user saw.
- * When `after` equals `before` and `input.extensions` changes no extension state, no step is
- * added and the redo steps stay.
+ * When `after` equals `before`, no step is added and the redo steps stay.
  */
 export function recordUndoHistoryEntry<S>(
   history: UndoHistoryState<S>,
@@ -86,19 +58,17 @@ export function recordUndoHistoryEntry<S>(
       ? present
       : {
           snapshot: input.before,
-          extensions: present?.extensions ?? {},
           source: present?.source ?? input.source,
           recordedAt: input.recordedAt,
         };
   const nextEntry: UndoHistoryEntry<S> = {
     snapshot: input.after,
-    extensions: { ...presentEntry.extensions, ...input.extensions },
     source: input.source,
     coalesceKey: input.coalesceKey,
     recordedAt: input.recordedAt,
   };
 
-  if (isSameEntry(presentEntry, nextEntry, isSameSnapshot)) {
+  if (isSameSnapshot(presentEntry.snapshot, nextEntry.snapshot)) {
     return { ...history, present: presentEntry };
   }
 

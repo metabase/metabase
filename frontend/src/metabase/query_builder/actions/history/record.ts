@@ -1,8 +1,4 @@
 import type {
-  UndoHistoryExtensionRecordInput,
-  UndoHistoryExtensions,
-} from "metabase/common/undo-history";
-import type {
   Dispatch,
   GetState,
   QuestionHistorySnapshot,
@@ -21,12 +17,11 @@ import {
 export type QuestionHistoryRecordOptions = {
   source: string;
   coalesceKey?: string;
-  extensions?: UndoHistoryExtensions;
 };
 
 /**
  * Adds an undo step from `before` to the current question state.
- * Nothing is added when `before` is `null`, when neither the question nor `options.extensions` changes,
+ * Nothing is added when `before` is `null`, when the question does not change,
  * or when the question history is off (the model editor, a query that cannot be edited).
  */
 export const recordQuestionChange =
@@ -51,15 +46,6 @@ export const recordQuestionChange =
         ...options,
         recordedAt: Date.now(),
       }),
-    );
-  };
-
-/** Adds an undo step in which only extension state changes. */
-export const recordQuestionExtensionState =
-  (input: UndoHistoryExtensionRecordInput) =>
-  (dispatch: Dispatch, getState: GetState) => {
-    dispatch(
-      recordQuestionChange(getQuestionHistorySnapshot(getState()), input),
     );
   };
 
