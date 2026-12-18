@@ -392,7 +392,7 @@
 
 (defn- run-searches
   "Execute multiple searches in parallel, at most [[max-concurrent-searches]] at a time across every call.
-  `searches` holds `[search-engine query]` pairs, and `(search-fn query search-engine)` returns
+  Each of `searches` is a `[search-engine query]` pair, and `(search-fn query search-engine)` returns
   `{:ranked results, :engine engine}`.
   Return a vector with one outcome per search, in order.
   The outcome of a search that fails or cannot get a turn is `{:error e}`.
@@ -563,8 +563,8 @@
                                                       ;; An engine may fold the queries into one search; a failure
                                                       ;; is then charged to every query that search held.
                                                       covered (if (= 1 (count folded)) [queries] (map vector queries))]
-                                               [search-string queries] (map vector folded covered)]
-                                           {:group group, :search [search-engine search-string], :queries queries})
+                                               [search-string held] (map vector folded covered)]
+                                           {:group group, :search [search-engine search-string], :queries held})
                                 outcomes (run-searches telemetry-caller ranked-fn (map :search searches) search-models)]
                             (->> (map vector searches outcomes)
                                  (partition-by (comp :group first))
