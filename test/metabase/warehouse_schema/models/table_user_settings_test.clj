@@ -246,35 +246,37 @@
            {:required_filter_field_id worktree-field
             :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
             :required_filter_set_at   (t/offset-date-time)})
-          ;; a delete that bypasses the Field write function, as in another remote sync worktree, where ON DELETE SET NULL
-          ;; clears only the required field
+          ;; a delete that bypasses the Field write function, as in another remote sync worktree, where
+          ;; ON DELETE SET NULL clears only the required field
           (t2/delete! :model/Field :id worktree-field)
           (testing "a worktree whose own required field is deleted has no rule, not the rule of the main app"
-            (is (nil? (:required_filter_field_id (user-table table-id)))))
+            (is (=? {:required_filter_field_id nil
+                     :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+                     :required_filter_set_at   some?}
+                    (user-table table-id))))
           (testing "the main app keeps its rule"
             (mdb/with-default-worktree-scope
               (is (= main-field (:required_filter_field_id (user-table table-id)))))))))))
 
 (deftest required-filter-clear-import-test
-  (let [rule {:type "relative-date" :value -7 :unit "day"}]
-    (mt/with-temp [:model/Table {table-id :id :as table} {}
-                   :model/Field {field-id :id}           {:table_id table-id :base_type :type/DateTime}]
-      (let [set-rule!   #(table-user-settings/upsert-table-user-settings!
-                          table {:required_filter_field_id field-id
-                                 :required_filter_default  rule
-                                 :required_filter_set_at   (t/offset-date-time)})
-            _           (set-rule!)
-            _           (table-user-settings/upsert-table-user-settings!
-                         table {:required_filter_field_id nil
-                                :required_filter_default  nil
-                                :required_filter_set_at   nil})
-            cleared     (first (serialization/export-batch
-                                :model/TableUserSettings
-                                [(t2/select-one :model/TableUserSettings :table_id table-id)]))]
+  (mt/with-temp [:model/Table {table-id :id :as table} {}
+                 :model/Field {field-id :id}           {:table_id table-id :base_type :type/DateTime}]
+    (let [set-rule! #(table-user-settings/upsert-table-user-settings!
+                      table {:required_filter_field_id field-id
+                             :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+                             :required_filter_set_at   (t/offset-date-time)})]
+      (set-rule!)
+      (table-user-settings/upsert-table-user-settings!
+       table {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil})
+      (let [cleared (first (serialization/export-batch
+                            :model/TableUserSettings
+                            [(t2/select-one :model/TableUserSettings :table_id table-id)]))]
         (set-rule!)
-        (is (= field-id (:required_filter_field_id (user-table table-id))))
-        (serialization/load :model/TableUserSettings [cleared])
         (testing "an import of only the settings that clear the rule clears it on the Table"
+          (is (= field-id (:required_filter_field_id (user-table table-id))))
+          (serialization/load :model/TableUserSettings [cleared])
+          (is (=? {:required_filter_set true :required_filter_field_id nil}
+                  (t2/select-one :model/TableUserSettings :table_id table-id)))
           (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
                   (user-table table-id))))))))
 

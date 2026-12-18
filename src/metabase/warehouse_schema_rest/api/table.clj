@@ -234,19 +234,23 @@
         table-update-entries))
 
 (defn- with-required-filter
-  "`changes` with the three required filter columns, which a settings row records together, from `body`, the required
-  filter keys of a request, and `table`, the Table as stored. A cleared field clears the default and the time. A
-  default stays with its field when only the default changes. The time moves when the field changes."
+  "`changes` with all three required filter columns, which a settings row records together, from the request `body`
+  and the stored `table`, or without them when they equal what `table` holds. Clearing the field clears the default
+  and the time; the time moves only when the field changes."
   [changes body {stored-field :required_filter_field_id
                  stored-default :required_filter_default
                  stored-set-at :required_filter_set_at}]
-  (let [field-id (get body :required_filter_field_id stored-field)]
-    (merge changes
-           (if (nil? field-id)
-             {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
-             {:required_filter_field_id field-id
-              :required_filter_default  (get body :required_filter_default (when stored-field stored-default))
-              :required_filter_set_at   (if (= field-id stored-field) stored-set-at (t/offset-date-time))}))))
+  (let [field-id (get body :required_filter_field_id stored-field)
+        columns  (if (nil? field-id)
+                   {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                   {:required_filter_field_id field-id
+                    :required_filter_default  (get body :required_filter_default (when stored-field stored-default))
+                    :required_filter_set_at   (if (= field-id stored-field) stored-set-at (t/offset-date-time))})]
+    (if (= columns {:required_filter_field_id stored-field
+                    :required_filter_default  stored-default
+                    :required_filter_set_at   stored-set-at})
+      (apply dissoc changes (keys columns))
+      (merge changes columns))))
 
 (mu/defn ^:private update-existing-tables!
   "Takes the existing tables and the changes, updates them all in the database with one write of their user settings,
@@ -262,7 +266,7 @@
                                     :required_filter_field_id :required_filter_default :default_segment_id])
                          (u/update-some :data_layer keyword)
                          (u/update-some :data_source keyword)
-                         (cond-> (or (contains? body :required_filter_field_id) (contains? body :required_filter_default))
+                         (cond-> (some #(contains? body %) [:required_filter_field_id :required_filter_default])
                            (with-required-filter body (first existing-tables)))
                          not-empty)]
     (schema.table-user-settings/upsert-table-user-settings-for-tables! (into #{} (map :id) existing-tables) changes))

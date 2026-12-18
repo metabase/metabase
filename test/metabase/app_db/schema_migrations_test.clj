@@ -6372,7 +6372,10 @@
                    (view-row worktree-id))))
           (testing "a worktree whose settings do not set the required filter reads the whole rule of the Table"
             (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
-                        {:required_filter_set false})
+                        {:required_filter_set      false
+                         :required_filter_field_id shipped-at
+                         :required_filter_default  wt-value
+                         :required_filter_set_at   [:now]})
             (is (=? {:required_filter_field_id created-at :required_filter_default main-value
                      :required_filter_set_at some?}
                     (view-row worktree-id))))

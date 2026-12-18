@@ -2107,7 +2107,7 @@
                                                          :default_segment_id       segment-id}]
                                ["changes the default"   {:required_filter_default {:type "relative-date" :value -7 :unit "day"}}]
                                ["clears the segment"    {:default_segment_id nil}]
-                               ["clears the rule"       {:required_filter_field_id nil}]]]
+                               ["clears the rule, its last setting" {:required_filter_field_id nil}]]]
             (testing (str "the audit log records a Table update that " desc)
               (let [before (entries)]
                 (mt/user-http-request :crowberto :put 200 path body)
@@ -2122,19 +2122,6 @@
             (let [before (entries)]
               (mt/user-http-request :crowberto :put 200 path {:description "New description"})
               (is (= before (entries))))))))))
-
-(deftest required-filter-clear-of-only-setting-audit-test
-  (mt/with-premium-features #{:audit-app}
-    (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id)}
-                   :model/Field {date-id :id}  {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}]
-      (mt/with-model-cleanup [:model/AuditLog]
-        (let [path    (str "table/" table-id)
-              entries #(t2/count :model/AuditLog :topic "table-filter-settings-update" :model_id table-id)]
-          (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id date-id})
-          (let [before (entries)]
-            (testing "a clear of the only setting of a Table records a Table update"
-              (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id nil})
-              (is (= (inc before) (entries))))))))))
 
 (deftest ^:mb/driver-tests required-filter-update-in-worktree-test
   (when config/ee-available?
@@ -2168,30 +2155,52 @@
   (when config/ee-available?
     (mt/test-driver :h2
       (worktree.tu/with-worktree [worktree-id]
-        (mt/with-temp [:model/Database {db-id :id}    {}
-                       :model/Table    {table-id :id} {:db_id db-id}
-                       :model/Field    {date-id :id}  {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}]
-          (let [opts    (worktree.tu/worktree-request-options worktree-id)
-                path    (str "table/" table-id)
-                main    (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id date-id
-                                                                        :required_filter_default  past-30-days})
-                get-wt  #(mt/user-http-request :crowberto :get 200 path opts)
-                get-main #(mt/user-http-request :crowberto :get 200 path)]
-            (testing "a worktree that changes only the default keeps the field and the time it inherits"
-              (let [past-7-days {:type "relative-date" :value -7 :unit "day"}]
-                (mt/user-http-request :crowberto :put 200 path opts {:required_filter_default past-7-days})
-                (is (= {:required_filter_field_id date-id
-                        :required_filter_default  past-7-days
-                        :required_filter_set_at   (:required_filter_set_at main)}
-                       (select-keys (get-wt) [:required_filter_field_id :required_filter_default :required_filter_set_at])))
-                (is (= past-30-days (:required_filter_default (get-main))))))
-            (testing "a worktree that clears only the default keeps the field it inherits"
-              (mt/user-http-request :crowberto :put 200 path opts {:required_filter_default nil})
-              (is (=? {:required_filter_field_id date-id :required_filter_default nil} (get-wt)))
-              (is (= past-30-days (:required_filter_default (get-main)))))
-            (testing "a worktree that clears the field clears the rule it inherits, and the main app keeps it"
-              (mt/user-http-request :crowberto :put 200 path opts {:required_filter_field_id nil})
-              (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
-                      (get-wt)))
-              (is (= (select-keys main [:required_filter_field_id :required_filter_default :required_filter_set_at])
-                     (select-keys (get-main) [:required_filter_field_id :required_filter_default :required_filter_set_at]))))))))))
+        (mt/with-additional-premium-features #{:audit-app}
+          (mt/with-temp [:model/Database {db-id :id}      {}
+                         :model/Table    {table-id :id}   {:db_id db-id}
+                         :model/Field    {date-id :id}    {:table_id       table-id :base_type :type/DateTime
+                                                           :effective_type :type/DateTime}
+                         :model/Field    {other-date :id} {:table_id       table-id :base_type :type/DateTime
+                                                           :effective_type :type/DateTime}]
+            (mt/with-model-cleanup [:model/AuditLog]
+              (let [opts            (worktree.tu/worktree-request-options worktree-id)
+                    path            (str "table/" table-id)
+                    rule-keys       [:required_filter_field_id :required_filter_default :required_filter_set_at]
+                    get-in-worktree #(mt/user-http-request :crowberto :get 200 path opts)
+                    get-main        #(mt/user-http-request :crowberto :get 200 path)
+                    past-7-days     {:type "relative-date" :value -7 :unit "day"}]
+                (testing "a worktree that clears a rule it does not have keeps following the main app"
+                  (mt/user-http-request :crowberto :put 200 path opts {:required_filter_field_id nil})
+                  (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id date-id
+                                                                  :required_filter_default  past-30-days})
+                  (is (= (select-keys (get-main) rule-keys) (select-keys (get-in-worktree) rule-keys))))
+                (let [main (select-keys (get-main) rule-keys)]
+                  (testing "a worktree that changes only the default keeps the field and the time it inherits"
+                    (mt/user-http-request :crowberto :put 200 path opts {:required_filter_default past-7-days})
+                    (is (= (assoc main :required_filter_default past-7-days)
+                           (select-keys (get-in-worktree) rule-keys))))
+                  (testing "a worktree that changes the field keeps its default and moves the time"
+                    (mt/user-http-request :crowberto :put 200 path opts {:required_filter_field_id other-date})
+                    (let [worktree-rule (get-in-worktree)]
+                      (is (=? {:required_filter_field_id other-date :required_filter_default past-7-days}
+                              worktree-rule))
+                      (is (not= (:required_filter_set_at main) (:required_filter_set_at worktree-rule)))))
+                  (testing "a worktree that clears only the default keeps its field"
+                    (mt/user-http-request :crowberto :put 200 path opts {:required_filter_default nil})
+                    (is (=? {:required_filter_field_id other-date :required_filter_default nil} (get-in-worktree))))
+                  (testing "a worktree that clears the field clears its rule, and the main app keeps its rule"
+                    (mt/user-http-request :crowberto :put 200 path opts {:required_filter_field_id nil})
+                    (is (= {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                           (select-keys (get-in-worktree) rule-keys)))
+                    (is (= main (select-keys (get-main) rule-keys))))
+                  (testing "a worktree that clears an inherited rule records it"
+                    (mdb/with-worktree-scope worktree-id
+                      (t2/delete! :model/TableUserSettings :table_id table-id))
+                    (is (= main (select-keys (get-in-worktree) rule-keys)))
+                    (let [entries #(mdb/with-worktree-scope worktree-id
+                                     (t2/count :model/AuditLog
+                                               :topic "table-filter-settings-update" :model_id table-id))
+                          before  (entries)]
+                      (mt/user-http-request :crowberto :put 200 path opts {:required_filter_field_id nil})
+                      (is (nil? (:required_filter_field_id (get-in-worktree))))
+                      (is (= (inc before) (entries))))))))))))))
