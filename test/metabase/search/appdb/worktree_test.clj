@@ -48,6 +48,15 @@
                                (is (= main-table
                                       (mdb/with-all-worktrees-scope
                                         (:active (#'search.index/sync-tracking-atoms!))))))
+                             (testing "the missing-index error of a thread working in every worktree shows only main's metadata"
+                               (let [index-names (mdb/with-all-worktrees-scope
+                                                   (try
+                                                     (#'search.index/index-not-found! nil nil)
+                                                     (catch clojure.lang.ExceptionInfo e
+                                                       (into #{} (map (comp keyword :index_name)) (:index-metadata (ex-data e))))))]
+                                 (is (= {:main true, :worktree false}
+                                        {:main     (contains? index-names main-table)
+                                         :worktree (contains? index-names worktree-table)}))))
                              worktree-table)
                            (finally
                              (t2/delete! :model/RemoteSyncWorktree :id worktree-id)))]

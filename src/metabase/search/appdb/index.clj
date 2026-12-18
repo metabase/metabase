@@ -208,7 +208,9 @@
                    :forced-init?            config/is-prod?
                    :index-state-before      index-state
                    :index-state-after       (tracked)
-                   :index-metadata          (search.db/index-metadata-for-engine :appdb)}
+                   ;; the same worktree as the tracking state, also for a thread that works in every worktree
+                   :index-metadata          (mdb/with-worktree-scope (index-worktree-id)
+                                              (search.db/index-metadata-for-engine :appdb))}
                   cause)))
 
 (defn- synced-active-table!
