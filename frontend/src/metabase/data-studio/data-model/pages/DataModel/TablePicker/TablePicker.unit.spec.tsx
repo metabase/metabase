@@ -689,10 +689,7 @@ describe("TablePicker", () => {
       });
       await waitLoading();
 
-      const row = item(rollupDatabase);
-      if (!row) {
-        throw new Error("No row for the database");
-      }
+      const row = getItem(rollupDatabase);
       expect(
         await within(row).findByText("1 owner", {}, { timeout: 3000 }),
       ).toBeInTheDocument();
@@ -716,15 +713,8 @@ describe("TablePicker", () => {
       await waitLoading();
       expect(item(BAR_TABLE)).toBeInTheDocument();
 
-      const publishedSummary = (
-        input: Parameters<typeof item>[0],
-      ): HTMLElement => {
-        const row = item(input);
-        if (!row) {
-          throw new Error("No row for the item");
-        }
-        return within(row).getByTestId("rollup-published");
-      };
+      const publishedSummary = (input: Parameters<typeof getItem>[0]) =>
+        within(getItem(input)).getByTestId("rollup-published");
       // The database and its collapsed schema take their summaries from the
       // table list, the expanded schema from its own table
       await waitFor(() => {
@@ -789,10 +779,7 @@ describe("TablePicker", () => {
 
       // The search results label a database by its id when the table has no
       // `db`. The table list holds 2 tables of this database; 1 matches.
-      const databaseRow = item(String(DATABASE_WITH_MULTIPLE_SCHEMAS.id));
-      if (!databaseRow) {
-        throw new Error("No row for the database");
-      }
+      const databaseRow = getItem(String(DATABASE_WITH_MULTIPLE_SCHEMAS.id));
       expect(
         within(databaseRow).getByTestId("rollup-published"),
       ).toHaveTextContent("0 of 1");
@@ -1257,6 +1244,14 @@ function item(input: string | { display_name?: string; name: string } | null) {
     return null;
   }
   return textElement.closest<HTMLElement>('[data-testid="tree-item"]') ?? null;
+}
+
+function getItem(input: Parameters<typeof item>[0]): HTMLElement {
+  const row = item(input);
+  if (!row) {
+    throw new Error("No tree item for the input");
+  }
+  return row;
 }
 
 async function expectRowToBeEmpty(database: Database) {

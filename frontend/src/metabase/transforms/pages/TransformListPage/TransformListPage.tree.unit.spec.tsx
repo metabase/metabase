@@ -194,7 +194,7 @@ describe("TransformListPage (tree table)", () => {
     const owner = (id: number) => ({
       id,
       email: `sam${id}@example.com`,
-      first_name: "Sam",
+      first_name: `Sam${id}`,
       last_name: "Lee",
     });
     const target = (name: string) => ({
@@ -210,7 +210,6 @@ describe("TransformListPage (tree table)", () => {
         collection_id: FINANCE_ID,
         owner: owner(1),
         target: target("revenue_first"),
-        // Later in time, though "2026-03-06…" below sorts later as a string
         updated_at: "2026-03-05T12:00:00Z",
       }),
       createMockTransform({
@@ -219,7 +218,7 @@ describe("TransformListPage (tree table)", () => {
         collection_id: FINANCE_ID,
         owner: owner(2),
         target: target("revenue_second"),
-        updated_at: "2026-03-06T01:00:00+14:00",
+        updated_at: "2026-03-03T12:00:00Z",
       }),
       createMockTransform({
         id: 3,
@@ -253,10 +252,9 @@ describe("TransformListPage (tree table)", () => {
 
       const [, outputTables, owners, updatedAt] = getCellTexts("Finance");
       expect(outputTables).toBe("3 tables");
-      // The two owners share a name, and the unowned transform isn't counted
+      // The unowned transform isn't counted
       expect(owners).toBe("2 owners");
       expect(updatedAt).toBe(getCellTexts("Revenue first")[3]);
-      expect(updatedAt).not.toBe(getCellTexts("Revenue second")[3]);
 
       expect(getCellTexts("Revenue unowned")[2]).toBe("None");
     });

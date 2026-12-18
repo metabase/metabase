@@ -108,6 +108,13 @@ describe("getRollupStates", () => {
     summary({ id: 3, schema: "public" }),
     summary({ id: 4, schema: "other" }),
   ];
+  // "public" is expanded and shows 1 table; "other" isn't expanded
+  const partlyExpandedTree = rootNode([
+    databaseNode([
+      schemaNode("public", [summary({ id: 1, schema: "public" })]),
+      schemaNode("other", "not loaded"),
+    ]),
+  ]);
 
   it("takes a row that isn't expanded from the table list", () => {
     const states = getStates(
@@ -119,15 +126,7 @@ describe("getRollupStates", () => {
   });
 
   it("prefers the tables in the tree, so a row agrees with the rows below it", () => {
-    const states = getStates(
-      rootNode([
-        databaseNode([
-          schemaNode("public", [summary({ id: 1, schema: "public" })]),
-          schemaNode("other", "not loaded"),
-        ]),
-      ]),
-      loadedList(listed),
-    );
+    const states = getStates(partlyExpandedTree, loadedList(listed));
 
     expect(getTableCount(states.get(schemaKey("public")))).toBe(1);
     expect(getTableCount(states.get(schemaKey("other")))).toBe(1);
@@ -143,37 +142,16 @@ describe("getRollupStates", () => {
     expect(getTableCount(states.get(schemaKey("public")))).toBe(0);
   });
 
-  it("is loading while the list loads, for rows that need it", () => {
-    const states = getStates(
-      rootNode([
-        databaseNode([
-          schemaNode("public", [summary({ id: 1, schema: "public" })]),
-          schemaNode("other", "not loaded"),
-        ]),
-      ]),
-      { status: "loading" },
-    );
+  it.each(["loading", "unavailable"] as const)(
+    "is %s with the list for the rows that need it, rather than a total of the expanded schemas only",
+    (status) => {
+      const states = getStates(partlyExpandedTree, { status });
 
-    expect(getTableCount(states.get(schemaKey("public")))).toBe(1);
-    expect(getTableCount(states.get(schemaKey("other")))).toBe("loading");
-    expect(getTableCount(states.get(DATABASE_KEY))).toBe("loading");
-  });
-
-  it("is unavailable when the list fails, rather than a total of the expanded schemas only", () => {
-    const states = getStates(
-      rootNode([
-        databaseNode([
-          schemaNode("public", [summary({ id: 1, schema: "public" })]),
-          schemaNode("other", "not loaded"),
-        ]),
-      ]),
-      { status: "unavailable" },
-    );
-
-    expect(getTableCount(states.get(schemaKey("public")))).toBe(1);
-    expect(getTableCount(states.get(schemaKey("other")))).toBe("unavailable");
-    expect(getTableCount(states.get(DATABASE_KEY))).toBe("unavailable");
-  });
+      expect(getTableCount(states.get(schemaKey("public")))).toBe(1);
+      expect(getTableCount(states.get(schemaKey("other")))).toBe(status);
+      expect(getTableCount(states.get(DATABASE_KEY))).toBe(status);
+    },
+  );
 
   it("summarizes owners, layers, row counts and publishing", () => {
     const tables = [
