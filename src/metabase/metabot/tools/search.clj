@@ -14,7 +14,6 @@
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
-   [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.search-models :as metabot.search-models]
    [metabase.metabot.settings :as metabot.settings]
@@ -217,8 +216,8 @@
 
   Requires `:database_name` on each result (see [[enrich-with-database-engines]]) to build portable FKs.
   Query count is fixed per search call, except that a multi-stage metric defined on a card also reads the cards it is
-  built on, and that describing the filters reads the metadata of their columns and the permissions on their tables,
-  cached across the results."
+  built on, and that describing the filters reads the metadata of their columns, cached across the results, and the
+  cards that a filtered metric reads."
   [results]
   (let [metric-ids (->> results (filter #(= "metric" (:type %))) (keep :id) distinct)
         card-id->source (when (seq metric-ids)
@@ -249,24 +248,23 @@
                               (t2/hydrate (metabot.db/table-schema-rows table-ids) :can_query)))]
     (if (empty? metric-ids)
       results
-      (metabot.perms/with-cache
-        (lib-be/with-metadata-provider-cache
-          (mapv (fn [{:keys [id type database_id database_name] :as result}]
-                  (if (= "metric" type)
-                    (let [source-card  (get source-card-id->row (get metric-id->source-card-id id))
-                          source-table (get table-id->row (get metric-id->table-id id))
-                          ;; The filters name columns of the source, so describe them only when the source is usable.
-                          filters      (when (or source-card source-table)
-                                         (metabot.tools.u/metric-definition-filters
-                                          (some-> database_id lib-be/application-database-metadata-provider)
-                                          (get card-id->source id)))]
-                      (cond-> (merge result (metabot.tools.u/metric-source-fields
-                                             {:source-card   source-card
-                                              :source-table  source-table
-                                              :database-name database_name}))
-                        filters (assoc :definition_filters filters)))
-                    result))
-                results))))))
+      (lib-be/with-metadata-provider-cache
+        (mapv (fn [{:keys [id type database_id database_name] :as result}]
+                (if (= "metric" type)
+                  (let [source-card  (get source-card-id->row (get metric-id->source-card-id id))
+                        source-table (get table-id->row (get metric-id->table-id id))
+                        ;; The filters name columns of the source, so describe them only when the source is usable.
+                        filters      (when (or source-card source-table)
+                                       (metabot.tools.u/metric-definition-filters
+                                        (some-> database_id lib-be/application-database-metadata-provider)
+                                        (get card-id->source id)))]
+                    (cond-> (merge result (metabot.tools.u/metric-source-fields
+                                           {:source-card   source-card
+                                            :source-table  source-table
+                                            :database-name database_name}))
+                      filters (assoc :definition_filters filters)))
+                  result))
+              results)))))
 
 (defn- enrich-with-measure-segment-base-tables
   "Attach `:base_table_portable_fk` (`[database_name schema table]`) to measure and segment results.

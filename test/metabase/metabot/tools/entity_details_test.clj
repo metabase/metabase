@@ -525,36 +525,39 @@
               (is (= metric-id (:id output)) "collection access still makes the metric readable")
               (is (not (contains? output :definition_filters))))))))))
 
-(deftest get-metric-details-hides-definition-filters-on-unqueryable-columns-test
-  (testing "metric details do not name a filter on a column of a table the user cannot query"
-    (let [mp       (mt/metadata-provider)
-          category (m/find-first #(= (mt/id :products :category) (:id %))
-                                 (lib/filterable-columns (lib/query mp (lib.metadata/table mp (mt/id :orders)))))]
-      (mt/with-temp [:model/Card {metric-id :id} {:dataset_query (orders-count-metric-query
-                                                                  mp
-                                                                  (lib/> (lib.metadata/field mp (mt/id :orders :total)) 100)
-                                                                  (lib/= category "Widget"))
-                                                  :database_id   (mt/id)
-                                                  :name          "Cross-table filtered metric"
-                                                  :type          :metric}]
-        (let [details (fn []
-                        (:structured-output (entity-details/get-metric-details {:metric-id          metric-id
-                                                                                :with-field-values? false})))]
-          (testing "an admin sees both filters"
-            (mt/with-current-user (mt/user->id :crowberto)
-              (let [filters (:definition_filters (details))]
-                (is (= "Total is greater than 100" (first filters)))
-                (is (str/includes? (second filters) "Widget")))))
-          (testing "a user who can query only ORDERS sees that a second filter exists, but not its column or value"
-            (mt/with-no-data-perms-for-all-users!
-              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
-              (perms/set-table-permission! (perms-group/all-users) (mt/id :orders)
-                                           :perms/create-queries :query-builder-and-native)
-              (mt/with-current-user (mt/user->id :rasta)
-                (let [output (details)]
-                  (is (= ["Total is greater than 100" "a filter on a column the current user cannot see"]
-                         (:definition_filters output)))
-                  (is (not (str/includes? (pr-str output) "Widget"))))))))))))
+(deftest get-metric-details-hides-definition-filters-that-name-unreadable-cards-test
+  (testing "metric details do not describe the filters of a metric that joins a card the user cannot read"
+    (mt/with-temp [:model/Collection {collection-id :id} {}
+                   :model/Card {card-id :id} {:collection_id collection-id
+                                              :database_id   (mt/id)
+                                              :dataset_query (let [mp (mt/metadata-provider)]
+                                                               (lib/query mp (lib.metadata/table mp (mt/id :products))))
+                                              :name          "Secret products"}]
+      (let [mp       (mt/metadata-provider)
+            query    (lib/join (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                               (lib/join-clause (lib.metadata/card mp card-id)
+                                                [(lib/= (lib.metadata/field mp (mt/id :orders :product_id))
+                                                        (lib.metadata/field mp (mt/id :products :id)))]))
+            category (m/find-first #(and (= "CATEGORY" (:name %)) (= :source/joins (:lib/source %)))
+                                   (lib/filterable-columns query))]
+        (mt/with-temp [:model/Card {metric-id :id} {:dataset_query (-> query
+                                                                       (lib/filter (lib/= category "Widget"))
+                                                                       (lib/aggregate (lib/count)))
+                                                    :database_id   (mt/id)
+                                                    :name          "Metric on a joined card"
+                                                    :type          :metric}]
+          (mt/with-non-admin-groups-no-collection-perms collection-id
+            (let [details (fn [user]
+                            (mt/with-current-user (mt/user->id user)
+                              (:structured-output (entity-details/get-metric-details {:metric-id          metric-id
+                                                                                      :with-field-values? false}))))]
+              (testing "an admin sees the filter, which names the card"
+                (is (= ["Secret products - Product → Category is Widget"] (:definition_filters (details :crowberto)))))
+              (testing "a user who cannot read the card sees neither"
+                (let [output (details :rasta)]
+                  (is (= metric-id (:id output)) "collection access still makes the metric readable")
+                  (is (not (contains? output :definition_filters)))
+                  (is (not (str/includes? (pr-str output) "Secret products"))))))))))))
 
 (deftest get-metric-details-card-based-metric-surfaces-source-card-test
   (testing "Metric details name the source card required by a single-stage card metric"
