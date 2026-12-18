@@ -1057,9 +1057,12 @@
     result))
 
 (defn- filter-by-collection-id
-  "Filter documents by collection and all descendant collections."
+  "Filter documents by collection and all descendant collections.
+  Tables belong to collections only with the `:library` feature, so without it they are dropped."
   [docs collection-id]
-  (let [collection-ids (keep :collection_id docs)
+  (let [docs            (cond->> docs
+                          (not (premium-features/has-feature? :library)) (remove #(= "table" (:model %))))
+        collection-ids  (keep :collection_id docs)
         collections-map (when (seq collection-ids)
                           (u/index-by :id (semantic-search.db/collection-locations collection-ids)))]
     (filterv (fn [doc]
