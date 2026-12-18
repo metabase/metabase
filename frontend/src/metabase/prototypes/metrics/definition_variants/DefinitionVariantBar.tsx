@@ -119,6 +119,10 @@ export function DefinitionVariantBar({
   );
   const selectedOther = otherOptions.find((option) => option.value === variant);
   const currentOption = allOptions.find((option) => option.value === "current");
+  // The New metric page has no Iteration 8 yet.
+  const shownIterations = ITERATIONS.filter((value) =>
+    allOptions.some((option) => option.iteration === value),
+  );
 
   return (
     <FloatingBar isRaised={isRaised}>
@@ -144,7 +148,7 @@ export function DefinitionVariantBar({
               Current
             </Menu.Item>
           )}
-          {ITERATIONS.map((value) => (
+          {shownIterations.map((value) => (
             <Menu.Item
               key={value}
               rightSection={
