@@ -440,10 +440,13 @@
     :label         (deferred-tru "Metabase AI service")
     :managed?      true
     :singleton?    true
-    :default-model "anthropic/claude-sonnet-4-6"
-    ;; The proxy serves one benchmarked model rather than a listable catalog, so the models are fixed here instead
-    ;; of fetched. This is also the allow-list `llm-metabot-provider` is validated against.
-    :models        [{:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]
+    :default-model "anthropic/claude-sonnet-5-5"
+    ;; The proxy serves benchmarked models rather than a listable catalog, so the models are fixed here instead
+    ;; of fetched. This is also the allow-list `llm-metabot-provider` is validated against. Sonnet 4.6 stays so that
+    ;; a saved selection of it still validates. Both bill under one meter, see
+    ;; [[metabase.internal-stats.metabot/managed-meter-name]].
+    :models        [{:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
+                    {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]
     :fields        []}])
 
 (def ^:private provider-type-by-name
@@ -538,7 +541,7 @@
   "The fastest and cheapest model `type-name` serves — what short utility calls such as conversation titles run on
   when no model has been picked for them and the connection's listing includes it. Returns nil for the types that
   have no cheaper tier to fall back to: the ones whose connection names the single model it serves rather than
-  picking from a catalog, and the managed provider, which serves one benchmarked model."
+  picking from a catalog, and the managed provider, which serves only benchmarked models."
   [type-name]
   (:mini-model (provider-type type-name)))
 

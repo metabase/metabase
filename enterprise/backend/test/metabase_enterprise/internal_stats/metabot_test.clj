@@ -11,6 +11,7 @@
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.premium-features.token-check :as token-check]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -271,6 +272,42 @@
                    (:metabot-usage stats))))
           (finally
             (cleanup! conv-id)))))))
+
+(deftest metabot-usage-sonnet-5-5-reports-under-the-billed-meter-test
+  (testing "Sonnet 5.5 usage on the managed provider reports 1:1 under the meter Harbormaster bills, the Sonnet 4.6 one"
+    (search.tu/with-index-disabled
+      (let [clock     (t/mock-clock (t/instant "2026-04-01T12:00:00Z") "UTC")
+            yesterday (t/offset-date-time 2026 3 31 10 0 0 0 (t/zone-offset "+00"))
+            today     (t/offset-date-time 2026 4 1 9 0 0 0 (t/zone-offset "+00"))
+            conv-1    (str (random-uuid))
+            conv-2    (str (random-uuid))
+            conv-3    (str (random-uuid))]
+        (t/with-clock clock
+          (try
+            ;; through the validated setter, so this fails if Sonnet 5.5 leaves the managed allow-list
+            (mt/with-temporary-setting-values [metabot.settings/llm-metabot-provider
+                                               "metabase/anthropic/claude-sonnet-5-5"]
+              (send-message! conv-1 "Hello" "claude-sonnet-5-5" 1000 250)
+              (backdate-messages! conv-1 yesterday)
+              (send-message! conv-3 "Hello again" "claude-sonnet-5-5" 300 100)
+              (backdate-messages! conv-3 today))
+            (mt/with-temporary-setting-values [metabot.settings/llm-metabot-provider
+                                               "metabase/anthropic/claude-sonnet-4-6"]
+              (send-message! conv-2 "Hello" "claude-sonnet-4-6" 200 80)
+              (backdate-messages! conv-2 yesterday))
+            (let [stats (sut/metabot-stats)]
+              (testing "a day with both models sums them under one key"
+                (is (= {"anthropic:claude-sonnet-4-6:tokens" 1530}
+                       (:metabot-usage stats))))
+              (testing "rolling usage for today"
+                (is (= {"anthropic:claude-sonnet-4-6:tokens" 400}
+                       (:metabot-rolling-usage stats)))))
+            (testing "the stats the token check sends carry the same key"
+              (is (=? {:metabot-usage         {"anthropic:claude-sonnet-4-6:tokens" 1530}
+                       :metabot-rolling-usage {"anthropic:claude-sonnet-4-6:tokens" 400}}
+                      (token-check/metering-stats))))
+            (finally
+              (cleanup! conv-1 conv-2 conv-3))))))))
 
 (deftest metabot-usage-openai-provider-test
   (search.tu/with-index-disabled

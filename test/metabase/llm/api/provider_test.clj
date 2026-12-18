@@ -813,8 +813,12 @@
                                        llm-proxy-base-url "https://proxy.example.com"]
       (mt/with-dynamic-fn-redefs [metabot.self/list-models (fn [& _]
                                                              (is false "the managed provider has no credentials to verify"))]
-        (is (=? {:key "metabase" :type "metabase" :usable true :config {}}
-                (mt/user-http-request :crowberto :post 200 "llm/providers" {:type "metabase"})))))
+        (mt/with-temporary-raw-setting-values [llm-metabot-provider nil]
+          (is (=? {:key "metabase" :type "metabase" :usable true :config {}}
+                  (mt/user-http-request :crowberto :post 200 "llm/providers" {:type "metabase"})))
+          (testing "points a Metabot with no model at the managed default, Sonnet 5.5"
+            (is (= "metabase/anthropic/claude-sonnet-5-5"
+                   (metabot.settings/llm-metabot-provider)))))))
     (testing "the managed provider cannot be added when the LLM proxy is not configured"
       (mt/with-temporary-setting-values [llm-providers      []
                                          llm-proxy-base-url nil]
@@ -1703,11 +1707,12 @@
       (mt/with-dynamic-fn-redefs [metabot.self/list-models
                                   (fn [& _]
                                     (throw (ex-info "the proxy must not be listed against" {})))]
-        (testing "the proxy serves one fixed model, so nothing is fetched over the wire"
+        (testing "the proxy serves fixed models, so nothing is fetched over the wire"
           (is (= [{:key    "metabase"
                    :name   "metabase"
                    :type   "metabase"
-                   :models [{:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]}]
+                   :models [{:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
+                            {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]}]
                  (mt/user-http-request :crowberto :get 200 "llm/models"))))))))
 
 ;;; ------------------------------------- Reading another instance's changes ----------------------------------------

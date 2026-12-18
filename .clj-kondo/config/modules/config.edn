@@ -1753,6 +1753,7 @@
               ai-tracing
               analytics
               analytics.interface
+              analytics.internal-stats
               api
               api-scope
               app-db
@@ -4600,7 +4601,6 @@
                      app-db
                      lib.schema
                      metabot
-                     metabot.llm
                      models
                      permissions
                      premium-features
