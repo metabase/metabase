@@ -1,4 +1,6 @@
 import type {
+  ActionExecutionResult,
+  ExecuteActionRequest,
   WritebackAction,
   WritebackActionId,
   WritebackParameter,
@@ -176,8 +178,47 @@ export type RunHttpActionDefinitionRequest = {
   parameters: HttpActionTestParameters;
 };
 
-/** How a data app's dev preview reads an HTTP action: an admin runs it from its file, and anyone else runs nothing. */
-export type HttpActionPreview = { type: "run" } | { type: "skip" };
+/**
+ * How a data app's dev preview runs an HTTP action: an admin runs the action `loadAction` reads from its file, and
+ * anyone else runs nothing.
+ */
+export type HttpActionPreview =
+  | { type: "run"; loadAction: () => Promise<HttpActionFileAction> }
+  | { type: "skip" };
+
+/** A read of an HTTP action that caches. Its key is the action and the parameters. */
+export type QueryHttpActionRequest = Omit<
+  ExecuteActionRequest,
+  "requestId" | "parameters"
+> & {
+  parameters: HttpActionTestParameters;
+  /** Skips the server's stored result and stores a new one, for a superuser only. */
+  fresh?: boolean;
+  /** In a data app's dev preview, the saved action doesn't run. */
+  preview?: HttpActionPreview;
+};
+
+/** A reader's list of reads of an HTTP action, page after page. Its key is the reader, the action and the first page's parameters. */
+export type QueryHttpActionPagesRequest = QueryHttpActionRequest & {
+  /** Keeps each reader's list apart, as two lists of the same first page may read on differently. */
+  listId: string;
+  /** The next page's parameters, or `null` (or `undefined`) for none. */
+  getNextParams: (
+    lastPage: ActionExecutionResult,
+    pages: ActionExecutionResult[],
+    pageParams: Record<string, unknown>[],
+  ) => HttpActionTestParameters | null | undefined;
+  /** Skips the results the frontend keeps, but not the server's. */
+  refetch?: boolean;
+};
+
+export type HttpActionRead = {
+  result: ActionExecutionResult;
+  /** When the request that got `result` was sent to the upstream, in ms on the browser's clock. */
+  fetchedAt: number;
+  /** How long after `fetchedAt` the frontend serves the result again: 0 when the server didn't say. */
+  ttlSeconds: number;
+};
 
 export type HttpActionTestParameters = Record<
   string,
