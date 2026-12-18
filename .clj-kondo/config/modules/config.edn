@@ -170,6 +170,7 @@
            lib.schema
            models
            permissions
+           premium-features
            public-sharing
            util}
    :model-imports #{:model/Action :model/Card}}
@@ -3629,6 +3630,7 @@
    :model-imports #{:model/Dashboard
                     :model/DataPermissions
                     :model/Database
+                    :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/PulseChannelRecipient
                     :model/Tenant}}
@@ -4540,11 +4542,18 @@
   enterprise/http-actions
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-actions.init}
+   :api #{metabase-enterprise.http-actions.api metabase-enterprise.http-actions.init}
    :uses #{actions
+           analytics
+           api
+           data-apps
            events
+           global-system
+           lib.schema
            premium-features
+           users
            util
+           workspaces
            enterprise/http-request}
    :model-imports #{:model/HttpService}}
 

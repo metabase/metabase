@@ -2,6 +2,7 @@
   (:require
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.identity :refer [sign-identity]]
+   [metabase-enterprise.http-request.mask]
    [metabase-enterprise.http-request.models]
    [metabase-enterprise.http-request.problems]
    [metabase-enterprise.http-request.render :refer [render-request]]
@@ -15,6 +16,8 @@
    [potemkin :as p]))
 
 (p/import-vars
+ [metabase-enterprise.http-request.mask
+  mask]
  [metabase-enterprise.http-request.models
   sync-used-names!]
  [metabase-enterprise.http-request.problems
@@ -23,10 +26,12 @@
   schema-problems
   without-undeclared-keys]
  [metabase-enterprise.http-request.render
+  path-parameter-names
   request-template-errors
   template-names]
  [metabase-enterprise.http-request.send
-  error]
+  error
+  request-headers]
  [metabase-enterprise.http-request.usages
   usages])
 
