@@ -184,6 +184,7 @@ export type {
   SdkActionId,
   SdkActionDefinition,
   SdkActionInput,
+  SdkHttpActionDefinition,
   SdkLegacyActionDefinition,
 } from "embedding-sdk-bundle/types";
 export type {

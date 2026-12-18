@@ -4546,6 +4546,7 @@
    :uses #{actions
            analytics
            api
+           api-scope
            data-apps
            events
            global-system

@@ -111,6 +111,11 @@
   []
   (yaml/parse-string @request-discount-yaml))
 
+(defn request-discount-definition
+  "The HTTP action of [[request-discount-yaml]] as its definition holds it: the file's keys but `serdes/meta`."
+  []
+  (dissoc (request-discount-entity) :serdes/meta))
+
 (defn load-request-discount!
   "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
   []

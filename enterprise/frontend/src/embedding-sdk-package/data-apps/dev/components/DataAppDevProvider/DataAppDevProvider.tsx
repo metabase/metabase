@@ -7,26 +7,34 @@ import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensur
 // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the guard `createDataAppSandbox` installs, which this entry already ships
 import { hostRealmElementGuard } from "metabase-enterprise/data-apps/sandbox/host-element-guard";
 
-const registerDataAppDevContext = once((appSlug: string) => {
-  ensureMetabaseProviderPropsStore().updateInternalProps({
-    dataApp: {
-      name: appSlug,
-      isDev: true,
-      exportIframeGrant: hostRealmElementGuard.withIframeGrant,
-    },
-  });
-});
+const registerDataAppDevContext = once(
+  (appSlug: string, runnableActions: string[]) => {
+    ensureMetabaseProviderPropsStore().updateInternalProps({
+      dataApp: {
+        name: appSlug,
+        isDev: true,
+        exportIframeGrant: hostRealmElementGuard.withIframeGrant,
+        runnableActions,
+      },
+    });
+  },
+);
 
 export type DataAppDevProviderProps = MetabaseProviderProps & {
   appSlug: string;
+  /** The entity IDs of the HTTP actions the app's `data_app.yaml` allows. */
+  runnableActions?: string[];
 };
+
+const NO_ACTIONS: string[] = [];
 
 export const DataAppDevProvider = ({
   appSlug,
+  runnableActions = NO_ACTIONS,
   children,
   ...props
 }: DataAppDevProviderProps) => {
-  registerDataAppDevContext(appSlug);
+  registerDataAppDevContext(appSlug, runnableActions);
 
   return (
     <MetabaseProvider {...props}>

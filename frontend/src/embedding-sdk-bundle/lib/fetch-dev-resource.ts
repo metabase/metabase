@@ -7,6 +7,7 @@ import type {
   DatasetQuery,
   ExternalDatasetQuery,
   GetInstanceQueryResponse,
+  HttpActionFileAction,
   ImplicitActionKind,
   TableId,
 } from "metabase-types/api";
@@ -38,6 +39,17 @@ const IMPLICIT_ACTION_KINDS: readonly ImplicitActionKind[] = [
   "row/delete",
 ];
 
+type HttpActionFile = HttpActionFileAction & {
+  collection_id?: unknown;
+  "serdes/meta"?: unknown;
+};
+
+const isHttpActionFile = (file: unknown): file is HttpActionFile =>
+  isObject(file) &&
+  file.type === "http_action" &&
+  typeof file.name === "string" &&
+  isObject(file.http_action);
+
 const isQuestionFile = (file: unknown): file is QuestionFile =>
   isObject(file) && isObject(file.dataset_query);
 
@@ -53,11 +65,40 @@ const isImplicitActionFile = (file: unknown): file is ImplicitActionFile =>
   (file.visualization_settings === undefined ||
     isObject(file.visualization_settings));
 
+/**
+ * The dev server's refusal of a file, with its status and its body as the API
+ * client's errors carry Metabase's, so that the hooks read it as they read
+ * Metabase's refusal of the same call.
+ */
+class DevResourceError extends Error {
+  constructor(
+    readonly status: number,
+    readonly data: unknown,
+  ) {
+    super(
+      isObject(data) && typeof data.message === "string"
+        ? data.message
+        : String(data),
+    );
+  }
+}
+
+const parseBody = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
 async function fetchDevFile(entityId: string): Promise<unknown> {
   const response = await fetch(`${DATA_APP_DEV_RESOURCE_PATH}/${entityId}`);
 
   if (!response.ok) {
-    throw new Error(await response.text());
+    throw new DevResourceError(
+      response.status,
+      parseBody(await response.text()),
+    );
   }
 
   return response.json();
@@ -136,4 +177,26 @@ export async function fetchDevAction(
     table_id: await toInstanceTableId(store, table_id),
     visualization_settings,
   };
+}
+
+/**
+ * The HTTP action with `entityId` that the app lists, read from its YAML file:
+ * the keys of the file but its collection, as the dev preview runs it.
+ */
+export async function fetchDevHttpAction(
+  entityId: string,
+): Promise<HttpActionFileAction> {
+  const file = await fetchDevFile(entityId);
+
+  if (!isHttpActionFile(file)) {
+    throw new Error(`The file of ${entityId} is not an HTTP action.`);
+  }
+
+  const {
+    collection_id: _collectionId,
+    "serdes/meta": _meta,
+    ...action
+  } = file;
+
+  return action;
 }
