@@ -396,6 +396,8 @@ describe("issue 46845", () => {
     cy.log("verify filtering on 2 different implicit column groups");
     H.openNotebook();
     H.filter({ mode: "notebook" });
+    H.popover().findByText("First Product").should("be.visible");
+    H.popover().findByText("Second Product").should("exist");
     H.popover().findAllByText("Category").eq(0).click();
     H.popover().findByText("is").click();
     H.popover().findByRole("option", { name: "Gadget" }).click();

@@ -1213,6 +1213,8 @@ describe("QueryBuilder", () => {
       await userEvent.click(
         within(screen.getByTestId("filter-pill")).getByText("between"),
       );
+      await waitFor(() => expect(getPillTexts()).toEqual([]));
+      expect(getEditor()).toHaveTextContent(/96.*97/);
       const list = await screen.findByRole("listbox");
       expect(within(list).getByText("is not")).toBeInTheDocument();
       expect(within(list).getByText("greater than")).toBeInTheDocument();
@@ -1271,6 +1273,9 @@ describe("QueryBuilder", () => {
         await setup({ card });
 
         await focusBar();
+        expect(
+          within(await screen.findByRole("listbox")).getByText("Summaries"),
+        ).toBeInTheDocument();
         await pickColumnAndOperator(aggregationName, filterOperator);
         await typeText("abc");
         await userEvent.keyboard("{Enter}");
@@ -1538,6 +1543,17 @@ describe("QueryBuilder", () => {
                   operator: "sum",
                   args: [{ type: "column", name: "TOTAL" }],
                 },
+                {
+                  name: "13857_CE",
+                  value: {
+                    type: "operator",
+                    operator: "*",
+                    args: [
+                      { type: "operator", operator: "count", args: [] },
+                      { type: "literal", value: 1 },
+                    ],
+                  },
+                },
               ],
               breakouts: [{ type: "column", name: "CREATED_AT", unit: "year" }],
             },
@@ -1554,6 +1570,17 @@ describe("QueryBuilder", () => {
                     ],
                   },
                 },
+                {
+                  name: "13857_CC",
+                  value: {
+                    type: "operator",
+                    operator: "*",
+                    args: [
+                      { type: "column", name: "13857_CE" },
+                      { type: "literal", value: 1234 },
+                    ],
+                  },
+                },
               ],
             },
           ],
@@ -1561,28 +1588,20 @@ describe("QueryBuilder", () => {
       ),
     });
 
-    it("should hide the filter control and keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
+    it("should empty the filter bar and keep the custom columns after removing the last filter (metabase#13857, metabase#14193)", async () => {
       await setup({
         card: MULTI_STAGE_CARD,
         database: createSampleDatabase({ auto_run_queries: true }),
       });
 
       const control = await screen.findByTestId("filters-visibility-control");
-      expect(control).toHaveTextContent(/^1$/);
+      expect(control).toHaveTextContent(/^Show filters1$/);
       await userEvent.click(control);
-      const pill = await screen.findByText("Subtotal is greater than 0");
-      await userEvent.click(within(pill).getByLabelText("Remove"));
+      await waitFor(() => expect(getPillTexts()).toEqual(["Subtotal>0"]));
+      await userEvent.click(screen.getByLabelText("Remove filter"));
 
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("qb-filters-panel"),
-        ).not.toBeInTheDocument(),
-      );
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("filters-visibility-control"),
-        ).not.toBeInTheDocument(),
-      );
+      await waitFor(() => expect(getPillTexts()).toEqual([]));
+      await waitFor(() => expect(control).toHaveTextContent(/^Hide filters$/));
 
       const runCall = await waitFor(() =>
         checkNotNull(
@@ -1594,7 +1613,13 @@ describe("QueryBuilder", () => {
       const runBody: unknown = JSON.parse(String(runCall.options.body));
       expect(runBody).toMatchObject({
         stages: [
-          { "source-table": ORDERS_ID },
+          {
+            "source-table": ORDERS_ID,
+            aggregation: [
+              ["sum", expect.anything(), expect.anything()],
+              ["*", { name: "13857_CE" }, ["count", expect.anything()], 1],
+            ],
+          },
           {
             expressions: [
               [
@@ -1602,6 +1627,12 @@ describe("QueryBuilder", () => {
                 { "lib/expression-name": "Double the fun" },
                 expect.anything(),
                 2,
+              ],
+              [
+                "*",
+                { "lib/expression-name": "13857_CC" },
+                ["field", expect.anything(), "13857_CE"],
+                1234,
               ],
             ],
           },

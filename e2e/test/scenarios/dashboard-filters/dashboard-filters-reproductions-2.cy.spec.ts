@@ -1359,9 +1359,9 @@ describe("issue 55678", () => {
       H.cartesianChartCircle().first().click();
     });
     H.popover().findByText("See this Order").click();
-    H.queryBuilderFiltersPanel()
-      .findByText("Created At: Month is Apr 1–30, 2025")
-      .should("be.visible");
+    H.filterPill("Created At between April 1, 2025 - April 30, 2025").should(
+      "be.visible",
+    );
     H.assertQueryBuilderRowCount(1);
   });
 });

@@ -517,12 +517,20 @@ describe("issue 44415", () => {
       .findByTestId("filter-pill")
       .icon("close")
       .click();
+    H.getNotebookStep("filter")
+      .find(".ProseMirror")
+      .should("be.focused")
+      .blur();
 
-    H.getNotebookStep("filter").should("not.exist");
+    H.getNotebookStep("filter").findByTestId("filter-pill").should("not.exist");
 
     H.visualize();
 
-    cy.findByTestId("qb-filters-panel").should("not.exist");
+    H.focusFilterBar();
+    H.blurFilterBar();
+    H.queryBuilderFiltersPanel()
+      .findByTestId("filter-pill")
+      .should("not.exist");
     cy.get("@questionId").then((questionId) => {
       cy.url().should("not.include", `/question/${questionId}`);
       cy.url().should("include", "question#");
@@ -613,9 +621,9 @@ describe("issue 31960", () => {
     });
 
     H.popover().findByText("See these Orders").click();
-    cy.findByTestId("qb-filters-panel")
-      .findByText("Created At: Week is Jul 13–19, 2025")
-      .should("be.visible");
+    H.filterPill("Created At between July 13, 2025 - July 19, 2025").should(
+      "be.visible",
+    );
     H.assertQueryBuilderRowCount(rowCount);
   });
 });
