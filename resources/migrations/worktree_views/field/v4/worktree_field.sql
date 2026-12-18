@@ -28,7 +28,7 @@ select
     coalesce(u.has_field_values, b.has_field_values) as has_field_values,
     b.id,
     b.is_defective_duplicate,
-    coalesce(u.json_unfolding, b.json_unfolding) + 0 as json_unfolding,
+    case when coalesce(u.json_unfolding, b.json_unfolding) then true else false end as json_unfolding,
     b.last_analyzed,
     b.name,
     b.nfc_path,

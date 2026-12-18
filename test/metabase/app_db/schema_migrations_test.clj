@@ -36,6 +36,7 @@
    [metabase.cmd.load-from-h2-test :as load-from-h2-test]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
@@ -6522,46 +6523,69 @@
                                    (assoc (index-row (str "search_index__" (name column))) column value)))
                 (str "a row that differs only in " (name column)))))))))
 
-(deftest worktree-views-mysql-flags-test
-  (testing "f5e0ld and ajv6hr: on MySQL and MariaDB a worktree reads show_in_getting_started and json_unfolding as
-            stored, and the rollback brings back the views that read them as true"
-    ;; The changesets exist only for MySQL and MariaDB, so the harness cannot find them on another app DB.
-    (mt/test-drivers #{:mysql}
-      (impl/test-migrations ["f5e0ld" "ajv6hr"] [migrate!]
-        (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Flags DB"
-                                                                    :engine     "h2"
-                                                                    :created_at [:now]
-                                                                    :updated_at [:now]
-                                                                    :details    "{}"})
-              table-id (t2/insert-returning-pk! :metabase_table {:db_id                   db-id
-                                                                 :name                    "FLAGS"
-                                                                 :active                  true
-                                                                 :show_in_getting_started false
-                                                                 :created_at              [:now]
-                                                                 :updated_at              [:now]})
-              field-id (t2/insert-returning-pk! :metabase_field {:table_id       table-id
-                                                                 :name           "FLAG"
-                                                                 :base_type      "type/Text"
-                                                                 :database_type  "TEXT"
-                                                                 :json_unfolding false
-                                                                 :created_at     [:now]
-                                                                 :updated_at     [:now]})
-              flags    (fn []
-                         [(:show_in_getting_started (t2/query-one {:select [:show_in_getting_started]
-                                                                   :from   [:v_worktree_table]
-                                                                   :where  [:and [:= :id table-id] [:= :worktree_id 1]]}))
-                          (:json_unfolding (t2/query-one {:select [:json_unfolding]
-                                                          :from   [:v_worktree_field]
-                                                          :where  [:and [:= :id field-id] [:= :worktree_id 1]]}))])
-              boundary (with-open [conn (.getConnection (mdb/data-source))]
-                         (liquibase/with-liquibase [liquibase conn]
-                           (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
-          (testing "premise: before the changesets, the views read the false flags as true"
-            (is (= [true true] (flags))))
-          (migrate!)
-          (is (= [0 0] (mapv long (flags))))
-          (testing "the rollback"
-            (with-open [conn (.getConnection (mdb/data-source))]
-              (liquibase/with-liquibase [liquibase conn]
-                (rollback/rollback-to-deployment! conn liquibase boundary)))
-            (is (= [true true] (flags)))))))))
+(deftest worktree-view-flags-test
+  (testing "f5e0ld and ajv6hr: a worktree reads show_in_getting_started and json_unfolding as stored or as it set them,
+            and the rollback brings back the views that read both as true on MySQL and MariaDB"
+    (impl/test-migrations ["f5e0ld" "ajv6hr"] [migrate!]
+      (let [mysql?    (= :mysql (mdb/db-type))
+            db-id     (t2/insert-returning-pk! :metabase_database {:name       "Flags DB"
+                                                                   :engine     "h2"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+            ;; [stored flag, flag the worktree set or nil], for false, true, true over false and false over true
+            cases     [[false nil] [true nil] [false true] [true false]]
+            table-ids (vec (for [[stored set-flag] cases
+                                 :let [table-id (t2/insert-returning-pk! :metabase_table
+                                                                         {:db_id                   db-id
+                                                                          :name                    (mt/random-name)
+                                                                          :active                  true
+                                                                          :show_in_getting_started stored
+                                                                          :created_at              [:now]
+                                                                          :updated_at              [:now]})]]
+                             (do (when (some? set-flag)
+                                   (t2/insert! :metabase_table_user_settings {:table_id                table-id
+                                                                              :worktree_id             1
+                                                                              :show_in_getting_started set-flag
+                                                                              :created_at              [:now]
+                                                                              :updated_at              [:now]}))
+                                 table-id)))
+            field-ids (vec (for [[stored set-flag] cases
+                                 :let [field-id (t2/insert-returning-pk! :metabase_field
+                                                                         {:table_id       (first table-ids)
+                                                                          :name           (mt/random-name)
+                                                                          :base_type      "type/Text"
+                                                                          :database_type  "TEXT"
+                                                                          :json_unfolding stored
+                                                                          :created_at     [:now]
+                                                                          :updated_at     [:now]})]]
+                             (do (when (some? set-flag)
+                                   (t2/insert! :metabase_field_user_settings {:field_id       field-id
+                                                                              :worktree_id    1
+                                                                              :json_unfolding set-flag
+                                                                              :created_at     [:now]
+                                                                              :updated_at     [:now]}))
+                                 field-id)))
+            ;; The filter on worktree_id, which every worktree read has, is what makes MySQL send the COALESCE as BIT.
+            raw-flags (fn []
+                        {:table (mapv #(t2/select-one-fn :show_in_getting_started :v_worktree_table :worktree_id 1 :id %)
+                                      table-ids)
+                         :field (mapv #(t2/select-one-fn :json_unfolding :v_worktree_field :worktree_id 1 :id %)
+                                      field-ids)})
+            flags     (fn [] (update-vals (raw-flags) (partial mapv (:out mi/transform-boolean))))
+            expected  {:table [false true true false] :field [false true true false]}
+            broken    {:table [true true true true] :field [true true true true]}
+            boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                        (liquibase/with-liquibase [liquibase conn]
+                          (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (testing "premise: before the changesets, MySQL and MariaDB read every flag as true"
+          (is (= (if mysql? broken expected) (flags))))
+        (migrate!)
+        (is (= expected (flags)))
+        (testing "each flag comes back as an integer from MySQL and MariaDB, and as a boolean from H2 and PostgreSQL"
+          (is (every? (if mysql? integer? boolean?) (mapcat val (raw-flags)))))
+        (testing "the rollback"
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= (if mysql? broken expected) (flags))))))))
