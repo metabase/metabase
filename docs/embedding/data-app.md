@@ -98,17 +98,19 @@ To choose the page the data app opens on, and leave navigation to the data app, 
 
 `DataApp` ignores later changes to `initialPath`. To show another data app, change the component's `key`.
 
-### Keep your product in step with the data app's page (React SDK)
+Pass either `initialPath` or `path`, not both. If you pass both, `DataApp` ignores `initialPath` and logs a warning in the browser console.
 
-When people click a link inside the data app, the data app goes to another page, but your `path` prop keeps its old value. Say `path` is `store-explorer/orders`, and someone clicks through to `store-explorer/orders/42`. Setting `path` to `store-explorer/orders` to send them back does nothing, because the prop didn't change.
+### Keep your product in sync with the data app's page (React SDK)
 
-To keep `path` in step with the data app, pass `onPathChange`, and give each path it reports back to `path`:
+When people click a link inside the data app, the data app goes to another page, but your `path` prop keeps its old value. For example, if `path` is `store-explorer/orders`, and someone clicks through to `store-explorer/orders/42`, setting `path` to `store-explorer/orders` to send them back does nothing, because the prop didn't change.
+
+To keep `path` in sync with the data app, pass `onPathChange`, and give each path it reports back to `path`:
 
 ```tsx
-{% include_file "{{ dirname }}/sdk/snippets/data-app/data-app.tsx" snippet="path-sync" %}
+{% include_file "{{ dirname }}/sdk/snippets/data-app/data-app-path-sync.tsx" %}
 ```
 
-The data app calls `onPathChange` with the new path whenever its page changes, for example when someone clicks a [`DataAppLink`](./sdk/api/DataAppLink.html) in the app. The path has the same format as `path`, like `store-explorer/orders/42?tab=items`. The data app doesn't call `onPathChange` when you change `path` yourself.
+The data app calls `onPathChange` with the new path whenever its page changes, for example when someone clicks a [`DataAppLink`](./sdk/api/DataAppLink.html) in the app. The path has the same format as `path`, such as `store-explorer/orders/42?tab=items`. The data app doesn't call `onPathChange` when you change `path` yourself.
 
 To put the data app's page in your product's URL, store the path in your router instead of in state. Pass each path back unchanged.
 
@@ -137,9 +139,9 @@ To set the height of your data app, set the `height` prop:
 
 ## Try an embedded data app on your computer with an API key
 
-To embed a data app while you develop your product on your computer, you can sign in with an [API key](../people-and-groups/api-keys.md) instead of SSO. An API key works only when the page that embeds the data app runs on `localhost`, `127.0.0.1`, or `[::1]`. On any other address, the embed doesn't load the data app. See [Troubleshooting](#troubleshooting).
+To embed a data app while you develop your product on your computer, you can [authenticate with an API key](./authentication.md#authenticating-locally-with-api-keys) instead of SSO. An API key works only when the page that embeds the data app runs on `localhost`, `127.0.0.1`, or `[::1]`. On any other address, the embed doesn't load the data app. See [Troubleshooting](#troubleshooting).
 
-1. [Create an API key](../people-and-groups/api-keys.md#create-an-api-key) in a group that can open the data app. See [Give people access to a data app](#give-people-access-to-a-data-app).
+1. [Create an API key](../people-and-groups/api-keys.md#create-an-api-key) assigned to a group that can open the data app. See [Give people access to a data app](#give-people-access-to-a-data-app).
 2. Add the key to your embed.
 
    For a web component, add `apiKey` to your config:
@@ -159,7 +161,7 @@ To embed a data app while you develop your product on your computer, you can sig
    {% include_file "{{ dirname }}/sdk/snippets/data-app/data-app.tsx" snippet="api-key" %}
    ```
 
-The data app shows what the API key's group can see. Before you ship, replace the key with SSO.
+The data app shows what the API key's group can see. Before you deploy to production, replace the key with SSO.
 
 ## Give people access to a data app
 
@@ -181,13 +183,13 @@ A tenant group needs data access like any other group. After you add a tenant gr
 
 ## Troubleshooting
 
-| Error message                                                                            | Cause                                                                                                                                                                                  | Fix                                                                                                    |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `You don't have access to this data app.`                                                | The person isn't in a group that can open the data app.                                                                                                                                | [Add the person's group to the data app](#give-people-access-to-a-data-app).                           |
-| `Data app "your-app-slug" was not found or is disabled. Check the app slug in the path.` | No data app with that slug exists on your Metabase.                                                                                                                                    | Check the slug, and check that your production Metabase has pulled the data app.                       |
-| `Sorry, you don't have permission to run this query.`                                    | The person's group can open the data app, but can't view its tables.                                                                                                                   | [Give the group access to the tables](../data-apps/manage.md#check-that-groups-can-see-the-apps-data). |
-| `Using an API key in production is not allowed.`                                         | A web component uses an API key, but the page that embeds it doesn't run on `localhost`.                                                                                               | [Set up SSO](./authentication.md), and remove `apiKey` from your config.                               |
-| `This embed is using API keys.`                                                          | The React SDK uses an API key, but the page that embeds it doesn't run on `localhost`. The embed is blank, and the message shows in the SDK's error badge and in your browser console. | [Set up SSO](./authentication.md), and remove `apiKey` from your auth config.                          |
+| Error message                                                                            | Cause                                                                                                                                                                                           | Fix                                                                                                    |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `You don't have access to this data app.`                                                | The person isn't in a group that can open the data app.                                                                                                                                         | [Add the person's group to the data app](#give-people-access-to-a-data-app).                           |
+| `Data app "your-app-slug" was not found or is disabled. Check the app slug in the path.` | No data app with that slug exists on your Metabase.                                                                                                                                             | Check the slug, and check that your production Metabase has pulled the data app.                       |
+| `Sorry, you don't have permission to run this query.`                                    | The person's group can open the data app, but can't view its tables.                                                                                                                            | [Give the group access to the tables](../data-apps/manage.md#check-that-groups-can-see-the-apps-data). |
+| `Using an API key in production is not allowed.`                                         | A web component uses an API key, but the page that embeds it doesn't run on `localhost`.                                                                                                        | [Set up SSO](./authentication.md), and remove `apiKey` from your config.                               |
+| `This embed is using API keys.`                                                          | The React SDK uses an API key, but the page that embeds it doesn't run on `localhost`. The embed is blank. To see the message, click the **Metabase SDK** badge, or check your browser console. | [Set up SSO](./authentication.md), and remove `apiKey` from your auth config.                          |
 
 ## Further reading
 

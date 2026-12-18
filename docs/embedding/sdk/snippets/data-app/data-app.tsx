@@ -1,10 +1,9 @@
+// [<snippet example>]
 import {
   DataApp,
   MetabaseProvider,
   defineMetabaseAuthConfig,
 } from "@metabase/embedding-sdk-react";
-// [<snippet example>]
-import { useState } from "react";
 
 const authConfig = defineMetabaseAuthConfig({
   metabaseInstanceUrl: "https://your-metabase.example.com",
@@ -30,19 +29,6 @@ export const AppWithInitialPath = () => (
   <DataApp initialPath="store-explorer/orders" />
   // [<endsnippet initial-path>]
 );
-
-// [<snippet path-sync>]
-export function AppWithPathSync() {
-  const [path, setPath] = useState("store-explorer/orders");
-
-  return (
-    <>
-      <button onClick={() => setPath("store-explorer/orders")}>Orders</button>
-      <DataApp path={path} onPathChange={setPath} />
-    </>
-  );
-}
-// [<endsnippet path-sync>]
 
 // [<snippet api-key>]
 const localAuthConfig = defineMetabaseAuthConfig({
