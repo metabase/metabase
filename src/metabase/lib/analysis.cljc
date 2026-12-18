@@ -71,6 +71,19 @@
                [:habit.active {:optional true} [:maybe [:ref ::event]]]
                [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
                [:breakout {:optional true} [:maybe ::lib.schema/breakout]]]]]
+   [:lifecycle [:merge
+                ::analysis.common
+                [:map {:closed true}
+                 [:kind [:= {:decode/normalize keyword} :lifecycle]]
+                 [:counting [:enum {:decode/normalize keyword} :person :session :event]]
+                 [:granularity [:enum {:decode/normalize keyword} :day :week :month]]
+                 ;; nil when the event table has no session column, so sessions can't be counted.
+                 [:columns.session {:optional true} [:maybe :string]]
+                 [:lifecycle.active {:optional true} [:maybe [:ref ::event]]]
+                 ;; The states the chart shows. The planner doesn't read it.
+                 [:lifecycle.shown [:sequential [:enum {:decode/normalize keyword}
+                                                 :new :returning :resurrected :dormant]]]
+                 [:breakout {:optional true} [:maybe ::lib.schema/breakout]]]]]
    [:cohorts [:merge
               ::analysis.common
               [:map {:closed true}
@@ -87,19 +100,33 @@
    :display.colors   {}})
 
 (def ^:private defaults-by-kind
-  {:habit   {:granularity  :day
-             :habit.active nil
-             :habit.values :count
-             :breakout     nil}
-   :cohorts {:granularity         :week
-             :cohorts.start       nil
-             :cohorts.return      nil
-             :cohorts.return-rule :exactly}})
+  {:habit     {:granularity  :day
+               :habit.active nil
+               :habit.values :count
+               :breakout     nil}
+   :lifecycle {:granularity      :week
+               :columns.session  nil
+               :lifecycle.active nil
+               :lifecycle.shown  [:new :returning :resurrected :dormant]
+               :breakout         nil}
+   :cohorts   {:granularity         :week
+               :cohorts.start       nil
+               :cohorts.return      nil
+               :cohorts.return-rule :exactly}})
 
 (defn defaults
   "The settings a new analysis of `kind` starts with, apart from the ones that depend on its event table."
   [kind]
   (merge {:kind kind} common-defaults (get defaults-by-kind kind)))
+
+(defn default-date-range
+  "The date range a new analysis of `kind` starts with, as a condition on `timestamp-column`."
+  [kind timestamp-column]
+  (let [[value unit] (case kind
+                       :habit                [-90 :day]
+                       ;; They start by week, and the past 90 days usually starts and ends partway through one.
+                       (:lifecycle :cohorts) [-13 :week])]
+    (lib/relative-date-filter-clause timestamp-column value unit nil nil nil)))
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))
@@ -299,8 +326,9 @@
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
 (def ^:private features-by-kind
-  {:habit   [:nested-queries :expressions :window-functions]
-   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime :now]})
+  {:habit     [:nested-queries :expressions :window-functions]
+   :lifecycle [:nested-queries :expressions :window-functions]
+   :cohorts   [:stage-ctes :row-generators :window-functions :expressions/datetime :now]})
 
 (defn required-features
   "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."

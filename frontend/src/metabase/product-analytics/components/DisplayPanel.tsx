@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
 import { Flex, Text } from "metabase/ui";
 import {
@@ -43,7 +44,8 @@ type DisplayPanelProps = {
 /**
  * The chart's own "Display" settings, as in the query builder's chart settings
  * sidebar, after the analysis's colors. The analysis owns the chart's data
- * settings, so the other sections aren't offered. Its width can be dragged.
+ * settings, so the other sections aren't offered, and neither are the settings
+ * the analysis derives. Its width can be dragged.
  */
 export const DisplayPanel = ({
   chart,
@@ -116,9 +118,13 @@ const DisplaySettings = ({
     );
     return [
       ...colorWidgets,
-      ...widgets.filter((widget) => widget.section === displaySection),
+      ...widgets.filter(
+        (widget) =>
+          widget.section === displaySection &&
+          !_.has(analysisSettings.derivedSettings, widget.id),
+      ),
     ];
-  }, [colorSlots, onChangeColor, widgets]);
+  }, [analysisSettings, colorSlots, onChangeColor, widgets]);
 
   if (displayWidgets.every((widget) => widget.hidden)) {
     return (

@@ -65,6 +65,7 @@ import { createNewAnalysis } from "../new-analysis";
 import { getRoutes } from "../routes";
 import {
   createJsHabitAnalysis,
+  createLifecycleAnalysis,
   getColumnUniqueKey,
   getHabitDrill,
   getHabitQuery,
@@ -1054,6 +1055,75 @@ describe("SavedAnalysisPage", () => {
       screen.queryByRole("button", { name: "Save" }),
     ).not.toBeInTheDocument();
     expect(router.location.hash).toBe("");
+  });
+
+  describe("a session column", () => {
+    const SESSION_TABLE: Table = {
+      ...EVENT_TABLE,
+      db: createMockDatabase({
+        id: EVENT_TABLE.db_id,
+        features: LibAnalysis.requiredFeatures("lifecycle"),
+      }),
+      event_settings: {
+        ...EVENT_TABLE.event_settings,
+        "columns.session": "device_id",
+      },
+    };
+
+    const getLifecycleCard = (
+      changes?: LibAnalysis.AnalysisChanges<"lifecycle">,
+    ) => ({
+      ...CARD,
+      product_analysis: LibAnalysis.toJsAnalysis(
+        createLifecycleAnalysis(EVENT_TABLE.id, METADATA_PROVIDER, changes),
+      ),
+    });
+
+    it("doesn't warn about one the table has gained, and can count by it", async () => {
+      const { router } = setup({
+        tables: [SESSION_TABLE],
+        card: getLifecycleCard(),
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Count people" }),
+      );
+      expect(
+        screen.queryByRole("img", {
+          name: "The event settings for Events have changed",
+        }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Sessions" }),
+      );
+
+      expect(
+        await screen.findByRole("button", { name: "Count sessions" }),
+      ).toBeInTheDocument();
+      expect(getHashAnalysisInfo(router.location.hash)).toMatchObject({
+        counting: "session",
+        "columns.session": getColumnKey("device_id"),
+      });
+    });
+
+    it("warns when the table has another one than the analysis", async () => {
+      setup({
+        tables: [SESSION_TABLE],
+        card: getLifecycleCard({ "columns.session": getColumnKey("user_id") }),
+      });
+
+      expect(
+        await screen.findByRole("img", {
+          name: "The event settings for Events have changed",
+        }),
+      ).toBeInTheDocument();
+      await userEvent.hover(screen.getByRole("button", { name: /^Setup/ }));
+      expect(
+        await screen.findByText(
+          "Session column changed from User ID to Device ID",
+        ),
+      ).toBeInTheDocument();
+    });
   });
 
   it("warns about a saved role column the table no longer has", async () => {

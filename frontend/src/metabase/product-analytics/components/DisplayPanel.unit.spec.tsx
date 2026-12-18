@@ -158,6 +158,28 @@ describe("DisplayPanel", () => {
     expect(screen.queryByText("Show lines and marks")).not.toBeInTheDocument();
   });
 
+  it("leaves out the settings the analysis derives", () => {
+    const { series, settings, analysisSettings, colorSlots } =
+      createBrokenOutChart();
+    const derivedSettings: VisualizationSettings = {
+      ...analysisSettings.derivedSettings,
+      "small_multiples.column": null,
+      "stackable.stack_type": "stacked",
+    };
+    setup({
+      chart: {
+        series,
+        settings: { ...settings, ...derivedSettings },
+        analysisSettings: { defaultSettings: {}, derivedSettings },
+        colorSlots,
+      },
+    });
+
+    expect(getShowValuesToggle()).toBeInTheDocument();
+    expect(screen.queryByText("Stacking")).not.toBeInTheDocument();
+    expect(screen.queryByText("Stack series")).not.toBeInTheDocument();
+  });
+
   it("reports only the setting the user changed", async () => {
     const { onChangeSettings } = setup();
 

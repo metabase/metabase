@@ -34,6 +34,8 @@ type UseSaveAnalysisOptions = {
   name: string;
   /** The analysis can be saved once this and its query and chart are known. */
   analysis: LibAnalysis.Analysis | undefined;
+  /** Whether it still has setup to do, so it can't be saved yet. */
+  isIncomplete: boolean;
   /** The analysis's query, for the save modal's question. */
   datasetQuery: DatasetQuery | undefined;
   display: CardDisplayType | undefined;
@@ -59,6 +61,7 @@ export const useSaveAnalysis = ({
   savedCard,
   name,
   analysis,
+  isIncomplete,
   datasetQuery,
   display,
   vizSettings,
@@ -95,6 +98,7 @@ export const useSaveAnalysis = ({
         (savedCard.can_write || canWriteToCollections === true)
       : canWriteToCollections === true;
   const isSaveDisabled =
+    isIncomplete ||
     analysis === undefined ||
     datasetQuery === undefined ||
     display === undefined ||

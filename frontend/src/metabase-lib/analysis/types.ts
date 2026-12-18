@@ -5,6 +5,7 @@ import type {
 import type {
   CohortsReturnRule,
   HabitAnalysisValues,
+  LifecycleState,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
@@ -71,6 +72,17 @@ export type HabitAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   breakout: BreakoutClause | null;
 };
 
+export type LifecycleAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
+  kind: "lifecycle";
+  /** `null` when the event table had no session column. */
+  "columns.session": ColumnUniqueKey | null;
+  /** The event that counts as being active. `null` when every event counts. */
+  "lifecycle.active": AnalysisEvent | null;
+  /** The states the chart shows. Empty when the user unchecked every one. */
+  "lifecycle.shown": LifecycleState[];
+  breakout: BreakoutClause | null;
+};
+
 export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   kind: "cohorts";
   /** The event that puts a person in a cohort. `null` when any event does. */
@@ -82,6 +94,7 @@ export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
 
 type AnalysisDisplayInfoByKind = {
   habit: HabitAnalysisDisplayInfo;
+  lifecycle: LifecycleAnalysisDisplayInfo;
   cohorts: CohortsAnalysisDisplayInfo;
 };
 
