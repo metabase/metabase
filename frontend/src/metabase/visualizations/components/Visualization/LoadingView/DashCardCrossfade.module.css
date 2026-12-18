@@ -4,10 +4,6 @@
   flex: 1 1 0;
 }
 
-.header {
-  flex: 0 0 auto;
-}
-
 .chart {
   display: flex;
   flex-direction: column;

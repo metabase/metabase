@@ -1747,8 +1747,9 @@ describe("issue 8490", () => {
       cy.log(
         "static embeddings with `#locale` should show a translated the loading message",
       );
-      // Loading...
-      cy.findByText("로드 중...")
+      // Loading... (the dashboard skeleton's status, read by screen readers)
+      cy.findByTestId("dashboard-grid-skeleton")
+        .findByText("로딩...")
         .should("be.visible")
         .then(resolveDashboardLoaderPromise);
 

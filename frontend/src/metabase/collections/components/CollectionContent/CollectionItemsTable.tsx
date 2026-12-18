@@ -419,8 +419,8 @@ const CollectionItemsTableContent = ({
   const { itemSketches, rememberItems } =
     useCollectionItemSketches(collectionId);
   const sampleItems = useMemo(
-    () => getCollectionSampleItems(itemSketches),
-    [itemSketches],
+    () => getCollectionSampleItems(itemSketches, collectionId),
+    [itemSketches, collectionId],
   );
 
   // `data` is still the previous page or search while another one loads, so

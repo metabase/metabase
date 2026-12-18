@@ -9,7 +9,7 @@ import { LoadingSkeleton } from "metabase/common/components/Skeletons";
 import { setArchivedDashboard } from "metabase/dashboard/actions";
 import { useDispatch } from "metabase/redux";
 import { useParams } from "metabase/router";
-import { Button, Modal, Skeleton } from "metabase/ui";
+import { Skeleton } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Dashboard } from "metabase-types/api";
 
@@ -18,7 +18,11 @@ type OwnProps = {
 };
 
 type ArchiveDashboardModalProps = OwnProps & {
-  dashboard: Dashboard;
+  /**
+   * Until the dashboard loads, a skeleton stands in for the message and the
+   * dashboard can't be moved to the trash yet.
+   */
+  dashboard: Dashboard | undefined;
   onArchive: () => Promise<unknown>;
 };
 
@@ -38,26 +42,36 @@ export const ArchiveDashboardModal = ({
     }
   };
 
-  const hasDashboardQuestions = dashboard.dashcards
-    .filter((dc) => dc.card) // card might be null for virtual cards
-    .some((dc) => _.isNumber(dc.card.dashboard_id));
-
-  const message = hasDashboardQuestions
-    ? t`This will trash the dashboard and the questions that are saved in it. Are you sure you want to do this?`
-    : t`Are you sure you want to do this?`;
-
   return (
     <ArchiveModal
       title={t`Move this dashboard to trash?`}
       model="dashboard"
-      modelId={Number(dashboard.id)}
-      message={message}
+      modelId={dashboard ? Number(dashboard.id) : null}
+      message={
+        dashboard ? (
+          getMessage(dashboard)
+        ) : (
+          <LoadingSkeleton py="xs">
+            <Skeleton h={14} w="60%" radius="xs" />
+          </LoadingSkeleton>
+        )
+      }
       onClose={onClose}
-      isLoading={loading}
+      isLoading={!dashboard || loading}
       onArchive={archive}
     />
   );
 };
+
+function getMessage(dashboard: Dashboard) {
+  const hasDashboardQuestions = dashboard.dashcards
+    .filter((dc) => dc.card) // card might be null for virtual cards
+    .some((dc) => _.isNumber(dc.card.dashboard_id));
+
+  return hasDashboardQuestions
+    ? t`This will trash the dashboard and the questions that are saved in it. Are you sure you want to do this?`
+    : t`Are you sure you want to do this?`;
+}
 
 export const ArchiveDashboardModalConnectedInner = (props: OwnProps) => {
   const dispatch = useDispatch();
@@ -75,10 +89,8 @@ export const ArchiveDashboardModalConnectedInner = (props: OwnProps) => {
     return null;
   }
 
-  if (!dashboard) {
-    return <ArchiveDashboardModalSkeleton onClose={props.onClose} />;
-  }
-
+  // The modal opens at once and stays open while the dashboard loads, so its
+  // button doesn't change under the pointer once it can be used
   return (
     <ArchiveDashboardModal
       dashboard={dashboard}
@@ -87,22 +99,6 @@ export const ArchiveDashboardModalConnectedInner = (props: OwnProps) => {
     />
   );
 };
-
-function ArchiveDashboardModalSkeleton({ onClose }: OwnProps) {
-  return (
-    <Modal opened title={t`Move this dashboard to trash?`} onClose={onClose}>
-      <LoadingSkeleton py="xs">
-        <Skeleton h={14} w="60%" radius="xs" />
-      </LoadingSkeleton>
-      <Modal.Footer>
-        <Button onClick={onClose}>{t`Cancel`}</Button>
-        <Button color="negative" variant="filled" disabled>
-          {t`Move to trash`}
-        </Button>
-      </Modal.Footer>
-    </Modal>
-  );
-}
 
 export const ArchiveDashboardModalConnected =
   ArchiveDashboardModalConnectedInner;

@@ -2,7 +2,7 @@ import {
   setupDashboardEndpoints,
   setupDashboardNotFoundEndpoint,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
 import { createMockDashboard } from "metabase-types/api/mocks";
 
@@ -62,6 +62,40 @@ describe("ArchiveDashboardModalConnected", () => {
     expect(
       screen.queryByText("Are you sure you want to do this?"),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the same modal open once the dashboard loads, enabling its button", async () => {
+    setupDashboardEndpoints(TEST_DASHBOARD);
+
+    setup();
+
+    const modal = screen.getByRole("dialog");
+    const button = within(modal).getByRole("button", { name: "Move to trash" });
+    expect(button).toBeDisabled();
+
+    expect(
+      await within(modal).findByText("Are you sure you want to do this?"),
+    ).toBeInTheDocument();
+    expect(modal).toBeInTheDocument();
+    expect(button).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(
+      within(modal).queryByTestId("loading-indicator"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("moves focus into the modal while the dashboard is loading", async () => {
+    setupDashboardEndpoints(TEST_DASHBOARD, { delay: 1000 });
+
+    setup();
+
+    const modal = screen.getByRole("dialog");
+    await waitFor(() =>
+      expect(modal.contains(document.activeElement)).toBe(true),
+    );
+    expect(
+      within(modal).getByRole("button", { name: "Move to trash" }),
+    ).toBeDisabled();
   });
 
   it("shows an error and does not render the modal when the dashboard cannot be found", async () => {

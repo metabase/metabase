@@ -4,6 +4,7 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { getUserName } from "metabase/utils/user";
 import {
   type Collection,
+  type CollectionId,
   type CollectionItem,
   type CollectionItemModel,
   isCardDisplayType,
@@ -138,9 +139,14 @@ const SAMPLE_TIMESTAMP = "2026-11-18T15:24:00Z";
  * Items to render a skeleton of the items table from: one per sketch, or
  * typical ones when the collection's items aren't remembered. Their ids are
  * negative, so none is mistaken for a real item.
+ *
+ * Pass the collection they stand in for the items of: a row that looks up its
+ * item's collection, like the embedding SDK's archive button, then asks for
+ * the one the page loads anyway rather than fetching the root collection.
  */
 export function getCollectionSampleItems(
   itemSketches: SampleItemSketch[] = SAMPLE_ITEM_SKETCHES,
+  collectionId?: CollectionId,
 ): CollectionItem[] {
   return itemSketches.map(
     ({ model, display, name, editorName, description }, index) => ({
@@ -149,6 +155,7 @@ export function getCollectionSampleItems(
       display,
       name,
       description: description ?? null,
+      collection_id: collectionId,
       "last-edit-info":
         editorName === undefined
           ? undefined

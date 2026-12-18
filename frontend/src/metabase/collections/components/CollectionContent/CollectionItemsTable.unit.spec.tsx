@@ -2,7 +2,10 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { useState } from "react";
 
-import { setupCollectionItemsEndpoint } from "__support__/server-mocks";
+import {
+  setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+} from "__support__/server-mocks";
 import {
   act,
   renderWithProviders,
@@ -12,6 +15,8 @@ import {
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Api } from "metabase/api";
+import type { CollectionContentTableColumn } from "metabase/common/collections/columns";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { defer } from "metabase/utils/promise";
@@ -76,6 +81,7 @@ type SetupOpts = {
   collectionItems?: CollectionItem[];
   pageSize?: number;
   showFilterBar?: boolean;
+  visibleColumns?: CollectionContentTableColumn[];
   /** Holds the items response until the returned `releaseItems` is called */
   holdItems?: boolean;
   /** Makes the items request fail with this message */
@@ -107,6 +113,7 @@ function getTable({
   collection: currentCollection = collection,
   pageSize,
   showFilterBar = true,
+  visibleColumns,
 }: Omit<SetupOpts, "collectionItems"> = {}) {
   return (
     <Route
@@ -117,6 +124,7 @@ function getTable({
           collectionId={currentCollection.id}
           pageSize={pageSize}
           showFilterBar={showFilterBar}
+          visibleColumns={visibleColumns}
         />
       }
     />
@@ -128,6 +136,7 @@ function setup({
   collectionItems: items = collectionItems,
   pageSize,
   showFilterBar = true,
+  visibleColumns,
   holdItems = false,
   itemsError,
 }: SetupOpts = {}) {
@@ -145,7 +154,12 @@ function setup({
   }
 
   const view = renderWithProviders(
-    getTable({ collection: currentCollection, pageSize, showFilterBar }),
+    getTable({
+      collection: currentCollection,
+      pageSize,
+      showFilterBar,
+      visibleColumns,
+    }),
     {
       withRouter: true,
       withDND: true,
@@ -1240,6 +1254,36 @@ describe("CollectionItemsTable", () => {
 
     expect(await screen.findByText("Revenue overview")).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("draws the skeleton's rows without fetching a collection the page doesn't show", async () => {
+    // Each row's archive button, shown in the embedding SDK, looks up the
+    // item's collection
+    setupCollectionByIdEndpoint({
+      collections: [collection, createMockCollection(ROOT_COLLECTION)],
+    });
+    const { releaseItems } = setup({
+      holdItems: true,
+      showFilterBar: false,
+      visibleColumns: ["type", "name", "archive"],
+    });
+
+    await screen.findByTestId("loading-indicator");
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.called(`path:/api/collection/${collection.id}`),
+      ).toBe(true),
+    );
+    expect(fetchMock.callHistory.called("path:/api/collection/root")).toBe(
+      false,
+    );
+
+    await act(async () => {
+      releaseItems();
+      await fetchMock.callHistory.flush();
+    });
+
+    expect(await screen.findByText("Revenue overview")).toBeInTheDocument();
   });
 
   it("shows the error, not the empty state, when the items fail to load", async () => {
