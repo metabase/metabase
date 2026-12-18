@@ -172,7 +172,7 @@
            permissions
            public-sharing
            util}
-   :model-imports #{:model/Action :model/Card :model/Database}}
+   :model-imports #{:model/Action :model/Card}}
 
   activity-feed
   {:team "UX West"
@@ -3042,6 +3042,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -5052,6 +5053,7 @@
            api
            app-db
            appearance
+           channel
            collections
            lib.schema
            logger

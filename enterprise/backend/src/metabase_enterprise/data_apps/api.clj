@@ -92,10 +92,12 @@
    [:configured :boolean]
    [:url [:maybe :string]]])
 
-(def ^:private GeneratedFile
-  [:map {:closed true}
-   [:path     ms/NonBlankString]
-   [:contents :string]])
+(defn- generated-file-response
+  "The response whose body is `text`, a generated TypeScript file, as plain text."
+  [text]
+  {:status  200
+   :headers {"Content-Type" "text/plain; charset=utf-8"}
+   :body    text})
 
 (defn- exports-schema
   "A list of `export-schema` with distinct `:name`s."
@@ -179,23 +181,24 @@
     (data-app/update-data-apps! [{:id id :enabled enabled}])
     (data-app-response (data-apps.db/data-app id))))
 
-(api.macros/defendpoint :post "/generate/queries" :- GeneratedFile
-  "The `src/metabase.queries.ts` file of a data app, which declares each question in `queries` under its `name`, with its
-  `entity_id` and the columns its `query` returns. Nothing is saved. Superusers only."
+(api.macros/defendpoint :post "/generate/queries" :- :any
+  "The `src/metabase.queries.ts` file of a data app, as plain text, which declares each question in `queries` under its
+  `name`, with its `entity_id` and the columns its `query` returns. Nothing is saved. Superusers only."
   [_route-params
    _query-params
    {:keys [queries]} :- GenerateQueriesRequest]
   (api/check-superuser)
-  (data-apps.generate/queries queries))
+  (generated-file-response (data-apps.generate/queries queries)))
 
-(api.macros/defendpoint :post "/generate/actions" :- GeneratedFile
-  "The `src/metabase.actions.ts` file of a data app, which declares each implicit action in `actions` under its `name`,
-  with its `entity_id` and the parameters of its `kind` on its Table. Nothing is saved. Superusers only."
+(api.macros/defendpoint :post "/generate/actions" :- :any
+  "The `src/metabase.actions.ts` file of a data app, as plain text, which declares each implicit action in `actions`
+  under its `name`, with its `entity_id` and the parameters of its `kind` on its Table. Nothing is saved. Superusers
+  only."
   [_route-params
    _query-params
    {:keys [actions]} :- GenerateActionsRequest]
   (api/check-superuser)
-  (data-apps.generate/actions actions))
+  (generated-file-response (data-apps.generate/actions actions)))
 
 (def ^:private GroupPermissionWarning
   [:map
@@ -207,11 +210,18 @@
       [:name :string]
       [:schema [:maybe :string]]
       [:database_id ms/PositiveInt]
-      [:database_name :string]]]]])
+      [:database_name :string]]]]
+   [:missing_actions
+    [:sequential
+     [:map
+      [:id ms/PositiveInt]
+      [:name :string]
+      [:collection_id [:maybe ms/PositiveInt]]
+      [:collection_name [:maybe :string]]]]]])
 
 (api.macros/defendpoint :get ["/:slug/group-permission-warnings" :slug slug-regex]
   :- [:sequential GroupPermissionWarning]
-  "Return missing table access for the groups listed for this app."
+  "Return the tables and the opted-in data actions that the groups listed for this app have no access to."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
   (api/check-superuser)
   (data-app.group-access/permission-warnings (api/check-404 (data-apps.db/data-app-by-slug slug))))

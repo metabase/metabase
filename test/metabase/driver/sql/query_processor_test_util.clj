@@ -8,8 +8,6 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
-   [metabase.test.data.env :as tx.env]
-   [metabase.test.data.interface :as tx]
    [metabase.test.initialize :as initialize]
    [metabase.test.util :as tu]
    [metabase.util :as u]
@@ -157,14 +155,6 @@
   `body`."
   [query & body]
   `(do-with-native-query-testing-context ~query (fn [] ~@body)))
-
-(defn sql-drivers
-  "All the drivers in the :sql hierarchy."
-  []
-  (set
-   (for [driver (tx.env/test-drivers)
-         :when  (isa? driver/hierarchy (driver/the-driver driver) (driver/the-driver :sql))]
-     (tx/the-driver-with-test-extensions driver))))
 
 (defn compile-venues-aggregation
   "Compile a query of the `venues` table of [[meta/metadata-provider]] that has the one `aggregation` clause, and return
