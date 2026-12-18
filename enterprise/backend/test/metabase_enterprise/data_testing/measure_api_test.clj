@@ -45,7 +45,9 @@
       (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/Measure {other-id :id}   (data-testing.test-util/from-google-measure)]
         (mt/with-model-cleanup [:model/MeasureTest]
-          (let [created (mt/user-http-request :crowberto :post 200 "ee/measure-test" (assoc (body measure-id) :description "abc"))
+          (let [measure-table (into {} (t2/select-one [:model/Table :id :db_id :schema]
+                                                      :id (t2/select-one-fn :table_id :model/Measure :id measure-id)))
+                created (mt/user-http-request :crowberto :post 200 "ee/measure-test" (assoc (body measure-id) :description "abc"))
                 path    (str "ee/measure-test/" (:id created))]
             (testing "POST creates the test as the current user"
               (is (=? {:id           pos-int?
@@ -61,12 +63,12 @@
               (is (= {:message    (format "This measure already has a test named \"My test\", with id %d." (:id created))
                       :error-code "measure-test.duplicate-name"}
                      (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body measure-id)))))
-            (testing "GET returns the test with its newest run"
-              (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+            (testing "GET returns the test with the Table of its measure, its newest run and whether the user may run it"
+              (is (= (assoc created :table measure-table :last_run nil :database_refusal nil :can_run true)
                      (mt/user-http-request :crowberto :get 200 path))))
-            (testing "GET / filters by measure"
-              (is (= [(:id created)]
-                     (map :id (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id))))
+            (testing "GET / filters by measure, and gives each test the Table of its measure"
+              (is (= [[(:id created) measure-table]]
+                     (map (juxt :id :table) (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id))))
               (is (= [] (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id other-id)))
               (is (some #{(:id created)} (map :id (mt/user-http-request :crowberto :get 200 "ee/measure-test")))))
             (testing "PUT changes only the given keys"
