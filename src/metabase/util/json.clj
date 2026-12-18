@@ -133,14 +133,21 @@
   [source]
   (decode source true))
 
+(defn decode-document
+  "Decode the single JSON value that makes up string `s`, with map keys as [[decode]] takes `key-fn`.
+  Throws if anything other than whitespace follows that value."
+  ([s] (decode-document s nil))
+  ([^String s key-fn]
+   (let [[value & more] (cheshire/parsed-seq (io/reader (StringReader. s)) key-fn)]
+     (when more
+       (throw (ex-info "Expected one JSON value, found more" {})))
+     value)))
+
 (defn decode-document+kw
   "Decode the single JSON value that makes up string `s`, keywordizing map keys.
   Throws if anything other than whitespace follows that value."
-  [^String s]
-  (let [[value & more] (cheshire/parsed-seq (io/reader (StringReader. s)) true)]
-    (when more
-      (throw (ex-info "Expected one JSON value, found more" {})))
-    value))
+  [s]
+  (decode-document s true))
 
 (defn- parse-charset
   "Parse charset from content-type header, e.g. 'application/json; charset=utf-8' -> 'utf-8'.

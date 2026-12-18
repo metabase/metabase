@@ -149,6 +149,46 @@
         (is (=? {:errors {:http_action.request.timeout_ms some?}}
                 (thrown #(import-update! id {:name (str "a" (mt/random-name))}))))))))
 
+(deftest feature-gating-test
+  (let [{:keys [id]} (saved! (request-discount))
+        path         (str "action/" id)
+        stored       #(t2/select-one :model/Action :id id)
+        before       (stored)]
+    (mt/with-premium-features #{}
+      (testing "without the data apps feature, a stored HTTP action is refused"
+        (doseq [[method route & args] [[:post (str path "/execute") {:parameters {}}]
+                                       [:get "action" :type "http_action"]
+                                       [:get path]]]
+          (testing (str method " " route " " (pr-str args))
+            (mt/assert-has-premium-feature-error
+             "HTTP actions"
+             (apply mt/user-http-request :crowberto method 402 route args)))))
+      (testing "a non-admin reads none, as before"
+        (mt/user-http-request :rasta :get 403 path)))
+    (testing "and it stays as it was"
+      (is (= before (stored))))))
+
+(deftest hooks-without-feature-test
+  (let [{:keys [id]} (saved! (request-discount))
+        stored       #(t2/select-one :model/Action :id id)
+        new-action   #(update (request-discount) :type keyword)
+        unchecked    (assoc-in (:http_action (request-discount)) [:request :path] "@evil.example")]
+    (mt/with-premium-features #{}
+      (testing "without the data apps feature, an import creates and updates one without checking it"
+        (let [[{imported-id :id}] (actions.models/create-actions! [(assoc (new-action) :http_action unchecked)]
+                                                                  {:writer :import})]
+          (is (= unchecked (t2/select-one-fn :http_action :model/Action :id imported-id))))
+        (actions.models/update-actions! [{:id id :http_action unchecked}] {:writer :import})
+        (is (= unchecked (:http_action (stored)))))
+      (testing "an HTTP action has no parameters, as nothing computes them"
+        (is (= [] (:parameters (actions/select-action :id id)))))
+      (testing "running one is refused, whatever the grant"
+        (is (=? {:status-code 402}
+                (thrown #(mt/with-test-user :crowberto
+                           (actions/execute-action! (actions/select-action :id id) {} {:http-grant :admin-test}))))))
+      (testing "the list of actions leaves HTTP actions out"
+        (is (not-any? (comp #{id} :id) (mt/user-http-request :crowberto :get 200 "action")))))))
+
 (deftest query-action-without-feature-test
   (testing "a query action is created, read, listed, updated and deleted without the data apps feature"
     (mt/with-actions-enabled
@@ -516,6 +556,27 @@
       (is (= (inc before) (action-count)))
       (import-update! id {:archived true})
       (is (= before (action-count))))))
+
+(deftest definitionless-action-broken-test
+  (testing "an HTTP action whose row holds no definition is broken"
+    (let [id (t2/insert-returning-pk! :action {:type       "http_action"
+                                               :name       (str "a" (mt/random-name))
+                                               :entity_id  (u/generate-nano-id)
+                                               :created_at [:now]
+                                               :updated_at [:now]})]
+      (is (=? {:error-code "not-configured" :message #".*needs its http_action.*"}
+              (mt/user-http-request :crowberto :post 400 "ee/http-action/test" {:action_id id}))))))
+
+(deftest public-uuid-refused-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (let [{:keys [id]} (saved! (request-discount))]
+      (testing "an HTTP action can't be made public"
+        (mt/user-http-request :crowberto :post 400 (format "action/%d/public_link" id))
+        (is (nil? (t2/select-one-fn :public_uuid :model/Action :id id))))
+      (testing "nor written with a public UUID"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"HTTP action"
+                              (actions.models/update-actions! [{:id id :public_uuid (str (random-uuid))}]
+                                                              {:writer :import})))))))
 
 (deftest usages-test
   (testing "an HTTP action uses the secrets and variables of its service that its request, merged with the service's,
