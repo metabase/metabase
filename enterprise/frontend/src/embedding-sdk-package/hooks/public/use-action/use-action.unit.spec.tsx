@@ -16,7 +16,6 @@ import {
 } from "embedding-sdk-bundle/test/mocks/http-action";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
-import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
 import { defer } from "metabase/utils/promise";
 import { isUuid } from "metabase/utils/uuid";
 
@@ -254,10 +253,6 @@ describe("useAction", () => {
 });
 
 describe("useAction canExecute", () => {
-  beforeEach(() => {
-    ensureMetabaseProviderPropsStore().updateInternalProps({ dataApp: null });
-  });
-
   it("is true for an HTTP action that the bundle lists as runnable", () => {
     setupCanExecute({ runnableActions: [REQUEST_DISCOUNT.entityId] });
 
@@ -412,28 +407,22 @@ const DefinitionComponent = ({ action }: { action: UpdateOrder }) => {
 };
 
 type CanExecuteSetupOpts = {
-  runnableActions?: string[];
+  runnableActions?: string[] | null;
   responses?: ExecuteResponse[];
 };
 
 function setupCanExecute({
-  runnableActions,
+  runnableActions = null,
   responses = [],
 }: CanExecuteSetupOpts = {}) {
   respondInOrder(HTTP_EXECUTE_PATH, responses);
-
-  if (runnableActions !== undefined) {
-    ensureMetabaseProviderPropsStore().updateInternalProps({
-      dataApp: { name: "sales", runnableActions },
-    });
-  }
 
   renderReaders(
     <>
       <CanExecuteTestComponent label="first" />
       <CanExecuteTestComponent label="second" />
     </>,
-    { bundleExports: { executeAction, getLoginStatus } },
+    { bundleExports: { executeAction, getLoginStatus }, runnableActions },
   );
 }
 
