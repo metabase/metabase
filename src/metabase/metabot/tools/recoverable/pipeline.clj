@@ -380,6 +380,12 @@
   ;; The stored segment has no portable ID for `read_resource` to return.
   [])
 
+(defpipeline-error unknown-snippet!
+  "A snippet template tag's entity_id matched no snippet."
+  ;; No tool lists snippets, so there is no step to find the right entity_id. Metabot's read-checked content store
+  ;; serves no snippets, so this reaches only imports through a store that does.
+  [])
+
 (defpipeline-error cross-database-segment!
   "The referenced segment belongs to a different database than the query."
   (cross-database-recovery))
