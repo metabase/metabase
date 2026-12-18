@@ -434,7 +434,8 @@
         (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card {card-id :id} {:name search-term}]
             ;; a real build would run on another thread, outside the transaction that holds this test's rows
-            (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! #(swap! requests inc)]
+            (with-redefs [config/is-test?                       false
+                          search.worktree/request-index-build! #(swap! requests inc)]
               (testing "search in a worktree with no index uses the in-place engine, and requests the index's build"
                 (is (= {:engine :search.engine/in-place, :requests 1}
                        {:engine   (#'search.impl/parse-engine "appdb")

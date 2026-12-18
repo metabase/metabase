@@ -8,6 +8,7 @@
    [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.models.interface :as mi]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.query :as appdb.query]
    [metabase.search.appdb.scoring :as search.scoring]
@@ -81,11 +82,12 @@
     view-count-percentiles*))
 
 (defn- query-index
-  "The results of `search-ctx` from the index `table`, best first, kept to the rows `restriction` admits when given."
-  [table {:keys [search-string] :as search-ctx} & [restriction]]
+  "The results of `search-ctx` from the index `table`, best first, kept to the rows `restriction` admits when given.
+  View counts score against their percentiles in the index `percentiles-table`, `table` unless given."
+  [table {:keys [search-string] :as search-ctx} & [restriction percentiles-table]]
   (let [weights     (search.config/weights search-ctx)
         percentiles (when-not (scoring/no-scoring-required? search-ctx)
-                      (view-count-percentiles table search.config/view-count-scaling-percentile))
+                      (view-count-percentiles (or percentiles-table table) search.config/view-count-scaling-percentile))
         scorers     (search.scoring/scorers search-ctx percentiles)]
     (->> (search.instrumentation/with-stage search-ctx :query
            #(search.db/scored-search-rows table search-ctx search-string scorers
@@ -98,11 +100,12 @@
   []
   ;; By ownership, not by the documents the worktree's index holds: a Table that the worktree's own settings hide has
   ;; no document there, and must not show the default worktree's.
+  ;; Compared as integers, which the statement holds as literals, so no number of them exceeds the parameter limit.
   (let [own (search.db/own-table-ids (mdb/worktree-id))]
     [:or
      [:= :search_index.model "database"]
      (cond-> [:and [:= :search_index.model "table"]]
-       (seq own) (conj [:not-in :search_index.model_id (mapv str (sort own))]))]))
+       (seq own) (conj [:not-in (mi/->integer :search_index.model_id) (vec (sort own))]))]))
 
 (defn- result-order
   "A key that sorts results as [[search.scoring/order-by-score]] sorts index rows: by descending score, then ascending
@@ -125,21 +128,22 @@
 
 (defn- from-main-table
   "The result of `f` called with the default worktree's active index table, in this thread's remote sync worktree.
-  Returns nil when the default worktree has no active index table.
   When another node has dropped the tracked table meanwhile, calls `f` again with the table that a sync finds, see
   [[search.index/do-with-active-table]].
-  When that sync finds none, throws an ex-info with `:search/index-not-found?` in its ex-data.
+  When the default worktree has no active index table, throws an ex-info with `:search/index-not-found?` in its
+  ex-data, as a search in the default worktree does, rather than leave out the documents every worktree shares.
   In prod it then also starts a late initialization of the default worktree's index."
   [f]
   (let [worktree-id (mdb/worktree-id)]
     (mdb/with-default-worktree-scope
-      ;; reads the database only when no table is tracked, so main's index that another node built is found at once
-      (when (search.index/has-active-table?)
-        (search.index/do-with-active-table
-         (fn [main-table]
-           (mdb/with-worktree-scope worktree-id
-             ;; realized here, where a dropped table's error can be caught
-             (doall (f main-table)))))))))
+      ;; Reads the database without the slot lock when no table is tracked, and syncs when it finds one, so main's index
+      ;; that another node built is found at once.
+      (search.index/has-active-table?)
+      (search.index/do-with-active-table
+       (fn [main-table]
+         (mdb/with-worktree-scope worktree-id
+           ;; realized here, where a dropped table's error can be caught
+           (doall (f main-table))))))))
 
 (defn- worktree-results
   "The results of `search-ctx` in a remote sync worktree other than the default one, from the worktree's index, which
@@ -148,10 +152,13 @@
   (let [shared (shared-documents-clause)]
     (search.index/do-with-active-table
      (fn [worktree-table]
-       ;; Relevance scores do not depend on the rest of an index on Postgres, so the two merge by score.
-       ;; On MySQL relevance depends on each index's corpus, so the merged order is approximate there.
-       (merge-by-score (query-index worktree-table search-ctx)
-                       (from-main-table #(query-index % search-ctx shared)))))))
+       (from-main-table
+        (fn [main-table]
+          ;; Relevance scores do not depend on the rest of an index on Postgres, and both indexes score view counts
+          ;; against main's percentiles, whose index holds every shared document, so the two merge by score.
+          ;; On MySQL relevance depends on each index's corpus, so the merged order is approximate there.
+          (merge-by-score (query-index worktree-table search-ctx nil main-table)
+                          (query-index main-table search-ctx shared))))))))
 
 (defn- results
   [{:keys [search-string] :as search-ctx}]
@@ -197,9 +204,19 @@
                (when-not (row-present? index-table search-ctx nil model id layer-count)
                  label)))))
 
+(defn- shared-document?
+  "Whether a search in a remote sync worktree other than the default one reads the `model` document with `id` from the
+  default worktree's index, see [[shared-documents-clause]]."
+  [model id]
+  (or (= "database" model)
+      (and (= "table" model)
+           (not (contains? (search.db/own-table-ids (mdb/worktree-id)) (parse-long (str id)))))))
+
 (defn- appdb-diagnose
   [search-ctx model id]
-  (let [active (search.index/active-table)]
+  (let [active (if (and (mdb/non-default-worktree?) (shared-document? model id))
+                 (mdb/with-default-worktree-scope (search.index/active-table))
+                 (search.index/active-table))]
     (if (nil? active)
       {:type :missing-from-index :details {:reason :no-active-index}}
       (let [index-row (search.db/index-row active model (str id))]

@@ -87,9 +87,12 @@
                                      @release))]
                 @held
                 (try
-                  (is (false? (deref (future (mdb/with-worktree-scope worktree-id
-                                               (search.index/tracks-a-table?)))
-                                     5000 ::waited)))
+                  (doseq [[check-name check] {"tracks-a-table?"    search.index/tracks-a-table?
+                                              "has-active-table?" search.index/has-active-table?}]
+                    (testing check-name
+                      (is (false? (deref (future (mdb/with-worktree-scope worktree-id
+                                                   (check)))
+                                         5000 ::waited)))))
                   (finally
                     (deliver release true)
                     @holder))))))))))

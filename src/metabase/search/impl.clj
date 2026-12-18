@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -163,7 +164,7 @@
   "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
   when asked for, else one that serves the worktree from an index of it, else in-place while the index is built.
   When it falls back to in-place, it requests the build of the worktree's index, see
-  [[search.worktree/request-index-build!]]."
+  [[search.worktree/request-index-build!]], except in tests, where the build would outlive the test's worktree."
   [engine]
   (cond
     (= :search.engine/in-place engine)
@@ -171,7 +172,8 @@
 
     :else
     (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
-        (do (search.worktree/request-index-build!)
+        (do (when-not config/is-test?
+              (search.worktree/request-index-build!))
             :search.engine/in-place))))
 
 (defn- requested-engine

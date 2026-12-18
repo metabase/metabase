@@ -202,7 +202,8 @@
   "Whether there is an active index table of the worktree this thread works in.
   When none is tracked, this reads the database first, since another node may have activated one since the last sync."
   []
-  (boolean (or (active-table)
+  (boolean (or (when (:active (tracked))
+                 (active-table))
                ;; as in [[tracks-a-table?]], without the slot lock unless there is one
                (when (and (not *mocking-tables*) (:active (database-indexes)))
                  (:active (sync-tracking-atoms!))))))
@@ -229,33 +230,35 @@
   "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
   `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
   [index-state cause]
-  (when config/is-prod?
-    (if (mdb/non-default-worktree?)
-      ;; A worktree's index becomes active only once it is complete, which a late initialization does not wait for.
-      (search.worktree/request-index-build!)
-      (do
-        (log/warn "Triggering a late initialization of the appdb search index.")
-        (future
-          (try
-            ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds hold only the
-            ;; default worktree's rows, as in [[metabase.search.core/init-index!]].
-            (mdb/with-default-worktree-scope
-              (search.engine/init! :search.engine/appdb {:force-reset? false}))
-            (catch Exception e
-              (log/error e "The late initialization of the appdb search index failed")))))))
-  (throw (ex-info "Search Index not found."
-                  {:search/index-not-found? true
-                   :search-engine           :search.engine/appdb
-                   :db-type                 (mdb/db-type)
-                   :version                 (search.spec/index-version-hash)
-                   :lang_code               (i18n/site-locale-string)
-                   :forced-init?            config/is-prod?
-                   :index-state-before      index-state
-                   :index-state-after       (tracked)
-                   ;; the same worktree as the tracking state, also for a thread that works in every worktree
-                   :index-metadata          (mdb/with-worktree-scope (index-worktree-id)
-                                              (search.db/index-metadata-for-engine :appdb))}
-                  cause)))
+  (let [forced-init? (when config/is-prod?
+                       (if (mdb/non-default-worktree?)
+                         ;; A worktree's index becomes active only once it is complete, which a late initialization
+                         ;; does not wait for. No build starts while one runs, or soon after one failed.
+                         (some? (search.worktree/request-index-build!))
+                         (do
+                           (log/warn "Triggering a late initialization of the appdb search index.")
+                           (future
+                             (try
+                               ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds
+                               ;; hold only the default worktree's rows, as in [[metabase.search.core/init-index!]].
+                               (mdb/with-default-worktree-scope
+                                 (search.engine/init! :search.engine/appdb {:force-reset? false}))
+                               (catch Exception e
+                                 (log/error e "The late initialization of the appdb search index failed"))))
+                           true)))]
+    (throw (ex-info "Search Index not found."
+                    {:search/index-not-found? true
+                     :search-engine           :search.engine/appdb
+                     :db-type                 (mdb/db-type)
+                     :version                 (search.spec/index-version-hash)
+                     :lang_code               (i18n/site-locale-string)
+                     :forced-init?            (boolean forced-init?)
+                     :index-state-before      index-state
+                     :index-state-after       (tracked)
+                     ;; the same worktree as the tracking state, also for a thread that works in every worktree
+                     :index-metadata          (mdb/with-worktree-scope (index-worktree-id)
+                                                (search.db/index-metadata-for-engine :appdb))}
+                    cause))))
 
 (defn- synced-active-table!
   "The active table after a sync of the tracking state. Throws [[index-not-found!]] with `cause` when there is none."

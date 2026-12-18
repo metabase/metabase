@@ -89,7 +89,8 @@
 
 (defn request-index-build!
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
-  another thread, unless this node is building them already, or the delay after a failed build has not passed.
+  another thread, unless this node is building them already, or the delay after a build that failed, or left the
+  worktree unserved, has not passed.
   The build gives up when another build holds the lock, and does nothing when another node has built the indexes
   meanwhile.
   Returns the future of the build, or nil."
@@ -103,7 +104,9 @@
               (do-with-build-lock
                #(when-not (served?)
                   (build-worktree-index!)))
-              (vreset! failed? false)
+              ;; A build that leaves the worktree unserved, as when no active engine indexes worktrees, waits as a failed
+              ;; one does, or each search would request another.
+              (vreset! failed? (not (served?)))
               (catch Exception e
                 (if (:lock-names (ex-data e))
                   (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
