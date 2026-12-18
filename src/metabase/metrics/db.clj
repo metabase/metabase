@@ -4,6 +4,7 @@
   (:require
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
+   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.util :as u]
@@ -55,11 +56,6 @@
   [ids :- [:sequential ::lib.schema.id/measure]]
   (mdb/select-batched #(t2/select :model/Measure :id [:in %]) ids))
 
-(mu/defn measure
-  "The Measure with `id`, or nil."
-  [id :- ::lib.schema.id/measure]
-  (t2/select-one :model/Measure :id id))
-
 (mu/defn fields-with-columns
   "The id and `columns` of the Fields with `field-ids`."
   [columns   :- [:sequential :keyword]
@@ -70,3 +66,37 @@
   "The Field with `field-id`, or nil."
   [field-id :- ::lib.schema.id/field]
   (t2/select-one :model/Field :id field-id))
+
+(mu/defn curated-metric-card-ids :- [:maybe [:sequential ::lib.schema.id/card]]
+  "Up to `limit` ids above `after-id` of the metric Cards that store a curated dimension list, in ascending order, or
+  nil when there are none."
+  [after-id :- ms/IntGreaterThanOrEqualToZero
+   limit    :- ms/PositiveInt]
+  (t2/select-fn-vec :id [:model/Card :id] {:where    [:and
+                                                      [:= :type "metric"]
+                                                      [:not= :curated_dimensions nil]
+                                                      [:> :id after-id]]
+                                           :order-by [[:id :asc]]
+                                           :limit    limit}))
+
+(mu/defn curated-dimensions-by-card-id :- [:map-of ::lib.schema.id/card ::lib-metric.schema/curated-dimensions]
+  "The curated dimension list of each of the Cards with `ids` that stores one, by id."
+  [ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-map #(t2/select-pk->fn :curated_dimensions [:model/Card :id :curated_dimensions]
+                                             :id [:in %]
+                                             {:where [:not= :curated_dimensions nil]})
+                          ids))
+
+(mu/defn locked-curated-dimensions-by-card-id :- [:map-of ::lib.schema.id/card ::lib-metric.schema/curated-dimensions]
+  "The curated dimension list of each of the Cards with `ids` that stores one, by id. The Cards that it returns stay
+  locked for update until the transaction ends."
+  [ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-map #(t2/select-pk->fn :curated_dimensions [:model/Card :id :curated_dimensions]
+                                             :id [:in %]
+                                             {:where [:not= :curated_dimensions nil], :for :update})
+                          ids))
+
+(mu/defn collection-ids-by-card-id :- [:map-of ::lib.schema.id/card [:maybe ::lib.schema.id/collection]]
+  "The id of the Collection of each of the Cards with `ids`, by Card id: nil for a Card in the root Collection."
+  [ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-map #(t2/select-pk->fn :collection_id [:model/Card :id :collection_id] :id [:in %]) ids))

@@ -6,6 +6,7 @@
    [metabase.lib.schema]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.util.malli.humanize :as mu.humanize]
    [metabase.util.malli.registry :as mr]))
 
 (comment metabase.lib.schema/keep-me)
@@ -228,3 +229,15 @@
       (is (= [:median {:lib/uuid uuid-str, :percentile-type :discrete} field]
              (lib.normalize/normalize :mbql.clause/median
                                       ["median" {"lib/uuid" uuid-str, "percentile-type" "discrete"} ["field" {"lib/uuid" uuid-str} 1]]))))))
+
+(deftest ^:parallel humanized-aggregation-errors-are-text-test
+  (let [opts  {:lib/uuid "00000000-0000-0000-0000-000000000000"}
+        field [:field opts 1]]
+    (are [schema aggregation message] (= message (mu.humanize/humanize (mr/explain schema aggregation)))
+      ::lib.schema.aggregation/aggregation
+      [:+ opts field 1]
+      "Aggregations should contain at least one aggregation function."
+
+      ::lib.schema.aggregation/aggregation-with-no-unaggregated-refs
+      [:+ opts [:sum opts field] field]
+      "Fields in custom aggregations must be wrapped with a function like Sum.")))

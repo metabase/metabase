@@ -605,6 +605,13 @@
              ["a fingerprint whose global stats are not a map is left out, with its version and time"
               #(in-field % :fingerprint {:global "none"})
               #(is (=? {:fingerprint nil :fingerprint_version 0 :last_analyzed nil} (species %)))]
+             ["a fingerprint origin whose named key has a value of the wrong kind is left out, and the fingerprint stays"
+              #(in-field % :fingerprint_origin {:source "sample" :runs {:raw "1=1"}})
+              #(do (is (=? {:fingerprint {:global {:distinct-count 3}} :fingerprint_version 5} (species %)))
+                   (is (= {} (field/fingerprint-origins [(:id (species %))]))))]
+             ["a fingerprint that is not a fingerprint takes its origin with it"
+              #(-> % (in-field :fingerprint "none") (in-field :fingerprint_origin {:source "sample"}))
+              #(is (= {} (field/fingerprint-origins [(:id (species %))])))]
              ["a display name that is not a string is left out" #(in-field % :display_name {:a 1})
               #(is (= "Species" (:display_name (species %))))]
              ["a time that is not a time is left out" #(in-field % :last_analyzed "not a time")
@@ -711,6 +718,19 @@
                  (answer {:type   "stats"
                           :tables [{:name "people" :estimated_row_count nil}
                                    {:name "orders" :estimated_row_count 5 :field_values nil}]}))))))))
+
+(deftest a-fingerprint-origin-is-taken-without-the-keys-this-version-does-not-know-test
+  (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
+    (let [origin {:source "sample" :method "unspecified" :row-count 7 :collected-at "2026-01-02T03:04:05Z"
+                  :later-key {:raw "1=1"} :later-list ["raw" "1=1"]}
+          answer (assoc-in (one-table-answer receiver-id) [:batches 0 :tables 0 :fields 1 :fingerprint_origin] origin)]
+      (testing "the keys this version does not know are not counted as left out"
+        (is (=? {:counts {:fields_inserted 4 :values_dropped 0}}
+                (receive/apply-response! receiver-id answer))))
+      (let [species-id (t2/select-one-pk :model/Field :name "species"
+                                         :table_id (t2/select-one-pk :model/Table :db_id receiver-id))]
+        (is (= {species-id {:source :sample :method :unspecified :row-count 7 :collected-at "2026-01-02T03:04:05Z"}}
+               (field/fingerprint-origins [species-id])))))))
 
 (deftest a-fingerprint-with-nan-is-kept-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]

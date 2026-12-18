@@ -505,6 +505,8 @@
      - :schemas - map of old-schema-name -> new-schema-name
      - :tables - seq of [[{:schema s :table t} new-name] ...]
      - :columns - seq of [[{:schema s :table t :column c} new-name] ...]
+     - :unquoted_case - \"lower\" or \"exact\", how the database reads an unquoted table name. The keys of :tables are
+       then stored names, and match only the references that name them.
 
    Returns modified SQL string.
 

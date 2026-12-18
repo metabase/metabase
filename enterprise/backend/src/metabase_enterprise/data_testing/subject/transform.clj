@@ -24,8 +24,13 @@
   (let [database                  (data-testing.subject/testable-database
                                    (transforms-base.u/transform-source-database transform))
         target                    (select-keys (:target transform) [:schema :name])
-        {:keys [compiled native?]} (data-testing.subject/compile-preprocessed
-                                    (transforms-base.u/preprocess-source transform nil))]
+        {:keys [compiled native?]} (try
+                                     (data-testing.subject/compile-preprocessed
+                                      (transforms-base.u/preprocess-source transform nil))
+                                     (catch Exception e
+                                       (throw (data-testing.errors/ex ::data-testing.errors/uncompilable-subject
+                                                                      (data-testing.subject/compile-failure-message e)
+                                                                      {} e))))]
     {:database      database
      :compiled      compiled
      :native?       native?

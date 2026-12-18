@@ -541,7 +541,7 @@
                  (when table-name
                    ;; The table can disappear after we read its name, especially during tests.
                    {search-model (try (isolate-write!
-                                       #(search.db/delete-index-rows! table-name search-model (set ids)))
+                                       #(specialization/delete-rows! table-name search-model ids))
                                       (catch Exception e (if (sql-errors/table-not-found? e) 0 (throw e))))})))
          (apply merge-with +)
          (into {}))))
