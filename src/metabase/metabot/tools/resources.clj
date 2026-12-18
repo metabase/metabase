@@ -1424,7 +1424,7 @@
        "- Read a URI that you already have instead of searching again for the same thing.\n"
        "- Collections never appear in search results. Reach one from `metabase://collections`,\n"
        "  `metabase://collections?tree=true` or a parent collection's `/subcollections`.\n"
-       "- An empty `/schemas` list means that the database has no schemas: read its `/tables` instead.\n"
+       "- An empty `/schemas` list means that the database has no schemas visible to you: read its `/tables` instead.\n"
        "- Before you build on a raw table, read its `/derived`: the questions, models and metrics built on it, and\n"
        "  the Python transforms that read it. A `query` transform is never in `/derived`, and its `/sources` gives\n"
        "  only its database: read the transform itself to see which tables its query reads.\n"
