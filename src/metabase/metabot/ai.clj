@@ -214,11 +214,11 @@
   An invalid audience fails as an invalid call.
 
   The options `opts` are checked when given, and [[check!]] passes none.
-  Their `:request-id` goes to the usage-limit check: a message limit leaves that request's earlier calls out of its
-  count.
+  The `request-id` goes to the usage-limit check: a message limit leaves that request's earlier calls out of its
+  count, and a fresh id skips the check's cache.
 
   The usage-limit and permission checks resolve against the current user."
-  [feature-id audience opts]
+  [feature-id audience opts request-id]
   (when-not (llm.settings/ai-features-enabled?)
     (throw (error :metabot/ai-disabled 403 "ai_disabled" (tru "AI features are turned off."))))
   (when (and (contains? metabot.config/audiences audience)
@@ -251,7 +251,7 @@
       (when (usage/managed-free-limit-reached? model-ref)
         (throw (error :metabot/managed-limit-reached 402 "metabase_ai_managed_locked"
                       (usage/managed-free-limit-message))))
-      (when-let [limit-msg (usage/check-usage-limits! (:request-id opts))]
+      (when-let [limit-msg (usage/check-usage-limits! request-id)]
         (throw (error :metabot/usage-limit-reached 429 "ai_usage_limit_reached" limit-msg)))
       {:entry entry, :model-ref model-ref})))
 
@@ -390,7 +390,8 @@
    :metabot/provider-failure             "the provider failed, with the kind in `:provider-failure`"
    :metabot/timeout                      "the deadline passed"
    :metabot/structured-output-incomplete "the model stopped before it finished its answer"
-   :metabot/structured-output-invalid    "the answer doesn't match the schema"})
+   :metabot/structured-output-invalid    "the answer doesn't match the schema"
+   :metabot/unexpected                   "the call failed in a way none of the other types describe"})
 
 (defn- provider-failure-error
   [feature-id model-ref kind e]
@@ -412,9 +413,13 @@
       (self/context-overflow-error e)
       (prompt-too-large-error {:feature-id feature-id} e)
 
+      ;; The adapter's message names the setting to fix, such as a credential that no longer refreshes, which only an
+      ;; admin can act on.
       (= :not-configured call-failure)
       (error :metabot/llm-not-configured 503 :llm-not-configured
-             (tru "AI isn''t set up yet. Please contact your administrator.") {:feature-id feature-id} e)
+             (or (when api/*is-superuser?* (not-empty (ex-message e)))
+                 (tru "AI isn''t set up yet. Please contact your administrator."))
+             {:feature-id feature-id} e)
 
       call-failure
       (provider-failure-error feature-id model-ref call-failure e)
@@ -444,8 +449,16 @@
       (:api-error data)
       (provider-failure-error feature-id model-ref nil e)
 
+      (instance? InterruptedException e)
+      e
+
+      ;; A bug in an adapter or in the call. Its own status and message would otherwise reach the client.
       :else
-      e)))
+      (do
+        (log/warnf e "AI feature %s: the LLM call failed unexpectedly" feature-id)
+        (error :metabot/unexpected 500 "ai_unexpected_error"
+               (tru "Something went wrong while calling the AI model. Please try again.")
+               {:feature-id feature-id} e)))))
 
 ;;; --------------------------------------------------- Call ---------------------------------------------------------
 
@@ -527,10 +540,16 @@
   provider, or return nil when the call would go ahead.
   Call it first in an endpoint, before reading any data for the prompt.
   Runs the same checks as [[call-llm!]], except the options and the prompt size.
-  Resolves against the current user."
-  [feature-id audience]
-  (check-call! feature-id audience nil)
-  nil)
+  Resolves against the current user.
+
+  Pass the `request-id` that the call will use, so the usage-limit check skips its cache and the call reuses this
+  check's answer.
+  Without one, the check's answer is cached for a few seconds."
+  ([feature-id audience]
+   (check! feature-id audience nil))
+  ([feature-id audience request-id]
+   (check-call! feature-id audience nil request-id)
+   nil))
 
 (defn unavailable-reason
   "The `:type` of the error [[call-llm!]] would throw for `feature-id` serving `audience` before it contacts the
@@ -561,13 +580,13 @@
 
   The `:timeout-ms` deadline counts the checks too, but doesn't interrupt one blocked on the app DB.
 
-  An expected failure throws `ex-info` with `:type`, `:status-code` and `:error-code` in its data.
+  A failure throws `ex-info` with `:type`, `:status-code` and `:error-code` in its data.
   Its message is translated, and its `:type` is a key of [[error-types]].
-  Other exceptions, such as an interrupt, propagate unchanged."
+  An interrupt propagates unchanged, as does an exception from the checks' own reads of the app DB."
   [feature-id opts]
   (let [start-nanos               (System/nanoTime)
         ;; destructured only once checked, since a key-value seq would destructure as a map
-        {:keys [entry model-ref]} (check-call! feature-id (:audience opts) opts)
+        {:keys [entry model-ref]} (check-call! feature-id (:audience opts) opts (:request-id opts))
         {:keys [prompt timeout-ms max-attempts request-id conversation-id profile-id]
          {:keys [schema max-tokens temperature]} :response} opts
         ;; from entry, so the checks against the app DB count towards it

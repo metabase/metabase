@@ -10,6 +10,8 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
+(set! *warn-on-reflection* true)
+
 (use-fixtures :each (fn [thunk]
                       (t2/with-transaction [_conn nil {:rollback-only true}]
                         (thunk))))
@@ -466,6 +468,20 @@
                            502 :rasta
                            "The AI model stopped before it finished its answer. Please try again.")))
 
+(deftest generate-adapter-setup-error-test
+  (testing "generate shows an adapter's setup failure to admins only, with a 503"
+    (let [error (ex-info "Could not obtain a Google access token: invalid_grant"
+                         {:api-error   true
+                          :status-code 400
+                          :error-code  :google-token-refresh-failed})]
+      (check-provider-error! error 503 :rasta "AI isn't set up yet. Please contact your administrator.")
+      (check-provider-error! error 503 :crowberto "Could not obtain a Google access token: invalid_grant"))))
+
+(deftest generate-unexpected-llm-error-test
+  (testing "generate returns a 500 with a generic message, not the exception's own, when the LLM call fails unexpectedly"
+    (check-provider-error! (ex-info "internal detail" {:status-code 401}) 500 :rasta
+                           "Something went wrong while calling the AI model. Please try again.")))
+
 (deftest generate-invalid-answer-test
   (testing "generate returns a 502 when the LLM's answer isn't a formula and a name"
     (doseq [answer [{:expression "Count()"} {:expression 1 :name "Count"}]]
@@ -699,6 +715,10 @@
 (deftest generate-llm-error-metrics-test
   (testing "generate counts a failed LLM call as an llm-error"
     (check-llm-metrics! (provider-api-error 401) 502 "llm-error" {})))
+
+(deftest generate-unexpected-llm-error-metrics-test
+  (testing "generate counts an unexpected failure of the LLM call as an unexpected error"
+    (check-llm-metrics! (RuntimeException. "internal detail") 500 "unexpected" {})))
 
 (deftest generate-no-match-metrics-test
   (testing "generate counts an LLM answer with no expression as a no-match error"

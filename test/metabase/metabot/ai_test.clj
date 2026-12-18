@@ -318,6 +318,30 @@
       (is (=? {:type :metabot/metabot-disabled, :status-code 403}
               (error-data #(metabot.ai/check! :filters/ask-ai :internal)))))))
 
+(deftest check!-request-id-test
+  (testing "the usage-limit check gets the request id, so a fresh one skips its cache"
+    (mut/with-fake-llm! [_ good-answer]
+      (let [request-id  (str (random-uuid))
+            request-ids (atom [])]
+        (mt/with-dynamic-fn-redefs [usage/check-usage-limits! (fn [id] (swap! request-ids conj id) nil)]
+          (metabot.ai/check! :filters/ask-ai :internal)
+          (metabot.ai/check! :filters/ask-ai :internal request-id)
+          (metabot.ai/call-llm! :filters/ask-ai (opts :request-id request-id)))
+        (is (= [nil request-id request-id] @request-ids))))))
+
+(deftest managed-limit-follows-the-role's-model-test
+  (testing "the managed allowance is checked for the model of the feature's role, not the default model"
+    (mut/with-fake-llm! [_ good-answer]
+      (mt/with-temporary-setting-values [llm-metabot-provider "openrouter/anthropic/claude-sonnet-4-5"
+                                         llm-mini-model       "openrouter/anthropic/claude-haiku-4-5"]
+        (doseq [[feature-id model-ref] {:filters/ask-ai             "openrouter/anthropic/claude-haiku-4-5"
+                                        :metabot/example-questions "openrouter/anthropic/claude-sonnet-4-5"}]
+          (testing feature-id
+            (let [checked (atom [])]
+              (mt/with-dynamic-fn-redefs [usage/managed-free-limit-reached? #(do (swap! checked conj %) false)]
+                (metabot.ai/call-llm! feature-id (opts)))
+              (is (= [model-ref] @checked)))))))))
+
 (deftest fast-mode-test
   (testing "the default role follows Fast mode for user-triggered features only"
     (mut/with-fake-llm! [_ good-answer]
@@ -419,11 +443,40 @@
               {:type :metabot/provider-failure, :status-code 502, :provider-failure :request-failed}]
              ["answer cut off"
               (ex-info "cut off" {:error-code "structured-output-incomplete", :finish-reason "length"})
-              {:type :metabot/structured-output-incomplete, :status-code 502, :finish-reason "length"}]]]
+              {:type :metabot/structured-output-incomplete, :status-code 502, :finish-reason "length"}]
+             ["a bug"
+              (RuntimeException. "internal detail")
+              {:type        :metabot/unexpected
+               :status-code 500
+               :message     "Something went wrong while calling the AI model. Please try again."}]
+             ["an untyped error with its own status"
+              (ex-info "internal detail" {:status-code 401})
+              {:type        :metabot/unexpected
+               :status-code 500
+               :message     "Something went wrong while calling the AI model. Please try again."}]]]
       (testing label
         (mut/with-fake-llm! [_ thrown]
           (mt/with-log-level [metabase.metabot :fatal]
             (is (=? expected (error-data #(metabot.ai/call-llm! :filters/ask-ai (opts :max-attempts 1)))))))))))
+
+(deftest not-configured-message-test
+  (testing "an adapter's setup failure shows its message to admins only"
+    (mut/with-fake-llm! [_ (ex-info "Could not obtain a Google access token: invalid_grant"
+                                    {:api-error   true
+                                     :status-code 400
+                                     :error-code  :google-token-refresh-failed})]
+      (mt/with-log-level [metabase.metabot :fatal]
+        (doseq [[superuser? message] {false "AI isn't set up yet. Please contact your administrator."
+                                      true  "Could not obtain a Google access token: invalid_grant"}]
+          (testing (if superuser? "admin" "other user")
+            (binding [api/*is-superuser?* superuser?]
+              (is (=? {:type :metabot/llm-not-configured, :status-code 503, :message message}
+                      (error-data #(metabot.ai/call-llm! :filters/ask-ai (opts :max-attempts 1))))))))))))
+
+(deftest interrupt-propagates-test
+  (testing "an interrupt stays an interrupt"
+    (let [e (InterruptedException.)]
+      (is (identical? e (#'metabot.ai/typed-call-error :filters/ask-ai nil e))))))
 
 (deftest answer-schema-kinds-test
   (testing "the usual Malli schemas convert to a JSON Schema the adapters accept, and their answers decode"
