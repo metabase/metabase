@@ -5,7 +5,7 @@ import _ from "underscore";
 import * as Yup from "yup";
 
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
-import { getCanCreateBranch } from "metabase/common/remote-sync/selectors";
+import { getIsReadWrite } from "metabase/common/remote-sync/selectors";
 import {
   Form,
   FormErrorMessage,
@@ -138,7 +138,7 @@ type BranchSelectProps = {
 };
 
 function BranchSelect({ branches }: BranchSelectProps) {
-  const canCreateBranch = useSelector(getCanCreateBranch);
+  const canCreateBranch = useSelector(getIsReadWrite);
   const [{ value }] = useField<string>("branch");
   const [searchValue, setSearchValue] = useState(value);
   const newBranchName = searchValue.trim();

@@ -30,12 +30,12 @@ export function getIsCurrentWorktreeReadOnly(state: State): boolean {
   );
 }
 
-export function getCanCreateBranch(state: State): boolean {
+export function getIsReadWrite(state: State): boolean {
   return getSetting(state, "git-sync-type") === "read-write";
 }
 
 export function getCanPush(state: State): boolean {
-  const isReadWrite = getCanCreateBranch(state);
+  const isReadWrite = getIsReadWrite(state);
   const isBranchReadOnly = Boolean(
     getSetting(state, "git-sync-branch-read-only"),
   );

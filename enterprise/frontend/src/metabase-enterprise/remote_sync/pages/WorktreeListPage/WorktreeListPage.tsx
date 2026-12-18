@@ -9,6 +9,7 @@ import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import {
   getIsDefaultWorktree,
+  getIsReadWrite,
   getIsSyncUiVisible,
 } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
@@ -44,6 +45,7 @@ function WorktreeList() {
   const { currentWorktree, checkout, leave, checkoutModal } =
     useWorktreeCheckout();
   const isDefaultWorktree = useSelector(getIsDefaultWorktree);
+  const isReadWrite = useSelector(getIsReadWrite);
 
   const handleCreate = async (worktree: RemoteSyncWorktree) => {
     setIsCreateModalOpened(false);
@@ -76,7 +78,11 @@ function WorktreeList() {
           />
           <TitleSection
             label={t`Worktrees`}
-            description={t`Other branches, checked out next to the main one. Changes stay in a worktree until you push them.`}
+            description={
+              isReadWrite
+                ? t`Other branches, checked out next to the main one. Changes stay in a worktree until you push them.`
+                : t`Other branches, checked out next to the main one. A worktree shows its branch as of its last pull.`
+            }
             actions={
               <Button
                 variant="filled"
