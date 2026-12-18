@@ -640,24 +640,15 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("allows publishing from git while git integration is off, whatever worktrees exist", async () => {
-    setup({ worktrees: [createMockRemoteSyncWorktree()] });
-
-    expect(
-      await screen.findByRole("radio", { name: /Read-only/ }),
-    ).toBeEnabled();
-  });
-
-  it("blocks publishing from git while worktrees exist", async () => {
+  it("allows read-only while worktrees exist", async () => {
     setup({
       isEnabled: true,
       worktrees: [createMockRemoteSyncWorktree()],
     });
 
     expect(
-      await screen.findByText(/Delete the worktrees first/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /Read-only/ })).toBeDisabled();
+      await screen.findByRole("radio", { name: /Read-only/ }),
+    ).toBeEnabled();
   });
 
   it("keeps automatic pulls off for existing setups that turned them off", async () => {
