@@ -130,6 +130,12 @@
         (log/warnf "Failed to send: %s" (failure-message e))
         (failure-error e)))))
 
+(defn- channel-type-mismatch?
+  "Whether `handler`'s channel is of another type than its `:channel_type`, as a handler stored before the API checked
+  this can be."
+  [{:keys [channel channel_type]}]
+  (and (some? channel) (not= (:type channel) channel_type)))
+
 (defn- handler-failure
   "One entry of `:failed-handlers`: the handler and its [[failure-error]]. A handler can render several messages, for
   example one email for all users and one per external address; each message that did not go out gets its own entry.
@@ -333,19 +339,27 @@
                     (log/with-context {:handler_id   (:id handler)
                                        :channel_type (:channel_type handler)}
                       (try
-                        (let [channel-type (:channel_type handler)
-                              messages     (channel/render-notification
-                                            channel-type
-                                            notification-payload
-                                            (assoc handler :attachment_dir attachment-dir))]
-                          (log/debugf "Got %d messages for channel %s with template %d"
-                                      (count messages)
-                                      (handler->channel-name handler)
-                                      (-> handler :template :id))
-                          (doseq [message messages]
-                            (if-let [error (channel-send-retrying! id payload_type handler message)]
-                              (vswap! failures conj (handler-failure handler error))
-                              (vswap! delivered inc))))
+                        (if (channel-type-mismatch? handler)
+                          ;; never send a handler's messages through a channel of another type, e.g. emails to a webhook
+                          (do
+                            (log/warnf "Not sending handler %s of notification %s: its channel is %s, not %s"
+                                       (:id handler) id (-> handler :channel :type) (:channel_type handler))
+                            (vswap! failures conj (handler-failure handler
+                                                                   {:message    (tru "The channel of this handler is of another type.")
+                                                                    :error_type "notification/channel-type-mismatch"})))
+                          (let [channel-type (:channel_type handler)
+                                messages     (channel/render-notification
+                                              channel-type
+                                              notification-payload
+                                              (assoc handler :attachment_dir attachment-dir))]
+                            (log/debugf "Got %d messages for channel %s with template %d"
+                                        (count messages)
+                                        (handler->channel-name handler)
+                                        (-> handler :template :id))
+                            (doseq [message messages]
+                              (if-let [error (channel-send-retrying! id payload_type handler message)]
+                                (vswap! failures conj (handler-failure handler error))
+                                (vswap! delivered inc)))))
                         (catch Exception e
                           (log/errorf "Error sending to channel %s: %s" (handler->channel-name handler) (failure-message e))
                           (vswap! failures conj (handler-failure handler (failure-error e))))

@@ -35,7 +35,7 @@
                      (tru "Slack isn''t connected to Metabase. An admin can connect it in Admin settings."))})))
 
 (defn current-slack-channel
-  "Return the display name of the Slack conversation for the call in `ctx`.
+  "Return Metabase's cached entry, `{:display-name :id}`, for the Slack conversation of the call in `ctx`.
 
   Alerts and subscriptions name their channel this way. Throws an unrecoverable error when the call didn't come
   from Slack, when Slack isn't connected, or when the conversation isn't in Metabase's cached list of channels.
@@ -46,12 +46,20 @@
                         ::not-in-slack
                         {:user-message (tru "This can only be set up from a Slack conversation.")}))]
     (check-slack-configured!)
-    (or (:display-name (channel.settings/find-cached-slack-channel-or-username channel-id))
+    (or (let [entry (channel.settings/find-cached-slack-channel-or-username channel-id)]
+          (when (:display-name entry) entry))
         (tools/unrecoverable!
          ::unknown-slack-conversation
          {:user-message (metabot.u/apply-application-name
                          (tru "Metabase can''t send alerts or subscriptions to this conversation. It can send them to public channels and to private channels that the Metabase app has been added to. A channel created in the last few hours may not be available yet."))
           :data         {:channel-id channel-id}}))))
+
+(defn slack-recipient
+  "The recipient of a Slack handler that posts to the cached Slack `channel`: its display name, and its id, which the
+  sender prefers so that delivery survives a channel rename."
+  [{:keys [display-name id] :as _channel}]
+  {:type    :notification-recipient/raw-value
+   :details {:value display-name :channel_id id}})
 
 (defn do-with-refusal
   "Call `thunk`, and turn a 403 that it throws into the unrecoverable error `code` with `user-message`.
@@ -66,7 +74,7 @@
         (throw e)))))
 
 (defn- create-alert!
-  "Create an alert on the card with `card-id` that posts to the Slack `channel`, and return it."
+  "Create an alert on the card with `card-id` that posts to the cached Slack `channel`, and return it."
   [{:keys [card-id channel schedule send-condition send-once]}]
   (do-with-refusal
    ::no-alert-permission
@@ -81,8 +89,7 @@
       :subscriptions [{:type          :notification-subscription/cron
                        :cron_schedule (schedule->cron schedule)}]
       :handlers      [{:channel_type :channel/slack
-                       :recipients   [{:type    :notification-recipient/raw-value
-                                       :details {:value channel}}]}]})))
+                       :recipients   [(slack-recipient channel)]}]})))
 
 (def schedule-schema
   "Schedule schema shared with create-dashboard-subscription tool.
@@ -161,7 +168,7 @@
                                   :send-condition (keyword send_condition)
                                   :send-once      (boolean send_once)})]
       {:output (str "Created alert " (:id alert) " on " (name (:type card)) " \"" (:name card) "\" (ID " card_id
-                    "), posting to " channel ".")})))
+                    "), posting to " (:display-name channel) ".")})))
 
 (def create-alert-tool
   "The `create_alert` tool."

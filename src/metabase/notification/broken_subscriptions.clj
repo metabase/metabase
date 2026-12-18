@@ -2,12 +2,14 @@
   "Dashboard notifications whose stored filters no longer exist on their Dashboard."
   (:require
    [clojure.string :as str]
+   [metabase.api.common :as api]
    [metabase.app-db.core :as app-db]
    [metabase.channel.email.messages :as messages]
    [metabase.models.interface :as mi]
    [metabase.notification.api.recipients :as recipients]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.request.core :as request]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
@@ -107,9 +109,46 @@
   [f]
   (future-call f))
 
+(defn- notifications-by-reader
+  "The `broken` notifications each reader is emailed about, keyed by user id: the dashboard's creator about all of them,
+  each notification's creator about theirs."
+  [dashboard-creator broken]
+  (reduce (fn [acc notification]
+            (reduce #(update %1 %2 (fnil conj []) notification)
+                    acc
+                    (distinct (keep :id [(:creator notification) dashboard-creator]))))
+          (sorted-map)
+          broken))
+
+(defn- send-to-reader!
+  "Email the user `reader-id` about each of `notifications`, listing only the recipients the API would show them: none
+  of a notification they can't read, and of the rest what [[recipients/for-caller]] leaves. A notification that fails
+  is logged, and the others still go out."
+  [{:keys [dashboard-id] :as dashboard-info} reader-id notifications]
+  (let [log-failure (fn [e notification-id]
+                      (log/errorf e "Failed to notify user %d of broken dashboard notification %d on dashboard %d"
+                                  reader-id notification-id dashboard-id))]
+    (try
+      (request/with-current-user reader-id
+        (let [readable (filterv mi/can-read? (t2/hydrate notifications :can_read))
+              id->seen (into {} (map (juxt :id identity)) (when (seq readable) (recipients/for-caller readable)))]
+          (doseq [notification notifications]
+            (try
+              (messages/send-broken-subscription-notification!
+               (assoc dashboard-info
+                      :recipient      @api/*current-user*
+                      :pulse-creator  (:creator notification)
+                      :affected-users (some-> (id->seen (:id notification)) affected-users)
+                      :bad-parameters (:bad-parameters notification)
+                      :disable_links  (get-in notification [:payload :disable_links])))
+              (catch Throwable e
+                (log-failure e (:id notification)))))))
+      (catch Throwable e
+        (log-failure e (:id (first notifications)))))))
+
 (defn handle-broken-dashboard-notifications!
   "Archive every active dashboard notification on `dashboard-id` with a stored filter that no longer exists on the
-  dashboard, and email its creator and the dashboard's creator as a broken subscription.
+  dashboard, and email its creator and the dashboard's creator, each separately, as a broken subscription.
   Must run after the update. Takes the dashboard's `:resolved-params` from before it as `original-dashboard-params`.
   Sends the emails on a background thread once the surrounding transaction commits, or at once outside one, so an
   update that rolls back sends none. A notification that fails is logged, not thrown, and the others still go out.
@@ -135,15 +174,6 @@
           (app-db/do-after-commit
            #(send-in-background!
              (fn []
-               (doseq [notification broken]
-                 (try
-                   (messages/send-broken-subscription-notification!
-                    (assoc dashboard-info
-                           :pulse-creator  (:creator notification)
-                           :affected-users (affected-users notification)
-                           :bad-parameters (:bad-parameters notification)
-                           :disable_links  (get-in notification [:payload :disable_links])))
-                   (catch Throwable e
-                     (log/errorf e "Failed to notify the owners of broken dashboard notification %d on dashboard %d"
-                                 (:id notification) dashboard-id))))))))
+               (doseq [[reader-id notifications] (notifications-by-reader creator broken)]
+                 (send-to-reader! dashboard-info reader-id notifications))))))
         archived))))

@@ -213,14 +213,34 @@
   (boolean (some #(contains? args %) [:channel :slack_channel :recipients])))
 
 (defn- patched-handlers
-  "The subscription's full handler list with the targeted one replaced (or appended). The update
-   treats `:handlers` as definitive — anything omitted is deleted — so the handlers this call
-   doesn't touch ride along unchanged."
-  [existing-handlers channel args]
-  (let [channel-type (target-channel-type channel existing-handlers)
-        same-type?   #(= channel-type (handler-channel-type %))]
-    (conj (into [] (remove same-type?) existing-handlers)
-          (build-handler (m/find-first same-type? existing-handlers) channel-type args))))
+  "The subscription's full handler list with the targeted one replaced in place (or one appended). The
+   update treats `:handlers` as definitive — anything omitted is deleted — so the handlers this call
+   doesn't touch ride along unchanged. `handler-id` names the handler to edit; without it the only
+   handler of the channel type is edited, and several of that type are a teaching error."
+  [existing-handlers channel handler-id args]
+  (let [target       (if handler-id
+                       (or (m/find-first #(= handler-id (:id %)) existing-handlers)
+                           (common/throw-teaching-error
+                            (message/msg ["This subscription has no handler %s. Its handler ids are: %s."]
+                                         handler-id
+                                         (common/list-message (mapv :id existing-handlers)))))
+                       (let [channel-type (target-channel-type channel existing-handlers)
+                             of-type      (filterv #(= channel-type (handler-channel-type %)) existing-handlers)]
+                         (when (< 1 (count of-type))
+                           (common/throw-teaching-error
+                            (message/msg [(str "This subscription has %d %s handlers, so pass \"handler_id\" "
+                                               "to say which one to change. Their ids are: %s.")]
+                                         (count of-type) channel-type (common/list-message (mapv :id of-type)))))
+                         (or (first of-type) {:channel_type channel-type})))
+        channel-type (handler-channel-type target)]
+    (when (and channel (not= channel channel-type))
+      (common/throw-teaching-error
+       (message/msg ["Handler %s delivers over %s, not %s — drop \"channel\", or pass the id of a %s handler."]
+                    (:id target) channel-type channel channel)))
+    (let [patched (build-handler (when (:id target) target) channel-type args)]
+      (if (:id target)
+        (mapv #(if (= (:id target) (:id %)) patched %) existing-handlers)
+        (conj (vec existing-handlers) patched)))))
 
 ;;; ------------------------------------------------ Parameters ----------------------------------------------------
 
@@ -273,6 +293,9 @@
 
 (defn- create!
   [{:keys [dashboard_id channel parameters skip_if_empty schedule] :as args}]
+  (when (contains? args :handler_id)
+    (common/throw-teaching-error
+     (message/msg ["\"handler_id\" applies to method \"update\" only — a new subscription has no handlers yet."])))
   (let [dashboard (-> (v2.resolve/resolve-and-read :model/Dashboard dashboard_id)
                       (t2/hydrate [:dashcards :card]))
         dashcards (subscription-dashcards dashboard)]
@@ -311,7 +334,7 @@
     (notification.api/fetch-notification id)))
 
 (defn- update!
-  [id {:keys [channel parameters skip_if_empty archived schedule] :as args}]
+  [id {:keys [channel handler_id parameters skip_if_empty archived schedule] :as args}]
   (when (contains? args :dashboard_id)
     (common/throw-teaching-error
      (message/msg [(str "\"dashboard_id\" can't be changed on an existing subscription — "
@@ -339,7 +362,7 @@
                                                   (resolve-parameters parameters
                                                                       (mcp.db/dashboard-parameters dashboard-id)))
         schedule                        (assoc :subscriptions (cron-subscriptions schedule))
-        (channel-affecting? args)       (assoc :handlers (patched-handlers (:handlers existing) channel args)))))))
+        (channel-affecting? args)       (assoc :handlers (patched-handlers (:handlers existing) channel handler_id args)))))))
 
 ;;; -------------------------------------------------- Schema ------------------------------------------------------
 
@@ -380,6 +403,10 @@
     [:maybe [:enum {:description (str "Where to deliver. Defaults to \"email\" on create; on update, "
                                       "to the subscription's channel when it has exactly one.")}
              "email" "slack"]]]
+   [:handler_id {:optional true}
+    [:maybe [:int {:description (str "Update only: numeric id of the handler (one delivery channel, from the "
+                                     "subscription's handlers) to edit. Required when the subscription has "
+                                     "more than one handler of that channel type.")}]]]
    [:slack_channel {:optional true}
     [:maybe [:string {:description "Slack channel or username to post to, e.g. \"data-team\". Required for channel \"slack\"."}]]]
    [:recipients {:optional true}
@@ -448,7 +475,8 @@
   needs slack_channel, email takes recipients (user ids or raw email addresses, defaulting to you). parameters
   ({id, value} pairs naming the dashboard's own filters) makes a filtered subscription. On update, only the fields
   you pass change: a schedule-only update keeps the recipients, and a recipients list replaces the current one.
-  A subscription that already delivers to both email and Slack needs channel to say which to edit. Creating a
+  A subscription that already delivers to both email and Slack needs channel to say which to edit, and one with
+  two handlers of the same channel needs handler_id; the other handlers are kept as they are. Creating a
   subscription, changing its delivery or its schedule, or resuming a paused one additionally requires the
   agent:query:run scope — the subscription runs the dashboard's questions and delivers the results. Pausing one
   never does. This is for dashboards on a schedule — use alert_write for a

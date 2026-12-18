@@ -35,17 +35,22 @@
            :allows_recipients false
            :schedules         [:hourly :daily :weekly :monthly]}})
 
+(defn slack-restricted-user?
+  "Whether the current user may not send to Slack: a sandboxed, impersonated or tenant user."
+  []
+  (or (perms/sandboxed-or-impersonated-user?)
+      (some? (:tenant_id @api/*current-user*))))
+
 (defn form-input
-  "The channel types with whether each is configured, as `{:channels {...}}`. Slack is left out for sandboxed,
-  impersonated and tenant users, and carries the cached channels and users as options otherwise."
+  "The channel types with whether each is configured, as `{:channels {...}}`. Slack is left out for
+  [[slack-restricted-user?]]s, and carries the cached channels and users as options otherwise."
   []
   (let [chan-types (-> channel-types
                        (assoc-in [:slack :configured] (channel.settings/slack-configured?))
                        (assoc-in [:email :configured] (channel.settings/email-configured?))
                        (assoc-in [:http :configured] (channel.db/active-http-channel-exists?)))]
     {:channels (cond
-                 (or (perms/sandboxed-or-impersonated-user?)
-                     (some? (:tenant_id @api/*current-user*)))
+                 (slack-restricted-user?)
                  (dissoc chan-types :slack)
 
                  ;; no Slack integration, so we are g2g

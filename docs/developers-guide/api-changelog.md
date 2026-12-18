@@ -7,6 +7,17 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `POST /api/notification`, `PUT /api/notification/:id` and `POST /api/notification/send` return `400 Bad Request`
+  for a handler whose `channel_id` names a channel that does not exist, or whose `channel_id` or inline `channel` is of
+  another type than its `channel_type` (for example an HTTP channel under an email or Slack handler). They also return
+  `400 Bad Request` for a new recipient its handler does not send to: an email handler takes users and email addresses
+  (a raw value without `channel_id`), and a Slack handler takes only raw values that are not blank. On `PUT` the
+  recipient rule applies only to recipients without an `id`, so stored recipients can be sent back unchanged.
+- `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and
+  `POST /api/notification/:id/send` return `403 Forbidden` when a sandboxed, impersonated or tenant user would send
+  to Slack: a new Slack handler, a changed one (another channel, other recipients, or turned back on), an
+  archived notification with an active Slack handler turned back on, or a send that includes an active Slack handler.
+  Such a user can still send back unchanged, turn off or remove a Slack handler that someone else added.
 - `POST /api/notification/unsubscribe` takes either `notification-handler-id` or `pulse-id`, exactly one, together with `email` and `hash`. With `pulse-id` it accepts the `hash` of an old dashboard subscription email link, and removes the address from the email handlers of every dashboard notification migrated from that pulse. It returns `404 Not Found` when no notification was migrated from the pulse. The `undo_token` it returns restores only the handlers that lost the address.
 - New endpoint `GET /api/channel/form-input` returns the same body as `GET /api/pulse/form_input`: the channel types (email, Slack, HTTP), whether each is configured, and the Slack channels and users to post to. It needs the `subscription` application permission and omits Slack for sandboxed, impersonated and tenant users.
 - `GET /api/alert`, `GET /api/alert/:id` and `DELETE /api/alert/:id/subscription` have been removed. Use `GET /api/notification` (filter with `creator_or_recipient_id`, `payload_type=notification/card` and `include_inactive`), `GET /api/notification/:id` and `POST /api/notification/:id/unsubscribe`.

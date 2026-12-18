@@ -590,6 +590,38 @@
            (is (= [(mt/user->id :lucky)] (recipient-user-ids (handler-of notification :channel/email))))
            (is (= ["#x"] (mapv (comp :value :details) (:recipients (handler-of notification :channel/slack)))))))))))
 
+(deftest update-with-two-handlers-of-one-channel-test
+  (testing "a subscription with two email handlers (as the pulse migration makes) is edited by handler id, keeping the other"
+    (do-with-subscription
+     {:handlers [(email-handler (mt/user->id :rasta))
+                 (update (email-handler (mt/user->id :lucky)) :recipients conj
+                         {:type :notification-recipient/raw-value :details {:value "outside@example.com"}})]}
+     (fn [{:keys [id] :as notification}]
+       (let [[first-id second-id] (map :id (:handlers notification))
+             handlers-by-id       #(into {} (map (juxt :id identity)) (:handlers (stored id)))
+             recipients-of        (fn [handler] (mapv #(or (:user_id %) (-> % :details :value)) (:recipients handler)))]
+         (testing "without handler_id the edit is refused, naming the handler ids, and nothing changes"
+           (let [err (tool-error (call-tool! :crowberto v2.tu/all-scopes
+                                             (wire {:method "update" :id id :channel "email"
+                                                    :recipients [(mt/user->id :crowberto)]})))]
+             (is (str/includes? err "handler_id"))
+             (is (str/includes? err (str first-id)))
+             (is (str/includes? err (str second-id))))
+           (is (= #{first-id second-id} (set (keys (handlers-by-id))))))
+         (testing "an unknown handler_id is a teaching error"
+           (is (re-find #"no handler"
+                        (tool-error (call-tool! :crowberto v2.tu/all-scopes
+                                                (wire {:method "update" :id id :handler_id Integer/MAX_VALUE
+                                                       :recipients [(mt/user->id :crowberto)]}))))))
+         (testing "handler_id edits only that handler; the other keeps its row and its recipients"
+           (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                                    (wire {:method "update" :id id :handler_id first-id
+                                           :recipients [(mt/user->id :crowberto)]})))
+           (let [by-id (handlers-by-id)]
+             (is (= #{first-id second-id} (set (keys by-id))))
+             (is (= [(mt/user->id :crowberto)] (recipients-of (by-id first-id))))
+             (is (= #{(mt/user->id :lucky) "outside@example.com"} (set (recipients-of (by-id second-id))))))))))))
+
 (deftest update-archived-round-trip-test
   (testing "archived true pauses the subscription (the notification goes inactive) and false resumes it"
     (do-with-subscription

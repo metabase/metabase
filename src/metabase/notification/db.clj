@@ -630,6 +630,11 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Channel :id [:in %] :active true) channel-ids))
 
+(mu/defn channel-types-by-id
+  "A map of ID to type of the Channels, active or not, with `channel-ids`."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id :type :model/Channel :id [:in %]) channel-ids))
+
 (mu/defn channel-templates-by-id
   "A map of ID to ChannelTemplate for `template-ids`."
   [template-ids :- [:sequential ms/PositiveInt]]

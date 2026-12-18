@@ -100,11 +100,30 @@
                                           :cron_schedule "0 0 7 ? * 1L *"}]
                          :handlers      [{:channel_type :channel/slack
                                           :recipients   [{:type    :notification-recipient/raw-value
-                                                          :details {:value "#data-team"}}]}]}
+                                                          :details {:value "#data-team" :channel_id "C123"}}]}]}
                         notification))
                 (is (= 2 (count (get-in notification [:payload :dashboard_subscription_dashcards])))))
               (testing "it is scheduled"
                 (is (= 1 (count (notification.tu/notification-triggers (:id notification)))))))))))))
+
+(deftest stores-no-filter-values-test
+  (testing "the subscription stores no filter values, so the dashboard's own filters and their defaults apply at send"
+    (doseq [features [#{} #{:dashboard-subscription-filters}]]
+      (testing (str "with features " features)
+        (mt/with-premium-features features
+          (mt/with-model-cleanup [:model/Notification]
+            (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
+                                        channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
+              (mt/with-current-user (mt/user->id :crowberto)
+                (mt/with-temp [:model/Dashboard     {dash-id :id} {:parameters [{:id      "p1"
+                                                                                 :name    "Category"
+                                                                                 :slug    "category"
+                                                                                 :type    :string/=
+                                                                                 :default ["Widget"]}]}
+                               :model/Card          {card-id :id} {}
+                               :model/DashboardCard _             {:dashboard_id dash-id :card_id card-id}]
+                  (is (nil? (:error (subscribe (daily dash-id "#data-team")))))
+                  (is (= [[]] (mapv #(get-in % [:payload :parameters]) (dashboard-notifications dash-id)))))))))))))
 
 (deftest unknown-slack-channel-test
   (testing "a channel that Metabase has never seen is for the model to sort out with the user"

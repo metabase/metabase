@@ -221,6 +221,52 @@
             (is (=? [{:readable? true :recipient-count 1}]
                     (handle! :rasta dashboard-id)))))))))
 
+(defn- recipient-names
+  "The `:recipient` of each affected user of each email `sent`, keyed by the email address it went to."
+  [sent]
+  (into {} (map (fn [{:keys [recipient affected-users]}]
+                  [(:email recipient) (set (map :recipient affected-users))]))
+        sent))
+
+(deftest each-creator-sees-only-the-recipients-they-may-see-test
+  (testing "each creator gets their own email, listing the recipients the notification API would show them"
+    (mt/test-helpers-set-global-values!
+      (mt/with-fake-inbox
+        (mt/with-temp [:model/Dashboard {dashboard-id :id} {:creator_id (mt/user->id :crowberto)}]
+          (let [sent (atom [])]
+            (with-notifications [_ (create-notifications!
+                                    1 dashboard-id [gone]
+                                    {:creator_id (mt/user->id :rasta)
+                                     :handlers   [(email-handler (user-recipient :rasta)
+                                                                 (user-recipient :lucky)
+                                                                 {:type    :notification-recipient/raw-value
+                                                                  :details {:value "outside@example.com"}})]})]
+              ;; a sandboxed caller sees only themselves among the user recipients; the admin sees everyone
+              (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)
+                                          perms-util/sandboxed-or-impersonated-user?      (constantly true)]
+                (handle! :crowberto dashboard-id))
+              (is (= {"rasta@metabase.com"     #{"Rasta Toucan" "outside@example.com"}
+                      "crowberto@metabase.com" #{"Rasta Toucan" "Lucky Pigeon" "outside@example.com"}}
+                     (recipient-names @sent))))))))))
+
+(deftest a-creator-who-cannot-read-the-notification-sees-no-recipients-test
+  (testing "the dashboard's creator, who can't read the notification, is told about it without its recipients"
+    (mt/test-helpers-set-global-values!
+      (mt/with-fake-inbox
+        (mt/with-temp [:model/Dashboard {dashboard-id :id} {:creator_id (mt/user->id :lucky)}]
+          (let [sent (atom [])]
+            (with-notifications [_ (create-notifications!
+                                    1 dashboard-id [gone]
+                                    {:creator_id (mt/user->id :rasta)
+                                     :handlers   [(email-handler (user-recipient :crowberto)
+                                                                 {:type    :notification-recipient/raw-value
+                                                                  :details {:value "outside@example.com"}})]})]
+              (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
+                (handle! :crowberto dashboard-id))
+              (is (= {"rasta@metabase.com" #{"Crowberto Corv" "outside@example.com"}
+                      "lucky@metabase.com" #{}}
+                     (recipient-names @sent))))))))))
+
 (deftest disable-links-test
   (mt/test-helpers-set-global-values!
     (mt/with-fake-inbox
@@ -255,7 +301,7 @@
                 (handle! :crowberto dashboard-id)
                 (is (zero? @sent)))
               (is (false? (active? (:id notification))))
-              (is (= 1 @sent)))))))))
+              (is (= 2 @sent) "one email to each of the two creators"))))))))
 
 (deftest one-failure-does-not-stop-the-rest-test
   (testing "a notification that throws is logged, and the remaining ones still go out"
@@ -271,8 +317,9 @@
                 (is (= 2 (count (handle! :crowberto dashboard-id))))
                 (is (= 2 @calls))
                 (is (=? [{:level   :error
-                          :message (format "Failed to notify the owners of broken dashboard notification %d on dashboard %d"
-                                           (:id (first notifications)) dashboard-id)
+                          :message (re-pattern
+                                    (format "Failed to notify user \\d+ of broken dashboard notification %d on dashboard %d"
+                                            (:id (first notifications)) dashboard-id))
                           :e       #(= "template failed" (ex-message %))}]
                         (messages)))))))))))
 
