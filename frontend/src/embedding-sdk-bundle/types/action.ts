@@ -21,9 +21,9 @@ export type SdkActionDefinition = {
 };
 
 /**
- * How a data app names an HTTP action: its declaration. A production build
- * runs the saved action `entityId` names, and an admin's dev preview runs it
- * from its file in the app's repository.
+ * How a data app names an HTTP action: its `defineHttpAction` declaration. A
+ * production build runs the saved action `entityId` names, and an admin's dev
+ * preview runs it from its file in the app's repository.
  */
 export type SdkHttpActionDefinition = {
   type: "http_action";

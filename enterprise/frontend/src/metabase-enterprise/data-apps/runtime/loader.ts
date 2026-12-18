@@ -32,6 +32,8 @@ export interface FetchedDataAppBundle {
   /** Origins the sandboxed bundle may fetch/XHR (from `data_app.yaml`). */
   allowedHosts: string[];
   contentSecurityPolicy: string | null;
+  /** The entity IDs of the HTTP actions the viewer can run in the app. */
+  runnableActions: string[];
 }
 
 /**
@@ -41,12 +43,16 @@ export interface FetchedDataAppBundle {
 // eslint-disable-next-line metabase/no-literal-metabase-strings -- HTTP response header name, not user-facing
 const ALLOWED_HOSTS_HEADER = "X-Metabase-Data-App-Allowed-Hosts";
 
+// eslint-disable-next-line metabase/no-literal-metabase-strings -- HTTP response header name, not user-facing
+const RUNNABLE_ACTIONS_HEADER = "X-Metabase-Data-App-Runnable-Actions";
+
 const CONTENT_SECURITY_POLICY_HEADER =
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- HTTP response header name, not user-facing
   "X-Metabase-Data-App-Content-Security-Policy";
 
-const parseAllowedHostsHeader = (res: Response): string[] => {
-  const raw = res.headers.get(ALLOWED_HOSTS_HEADER);
+/** A header holding a JSON array of strings; a missing or malformed one is `[]`. */
+const parseStringListHeader = (res: Response, name: string): string[] => {
+  const raw = res.headers.get(name);
 
   if (!raw) {
     return [];
@@ -56,7 +62,7 @@ const parseAllowedHostsHeader = (res: Response): string[] => {
     const parsed: unknown = JSON.parse(raw);
 
     return Array.isArray(parsed)
-      ? parsed.filter((h): h is string => typeof h === "string")
+      ? parsed.filter((item): item is string => typeof item === "string")
       : [];
   } catch {
     return [];
@@ -126,8 +132,9 @@ export const fetchDataAppBundleCode = async (
 
   return {
     code: await res.text(),
-    allowedHosts: parseAllowedHostsHeader(res),
+    allowedHosts: parseStringListHeader(res, ALLOWED_HOSTS_HEADER),
     contentSecurityPolicy: res.headers.get(CONTENT_SECURITY_POLICY_HEADER),
+    runnableActions: parseStringListHeader(res, RUNNABLE_ACTIONS_HEADER),
   };
 };
 

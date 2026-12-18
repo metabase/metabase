@@ -201,6 +201,10 @@ summary: Breaking changes to the Metabase API, listed by release.
     uses, and of the `X-Metabase-Identity` header, are `***`
     everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
     is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+  - `POST /api/ee/apps/generate/actions` also takes an HTTP action, `{name, entity_id, type: "http_action",
+    http_action}`, the keys of its YAML file, and declares it with `defineHttpAction`: its entity id, and the types
+    of the parameters a caller sets, with an enum's values, and of its result's fields. It answers `400` for a
+    definition the schema of an HTTP action refuses.
   - `GET /api/ee/apps/:slug/bundle` answers, on a `200` and a `304`, with `X-Metabase-Data-App-Runnable-Actions`, a
     JSON array of the entity ids of the live actions the app lists that the user runs through it, and
     `Cache-Control: private, no-cache`.
