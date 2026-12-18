@@ -325,6 +325,7 @@ describe("DateOffsetIntervalPicker", () => {
           await userEvent.click(
             screen.getByRole("combobox", { name: "Starting from unit" }),
           );
+          await waitForFloatingPosition();
 
           const suffix = direction === "past" ? "ago" : "from now";
           expect(

@@ -8,7 +8,6 @@
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :as premium-features]
-   [metabase.queries.card-schema :as queries.card-schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -111,6 +110,57 @@
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (mdb/select-batched #(t2/select [:model/Action :id :collection_id] :collection_id [:in %]) collection-ids))
 
+(mu/defn opted-in-action-ids :- [:map-of ms/PositiveInt [:set ::lib.schema.id/action]]
+  "The ids of the Actions that each of the DataApps with `data-app-ids` opts in to, by DataApp id."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (u/group-by :data_app_id :action_id conj #{}
+              (mdb/select-batched #(t2/select [:model/DataAppAction :data_app_id :action_id] :data_app_id [:in %])
+                                  data-app-ids)))
+
+(mu/defn opted-in-action? :- :boolean
+  "Whether the DataApp with `data-app-id` opts in to the Action with `action-id`."
+  [data-app-id :- ms/PositiveInt
+   action-id   :- ::lib.schema.id/action]
+  (t2/exists? :model/DataAppAction :data_app_id data-app-id :action_id action-id))
+
+(mu/defn opted-in-actions-by-data-app-ids
+  "The DataAppActions of the DataApps with `data-app-ids`, each with the entity id of its Action as
+  `:action_entity_id`."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/DataAppAction
+                                  {:select [:data_app_action.* [:action.entity_id :action_entity_id]]
+                                   :from   [[(t2/table-name :model/DataAppAction) :data_app_action]]
+                                   :join   [[(t2/table-name :model/Action) :action]
+                                            [:= :action.id :data_app_action.action_id]]
+                                   :where  [:in :data_app_action.data_app_id %]})
+                      data-app-ids))
+
+(mu/defn delete-opted-in-actions!
+  "Delete the DataAppActions with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/DataAppAction :id [:in %]) ids))
+
+(mu/defn actions-with-collections :- [:sequential [:map
+                                                   [:id                   ::lib.schema.id/action]
+                                                   [:name                 :string]
+                                                   [:archived             :boolean]
+                                                   [:model_id             [:maybe ::lib.schema.id/card]]
+                                                   [:collection_id        [:maybe ::lib.schema.id/collection]]
+                                                   [:collection_name      [:maybe :string]]
+                                                   [:collection_namespace [:maybe :string]]]]
+  "The Actions with `action-ids`, each with the name and the namespace of its Collection, if any."
+  [action-ids :- [:sequential ::lib.schema.id/action]]
+  (mdb/select-batched #(t2/select :model/Action
+                                  {:select    [:action.id :action.name :action.archived :action.model_id
+                                               :action.collection_id
+                                               [:collection.name :collection_name]
+                                               [:collection.namespace :collection_namespace]]
+                                   :from      [[(t2/table-name :model/Action) :action]]
+                                   :left-join [[(t2/table-name :model/Collection) :collection]
+                                               [:= :collection.id :action.collection_id]]
+                                   :where     [:in :action.id %]})
+                      action-ids))
+
 (mu/defn resource-collection
   "The resource collection with `collection-id`, or nil."
   [collection-id :- ::lib.schema.id/collection]
@@ -197,88 +247,6 @@
                              (mdb/select-batched-set #(t2/select-pks-set :model/Card
                                                                          :id [:in %]
                                                                          :collection_id collection-id) card-ids))))
-
-(mu/defn destination-database-ids
-  "The IDs among `database-ids` of the databases that are routing destinations."
-  [database-ids :- [:set ::lib.schema.id/database]]
-  (if (seq database-ids)
-    (mdb/select-batched-set #(t2/select-fn-set :id :model/Database :id [:in %] :router_database_id [:not= nil])
-                            database-ids)
-    #{}))
-
-(mu/defn metric-cards-in-collections
-  "The non-archived metric Cards in `collection-ids`, only those with `card-ids` when it has any, in name then id
-  order."
-  [collection-ids :- [:set ::lib.schema.id/collection]
-   card-ids       :- [:maybe [:set ::lib.schema.id/card]]]
-  (if (seq collection-ids)
-    (t2/select :model/Card {:where    (cond-> [:and
-                                               [:= :type "metric"]
-                                               [:= :archived false]
-                                               [:in :collection_id collection-ids]]
-                                        (seq card-ids) (conj [:in :id card-ids]))
-                            :order-by [[:name :asc] [:id :asc]]})
-    []))
-
-(mu/defn field-ids-and-table-ids
-  "The id and Table id of the Fields with `field-ids`."
-  [field-ids :- [:set ::lib.schema.id/field]]
-  (mdb/select-batched #(t2/select [:model/Field :id :table_id] :id [:in %]) field-ids))
-
-(mu/defn cards-dimensions
-  "The query-relevant columns (`:dimensions` and `:dimension_mappings` among them) of the Cards with `card-ids`."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (if (seq card-ids)
-    (mdb/select-batched #(t2/select (queries.card-schema/selection) :id [:in %]) card-ids)
-    []))
-
-(mu/defn table-names
-  "The id, database id, name, and display name of the Tables with `table-ids`."
-  [table-ids :- [:sequential ::lib.schema.id/table]]
-  (mdb/select-batched #(t2/select [:model/Table :id :db_id :name :display_name] :id [:in %]) table-ids))
-
-(mu/defn field-table-id
-  "The Table id of the Field with `field-id`, or nil."
-  [field-id :- ::lib.schema.id/field]
-  (t2/select-one-fn :table_id :model/Field :id field-id))
-
-(mu/defn published-tables-in-collections
-  "The active, published Tables in `collection-ids`, only those with `table-ids` when it has any, in name then id
-  order."
-  [collection-ids :- [:set ::lib.schema.id/collection]
-   table-ids      :- [:maybe [:set ::lib.schema.id/table]]]
-  (if (seq collection-ids)
-    (t2/select :model/Table
-               {:select    [:t.*]
-                :from      [[(t2/table-name :model/Table) :t]]
-                :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
-                :where     (cond-> [:and
-                                    [:= :t.active true]
-                                    [:= :s.is_published true]
-                                    [:in :s.collection_id collection-ids]]
-                             (seq table-ids) (conj [:in :t.id table-ids]))
-                :order-by  [[:t.name :asc] [:t.id :asc]]})
-    []))
-
-(mu/defn measure-definition
-  "The definition of the Measure with `measure-id`, or nil."
-  [measure-id :- ::lib.schema.id/measure]
-  (t2/select-one-fn :definition :model/Measure :id measure-id))
-
-(mu/defn measure-definitions
-  "The id and definition of the Measures with `measure-ids`."
-  [measure-ids :- [:sequential ::lib.schema.id/measure]]
-  (mdb/select-batched #(t2/select [:model/Measure :id :definition] :id [:in %]) measure-ids))
-
-(mu/defn unarchived-collections
-  "The unarchived Collections among `collection-ids`, with their Library types."
-  [collection-ids :- [:set ::lib.schema.id/collection]]
-  (if (seq collection-ids)
-    (mdb/select-batched #(t2/select [:model/Collection :id :type]
-                                    :id [:in %]
-                                    :archived false)
-                        collection-ids)
-    []))
 
 (mu/defn synced-data-app-items :- [:sequential ::data-apps.schema/data-app]
   "The DataApps with `ids`, as remote sync lists them."

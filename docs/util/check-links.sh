@@ -180,7 +180,7 @@ check_nav() {
 # docs/ like the ones in docs/. git grep pulls the URLs out first because lychee can't parse every string
 # in source code as a URL (postgres://user:pw@host:port).
 # Links built with useDocsUrl/getDocsUrl aren't literal URLs, so bin/verify-doc-links checks those. Unit
-# specs only repeat what those helpers return, and resources/openapi is generated from src docstrings.
+# specs only repeat what those helpers return, and resources/openapi/openapi.json is generated from src docstrings.
 check_src() {
   echo "Checking docs links in the source code"
   local tmpdir locations rendered report total count
@@ -194,7 +194,7 @@ check_src() {
   # usually the end of a sentence in a docstring.
   git grep -nIoE 'https?://(www\.)?metabase\.com/docs/latest/[^][:space:]"'"'"'`<>()\\]*' \
     -- frontend/src enterprise/frontend/src src enterprise/backend/src resources modules \
-       .github/ISSUE_TEMPLATE README.md ':!*.unit.spec.*' ':!resources/openapi' |
+       .github/ISSUE_TEMPLATE README.md ':!*.unit.spec.*' ':!resources/openapi/openapi.json' |
     grep -v '\${' | sed -E 's/[.,;:]+$//' > "$locations" || true
   sed -E 's/^[^:]+:[0-9]+:(.*)$/- [src](\1)/' "$locations" > "$rendered"
 
@@ -219,7 +219,7 @@ check_site() {
 
   git grep -nIoE 'https?://((www|cdn)\.)?metabase\.com(/[^][:space:]"'"'"'`<>()\\|]*)?' \
     -- docs frontend/src enterprise/frontend/src src enterprise/backend/src resources modules \
-       .github/ISSUE_TEMPLATE README.md ':!*.unit.spec.*' ':!resources/openapi' ':!docs/embedding/sdk/api' ':!docs/api.json' |
+       .github/ISSUE_TEMPLATE README.md ':!*.unit.spec.*' ':!resources/openapi/openapi.json' ':!docs/embedding/sdk/api' ':!docs/api.json' |
     grep -v -e '\${' -e '{{' -e '{%' | sed -E "s/[.,;:']+\$//" > "$locations" || true
   check_live "$locations" || return 1
   echo "Checked $total metabase.com links, $count broken or redirected"

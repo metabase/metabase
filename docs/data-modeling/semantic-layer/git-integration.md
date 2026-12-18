@@ -24,11 +24,11 @@ Metabase doesn't sync any of your data. All Metabase stores in Git are [YAML fil
 
 Here's a basic Git integration workflow:
 
-1. In your development Metabase (set to **Use git-backed version control**), publish a table or create a metric in the Library, or build a dashboard in a synced collection.
+1. In your development Metabase (set to **Read-write**), publish a table or create a metric in the Library, or build a dashboard in a synced collection.
 2. From the development Metabase, push the change to a Git branch.
 3. Open a pull request for review.
 4. Merge the pull request to your main branch.
-5. Your production Metabase (set to **Publish from Git**) pulls in the change.
+5. Your production Metabase (set to **Read-only**) pulls in the change.
 
 Two Metabases that point at the same branch share the same Library. A new Metabase has nothing to push, so its first pull doesn't conflict.
 
@@ -42,8 +42,8 @@ Your repository can't change users, groups, or permissions, because those [don't
 
 ### Git integration has two modes for different roles
 
-- **Use git-backed version control, for your development Metabase.** Create and edit Library content, transforms, and the content of other synced collections. You can [push](#pushing-changes-to-git) and [pull](#pulling-changes-from-git) changes to and from your repository. To have multiple people work on different branches in the same Metabase, use [worktrees](./worktrees.md).
-- **Publish from Git, for your production Metabase.** Metabase only [pulls](#pulling-changes-from-git) changes, typically from your main branch. Each pull replaces your Metabase's synced content with the content on the branch. You can't edit content in the Library or other synced collections, create segments or measures on published tables, or edit transforms. By default, Metabase [pulls changes automatically](#pulling-changes-automatically) every five minutes. Keep your production Metabase set to **Publish from Git** so that every change goes through Git.
+- **Read-write, for your development Metabase.** Create and edit Library content, transforms, and the content of other synced collections. You can [push](#pushing-changes-to-git) and [pull](#pulling-changes-from-git) changes to and from your repository. To have multiple people work on different branches in the same Metabase, use [worktrees](./worktrees.md).
+- **Read-only, for your production Metabase.** Metabase only [pulls](#pulling-changes-from-git) changes, typically from your main branch. Each pull replaces your Metabase's synced content with the content on the branch. You can't edit content in the Library or other synced collections, create segments or measures on published tables, or edit transforms. By default, Metabase [pulls changes automatically](#pulling-changes-automatically) every five minutes. Keep your production Metabase set to **Read-only** so that every change goes through Git.
 
 ### Content is stored as YAML files
 
@@ -59,7 +59,7 @@ Each Metabase syncs with one main branch, which is what people see by default. T
 
 ### Protect the main branch
 
-When your Metabase is set to **Use git-backed version control**, you can turn on **Protect the main branch**. When you protect the main branch, you can't edit synced content on the main branch directly. Instead, you must make changes in [worktrees](./worktrees.md) and merge your changes into the main branch through a pull request.
+When your Metabase is set to **Read-write**, you can turn on **Protect the main branch**. When you protect the main branch, you can't edit synced content on the main branch directly. Instead, you must make changes in [worktrees](./worktrees.md) and merge your changes into the main branch through a pull request.
 
 ## Setting up Git integration
 
@@ -109,13 +109,13 @@ Create a personal access token with read and write repository access. Copy the t
 
 ### 3. Connect your development Metabase to your repository
 
-You can set any Metabase to **Use git-backed version control**. We also offer [Development instances](../../installation-and-operation/development-instance.md) that you can use for Git integration or any other kind of development.
+You can set any Metabase to **Read-write**. We also offer [Development instances](../../installation-and-operation/development-instance.md) that you can use for Git integration or any other kind of development.
 
 In the Metabase that you use for development:
 
 1. Go to **Admin** > **Settings** > **Git integration**. You can also click **Set up git integration** at the bottom of the Data Studio sidebar.
 
-2. Under **How do you want to sync with git?**, select **Use git-backed version control**. Metabase selects **Publish from Git** by default.
+2. Under **How do you want to sync with git?**, select **Read-write**. Metabase selects **Read-only** by default.
 
 3. Enter your repository URL:
 
@@ -180,7 +180,7 @@ In your production Metabase:
 
 1. Go to **Admin** > **Settings** > **Git integration**.
 
-2. Under **How do you want to sync with git?**, make sure **Publish from Git** is selected. Metabase selects this option by default.
+2. Under **How do you want to sync with git?**, make sure **Read-only** is selected. Metabase selects this option by default.
 
 3. Enter your repository URL:
 
@@ -205,14 +205,14 @@ By default, Metabase checks the branch for changes every five minutes. To stop a
 
 Metabase also marks synced content as official by default. To change this setting, see [Marking synced content as official](#marking-synced-content-as-official).
 
-A Metabase set to **Publish from Git** doesn't create a Library of its own. It gets the Library from the pull.
+A Metabase set to **Read-only** doesn't create a Library of its own. It gets the Library from the pull.
 
 At this point, you should be all set up. Exit Admin, then reload your browser. You should see the Library in your production Metabase.
 
 On self-hosted Metabases, you can also set up Git integration on a production Metabase with environment variables.
 
 - [`MB_GIT_SYNC_URL`](../../configuring-metabase/environment-variables.md#mb_git_sync_url)
-- [`MB_GIT_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_git_sync_type). Use `read-only` for **Publish from Git** and `read-write` for **Use git-backed version control**.
+- [`MB_GIT_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_git_sync_type). Use `read-only` for a production Metabase and `read-write` for a development Metabase.
 - [`MB_GIT_SYNC_TOKEN`](../../configuring-metabase/environment-variables.md#mb_git_sync_token)
 - [`MB_GIT_SYNC_BRANCH`](../../configuring-metabase/environment-variables.md#mb_git_sync_branch)
 - [`MB_GIT_SYNC_AUTO_IMPORT`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import)
@@ -281,6 +281,29 @@ Then in Metabase, you'd enter:
 file:///Users/you/local-repo
 ```
 
+## Syncing from a folder on the server
+
+On self-hosted Metabases, Git integration can pull content from a plain folder on the server instead of a Git repository. For example, a job or an agent can write the YAML files to that folder, and your Metabase picks them up.
+
+In folder mode, your Metabase is always read-only. It never pushes or writes to the folder. It reads the files as they are on disk. If the folder is in a Git working tree, you don't need to commit your changes first. The folder has no branches.
+
+To use a folder:
+
+1. Set the environment variable [`MB_GIT_SYNC_MODE`](../../configuring-metabase/environment-variables.md#mb_git_sync_mode) to `folder`, then restart Metabase. You can only set the mode with this environment variable. The default is `git`.
+2. Go to **Admin** > **Settings** > **Git integration**.
+3. Under **Connect to a folder**, enter the **Folder URL**: the `file:///` URL of the folder, with an absolute path, like `file:///srv/metabase`. The folder must already exist. If Metabase runs in Docker, mount the folder as a volume and use the container's path, as in [Point Metabase to your local repo](#point-metabase-to-your-local-repo).
+4. Click **Test connection** to check that Metabase can find the folder.
+5. Click **Set up git integration**.
+6. To sync content from the folder, expand **Advanced** and click **Pull changes now**.
+
+By default, Metabase checks the folder for changes every five minutes. To stop automatic pulls, expand **Advanced** and turn off **Pull changes automatically**.
+
+Metabase also marks synced content as official by default. To change this setting, see [Marking synced content as official](#marking-synced-content-as-official).
+
+In folder mode, the settings don't show the sync type, the access token, the branch, or **Turn off git integration**.
+
+Metabase reads the folders that a [serialization export](../../installation-and-operation/serialization.md) puts at the top level, like `collections` and `transforms`, and everything in them. It ignores other files and folders at the top level. It also skips hidden files and folders, whose names start with a dot. If the folder is in a Git working tree, Metabase also skips the files that Git ignores.
+
 ## An example dev-to-production workflow
 
 Let's say your team wants to publish a new table and create a metric from it. Here's a workflow that ensures all production content goes through a review process.
@@ -313,7 +336,7 @@ On your production Metabase:
 2. The published table and the "Megafauna count" metric appear in the Library.
 3. The content is read-only (people can view and use it, but can't edit it).
 
-## How the Library works with git-backed version control
+## How the Library works on a read-write Metabase
 
 ### The Library in the UI
 
@@ -333,7 +356,7 @@ Everything an item in the Library needs must be synced too. For example, Metabas
 
 ## What Metabase syncs
 
-Git integration uses the same serialization format as the [Metabase CLI serialization feature](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
+Git integration uses the same format as [serialization](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
 
 **What syncs:**
 
@@ -379,7 +402,7 @@ A worktree is a working copy of your synced content that's tied to one Git branc
 
 ## Pushing changes to Git
 
-You can only push changes from a Metabase that's set to **Use git-backed version control**.
+You can only push changes from a Metabase that's set to **Read-write**.
 
 ### Committing and pushing your changes
 
@@ -396,15 +419,19 @@ If the branch changed since your last sync, Metabase asks how to handle the bran
 - **Merge the branch changes and push.** If there are merge conflicts, Metabase lists the content that changed in both your Metabase and the repository.
 - **Overwrite the branch with your content.** Metabase replaces the branch's content with yours, and lists the branch changes that the push discards.
 
+To push from the command line, use the Metabase CLI's [`mb git-sync export`](../../cli/git-sync.md#mb-git-sync-export) command.
+
 ## Pulling changes from Git
 
 You can pull changes in either mode.
 
-If your Metabase is set to **Use git-backed version control**, click the branch name at the top of the Data Studio sidebar and select **Pull changes**. Metabase imports the latest content from Git.
+If your Metabase is set to **Read-write**, click the branch name at the top of the Data Studio sidebar and select **Pull changes**. Metabase imports the latest content from Git.
 
 If you're in a worktree, Metabase pulls from the worktree's branch. Otherwise, Metabase pulls from the main branch.
 
-If your Metabase is set to **Publish from Git**, go to **Admin** > **Settings** > **Git integration**, expand **Advanced**, and click **Pull changes now**.
+If your Metabase is set to **Read-only**, go to **Admin** > **Settings** > **Git integration**, expand **Advanced**, and click **Pull changes now**.
+
+To pull from the command line, use the Metabase CLI's [`mb git-sync import`](../../cli/git-sync.md#mb-git-sync-import) command.
 
 If changes don't appear after pulling:
 
@@ -423,7 +450,7 @@ When in doubt, keep your changes. That way you won't lose any work.
 
 ### Pulling changes automatically
 
-When your Metabase is set to **Publish from Git**, Metabase checks your branch for changes every five minutes and pulls them. Automatic pulls are on by default.
+When your Metabase is set to **Read-only**, Metabase checks your branch for changes every five minutes and pulls them. Automatic pulls are on by default.
 
 To turn automatic pulls off or on:
 
@@ -444,7 +471,7 @@ In your development Metabase:
 3. Click **Save changes**.
 4. [Push your changes](#committing-and-pushing-your-changes).
 
-Your production Metabase gets these collections when it pulls, and they're read-only there. You can't change which collections sync on a Metabase set to **Publish from Git**.
+Your production Metabase gets these collections when it pulls, and people can't edit them there. You can't change which collections sync on a Metabase set to **Read-only**.
 
 If a collection uses items from a collection that isn't synced, Metabase shows you what's missing when you save. You can sync those collections from there. See [Items in synced collections must be self-contained](#items-in-synced-collections-must-be-self-contained).
 
@@ -548,7 +575,7 @@ Keep doing what you're doing.
 
 If you want to switch fully to Git integration, we recommend starting with a new repo:
 
-1. In a Metabase that's set to **Use git-backed version control**, [create a worktree](./worktrees.md#create-a-worktree) for a new branch.
+1. In a Metabase that's set to **Read-write**, [create a worktree](./worktrees.md#create-a-worktree) for a new branch.
 2. Import your data to your Metabase with the serialization command as you normally would.
 3. Publish the tables and move the metrics you want to sync into the Library, and [sync the collections](#syncing-other-collections) that hold your other content.
 4. Push up your changes to the new repo.

@@ -1,0 +1,109 @@
+name: Legacy card 2
+entity_id: denormalized_00000017
+creator_id: user@example.com
+display: table
+dataset_query:
+  database: Fixture Database
+  query:
+    filter:
+    - AND
+    - - =
+      - - field-id
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - =
+      - - FIELD_ID
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - not_null
+      - - field-literal
+        - Field
+        - type/Integer
+    - - NOT-NULL
+      - - datetime-field
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - day
+    - - not-null
+      - - datetime-field
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - as
+        - month
+    - - not-null
+      - - binning-strategy
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - num-bins
+        - 10
+    - - not-null
+      - - binning-strategy
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - default
+    - - not-null
+      - - joined-field
+        - Join
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - not-null
+      - - fk->
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - unexpected: true
+    - - not-null
+      - - field
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+        - temporal-unit: day
+    - - not-null
+      - - expression
+        - Expression 1
+        - unexpected: true
+    source_table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card

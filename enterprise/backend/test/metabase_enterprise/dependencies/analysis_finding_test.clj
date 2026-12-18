@@ -8,6 +8,7 @@
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
@@ -281,7 +282,7 @@
                                      (when (= bad-id (:id entity))
                                        (throw (ex-info "connection lost" {})))
                                      (analyze-entity entity))]
-              (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
+              (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (constantly false)]
                 (testing "when checking the entity fails"
                   (mt/with-dynamic-fn-redefs [queries.dependencies/analysis fail-bad-check]
                     (is (thrown-with-msg? Exception #"connection lost" (deps.analysis-finding/analyze-batch! 1000 {})))))
