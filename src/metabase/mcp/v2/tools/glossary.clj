@@ -42,7 +42,7 @@
     (filter #(= wanted (u/lower-case-en (:term %))) entries)))
 
 (registry/deftool glossary
-  "Look up a business term as this Metabase instance defines it, as its own data analysts wrote it down. glossary() lists terms with their definitions, paged with limit (default 50, max 500) and offset; glossary(term) returns matching terms (case insensitive). Call glossary() before answering any question about this instance's data: these definitions override your own reading of a word, and the question itself will not tell you which words are defined here."
+  "Look up a business term as this Metabase instance defines it, as its own data analysts wrote it down. glossary() lists terms with their definitions, paged with limit (default 50, max 500) and offset; glossary(term) returns matching terms (case insensitive), or an empty list when none match. Call glossary() before answering any question about this instance's data: these definitions override your own reading of a word, and the question itself will not tell you which words are defined here."
   {:name           "glossary"
    :default-access :allowed
    :scope          metabot.scope/agent-content-read
@@ -64,11 +64,9 @@
   [{:keys [term limit offset]} _context]
   (let [entries (glossary/entries)]
     (if term
-      ;; A miss is the usual answer, not a failure: most words have no company definition, and the description
-      ;; tells the model to look terms up before it knows which are defined. As an error it would count against the
-      ;; tool in MCP analytics and read to the model as a call it got wrong. The line says only what was checked:
-      ;; matching is exact, so "transaction" misses an entry named "Transactions", and telling the model no
-      ;; definition applies would override the one the instance wrote down.
+      ;; A miss is an ordinary answer: most words have no company definition. As an error it would count against the
+      ;; tool in MCP analytics and teach the model that checking a word was a mistake. Matching is exact, so
+      ;; "transaction" misses "Transactions": the line must not tell the model that no definition exists.
       (common/success-content
        (if-let [matches (seq (find-entries entries term))]
          (common/list-envelope (mapv #(select-keys % [:term :definition]) matches))
