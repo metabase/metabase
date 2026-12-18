@@ -194,7 +194,7 @@
       :feature-unavailable (ex-info "Needs a premium feature." {:status-code 402})
       :invalid-usage       (ex-info "Edited by someone else." {:status-code 409})
       :invalid-query       (ex-info "No column named x." {:status-code 400 :agent-error? true})
-      :query-failed        (ex-info "Query failed." {:status-code 400 :agent-error? true :error :query-failed})
+      :query-failed        (ex-info "Query failed." {:status-code 400 ::common/error-category :query-failed})
       :insufficient-scope  (ex-info "Scope." {:status-code 403 ::common/required-scope "agent:sql:run"})
       :invalid-arguments   (ex-info "Bad." {:status-code 400 ::common/error-category :invalid-arguments})
       :permission-denied   (ex-info "Refused." {::common/error-code common/error-code-invalid-request})))

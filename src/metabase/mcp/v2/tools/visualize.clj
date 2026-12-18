@@ -44,8 +44,7 @@
    boundary that decides whether the iframe may execute a native query."
   [session-id handle]
   (or (mcp.session/resolve-query-handle session-id api/*current-user-id* handle)
-      (common/throw-teaching-error
-       (message/msg ["Query handle not found — it may have expired; run the query again."]))))
+      (v2.queries/throw-query-handle-not-found)))
 
 (defn- handle-for-visualization!
   "Return the handle that the iframe will render for `visualize_query`.

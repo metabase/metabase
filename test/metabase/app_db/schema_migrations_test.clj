@@ -6589,3 +6589,31 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
+
+(deftest mcp-tool-call-log-error-category-test
+  (testing "hhu56x and k8mcp2 add error_category and expose it raw in v_mcp_tool_calls, and the rollback restores the v1
+            view"
+    (impl/test-migrations ["hhu56x" "k8mcp2"] [migrate!]
+      (let [old-id   (t2/insert-returning-pk! :mcp_tool_call_log {:tool_name  "query"
+                                                                  :status     "error"
+                                                                  :error_code -32602})
+            view-row (fn [id] (t2/query-one {:select [:*] :from [:v_mcp_tool_calls] :where [:= :tool_call_id id]}))
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (let [new-id (t2/insert-returning-pk! :mcp_tool_call_log {:tool_name      "query"
+                                                                  :status         "error"
+                                                                  :error_code     -32602
+                                                                  :error_category "query_failed"})]
+          (testing "a row written before the column has no category"
+            (is (=? {:error_type "Invalid params" :error_category nil} (view-row old-id))))
+          (testing "the view returns the stored value unchanged"
+            (is (=? {:error_type "Invalid params" :error_category "query_failed"} (view-row new-id))))
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (testing "the rollback restores the view without error_category, and keeps the rows"
+            (let [row (view-row new-id)]
+              (is (=? {:error_type "Invalid params"} row))
+              (is (not (contains? row :error_category))))))))))
