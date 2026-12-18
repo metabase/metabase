@@ -30,6 +30,12 @@
   (testing "the same name twice in a list, ignoring case"
     (is (= #{[:secrets]} (problem-paths (update linear :secrets conj {:name "LINEAR_API_KEY"}))))
     (is (= #{[:variables]} (problem-paths (update linear :variables conj {:name "linear_api_url"})))))
+  (testing "a service that caches can't send an idempotency key, which means its calls write"
+    (is (= #{[:response :cache]}
+           (problem-paths (-> linear
+                              (assoc-in [:response :cache] {:ttl_seconds 300})
+                              (assoc-in [:request :headers :X-Key] "{{request.id}}")))))
+    (is (= [] (vec (service/service-problems (assoc-in linear [:response :cache] {:ttl_seconds 300}))))))
   (testing "what the schema refuses"
     (is (= #{[:request :method]} (problem-paths (assoc-in linear [:request :method] "GET"))))
     (is (= #{[:request]} (problem-paths (dissoc linear :request))))))

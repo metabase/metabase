@@ -67,14 +67,20 @@
   (mut/merge (-> ::http-request.schema/request-template (mut/dissoc :url) (mut/dissoc :sign_identity))
              [:map [:path {:optional true} ::http-action.path]]))
 
+(mr/def ::http-action.response
+  "How an HTTP action reads the response: each key replaces its service's, but `cache`, which only narrows the
+  service's: `false` keeps no result, and a TTL lowers the service's."
+  (mut/merge ::http-request.schema/response
+             [:map [:cache {:optional true} [:or [:= false] ::http-request.schema/cache]]]))
+
 (mr/def ::http-action
   "The definition of an action of type `http_action`: the entity id of the service it calls, its typed parameters, its
-  part of the request and how it reads the response, each key of which replaces its service's."
+  part of the request and how it reads the response."
   [:map {:closed true}
    [:service    ms/NanoIdString]
    [:parameters {:optional true} [:sequential ::http-action.parameter]]
    [:request    ::http-action.request]
-   [:response   {:optional true} ::http-request.schema/response]])
+   [:response   {:optional true} ::http-action.response]])
 
 (mr/def ::effective-definition
   "What an HTTP action runs: its definition merged with its service's, with the whole request and the names of the
