@@ -1,11 +1,13 @@
 import { t } from "ttag";
 
+import { getIsReadWrite } from "metabase/common/remote-sync/selectors";
 import {
   Form,
   FormErrorMessage,
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
+import { useSelector } from "metabase/redux";
 import { Button, FocusTrap, Modal, Stack, Text } from "metabase/ui";
 import { useDeleteWorktreeMutation } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
@@ -49,6 +51,7 @@ function DeleteWorktreeForm({
   onClose,
 }: DeleteWorktreeFormProps) {
   const [deleteWorktree] = useDeleteWorktreeMutation();
+  const isReadWrite = useSelector(getIsReadWrite);
 
   const handleSubmit = async () => {
     await deleteWorktree(worktree.id).unwrap();
@@ -59,7 +62,11 @@ function DeleteWorktreeForm({
     <FormProvider initialValues={{}} onSubmit={handleSubmit}>
       <Form>
         <Stack gap="lg">
-          <Text>{t`Its changes that aren’t pushed are lost. The branch stays in the repository.`}</Text>
+          <Text>
+            {isReadWrite
+              ? t`Its changes that aren’t pushed are lost. The branch stays in the repository.`
+              : t`Its pulled content is removed. The branch stays in the repository.`}
+          </Text>
         </Stack>
         <Modal.Footer>
           <FormErrorMessage flex={1} />

@@ -11,6 +11,7 @@ import {
   getCanPush,
   getCurrentBranch,
   getIsCurrentWorktreeReadOnly,
+  getIsReadWrite,
 } from "./selectors";
 
 const DEFAULT_WORKTREE = createMockRemoteSyncWorktree({
@@ -47,6 +48,14 @@ describe("remote sync selectors", () => {
       isBranchReadOnly: false,
       worktree: DEFAULT_WORKTREE,
       branch: "main",
+      isReadOnly: true,
+      canPush: false,
+    },
+    {
+      type: "read-only" as const,
+      isBranchReadOnly: false,
+      worktree: createMockRemoteSyncWorktree({ branch: "feature" }),
+      branch: "feature",
       isReadOnly: true,
       canPush: false,
     },
@@ -90,6 +99,7 @@ describe("remote sync selectors", () => {
       expect(getCurrentBranch(state)).toBe(branch);
       expect(getIsCurrentWorktreeReadOnly(state)).toBe(isReadOnly);
       expect(getCanPush(state)).toBe(canPush);
+      expect(getIsReadWrite(state)).toBe(type === "read-write");
     },
   );
 });

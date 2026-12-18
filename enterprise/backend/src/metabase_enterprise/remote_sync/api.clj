@@ -31,22 +31,27 @@
   []
   (api/check-400 (remote-sync.settings/git-sync-enabled) (tru "Git integration isn''t set up.")))
 
+(defn- check-read-write
+  "Throws a 400 on a read-only instance, which only pulls, in every worktree."
+  []
+  (api/check-400 (= :read-write (remote-sync.settings/git-sync-type))
+                 (tru "A read-only instance can only pull.")))
+
 (defn- check-writable
   "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor when its
   branch is the synced branch and that branch is read-only."
   []
-  (api/check-400 (= :read-write (remote-sync.settings/git-sync-type))
-                 (tru "You can only push when using git-backed version control."))
+  (check-read-write)
   (let [branch (remote-sync.settings/branch)]
     (api/check-400 (not (and (remote-sync.settings/git-sync-branch-read-only)
                              (= branch (remote-sync.settings/git-sync-branch))))
                    (tru "The branch {0} is read-only. Changes reach it only through a reviewed pull request." branch))))
 
 (defn- check-worktrees-enabled
-  "Throws a 400 unless this instance uses git-backed version control, which can work in worktrees."
+  "Throws a 400 unless this instance syncs with a git repository, whose branches worktrees check out."
   []
   (api/check-400 (remote-sync.settings/worktrees-enabled?)
-                 (tru "Worktrees are only available with git-backed version control.")))
+                 (tru "An instance in the folder mode has no branches, so it has no worktrees.")))
 
 (defn- started
   "`task`, throwing a 400 when it is nil because another task is running."
@@ -474,12 +479,13 @@
                                                    [:status [:= "success"]]
                                                    [:message :string]]
   "Create the branch `name` in the repository at the tip of the main app's branch, whichever worktree the request works
-  in."
+  in; a read-only instance can't."
   [_route
    _query
    {branch-name :name} :- [:map {:closed true} [:name ms/NonBlankString]]]
   (api/check-superuser)
   (check-configured)
+  (check-read-write)
   (with-open [repo (remote-sync.settings/repository)]
     (protocol/fetch! repo)
     (let [base-branch (remote-sync.settings/git-sync-branch)

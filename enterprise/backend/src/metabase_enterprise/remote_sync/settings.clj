@@ -213,10 +213,10 @@
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
-  unless the instance is read-only."
+  unless the instance syncs with a folder, which has no branches. A read-only instance keeps its worktrees read-only."
   :feature :remote-sync
   []
-  (not (and (git-sync-enabled) (= :read-only (git-sync-type)))))
+  (not (and (git-sync-enabled) (= :folder (git-sync-mode)))))
 
 (defn branch
   "The branch the current request syncs: its worktree's, or the [[git-sync-branch]] setting in the main app."
@@ -271,21 +271,9 @@
                   [deprecated-name k])))
         (conj setting-keys :git-sync-transforms)))
 
-(defn- check-no-worktrees-for-read-only
-  "Throws a 400 when `settings` make an instance whose git integration is on read-only while it has worktrees, which a
-  read-only instance can't work in."
-  [settings]
-  (when (and (contains? settings :git-sync-type)
-             (not= :read-write (keyword (:git-sync-type settings)))
-             (git-sync-enabled)
-             (= :read-write (git-sync-type))
-             (seq (remote-sync.db/non-default-worktrees)))
-    (throw (ex-info (tru "Delete the worktrees before publishing from Git.") {:status-code 400}))))
-
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
-  the repository first when they change it, refusing a switch to read-only while there are worktrees, and syncing
-  `default-branch` when they name none. A blank URL turns remote sync off: it deletes the worktrees, clears the URL,
+  the repository first when they change it, and syncing `default-branch` when they name none. A blank URL turns remote sync off: it deletes the worktrees, clears the URL,
   token, branch and `git-sync-branch-read-only`, resets `git-sync-mark-official` to on, and stops syncing every
   collection but the Library and what is in it."
   [settings default-branch]
@@ -297,7 +285,6 @@
                                        :git-sync-branch-read-only :git-sync-mark-official])
           (collections/clear-remote-synced-collection!))
       (do
-        (check-no-worktrees-for-read-only settings)
         (when (some settings [:git-sync-url :git-sync-token :git-sync-branch])
           (check-repository settings))
         (t2/with-transaction [_conn]
