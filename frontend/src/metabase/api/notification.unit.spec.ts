@@ -5,11 +5,16 @@ import { getStore } from "__support__/entities-store";
 import {
   findRequests,
   setupDashboardStoreEndpoints,
+  setupDeleteCollectionEndpoint,
 } from "__support__/server-mocks";
 import {
+  setupBulkNotificationActionEndpoint,
   setupCreateNotificationEndpoint,
   setupGetNotificationEndpoint,
   setupListDashboardNotificationsEndpoint,
+  setupListUserNotificationsEndpoint,
+  setupUndoUnsubscribeFromNotificationByEmailEndpoint,
+  setupUnsubscribeFromNotificationByEmailEndpoint,
   setupUnsubscribeFromNotificationEndpoint,
 } from "__support__/server-mocks/notification";
 import type { DashboardNotification, Notification } from "metabase-types/api";
@@ -23,6 +28,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import { Api } from "./api";
+import { collectionApi } from "./collection";
 import { dashboardApi } from "./dashboard";
 import { notificationApi } from "./notification";
 
@@ -161,4 +167,106 @@ describe("notificationApi.unsubscribeFromNotification", () => {
       await waitFor(async () => expect(await getCalls()).toHaveLength(2));
     },
   );
+});
+
+describe("notificationApi.listNotifications", () => {
+  afterEach(() => {
+    activeStore?.dispatch(Api.util.resetApiState());
+    activeStore = undefined;
+    fetchMock.removeRoutes().clearHistory();
+  });
+
+  async function setupUserList() {
+    setupListUserNotificationsEndpoint(
+      { creator_or_recipient_id: 1, payload_type: "notification/dashboard" },
+      [DASHBOARD_NOTIFICATION],
+    );
+
+    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+      Api.middleware,
+    ]);
+    activeStore = store;
+
+    const listCalls = async () =>
+      (await findRequests("GET")).filter(
+        (request) => new URL(request.url).pathname === "/api/notification",
+      );
+
+    store.dispatch(
+      notificationApi.endpoints.listNotifications.initiate({
+        creator_or_recipient_id: 1,
+        include_inactive: false,
+        payload_type: "notification/dashboard",
+      }),
+    );
+    await waitFor(async () => expect(await listCalls()).toHaveLength(1));
+
+    return { store, listCalls };
+  }
+
+  it("refetches after a dashboard is deleted", async () => {
+    fetchMock.delete("path:/api/dashboard/2", 204);
+    const { store, listCalls } = await setupUserList();
+
+    await store.dispatch(dashboardApi.endpoints.deleteDashboard.initiate(2));
+
+    await waitFor(async () => expect(await listCalls()).toHaveLength(2));
+  });
+
+  it("refetches after a collection is deleted", async () => {
+    setupDeleteCollectionEndpoint(3);
+    const { store, listCalls } = await setupUserList();
+
+    await store.dispatch(
+      collectionApi.endpoints.deleteCollection.initiate({ id: 3 }),
+    );
+
+    await waitFor(async () => expect(await listCalls()).toHaveLength(2));
+  });
+
+  it("refetches after a bulk change of creator", async () => {
+    setupBulkNotificationActionEndpoint();
+    const { store, listCalls } = await setupUserList();
+
+    await store.dispatch(
+      notificationApi.endpoints.bulkNotificationAction.initiate({
+        notification_ids: [99],
+        action: "change-creator",
+        creator_id: 1,
+      }),
+    );
+
+    await waitFor(async () => expect(await listCalls()).toHaveLength(2));
+  });
+
+  it("refetches after unsubscribing by email", async () => {
+    setupUnsubscribeFromNotificationByEmailEndpoint({
+      title: "Dashboard",
+      undo_token: "token",
+    });
+    const { store, listCalls } = await setupUserList();
+
+    await store.dispatch(
+      notificationApi.endpoints.unsubscribeFromNotificationByEmail.initiate({
+        hash: "hash",
+        email: "user@metabase.test",
+        "notification-handler-id": "1",
+      }),
+    );
+
+    await waitFor(async () => expect(await listCalls()).toHaveLength(2));
+  });
+
+  it("refetches after undoing an unsubscribe by email", async () => {
+    setupUndoUnsubscribeFromNotificationByEmailEndpoint({ title: "Dashboard" });
+    const { store, listCalls } = await setupUserList();
+
+    await store.dispatch(
+      notificationApi.endpoints.undoUnsubscribeFromNotificationByEmail.initiate(
+        { undo_token: "token" },
+      ),
+    );
+
+    await waitFor(async () => expect(await listCalls()).toHaveLength(2));
+  });
 });
