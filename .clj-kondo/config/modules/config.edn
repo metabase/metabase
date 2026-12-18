@@ -170,6 +170,7 @@
            lib.schema
            models
            permissions
+           premium-features
            public-sharing
            util}
    :model-imports #{:model/Action :model/Card}}
@@ -4555,6 +4556,8 @@
    :uses #{actions
            analytics
            api
+           data-apps
+           global-system
            lib.schema
            premium-features
            users

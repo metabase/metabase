@@ -59,7 +59,12 @@
    [:context             {:optional true} [:maybe :keyword]]
    [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]
    ;; any keyword: the HTTP branch refuses a grant no endpoint gives, as production doesn't check this schema
-   [:http-grant          {:optional true} [:maybe :keyword]]])
+   [:http-grant          {:optional true} [:maybe :keyword]]
+   [:data-app            {:optional true} [:maybe [:map
+                                                   [:id        {:optional true} ms/PositiveInt]
+                                                   [:slug      {:optional true} [:maybe :string]]
+                                                   [:entity_id {:optional true} [:maybe :string]]]]]
+   [:client-request-id   {:optional true} [:maybe :string]]])
 
 (defn- check-action-read-perms
   "Throws a permissions error unless the current user, when there is one, can read `action`."

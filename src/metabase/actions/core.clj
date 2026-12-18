@@ -71,6 +71,7 @@
   remap-parameter-keys
   visible-parameter-ids]
  [metabase.actions.models
+  actions-in-readable-collections
   adhoc-actions
   check-action-databases-enabled
   check-implicit-actions-table-pk

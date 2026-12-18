@@ -29,6 +29,7 @@ const ALL_COLUMNS = [
   { name: "embedding_client", type: "type/Text" },
   { name: "embedding_client_identifier", type: "type/Text" },
   { name: "action_id", type: "type/Integer" },
+  { name: "database_id", type: "type/Integer" },
   { name: "started_at", type: "type/DateTimeWithLocalTZ" },
   { name: "user_id", type: "type/Integer" },
   { name: "tenant_id", type: "type/Integer" },
@@ -101,13 +102,17 @@ describe("getMissingDataAppLogColumns", () => {
   it("names the columns the page filters on that the view lacks", () => {
     const source = getQueryLogSource(
       allColumnNames.filter(
-        (name) => name !== "embedding_client" && name !== "action_id",
+        (name) =>
+          name !== "embedding_client" &&
+          name !== "action_id" &&
+          name !== "database_id",
       ),
     );
 
     expect(getMissingDataAppLogColumns(source)).toEqual([
       "embedding_client",
       "action_id",
+      "database_id",
     ]);
   });
 

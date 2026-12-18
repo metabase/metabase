@@ -94,6 +94,49 @@ describe("setDataApp", () => {
     ).toEqual({ headers: { "X-Metabase-Embedded-Preview": "true" } });
   });
 
+  it("keeps the first app when a later call names another app or turns on the dev preview", async () => {
+    setDataApp("sales");
+    setDataApp("finance");
+    setDataApp("sales", { isDev: true });
+
+    expect(EMBEDDING_SDK_CONFIG.metabaseClientRequestIdentifier).toBe("sales");
+    expect(isDataAppDev()).toBe(false);
+    expect(
+      await runHandler(
+        PLUGIN_API.onBeforeRequestHandlers.setRequestClientHeaders,
+      ),
+    ).toEqual({
+      headers: {
+        "X-Metabase-Client": "data-app",
+        "X-Metabase-Client-Identifier": "sales",
+      },
+    });
+    expect(
+      await runHandler(
+        PLUGIN_API.onBeforeRequestHandlers.setEmbedPreviewHeader,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("installs the headers again when a later call names the same app", async () => {
+    setDataApp("sales");
+    PLUGIN_API.onBeforeRequestHandlers.setRequestClientHeaders =
+      setRequestClientHeaders({ name: "embedding-sdk-react" });
+
+    setDataApp("sales");
+
+    expect(
+      await runHandler(
+        PLUGIN_API.onBeforeRequestHandlers.setRequestClientHeaders,
+      ),
+    ).toEqual({
+      headers: {
+        "X-Metabase-Client": "data-app",
+        "X-Metabase-Client-Identifier": "sales",
+      },
+    });
+  });
+
   it("keeps the same headers when the SDK re-installs the handler from the config", async () => {
     // `useInitData` (run by every SDK component's ComponentProvider) replaces
     // the handler slot with one built from EMBEDDING_SDK_CONFIG. It must
