@@ -70,18 +70,18 @@ export type HttpActionResultFieldType =
   | "boolean"
   | "json";
 
-type HttpActionResultField =
+export type HttpActionResultField =
   | HttpActionResultFieldType
   | { type: HttpActionResultFieldType; path?: string }
   | { type: "enum"; path?: string; values: string[] };
 
-type HttpActionResponse = {
+export type HttpActionResponse = {
   success_status?: number[];
   error_message?: string;
   result?: Record<string, HttpActionResultField>;
 };
 
-type HttpActionDefinition = {
+export type HttpActionDefinition = {
   /** The entity id of the service it calls. */
   service: BaseEntityId;
   parameters?: HttpActionParameter[];
@@ -155,6 +155,38 @@ export type HttpActionTestParameters = Record<
   string,
   string | number | boolean | null
 >;
+
+export type TestHttpActionRequest = {
+  action_id: WritebackActionId;
+  parameters?: HttpActionTestParameters;
+};
+
+/**
+ * A message body of a test run: a JSON value when `content_type` is `application/json`, and otherwise its text, with
+ * its media type, or null for none.
+ */
+export type ActionTestBody = {
+  body: unknown;
+  content_type: string | null;
+};
+
+export type ActionTestResult = {
+  request: ActionTestBody & {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+  };
+  response?: ActionTestBody & {
+    status: number;
+    headers: Record<string, unknown>;
+    truncated: boolean;
+  };
+  result?: Record<string, unknown>;
+  error?: {
+    message: string;
+    "error-code": string;
+  };
+};
 
 /** An HTTP action as a list of the actions that use something names it. */
 export type HttpActionReference = { id: WritebackActionId; name: string };

@@ -1,4 +1,37 @@
-import { scanPlaceholders } from "./utils";
+import { MOCK_HTTP_SERVICE_ENTITY_ID } from "metabase-types/api/mocks";
+
+import { getParameterItems, scanPlaceholders } from "./utils";
+
+describe("getParameterItems", () => {
+  it("lists the parameters, marking those no placeholder uses", () => {
+    expect(
+      getParameterItems({
+        service: MOCK_HTTP_SERVICE_ENTITY_ID,
+        parameters: [
+          { slug: "legacy", type: "string" },
+          { slug: "deal_id", type: "integer", required: true },
+          { slug: "note", type: "string" },
+          { slug: "key", type: "string" },
+          { slug: "value", type: "string" },
+        ],
+        request: {
+          method: "POST",
+          path: "/deals/{{params.deal_id}}[[?note={{params.note}}]]",
+          body: {
+            type: "json",
+            content: { "{{params.key}}": ["{{params.value}}"] },
+          },
+        },
+      }).map(({ parameter, isUsed }) => [parameter.slug, isUsed]),
+    ).toEqual([
+      ["legacy", false],
+      ["deal_id", true],
+      ["note", true],
+      ["key", false],
+      ["value", true],
+    ]);
+  });
+});
 
 describe("scanPlaceholders", () => {
   it("finds each parameter, secret and variable name once, in order", () => {

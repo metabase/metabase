@@ -1,6 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  ActionTestResult,
   CardId,
   DashCardId,
   DashboardId,
@@ -84,6 +85,22 @@ export function setupHttpActionsEndpoints(actions: HttpAction[]) {
 
   actions.forEach((action) => {
     fetchMock.get(`path:/api/action/${action.id}`, action);
+  });
+}
+
+type TestActionRefusal = {
+  status: number;
+  body: { message: string; "error-code": string };
+};
+
+/**
+ * `POST /api/ee/http-action/test` answers with a test run, or with the error status and body of a test it refuses.
+ */
+export function setupTestActionEndpoint(
+  response: ActionTestResult | TestActionRefusal,
+) {
+  fetchMock.post("path:/api/ee/http-action/test", response, {
+    name: "action-test",
   });
 }
 
