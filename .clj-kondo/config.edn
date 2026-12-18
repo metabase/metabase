@@ -239,6 +239,8 @@
      metabase.mcp.usage/record-mcp-tool-call!
      metabase.notification.models/create-notification!
      metabase.oauth-server.core/reset-provider!
+     ;; writes only the atom that the caller's fingerprint run binds for its own thread
+     metabase.sync.analyze.fingerprint-run/give-up!
      metabase-enterprise.transforms-python.python-runner-test/execute!
      ;; MCP usage tests isolate their rows by unique keys (session id / tool name / duration /
      ;; client version) and clean up only those, so these deletes are safe in parallel.

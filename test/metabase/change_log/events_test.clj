@@ -389,6 +389,7 @@
     :model/DashboardCardSeries
     :model/DashboardTab
     :model/DataApp
+    :model/DataAppAction
     :model/DatabaseRouter
     :model/DataComplexityScore
     :model/DataPermissions

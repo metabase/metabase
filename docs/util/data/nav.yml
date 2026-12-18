@@ -374,6 +374,8 @@ categories:
                 url: "embedding/sdk/actions"
               - name: "Loading and error states"
                 url: "embedding/sdk/loading-and-errors"
+              - name: "Testing"
+                url: "embedding/sdk/testing"
               - name: "Configuration"
                 pages:
                   - name: "Working with Next.js"

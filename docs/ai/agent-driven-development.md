@@ -75,7 +75,7 @@ Then authenticate it against your development Metabase:
 mb auth login --url your-metabase-url-here
 ```
 
-The CLI offers to open your Metabase in a browser so you can sign in and approve the CLI. On Metabase versions before 63, or if you pick **With an API key** at the prompt, paste the API key you created in your development Metabase. Check out [Authenticate the CLI](../installation-and-operation/metabase-cli.md#authenticate-the-cli) for details.
+The CLI offers to open your Metabase in a browser so you can sign in and approve the CLI. On versions before Metabase 62.3.3, or if you pick **With an API key** at the prompt, paste the API key you created in your development Metabase. Check out [Authenticate the CLI](../installation-and-operation/metabase-cli.md#authenticate-the-cli) for details.
 
 ### Add the agent skill
 

@@ -503,6 +503,7 @@
    [:offset-int                          {:optional true} ms/Int]
    [:search-native-query                 {:optional true} true?]
    [:calculate-available-models?         {:optional true} :boolean]
+   [:model-counts?                       {:optional true} :boolean]
    [:include-dashboard-questions?        {:optional true} :boolean]
    [:include-metadata?                   {:optional true} :boolean]
    [:enabled-transform-source-types      [:set ms/NonBlankString]]])

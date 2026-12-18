@@ -3150,7 +3150,7 @@
 
 (def ^:private remote-sync-and-git-sync-setting-keys
   ["remote-sync-url" "remote-sync-type" "remote-sync-branch" "remote-sync-token" "remote-sync-git-timeout-seconds"
-   "git-sync-url" "git-sync-type" "git-sync-branch" "git-sync-token" "git-sync-timeout-seconds"
+   "remote-sync-transforms" "git-sync-transforms" "git-sync-url" "git-sync-type" "git-sync-branch" "git-sync-token" "git-sync-timeout-seconds"
    "git-sync-mark-official"])
 
 (defn- remote-sync-and-git-sync-setting-rows
@@ -3184,17 +3184,20 @@
                                :value          "https://example.com/repo.git"
                                :value_with_aad "https://example.com/repo.git"}
                               {:key "remote-sync-git-timeout-seconds" :value "7" :value_with_aad "7"}
+                              {:key "remote-sync-transforms" :value "true" :value_with_aad "true"}
                               {:key "remote-sync-branch" :value "main"}
                               {:key "git-sync-branch" :value "stale" :value_with_aad "stale"}])
         (migrate!)
         (is (= {"git-sync-url"             ["https://example.com/repo.git" "https://example.com/repo.git"]
                 "git-sync-timeout-seconds" ["7" "7"]
+                "git-sync-transforms"      ["true" "true"]
                 "git-sync-branch"          ["main" nil]}
                (remote-sync-and-git-sync-setting-rows)))
         (testing "and a rollback moves them back"
           (migrate! :down 64)
           (is (= {"remote-sync-url"                 ["https://example.com/repo.git" "https://example.com/repo.git"]
                   "remote-sync-git-timeout-seconds" ["7" "7"]
+                  "remote-sync-transforms"          ["true" "true"]
                   "remote-sync-branch"              ["main" nil]}
                  (remote-sync-and-git-sync-setting-rows))))))))
 
