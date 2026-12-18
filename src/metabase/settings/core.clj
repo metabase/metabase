@@ -103,6 +103,7 @@
   get-value-of-type
   has-advanced-setting-access?
   obfuscate-value
+  obfuscated-value?
   read-setting
   registered-settings
   registered?

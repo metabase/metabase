@@ -3,6 +3,7 @@
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.channel.settings :as channel.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
    [metabase.util :as u]))
@@ -57,6 +58,7 @@
    _query-params
    settings :- [:map-of kebab-cased-keyword :any]]
   (with-setting-access-control
+    (channel.settings/check-smtp-settings settings)
     (setting/set-many! settings))
   (add-settings-last-updated-cookie api/generic-204-no-content))
 
@@ -85,5 +87,6 @@
    _query-params
    {:keys [value]} :- [:map [:value :any]]]
   (with-setting-access-control
+    (channel.settings/check-smtp-settings {key value})
     (setting/set! key value))
   (add-settings-last-updated-cookie api/generic-204-no-content))
