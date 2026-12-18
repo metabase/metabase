@@ -264,6 +264,7 @@ export function TreeTableRow<TData extends TreeNodeData>({
   onRowClick,
   onRowDoubleClick,
   isDisabled,
+  isSelectionDisabled,
   isChildrenLoading,
   isLoading,
   getSelectionState,
@@ -282,7 +283,9 @@ export function TreeTableRow<TData extends TreeNodeData>({
   // Selection is read outside the memoized content: a row keeps its identity when only its selection changes
   const selectionState = getRowSelectionState(row, getSelectionState);
   const isCheckboxDisabled = Boolean(
-    isDisabled || (!getSelectionState && !row.getCanSelect()),
+    isDisabled ||
+    isSelectionDisabled ||
+    (!getSelectionState && !row.getCanSelect()),
   );
 
   const content = (

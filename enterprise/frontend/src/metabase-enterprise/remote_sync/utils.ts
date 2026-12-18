@@ -2,6 +2,7 @@ import { t } from "ttag";
 
 import { isRootCollection } from "metabase/common/collections/utils";
 import * as Urls from "metabase/urls";
+import { HTTP_SERVICE_ICON_NAME } from "metabase-enterprise/http-actions/utils";
 import type {
   Collection,
   CollectionEssentials,
@@ -41,6 +42,7 @@ const MODEL_ICONS: Record<RemoteSyncItemModel, IconName> = {
   document: "document",
   fieldusersettings: "field",
   glossary: "glossary",
+  httpservice: HTTP_SERVICE_ICON_NAME,
   measure: "sum",
   measuretest: "list",
   nativequerysnippet: "snippet",
@@ -107,6 +109,7 @@ export function getItemCollections(
     case "customvizplugin":
     case "dataapp":
     case "glossary":
+    case "httpservice":
     case "pythonlibrary":
     case "transformtag":
       return [];
@@ -180,6 +183,7 @@ export function getItemSection(
       return { key: "glossary", icon: "glossary", name: t`Glossary` };
     case "action":
     case "actiontest":
+    case "httpservice":
       return { key: "actions", icon: "bolt", name: t`Actions` };
     case "dataapp":
       return { key: "data-apps", icon: "app", name: t`Data apps` };
@@ -275,6 +279,8 @@ export function getItemUrl(item: RemoteSyncItemOrDirtyItem): string | null {
       return Urls.dataStudioSnippet(item.id);
     case "glossary":
       return Urls.dataStudioGlossary();
+    case "httpservice":
+      return Urls.dataStudioService(item.id);
     case "pythonlibrary":
       return item.data
         ? Urls.transformPythonLibrary({ path: item.data.path })
