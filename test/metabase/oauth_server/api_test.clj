@@ -37,7 +37,8 @@
 (def ^:private removed-agent-api-scopes
   "The scopes the endpoints of the Agent API declared. The API was removed in 0.67. Metabot tools still declare
   `agent:search`, `agent:resource:read`, `agent:question:create` and `agent:dashboard:create`, so those four stay
-  registered. The other eleven are not registered any more."
+  registered. The other eleven are not registered any more. The OAuth server grants none of the fifteen: no MCP tool
+  and no REST endpoint accepts one."
   ["agent:collection:create" "agent:dashboard:create" "agent:dashboard:update" "agent:metric:create"
    "agent:metric:update" "agent:query" "agent:query:construct" "agent:query:execute" "agent:question:create"
    "agent:question:execute" "agent:question:update" "agent:resource:read" "agent:search" "agent:sql:construct"
@@ -293,7 +294,7 @@
             client for the registered part (RFC 7591 section 3.2.1), and the response names what was stored. The
             scope that is not registered is never stored, so a wildcard cannot become part of the ceiling. A client
             with a fixed scope list from before 0.67, which names scopes of the removed Agent API, can still
-            register."
+            register. BOT-3028: the four of those scopes that Metabot tools still declare are not stored either."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
@@ -306,15 +307,14 @@
                   "agent:content:read agent:query:execute" ["agent:content:read"]]
                  ["every scope that 0.66 advertised"
                   (str/join " " (concat (mcp/v2-scopes) removed-agent-api-scopes))
-                  (into (vec (mcp/v2-scopes)) ["agent:dashboard:create" "agent:question:create"
-                                               "agent:resource:read" "agent:search"])]]]
+                  (vec (mcp/v2-scopes))]]]
           (testing label
             (let [response (register-client! {:redirect_uris ["https://example.com/callback"]
                                               :scope         scope})]
               (is (= (str/join " " expected) (:scope response))
                   "the response names the scope that was stored")
               (is (= expected (:scopes (t2/select-one :model/OAuthClient :client_id (:client_id response))))
-                  "only registered scopes are stored"))))))))
+                  "only scopes an OAuth token can use are stored"))))))))
 
 (deftest dynamic-register-rejects-empty-scope-test
   (testing "GHY-4542: a client that sends `scope` but leaves it empty would register with no scopes and could
@@ -1707,12 +1707,11 @@
             be used for rather than everything the client registered"
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (let [wide         "agent:content:read agent:question:create agent:sql:execute"
+        (let [wide         "agent:content:read mb:full agent:sql:execute"
               ;; the v2 path
               mcp-uri      (str "http://localhost:3000" (mcp/mcp-canonical-path))
               client-id    (:client_id (create-test-client!
-                                        {:scopes ["agent:content:read" "agent:question:create"
-                                                  "agent:sql:execute"]}))
+                                        {:scopes ["agent:content:read" "mb:full" "agent:sql:execute"]}))
               consent-resp (mt/user-http-request-full-response
                             :crowberto :get 200 "oauth/authorize"
                             :client_id     client-id
@@ -1723,9 +1722,9 @@
                             :state         "test-state")
               body         (:body consent-resp)
               shown-scope  (oauth-server.tu/hidden-field body "scope")]
-          (testing "the v2 scope survives and the agent-API-only scopes are gone"
+          (testing "the v2 scope survives; the REST scope and the scope of the removed Agent API are gone"
             (is (= "agent:content:read" shown-scope))
-            (is (not (str/includes? body "agent:question:create")))
+            (is (not (str/includes? body "mb:full")))
             (is (not (str/includes? body "agent:sql:execute"))))
           (testing "approving the narrowed request still verifies — narrowing happens before the
                     params are signed, so the consent form round-trips intact"
@@ -1930,13 +1929,13 @@
             authorizes nothing, with nothing telling the operator the resource rejected what was asked for."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (let [client-id (:client_id (create-test-client!
-                                     {:scopes ["agent:question:create" "agent:sql:execute"]}))
+        (let [not-mcp   (str oauth-server/full-access-scope " " (first-non-mcp-default-scope))
+              client-id (:client_id (create-test-client! {:scopes (str/split not-mcp #" ")}))
               response  (authorize-request! 400
                                             :client_id     client-id
-                                            ;; the v2 resource accepts neither: `agent:question:create` is a Metabot
-                                            ;; scope, and `agent:sql:execute` is not registered any more
-                                            :scope         "agent:question:create agent:sql:execute"
+                                            ;; an OAuth token can use both scopes, on the REST API; the v2 resource
+                                            ;; accepts neither
+                                            :scope         not-mcp
                                             :redirect_uri  "https://example.com/callback"
                                             :response_type "code"
                                             :resource      (str "http://localhost:3000" (mcp/mcp-canonical-path))
@@ -1982,19 +1981,22 @@
                   ["mb:full" "agent:table:read"] "agent:table:read mb:full" nil
                   "mb:full" ["agent:table:read"]]
                  ["several survivors, keeping the requested order"
-                  ["mb:full" "agent:question:create" "agent:table:read"]
-                  "agent:table:read mb:full agent:question:create" nil
-                  "mb:full agent:question:create" ["agent:table:read"]]
+                  ["mb:full" "data-apps:base" "agent:table:read"]
+                  "agent:table:read mb:full data-apps:base" nil
+                  "mb:full data-apps:base" ["agent:table:read"]]
+                 ["BOT-3028: a registered scope that only Metabot tools declare is dropped too"
+                  ["mb:full" "agent:question:create"] "agent:question:create mb:full" nil
+                  "mb:full" ["agent:question:create"]]
                  ;; The client's stored scopes still hold it, so the request passes the client's ceiling. It is not
                  ;; registered any more, so it is dropped, and it does not make this a REST request.
                  ["a scope of the Agent API removed in 0.67, alongside an MCP scope and with no resource"
                   ["agent:content:read" "agent:query:execute"] "agent:query:execute agent:content:read" nil
                   "agent:content:read" ["agent:query:execute"]]
                  ["a resource indicator narrowing the survivors further"
-                  ["agent:content:read" "agent:question:create" "agent:table:read"]
-                  "agent:table:read agent:content:read agent:question:create"
+                  ["agent:content:read" "data-apps:base" "agent:table:read"]
+                  "agent:table:read agent:content:read data-apps:base"
                   (str "http://localhost:3000" (mcp/mcp-canonical-path))
-                  "agent:content:read" ["agent:table:read" "agent:question:create"]]]]
+                  "agent:content:read" ["agent:table:read" "data-apps:base"]]]]
           (testing label
             (let [client-id (:client_id (create-test-client! {:scopes registered}))
                   response  (apply authorize-request! 200
@@ -2755,21 +2757,24 @@
 (defn- consent-page-at!
   "GET `/oauth/authorize` as `user` for `client-id` redirecting to `redirect-uri`, requesting `scope` (every v2 scope by
   default) against `resource` (the canonical MCP resource by default, none when nil).
-  Returns the full 200 response."
+  Returns the full response, which must have `expected-status` (200 by default, any status when nil)."
   ([user client-id redirect-uri]
    (consent-page-at! user client-id redirect-uri all-v2-scopes))
-  ([user client-id redirect-uri scope & {:keys [resource] :or {resource (mcp-resource-uri)}}]
+  ([user client-id redirect-uri scope & {:keys [resource expected-status]
+                                         :or   {resource (mcp-resource-uri), expected-status 200}}]
    ;; see [[get-mcp-consent-page!]] for why the session is revalidated first
    (mt/user-http-request user :get 200 "api/user/current")
    ;; the test client sends a nil query parameter as an empty one, so a missing resource leaves the key out
    (apply mt/user-http-request-full-response
-          user :get 200 "oauth/authorize"
-          (mapcat identity (cond-> {:client_id     client-id
-                                    :redirect_uri  redirect-uri
-                                    :response_type "code"
-                                    :scope         scope
-                                    :state         "test-state"}
-                             resource (assoc :resource resource))))))
+          user :get
+          (concat (some-> expected-status vector)
+                  ["oauth/authorize"]
+                  (mapcat identity (cond-> {:client_id     client-id
+                                            :redirect_uri  redirect-uri
+                                            :response_type "code"
+                                            :scope         scope
+                                            :state         "test-state"}
+                                     resource (assoc :resource resource)))))))
 
 (defn- insert-token!
   "Insert a `model` (`:model/OAuthAccessToken` or `:model/OAuthRefreshToken`) row for `user` on `client-id` holding
@@ -3404,7 +3409,7 @@
         (let [redirect  "https://example.com/callback"
               old-scope (str/join " " (concat (sort v2-scope-set) removed-agent-api-scopes))]
           (doseq [[label registration]
-                  [["registered with that list, so the four scopes Metabot still declares are in its ceiling"
+                  [["registered with that list, of which only the MCP scopes are stored"
                     {:scope old-scope}]
                    ["registered with two MCP scopes, so every scope of the removed API is outside its ceiling"
                     {:scope "agent:content:read agent:query:run"}]
@@ -3431,14 +3436,13 @@
 (deftest refresh-of-a-grant-that-holds-a-removed-scope-test
   (testing (str "BOT-2656: a refresh token issued before 0.67 can hold scopes of the removed Agent API. They are not "
                 "removed from stored tokens. Eleven are no longer registered, and a refresh treats them as any other "
-                "scope that is not registered. A token that holds them gets no access from them, see "
-                "`metabase.mcp.v2.api-test/removed-agent-api-scopes-reach-nothing-test`.")
+                "scope that is not registered. BOT-3028: Metabot tools still declare the other four, and a refresh "
+                "treats them the same way, because no OAuth token can use them. A token that holds these scopes gets "
+                "no access from them, see `metabase.mcp.v2.api-test/removed-agent-api-scopes-reach-nothing-test`.")
     (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [client       (register-app-client! "Client from before 0.67" "https://example.com/callback")
-              still-used   #{"agent:dashboard:create" "agent:question:create" "agent:resource:read" "agent:search"}
-              unregistered (remove still-used removed-agent-api-scopes)
               mcp-resource [(mcp-resource-uri)]]
           (testing "a REST grant that holds every scope of the removed API"
             (let [stored! #(stored-token! client removed-agent-api-scopes)]
@@ -3446,17 +3450,14 @@
                 (let [refreshed (refresh! client (stored!))]
                   (is (= (set removed-agent-api-scopes) (token-scope-set refreshed)))
                   (is (= {:response nil, :stored nil} (resources refreshed)))))
-              (testing "refreshed with those scopes keeps only the registered ones"
-                (let [refreshed (refresh-with-scope! client (stored!) (str/join " " removed-agent-api-scopes))]
-                  (is (= still-used (token-scope-set refreshed) (access-token-scopes refreshed)))
-                  (is (contains? (live-refresh-scopes client) still-used))))
-              (testing "refreshed with only the unregistered scopes is refused, and the token stays live"
+              (testing "refreshed with those scopes is refused, and the token stays live"
                 (let [tokens (stored!)]
                   (is (= {:error             "invalid_scope"
                           :error_description (str "None of the requested scopes are supported. Request only scopes "
                                                   "listed in scopes_supported at "
                                                   "http://localhost:3000/.well-known/oauth-authorization-server")}
-                         (refresh-with-scope! client tokens (str/join " " unregistered) :expected-status 400)))
+                         (refresh-with-scope! client tokens (str/join " " removed-agent-api-scopes)
+                                              :expected-status 400)))
                   (is (= (set removed-agent-api-scopes) (token-scope-set (refresh! client tokens))))))))
           (testing "an MCP grant that also holds a scope of the removed API"
             (let [held    (conj v2-baseline-scope-set "agent:query:execute")
@@ -3506,3 +3507,166 @@
                                              (str all-v2-scopes " bogus:scope"))]
           (is (=? {:resource [(mcp-resource-uri)]} refreshed))
           (is (= v2-scope-set (token-scope-set refreshed) (access-token-scopes refreshed))))))))
+
+;;; ------------------------------------- Scopes that no OAuth token can use --------------------------------------
+
+;; A Metabot tool declares `agent:question:create`, so the scope is registered. No MCP tool and no REST endpoint
+;; accepts it, so an OAuth token cannot use it.
+(def ^:private metabot-only-scope "agent:question:create")
+
+(defn- authorize-without-resource!
+  "GET `/oauth/authorize` as crowberto for `client-id` and `scope`, with no RFC 8707 resource indicator. Returns the
+  full response, whatever its status."
+  [client-id scope]
+  (consent-page-at! :crowberto client-id "https://example.com/callback" scope :resource nil :expected-status nil))
+
+(deftest authorize-ignores-a-scope-no-oauth-token-can-use-test
+  (testing (str "BOT-3028: the OAuth server treats a registered scope that no OAuth token can use as it treats a scope "
+                "that is not registered. Such a scope next to MCP scopes, in a request with no resource, does not make "
+                "the request a REST request, and the consent page never shows it.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [requested (str "agent:content:read " metabot-only-scope)]
+          (doseq [[label client-id]
+                  [["a client that registered with the scope"
+                    #(:client_id (register-mcp-client! {:scope requested}))]
+                   ["a client registered before 0.67 without `scope`, which stored every scope 0.66 advertised"
+                    #(:client_id (create-test-client!
+                                  {:scopes            (vec (concat (mcp/v2-scopes) removed-agent-api-scopes))
+                                   :registration_type "dynamic"}))]
+                   ["a static client that holds the scope"
+                    #(:client_id (create-test-client! {:scopes ["agent:content:read" metabot-only-scope]}))]]]
+            (testing label
+              (testing "with no resource, the MCP scope is offered with the MCP resource"
+                (let [response (authorize-without-resource! (client-id) requested)]
+                  (when (is (= 200 (:status response)) (pr-str (:body response)))
+                    (is (= ["agent:content:read"] (offered-scopes response)))
+                    (is (= (mcp-resource-uri) (oauth-server.tu/hidden-field (:body response) "resource")))
+                    (is (not (str/includes? (:body response) metabot-only-scope))
+                        "the scope is nowhere on the consent page"))))
+              (testing "a request for the scope alone is refused, with or without the MCP resource"
+                (doseq [response [(authorize-without-resource! (client-id) metabot-only-scope)
+                                  (get-mcp-consent-page! (client-id) metabot-only-scope)]]
+                  (is (= 400 (:status response)))
+                  (is (= "invalid_scope" (get-in response [:body :error])))))))
+          (testing (str "the client's ceiling and this rule are both applied: a scope outside the ceiling and a scope "
+                        "inside it that no token can use are both dropped")
+            (let [client-id (:client_id (create-test-client! {:scopes ["agent:content:read" metabot-only-scope]}))
+                  response  (get-mcp-consent-page! client-id (str "agent:content:write " requested " mb:full"))]
+              (when (is (= 200 (:status response)) (pr-str (:body response)))
+                (is (= ["agent:content:read"] (offered-scopes response))))))
+          (testing "control: a client that registered without `scope` gets the same consent page"
+            (let [response (authorize-without-resource! (:client_id (register-mcp-client! {})) requested)]
+              (when (is (= 200 (:status response)) (pr-str (:body response)))
+                (is (= ["agent:content:read"] (offered-scopes response)))
+                (is (= (mcp-resource-uri) (oauth-server.tu/hidden-field (:body response) "resource")))))))))))
+
+(deftest dynamic-register-ignores-scopes-no-oauth-token-can-use-test
+  (testing (str "BOT-3028: registration stores a scope only when an OAuth token can use it. A scope that only Metabot "
+                "tools declare is not stored and not returned.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (testing "next to scopes a token can use, the client is registered for those"
+          (doseq [[scope expected]
+                  [[(str "agent:content:read " metabot-only-scope) ["agent:content:read"]]
+                   [(str metabot-only-scope " mb:full agent:search") ["mb:full"]]]]
+            (testing (pr-str scope)
+              (let [response (register-client! {:redirect_uris ["https://example.com/callback"]
+                                                :scope         scope})]
+                (is (= (str/join " " expected) (:scope response))
+                    "the response names the scope that was stored")
+                (is (= expected (:scopes (t2/select-one :model/OAuthClient :client_id (:client_id response)))))))))
+        (testing "alone, the registration is refused and no client is stored"
+          (doseq [scope [metabot-only-scope
+                         "agent:search agent:resource:read agent:question:create agent:dashboard:create"
+                         "agent:viz:mcp-ui:query agent:sql:create"]]
+            (testing (pr-str scope)
+              (let [before   (t2/count :model/OAuthClient)
+                    response (register-client! {:redirect_uris ["https://example.com/callback"]
+                                                :scope         scope}
+                                               :expected-status 400)]
+                (is (= {:error             "invalid_client_metadata"
+                        :error_description (str "None of the requested scopes are supported. Request only scopes "
+                                                "listed in scopes_supported at "
+                                                "http://localhost:3000/.well-known/oauth-authorization-server")}
+                       response))
+                (is (= before (t2/count :model/OAuthClient)))))))))))
+
+(deftest refresh-ignores-a-scope-no-oauth-token-can-use-test
+  (testing (str "BOT-3028: a refresh token issued before the OAuth server stopped granting them can hold a scope that "
+                "no OAuth token can use. A refresh that names `scope` drops it. A refresh without `scope` returns the "
+                "stored scopes; the stored token is not changed.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client       (register-app-client! "Client from before the fix" "https://example.com/callback")
+              held         #{"agent:content:read" metabot-only-scope}
+              mcp-resource [(mcp-resource-uri)]]
+          (testing "a grant with no resource, refreshed with its scopes: the rest are MCP scopes, so the new tokens are
+                    bound to the MCP resource"
+            (let [refreshed (refresh-with-scope! client (stored-token! client held) (str/join " " (sort held)))]
+              (is (= #{"agent:content:read"} (token-scope-set refreshed) (access-token-scopes refreshed)))
+              (is (= {:response mcp-resource, :stored mcp-resource} (resources refreshed)))))
+          (testing "a grant for the MCP resource, refreshed with its scopes, keeps the MCP scope"
+            (let [refreshed (refresh-with-scope! client (stored-token! client held :resource mcp-resource)
+                                                 (str/join " " (sort held)))]
+              (is (= #{"agent:content:read"} (token-scope-set refreshed) (access-token-scopes refreshed)))
+              (is (= {:response mcp-resource, :stored mcp-resource} (resources refreshed)))))
+          (testing "refreshed with that scope alone is refused, and the token stays live"
+            (let [tokens (stored-token! client held)]
+              (is (= {:error             "invalid_scope"
+                      :error_description (str "None of the requested scopes are supported. Request only scopes "
+                                              "listed in scopes_supported at "
+                                              "http://localhost:3000/.well-known/oauth-authorization-server")}
+                     (refresh-with-scope! client tokens metabot-only-scope :expected-status 400)))
+              (testing "and a refresh without scope returns the stored scopes"
+                (is (= held (token-scope-set (refresh! client tokens))))))))))))
+
+(deftest refresh-without-resource-takes-the-resource-from-the-held-scopes-test
+  (testing (str "BOT-3028: a refresh token issued before MCP and REST tokens were separated names no resource. A "
+                "refresh that names `scope` and no `resource` takes its default resource from the requested scopes "
+                "that the token holds. A requested scope that the token does not hold is dropped, so it must not "
+                "make the refresh a REST refresh, which drops the MCP scopes that the token does hold.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client       (register-app-client! "Client from before the fix" "https://example.com/callback")
+              mcp-resource [(mcp-resource-uri)]
+              not-mcp      (first-non-mcp-default-scope)
+              not-held     {:error             "invalid_scope"
+                            :error_description (str "None of the requested scopes were granted to this refresh "
+                                                    "token. Omit scope to refresh with the original grant.")}]
+          (doseq [unheld [not-mcp "mb:full"]]
+            (testing (str "an MCP grant, refreshed with its scopes and the REST scope " unheld ", which it does not hold")
+              (let [held      #{"agent:content:read" metabot-only-scope}
+                    refreshed (refresh-with-scope! client (stored-token! client held)
+                                                   (str/join " " (conj (vec (sort held)) unheld)))]
+                (is (= #{"agent:content:read"} (token-scope-set refreshed) (access-token-scopes refreshed)))
+                (is (= {:response mcp-resource, :stored mcp-resource} (resources refreshed))))))
+          (testing "a REST grant, refreshed with its scope and an MCP scope that it does not hold, stays a REST grant"
+            (let [refreshed (refresh-with-scope! client (stored-token! client #{not-mcp})
+                                                 (str "agent:content:read " not-mcp))]
+              (is (= #{not-mcp} (token-scope-set refreshed) (access-token-scopes refreshed)))
+              (is (= {:response nil, :stored nil} (resources refreshed)))))
+          (testing "a grant that holds an MCP scope and a REST scope, refreshed with both, stays a REST grant"
+            (let [refreshed (refresh-with-scope! client (stored-token! client #{"agent:content:read" not-mcp})
+                                                 (str "agent:content:read " not-mcp))]
+              (is (= #{not-mcp} (token-scope-set refreshed) (access-token-scopes refreshed)))
+              (is (= {:response nil, :stored nil} (resources refreshed)))))
+          (testing "a refresh that names no scope that the token can be granted gets the same error as before"
+            (doseq [[label held scope]
+                    [["an MCP grant and another MCP scope"
+                      #{"agent:content:read"} "agent:sql:run"]
+                     ["an MCP grant and REST scopes"
+                      #{"agent:content:read"} (str not-mcp " mb:full")]
+                     ["a REST grant and an MCP scope"
+                      #{not-mcp} "agent:content:read"]
+                     ["a grant whose only requested scope is one that no token can use, and an MCP scope"
+                      #{metabot-only-scope} (str metabot-only-scope " agent:content:read")]]]
+              (testing label
+                (let [tokens (stored-token! client held)]
+                  (is (= not-held (refresh-with-scope! client tokens scope :expected-status 400)))
+                  (is (= held (token-scope-set (refresh! client tokens)))
+                      "the token stays live"))))))))))

@@ -37,12 +37,34 @@
       (disj "mb:full") ;; mb:full should not appear so clients don't find it; they can still register with it (e.g., CLI)
       vec))
 
-(defn registered-scopes-only
-  "The space-delimited `scope` string with every scope that is not registered via
-  [[metabase.api-scope.core/defscope]] removed, keeping the requested order, or nil when none remain."
+(defn- grantable-scope-pred
+  "A predicate that says whether an OAuth token can use a scope: the scope is registered via
+  [[metabase.api-scope.core/defscope]], it is not a wildcard, and it is an MCP scope, or the [[full-access-scope]], or
+  a scope that a REST endpoint declares.
+
+  The rule reads the scopes that the endpoints of the loaded edition declare. It does not ask whether a license
+  feature lets a request reach those endpoints."
+  []
+  ;; The registry also holds the scopes that only Metabot's tools check against Metabot's own grants. No MCP tool and
+  ;; no REST endpoint accepts one of those, so a token that held one could do nothing with it. A wildcard such as `*`
+  ;; or `agent:*` would satisfy every endpoint scope that it covers, so it is refused by name: nothing stops a
+  ;; `defscope` from registering one.
+  (let [mcp-scopes      (set (mcp/v2-scopes))
+        endpoint-scopes (api-scope/endpoint-scopes)]
+    (fn [scope]
+      (and (api-scope/registered-scope? scope)
+           (not (api-scope/wildcard-scope? scope))
+           (or (contains? mcp-scopes scope)
+               (= scope full-access-scope)
+               (contains? endpoint-scopes scope))))))
+
+(defn grantable-scopes-only
+  "The space-delimited `scope` string with every scope that no OAuth token can use removed, keeping the requested
+  order, or nil when none remain. A scope that is not registered via [[metabase.api-scope.core/defscope]] is removed,
+  and so are a wildcard and a registered scope that neither the MCP server nor a REST endpoint declares."
   [scope]
   (some->> (str/split (str scope) #"\s+")
-           (filter api-scope/registered-scope?)
+           (filter (grantable-scope-pred))
            seq
            (str/join " ")))
 

@@ -26,6 +26,7 @@
    [malli.transform :as mtx]
    [malli.util]
    [medley.core :as m]
+   [metabase.api-scope.core :as api-scope]
    [metabase.api.common.internal]
    [metabase.api.docs.regenerate :as docs.regenerate]
    [metabase.api.macros.defendpoint.closed-schemas :as closed-schemas]
@@ -959,6 +960,22 @@
      (fn [prefix]
        (metabase.api.macros.defendpoint.open-api/open-api-spec endpoints prefix)))))
 
+(defn- record-ns-endpoint-scopes!
+  "Record in `metabase.api-scope.core` the scopes that the endpoints of `nmspace` declare now. The OAuth server grants
+  a scope only when a token can use it, so it needs the scopes that endpoints declare.
+
+  Read from all the endpoints of the namespace each time, not added one scope at a time, so that a scope goes away
+  with the last endpoint that declares it: an endpoint that is defined again without the scope, or with another
+  scope, and a namespace whose routes are reset."
+  [nmspace]
+  (let [nmspace (the-ns nmspace)]
+    (api-scope/set-ns-endpoint-scopes!
+     (ns-name nmspace)
+     (into #{}
+           (comp (map #(get-in % [:form :metadata :scope]))
+                 (filter string?))
+           (vals (:api/endpoints (meta nmspace)))))))
+
 (mu/defn update-ns-endpoints!
   "Update the information about and handler stored in namespace metadata for the endpoints defined by [[defendpoint]]."
   [nmspace :- ::nmspace
@@ -981,6 +998,7 @@
                (rebuild-handler [metadata]
                  (assoc metadata :api/handler (build-ns-handler (:api/endpoints metadata))))]
          (-> metadata update-info rebuild-handler))))
+    (record-ns-endpoint-scopes! nmspace)
     ;; Publish event for API handler update (e.g., for OpenAPI regeneration)
     ;; Set MB_ENABLE_OPENAPI_AUTO_REGEN=true to enable auto-regeneration on defendpoint evaluation
     (when (config/config-bool :mb-enable-openapi-auto-regen)
@@ -1097,7 +1115,17 @@
   ([]
    (reset-ns-routes! *ns*))
   ([nmspace]
-   (alter-meta! (the-ns nmspace) dissoc :api/endpoints)))
+   (let [metadata (alter-meta!
+                   (the-ns nmspace)
+                   (fn [metadata]
+                     (-> metadata
+                         (dissoc :api/endpoints)
+                         ;; The handler goes with the routes, so no request reaches a route that is not in the
+                         ;; route table any more. A handler with no routes takes its place, not nil: in dev, a
+                         ;; handler that [[ns-handler]] returned before calls the one stored here on each request.
+                         (assoc :api/handler (build-ns-handler (ordered-map/ordered-map))))))]
+     (record-ns-endpoint-scopes! nmspace)
+     metadata)))
 
 (mu/defn ns-routes :- ::ns-endpoints
   "Get the REST API endpoint handlers and forms in a namespace from its metadata."
