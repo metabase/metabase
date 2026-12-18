@@ -219,6 +219,11 @@
       (is (not (str/includes? content "{% include"))
           "unresolved {% include %} tags mean rendering failed and the raw template was returned"))))
 
+(deftest ^:parallel build-system-message-content-explorations-link-format-test
+  (testing "the exploration prompt gives the entity link format, because no search result carries it"
+    (let [content (prompts/build-system-message-content {:prompt-template "explorations.selmer"} {} {} [])]
+      (is (str/includes? content "[Descriptive name](metabase://<type>/<id>)")))))
+
 (deftest ^:parallel build-system-message-content-document-skills-test
   (testing "the document prompt lists the notebook query skills its model chart tool needs, and the read_resource skill"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
