@@ -11,10 +11,22 @@ type MockSdkStore = {
   subscribe: (listener: () => void) => () => void;
 };
 
+const mockSdkStoreListeners = new Set<() => void>();
+
 const MOCK_SDK_STORE: MockSdkStore = {
   getState: () => undefined,
-  subscribe: () => () => undefined,
+  subscribe: (listener) => {
+    mockSdkStoreListeners.add(listener);
+    return () => {
+      mockSdkStoreListeners.delete(listener);
+    };
+  },
 };
+
+/** Tells the mock store's readers that a mock's state changed, as a dispatch to the real store would. */
+export function notifyMockSdkStore() {
+  mockSdkStoreListeners.forEach((listener) => listener());
+}
 
 function getPropsStore() {
   return ensureMetabaseProviderPropsStore<
@@ -23,7 +35,11 @@ function getPropsStore() {
   >();
 }
 
-export function installMockSdk(bundle: MetabaseEmbeddingSdkBundleExports) {
+/** Installs `bundle` as the SDK, in a data app whose viewer can run the HTTP actions `runnableActions` names. */
+export function installMockSdk(
+  bundle: MetabaseEmbeddingSdkBundleExports,
+  runnableActions: string[] = [],
+) {
   const win = getWindow();
 
   if (!win) {
@@ -44,6 +60,7 @@ export function installMockSdk(bundle: MetabaseEmbeddingSdkBundleExports) {
     reduxStore: MOCK_SDK_STORE,
     loadingState: SdkLoadingState.Initialized,
     loadingError: null,
+    dataApp: { name: TEST_PROVIDER_NAME, runnableActions },
   });
 
   return () => {
