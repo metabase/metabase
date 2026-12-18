@@ -1,5 +1,8 @@
+import { fireEvent } from "@testing-library/react";
 import { type Editor, findChildren } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+
+import { delay } from "metabase/utils/promise";
 
 import type { EditorContext } from "./editor/context";
 import { documentToTokens } from "./editor/document";
@@ -338,6 +341,18 @@ export const type = (editor: Editor, text: string) => {
       editor.view.dispatch(editor.state.tr.insertText(char, from, to));
     }
   });
+};
+
+/**
+ * Types `text` with an IME, then waits for what runs after compositionend.
+ * ProseMirror reads composed text through `handleTextInput`, as `type` does,
+ * while `view.composing` is true.
+ */
+export const compose = async (editor: Editor, text: string) => {
+  fireEvent.compositionStart(editor.view.dom);
+  type(editor, text);
+  fireEvent.compositionEnd(editor.view.dom);
+  await delay(0);
 };
 
 /** Puts the caret at `pos`, which may leave a draft */

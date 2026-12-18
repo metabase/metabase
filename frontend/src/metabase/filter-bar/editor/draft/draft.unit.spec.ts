@@ -1,12 +1,16 @@
 import { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 
-import type { Token } from "../../model";
+import { fireEvent } from "__support__/ui";
+import { delay } from "metabase/utils/promise";
+
+import { type Token, openToken } from "../../model";
 import {
   AND,
   OR,
   TEST_ADAPTER,
   clickAt,
+  compose,
   createTestExtensions,
   findDraft,
   getCaretDraft,
@@ -116,9 +120,87 @@ describe("draft", () => {
       expect(findDraft(editor)).toBeNull();
     });
 
+    it("keeps a selected pill when a space is typed", () => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      editor.commands.setNodeSelection(2);
+      type(editor, " ");
+      expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
+    });
+
     it("creates no draft for (", () => {
       const { editor } = createWithDraft([A], 1, "(");
       expect(findDraft(editor)).toBeNull();
+    });
+  });
+
+  describe("composing with an IME", () => {
+    const setupComposing = (tokensByTree: Token<string>[][], gap: number) => {
+      const { editor } = setup({ tokensByTree });
+      editor.commands.setTextSelection(gap);
+      return { editor, dom: editor.view.dom };
+    };
+
+    it("keeps composed text out of a draft until the composition ends", async () => {
+      const { editor, dom } = setupComposing([[A]], 1);
+      fireEvent.compositionStart(dom);
+      type(editor, "かん");
+      expect(findDraft(editor)).toBeNull();
+
+      fireEvent.compositionEnd(dom);
+      await delay(0);
+      expect(findDraft(editor)).toEqual({ pos: 1, text: "かん" });
+    });
+
+    it("waits for the last of chained compositions", async () => {
+      const { editor, dom } = setupComposing([[]], 0);
+      fireEvent.compositionStart(dom);
+      type(editor, "가");
+      fireEvent.compositionEnd(dom);
+      fireEvent.compositionStart(dom);
+      await delay(0);
+      expect(findDraft(editor)).toBeNull();
+
+      type(editor, "나");
+      fireEvent.compositionEnd(dom);
+      await delay(0);
+      expect(findDraft(editor)).toEqual({ pos: 0, text: "가나" });
+    });
+
+    it.each([
+      { name: "an empty bar", tokensByTree: [[]], gap: 0, pos: 0 },
+      { name: "pills", tokensByTree: [[A, AND, B]], gap: 2, pos: 2 },
+      { name: "a later tree", tokensByTree: [[A], [B]], gap: 2, pos: 2 },
+    ])(
+      "puts composed text in a draft at the caret in $name",
+      async ({ tokensByTree, gap, pos }) => {
+        const { editor } = setupComposing(tokensByTree, gap);
+        await compose(editor, "é");
+        expect(findDraft(editor)).toEqual({ pos, text: "é" });
+        const [input] = getInputs(getCaretDraft(editor));
+        expect(editor.state.selection.head).toBe(input.to);
+        expect(getTokensByTree(editor)).toEqual(tokensByTree);
+      },
+    );
+
+    it("leaves nothing behind after composing only whitespace", async () => {
+      const { editor } = setupComposing([[A]], 1);
+      await compose(editor, "　");
+      expect(editor.getText()).toBe("");
+      expect(findDraft(editor)).toBeNull();
+    });
+
+    it("composes into a draft that is already there", async () => {
+      const { editor } = setupComposing([[A]], 1);
+      type(editor, "s");
+      await compose(editor, "かん");
+      expect(findDraft(editor)).toEqual({ pos: 1, text: "sかん" });
+    });
+
+    it("turns a composed paren into a connector, not a draft", async () => {
+      const { editor } = setupComposing([[A]], 0);
+      await compose(editor, "(");
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)[0]).toContainEqual(openToken());
     });
   });
 

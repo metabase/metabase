@@ -29,6 +29,7 @@ import {
   MOCK_ADAPTER,
   type MockFilter,
   and,
+  compose,
   leaf,
   mockExpression,
   mockFilter,
@@ -715,6 +716,16 @@ describe("FilterBar", () => {
       expect(screen.getByText("Subtotal")).toBeInTheDocument();
       expect(screen.queryByText("Status")).not.toBeInTheDocument();
       expect(screen.queryByText("Summaries")).not.toBeInTheDocument();
+    });
+
+    it("filters the columns by text composed with an IME", async () => {
+      await setup();
+      await focusBar();
+
+      await act(() => compose(checkNotNull(getTiptapEditor()), "sub"));
+
+      expect(screen.getByText("Subtotal")).toBeInTheDocument();
+      expect(screen.queryByText("Status")).not.toBeInTheDocument();
     });
 
     it("selects no column until text is typed", async () => {
