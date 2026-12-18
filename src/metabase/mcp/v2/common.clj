@@ -34,6 +34,41 @@
 (def error-code-internal
   "JSON-RPC -32603: unexpected server-side failure." -32603)
 
+(def error-categories
+  "What went wrong in a failed tool call, recorded as `mcp_tool_call_log.error_category` beside the JSON-RPC
+   `error_code`. The code says only how the protocol answered, and almost every caller mistake answers -32602, so the
+   category is what tells a schema miss from a query the warehouse rejected. Stored values are the names with `_` for
+   `-`; keep them stable, and keep the CASE in the `v_mcp_tool_calls` view in sync.
+
+   - `:invalid-arguments`   the arguments fail the tool's schema or could not be decoded
+   - `:invalid-usage`       the arguments are well formed but the tool refuses them (conflicting or inapplicable
+                            options, an unknown field path, an invalid change)
+   - `:invalid-query`       the query could not be built, repaired or validated before it ran
+   - `:query-failed`        the query ran and the database or query processor returned an error
+   - `:not-found`           the entity doesn't exist or the caller can't read it
+   - `:permission-denied`   the user or their groups may not do this
+   - `:insufficient-scope`  the token lacks the scope the tool needs
+   - `:feature-unavailable` the instance lacks the feature or setting the tool needs
+   - `:unsupported-client`  the client lacks an extension the tool needs
+   - `:unknown-tool`        no tool has that name
+   - `:internal-error`      an unexpected server-side failure"
+  #{:invalid-arguments :invalid-usage :invalid-query :query-failed :not-found :permission-denied
+    :insufficient-scope :feature-unavailable :unsupported-client :unknown-tool :internal-error})
+
+(mu/defn error-category->db :- :string
+  "The `mcp_tool_call_log.error_category` value for `category`, one of [[error-categories]]."
+  [category :- (into [:enum] error-categories)]
+  (str/replace (name category) "-" "_"))
+
+(defn- error-code->category
+  "The category of an error answered with JSON-RPC `code` when nothing more specific is known."
+  [code]
+  (condp = code
+    error-code-invalid-request  :permission-denied
+    error-code-method-not-found :unknown-tool
+    error-code-invalid-params   :invalid-usage
+    :internal-error))
+
 (defn- text-content
   ([text]
    (text-content {:content [{:type "text"}]} text))
@@ -52,11 +87,13 @@
     result))
 
 (defn error-content
-  "Return MCP error content with rendered `message` and an internal `::error-code` for usage logging.
-   The default code is [[error-code-internal]].
-   The registry removes the code before sending the response."
+  "Return MCP error content with rendered `message`, and an internal `::error-code` and `::error-category` (one of
+   [[error-categories]]) for usage logging. The default code is [[error-code-internal]], and the default category
+   follows from the code. The registry removes both before sending the response."
   ([message] (error-content message error-code-internal))
-  ([message code] (assoc (text-content message) :isError true ::error-code code)))
+  ([message code] (error-content message code (error-code->category code)))
+  ([message code category]
+   (assoc (text-content message) :isError true ::error-code code ::error-category category)))
 
 (defn success-content
   "Return MCP content with self-contained `text` and optional `structured` data.
@@ -236,7 +273,8 @@
 
 (defn throw-teaching-error
   "Throw a caller-facing `ex-info` for `msg`, a message or a string: a complete sentence naming the fix. `data` is
-   merged over `{:status-code 400}`. A message is thrown as a [[message-ex-info]]; a string is the exception message.
+   merged over `{:status-code 400}`; an `::error-category` in it (one of [[error-categories]]) overrides the category
+   usage logging infers. A message is thrown as a [[message-ex-info]]; a string is the exception message.
    Surfaced to the MCP client as `isError` content by [[->mcp-error-content]]."
   ([msg] (throw-teaching-error msg nil))
   ([msg data]
@@ -279,6 +317,27 @@
                                      (get not-found-nouns model (name model))
                                      id)
                         {:status-code 404}))
+
+(defn- status-code->error-category
+  [status-code]
+  (case status-code
+    (401 403) :permission-denied
+    402       :feature-unavailable
+    404       :not-found
+    :invalid-usage))
+
+(defn- caller-facing-error-category
+  "The category of caller-facing exception `e`: an explicit `::error-category` in its `ex-data`, else what its data
+   says: a scope refusal, a query the agent-lib pipeline rejected or the database failed, or its `:status-code`."
+  [e]
+  (let [{::keys [error-category required-scope error-code] :keys [agent-error? error status-code]} (ex-data e)]
+    (cond
+      error-category          error-category
+      required-scope          :insufficient-scope
+      (= error :query-failed) :query-failed
+      agent-error?            :invalid-query
+      status-code             (status-code->error-category status-code)
+      :else                   (error-code->category error-code))))
 
 (defn- status-code->error-code
   [status-code]
@@ -370,7 +429,7 @@
    the real exception is logged server-side for debugging but never returned to the client."
   [e]
   (if-let [code (caller-facing-error-code e)]
-    (error-content (caller-facing-message e) code)
+    (error-content (caller-facing-message e) code (caller-facing-error-category e))
     (if-let [message (schema-failure-message e)]
       (do
         (log/error e "Schema check failed dispatching MCP v2 tool call")

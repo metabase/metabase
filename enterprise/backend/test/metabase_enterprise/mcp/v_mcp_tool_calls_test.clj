@@ -1,10 +1,11 @@
 (ns metabase-enterprise.mcp.v-mcp-tool-calls-test
   "Tests for the `v_mcp_tool_calls` SQL view. Identity is denormalized onto each tool-call row
-  (no session join), and the view derives `client_display_name` / `error_type` / `user_display_name`
-  from it."
+  (no session join), and the view derives `client_display_name` / `error_type` / `error_category` /
+  `user_display_name` from it."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
+   [metabase.mcp.v2.common :as mcp.common]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -83,3 +84,35 @@
                                          :error_code code :created_at (t/offset-date-time)}]
         (is (= expected (:error_type (find-row (query-view [id]) id)))
             (format "error_code %d should map to %s" code (pr-str expected)))))))
+
+;; Guard the hand-maintained error_category -> label coupling, as above for error_code.
+(def ^:private error-category->label
+  {:invalid-arguments   "Invalid arguments"
+   :invalid-usage       "Invalid usage"
+   :invalid-query       "Invalid query"
+   :query-failed        "Query failed"
+   :not-found           "Not found"
+   :permission-denied   "Permission denied"
+   :insufficient-scope  "Insufficient scope"
+   :feature-unavailable "Feature unavailable"
+   :unsupported-client  "Unsupported client"
+   :unknown-tool        "Unknown tool"
+   :internal-error      "Internal error"})
+
+(deftest error-category-label-mapping-test
+  (testing "every error category has a label here, so a new one fails until the view's CASE names it"
+    (is (= mcp.common/error-categories (set (keys error-category->label)))))
+  (testing "every stored error_category maps to its label in the view"
+    (doseq [[category expected] error-category->label
+            :let [stored (mcp.common/error-category->db category)]]
+      (mt/with-temp
+        [:model/McpToolCallLog {id :id} {:tool_name "query" :status "error" :duration_ms 1
+                                         :error_code -32602 :error_category stored
+                                         :created_at (t/offset-date-time)}]
+        (is (= expected (:error_category (find-row (query-view [id]) id)))
+            (format "error_category %s should map to %s" stored (pr-str expected))))))
+  (testing "a row without a category (written before the column existed, or a success) has none"
+    (mt/with-temp
+      [:model/McpToolCallLog {id :id} {:tool_name "query" :status "error" :duration_ms 1
+                                       :error_code -32602 :created_at (t/offset-date-time)}]
+      (is (nil? (:error_category (find-row (query-view [id]) id)))))))
