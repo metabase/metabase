@@ -539,7 +539,8 @@ function getRequestHandler(
  * The handlers a save sends. A handler the sidebar can't send to is left out,
  * except a saved email handler: it may hold recipients only the server sees,
  * so it is sent back by id, last, without the addresses that aren't valid,
- * and the server keeps it and restores its hidden recipients.
+ * and the server keeps it and restores its hidden recipients. A saved Slack
+ * handler the caller can't edit is sent back unchanged, last.
  */
 function getSavedHandlers(
   handlers: DashboardNotificationHandler[],
@@ -554,6 +555,12 @@ function getSavedHandlers(
       handler.id != null &&
       !validHandlers.includes(handler),
   );
+  const keptSlackHandlers = handlers.filter(
+    (handler) =>
+      handler.channel_type === "channel/slack" &&
+      handler.id != null &&
+      channelSpecs.slack == null,
+  );
   return [
     ...validHandlers.map((handler) => getRequestHandler(handler, true)),
     ...keptEmailHandlers.map((handler) =>
@@ -564,6 +571,7 @@ function getSavedHandlers(
           !isShownRecipient(recipient) || isValidEmailRecipient(recipient),
       ),
     ),
+    ...keptSlackHandlers.map((handler) => getRequestHandler(handler, true)),
   ];
 }
 

@@ -306,6 +306,59 @@ describe("DashboardSubscriptionsSidebar", () => {
     });
   });
 
+  it("should keep a Slack channel the user can't edit when they edit the email channel", async () => {
+    const notification = createMockSubscriptionNotification({
+      id: 10,
+      subscriptions: [createCronSubscription("0 0 * * * ? *")],
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({
+          id: 12,
+          recipients: [
+            createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+          ],
+        }),
+        createMockNotificationHandlerSlack({
+          id: 13,
+          details: createMockNotificationHandlerDetails(),
+          recipients: [
+            {
+              id: 41,
+              type: "notification-recipient/raw-value",
+              details: { value: "#general", channel_id: "C001" },
+            },
+          ],
+        }),
+      ],
+    });
+    setupUpdateNotificationEndpoint(notification);
+    setup({ notifications: [notification], slack: false });
+
+    await userEvent.click(await screen.findByText("Emailed hourly"));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/notification/10", {
+          method: "PUT",
+        }),
+      ).toHaveLength(1),
+    );
+    expect(
+      await getLastRequestBody("path:/api/notification/10", "PUT"),
+    ).toMatchObject({
+      handlers: [
+        { id: 12, channel_type: "channel/email" },
+        {
+          id: 13,
+          channel_type: "channel/slack",
+          recipients: [
+            { id: 41, details: { value: "#general", channel_id: "C001" } },
+          ],
+        },
+      ],
+    });
+  });
+
   describe("an email channel that shows no recipients", () => {
     const slackHandler = createMockNotificationHandlerSlack({
       id: 13,

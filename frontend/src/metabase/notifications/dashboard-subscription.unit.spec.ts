@@ -603,6 +603,59 @@ describe("getSaveRequest", () => {
     expect(getSaveRequest(draft, SAVE_OPTS).handlers).toEqual([]);
   });
 
+  it("sends back unchanged a saved Slack handler the caller can't edit", () => {
+    const slackHandler = createMockNotificationHandlerSlack({
+      id: 13,
+      details: createMockNotificationHandlerDetails({ include_pdf: true }),
+      recipients: [
+        {
+          id: 41,
+          type: "notification-recipient/raw-value",
+          details: { value: "#general", channel_id: "C001" },
+        },
+      ],
+    });
+    const draft = getSubscriptionDraft(
+      createMockDashboardNotification({
+        id: 5,
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [
+              createMockNotificationRecipientUser({ id: 20, user_id: 7 }),
+            ],
+          }),
+          slackHandler,
+        ],
+      }),
+    );
+    expect(
+      getSaveRequest(draft, {
+        ...SAVE_OPTS,
+        channelSpecs: { email: CHANNEL_SPECS.email },
+      }).handlers,
+    ).toEqual([
+      expect.objectContaining({ id: 12, channel_type: "channel/email" }),
+      {
+        id: 13,
+        channel_type: "channel/slack",
+        active: true,
+        details: {
+          subject: null,
+          attachment_only: false,
+          include_pdf: true,
+        },
+        recipients: [
+          {
+            id: 41,
+            type: "notification-recipient/raw-value",
+            details: { value: "#general", channel_id: "C001" },
+          },
+        ],
+      },
+    ]);
+  });
+
   describe("of a saved notification", () => {
     const notification = createMockDashboardNotification({
       id: 5,
