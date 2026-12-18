@@ -6,18 +6,16 @@ target: ui-release/draft-ui-release
 rule:
   action: start
   when: >-
-    action == 'completed' &&
+    action == 'labeled' &&
+    label.name == 'ui-changelog' &&
     repository.full_name == 'metabase/metabase' &&
-    workflow_run.repository.full_name == 'metabase/metabase' &&
-    workflow_run.head_repository.full_name == 'metabase/metabase' &&
-    workflow.path == '.github/workflows/ui-package-version-bump-pr.yml' &&
-    workflow_run.path == '.github/workflows/ui-package-version-bump-pr.yml' &&
-    workflow_run.event == 'workflow_dispatch' &&
-    workflow_run.status == 'completed' && workflow_run.conclusion == 'success' &&
-    workflow_run.head_branch == 'master' &&
-    contains(['UI Package Version Bump (patch)', 'UI Package Version Bump (minor)', 'UI Package Version Bump (major)'], workflow_run.display_title)
+    pull_request.state == 'open' &&
+    pull_request.draft == `true` &&
+    pull_request.base.ref == 'master' &&
+    pull_request.base.repo.full_name == repository.full_name &&
+    pull_request.head.repo.full_name == repository.full_name &&
+    starts_with(pull_request.head.ref, 'ui-package-version-bump-') &&
+    contains(pull_request.labels[*].name, 'ui-release-trigger')
   map:
-    source: workflow_run.head_sha
-    bump: >-
-      (workflow_run.display_title == 'UI Package Version Bump (patch)' && 'patch') ||
-      (workflow_run.display_title == 'UI Package Version Bump (minor)' && 'minor') || 'major'
+    github_pr: "{repo: repository.full_name, number: pull_request.number}"
+    head: pull_request.head.sha

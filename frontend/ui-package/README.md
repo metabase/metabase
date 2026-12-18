@@ -93,10 +93,8 @@ From the repository root: `bun run build-ui-package` builds `dist/`, and `bun ru
 ## Releasing
 
 1. Run [UI Package Version Bump PR](https://github.com/metabase/metabase/actions/workflows/ui-package-version-bump-pr.yml) from `master`. Select the bump. In `0.x`, a patch must be compatible. Breaking changes and Mantine upgrades need at least a minor bump.
-2. Open the release task list from the Actions run summary. If the summary has no link, find the task in the `ui-release` namespace in Agents Platform. Agents Platform drafts the notes and opens a PR. Check the task page for the outcome and PR link.
-3. Check the version, changelog and source links in the PR. Edit the changelog if needed. Merge with the `ui-release-trigger` label. **Release UI Package** smoke-tests the tarball, publishes it to npm, and tags the merge commit. No second dispatch is needed.
-
-If the task fails or does not appear, check for an open release PR before retrying. Leave existing PRs and reviewer edits in place.
+2. Enter a changelog note to open a PR ready for review. Leave the note blank to open a draft. Replace the draft placeholder in `CHANGELOG.md` before marking the PR ready for review. If Agents Platform comments with suggested notes, check their source links before using them. You can write the notes without waiting for a comment.
+3. Check the version and changelog. Merge the approved PR with `ui-release-trigger`. **Release UI Package** smoke-tests the tarball, publishes it to npm, and tags the merge commit.
 
 Manual **Release UI Package** dispatches still support dry runs or publishing a version already committed on `master`. Stable versions publish to `latest`. Manually prepared canaries publish to `canary`.
 
@@ -110,16 +108,9 @@ The tested archive is uploaded as the `metabase-ui-<version>-<sha7>-attempt-<n>`
 
 To retry a failed automatic release, use **Re-run failed jobs** on the original run. If npm accepted the tarball but the publish job reported failure, do not retry the publish. Compare `npm view @metabase/ui@<version> dist.integrity` with the SHA-512 integrity of the tested tarball (`sha512-` followed by the base64-encoded digest). Only if they match, and the tag is absent, create the tag on the commit recorded in that run's summary.
 
-### Enable release requests
+### Enable suggested changelog notes
 
-Keep the production trigger disabled until the platform owner completes the rehearsal.
-
-1. Use a separate repository, namespace and webhook. Disable publishing and deny tag creation in the rehearsal repository. Use its repository name in the rehearsal workflow, [task](../../bin/ui-package/agents/task.yaml), [trigger](../../bin/ui-package/agents/trigger.yaml) and GitHub grants.
-2. Run one request at a time. Check that the trigger accepts a successful manual `master` run and passes its commit and bump. Check that the task can push its own branch, open a PR with only the two release files, apply both labels and mark it ready. From `0.1.1`, check that patch, minor and major produce `0.1.2`, `0.2.0` and `1.0.0` in separate runs.
-3. Replay the [0.2.0 release range](https://github.com/metabase/metabase/compare/ui-v0.1.1...7ff87b5eb854b2aef9e7620d902106d60b40d562) without giving the task the published notes or expected changes. Check the draft against the source diffs before enabling production.
-4. After rehearsal passes, configure the task and trigger in the production `ui-release` namespace. Use the existing Agents Platform credentials.
-
-The task list link is optional. To show it in the run summary, set `UI_RELEASE_TASK_LIST_URL` to the HTTPS URL for the task list.
+Keep the [trigger](../../bin/ui-package/agents/trigger.yaml) disabled in production until the platform owner tests it in a separate repository with publishing and tag creation disabled. Create the `ui-changelog` label, configure `pull_request` webhook delivery, and grant the repository to the rehearsal namespace. Check that the [task](../../bin/ui-package/agents/task.yaml) comments only on the labeled draft PR and cannot write repository contents. After the rehearsal, set up the label, event delivery, and repository grant for the production `ui-release` namespace before enabling the trigger.
 
 ### Manual first publish
 

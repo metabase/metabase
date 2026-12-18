@@ -1,5 +1,4 @@
 name: UI Package Version Bump PR
-run-name: UI Package Version Bump (${{ inputs.bump }})
 
 on:
   workflow_dispatch:
@@ -9,38 +8,69 @@ on:
         type: choice
         options: [patch, minor, major]
         required: true
+      note:
+        description: Changelog note for package consumers (leave blank to open a draft PR)
+        type: string
+        required: false
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-package-version-bump-pr
+  cancel-in-progress: false
 
 jobs:
-  submit-request:
+  bump-version:
+    if: ${{ github.repository == 'metabase/metabase' && github.ref == 'refs/heads/master' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Submit release request
-        shell: bash
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
+
+      - name: Update version and changelog
+        id: bump
+        working-directory: frontend/ui-package
         env:
           BUMP: ${{ inputs.bump }}
-          TASK_LIST_URL: ${{ vars.UI_RELEASE_TASK_LIST_URL }}
+          NOTE: ${{ inputs.note }}
         run: |
-          set -eu
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REPOSITORY" != metabase/metabase || "$GITHUB_REF" != refs/heads/master ]]; then
-            echo 'Use manual dispatch on the master branch of metabase/metabase.' >&2
-            exit 1
+          draft=false
+          if [[ "$NOTE" =~ ^[[:space:]]*$ ]]; then
+            draft=true
+            NOTE='Replace this placeholder with the release notes before marking the PR ready for review.'
           fi
-          case "$BUMP" in
-            patch|minor|major) ;;
-            *) echo 'Select a patch, minor or major bump.' >&2; exit 1 ;;
-          esac
-          url_pattern='^https://[a-zA-Z0-9.-]+(/[a-zA-Z0-9._~/%?=&+-]*)?$'
+          version=$(node ../../bin/ui-package/bump-version.mjs "$BUMP" "$NOTE")
           {
-            printf '## Request submitted\n\n'
-            printf -- "- Bump: \`%s\`\n- Source commit: \`%s\`\n\n" "$BUMP" "$GITHUB_SHA"
-            if [[ "${TASK_LIST_URL:-}" =~ $url_pattern ]]; then
-              printf 'Check the [release task list](%s) for the outcome. ' "$TASK_LIST_URL"
-            else
-              printf 'Check Agents Platform for the outcome. '
-            fi
-            printf 'Submission does not mean a pull request exists.\n\n'
-            printf 'Check for an open pull request before retrying.\n'
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "version=$version"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open release PR
+        env:
+          GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
+          VERSION: ${{ steps.bump.outputs.version }}
+          DRAFT: ${{ steps.bump.outputs.draft }}
+        run: |
+          git config user.name "Metabase Automation"
+          git config user.email "github-automation@metabase.com"
+          branch="ui-package-version-bump-$VERSION"
+          git switch -c "$branch"
+          git add frontend/ui-package/package.json frontend/ui-package/CHANGELOG.md
+          git commit -m "Release @metabase/ui $VERSION"
+          git push origin "HEAD:refs/heads/$branch"
+
+          args=()
+          body="Review the changelog before merging. Merging smoke-tests and publishes @metabase/ui@$VERSION to npm."
+          if [[ "$DRAFT" == true ]]; then
+            args+=(--draft)
+            body="Replace the placeholder in \`frontend/ui-package/CHANGELOG.md\` with release notes. Then mark this PR ready for review."$'\n\n'"$body"
+          fi
+          pr_url=$(gh pr create --base master --head "$branch" --label ui-release-trigger --label .Team/DevEx \
+            --title "Release @metabase/ui $VERSION" --body "$body" "${args[@]}")
+          echo "$pr_url"
+          if [[ "$DRAFT" == true ]] && ! gh pr edit "$pr_url" --add-label ui-changelog; then
+            echo '::warning::Could not request suggested changelog notes. Replace the placeholder in the draft PR manually.'
+          fi
