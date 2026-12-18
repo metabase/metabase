@@ -505,8 +505,13 @@
      - :schemas - map of old-schema-name -> new-schema-name
      - :tables - seq of [[{:schema s :table t} new-name] ...]
      - :columns - seq of [[{:schema s :table t :column c} new-name] ...]
-     - :name_case - \"lower\", \"exact\" or \"insensitive\", how the database reads a table name, as the `:name-case`
-       of `metabase.sql-tools.core/replace-names` describes.
+     - :name_case - how the database reads a table name:
+       - \"lower\": it folds an unquoted name to lower case and takes a quoted one as written.
+       - \"exact\": it takes every name as written.
+       With either, the keys of :tables are the names that the database stores, and each matches only the references
+       that name it.
+       - \"insensitive\": a name, quoted or not, matches a key in any case.
+       Without it, an unquoted name matches a key in any case, and a quoted one only a key written as it is.
 
    Returns modified SQL string.
 
@@ -521,10 +526,10 @@
   (protocol/replace-names parser dialect sql replacements))
 
 (defn swap-tables
-  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
-  as its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes
-  its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. A name the dialect
-  reserves is quoted in both places. A replaced table with no alias that is not in FROM or a JOIN, such as the table
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` and `:name_case` of
+  `replacements` written as its replacement, and every other character as given. A replaced table in FROM or a JOIN
+  that has no alias takes its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. A
+  name the dialect reserves is quoted in both places. A replaced table with no alias that is not in FROM or a JOIN, such as the table
   a statement writes, is given no alias, since not every dialect takes one there; no unaliased reference to a table
   of that name then takes an alias in that statement, and `orders.id` and `public.orders.id` become
   `<replacement>.id`. A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written, or becomes

@@ -54,6 +54,22 @@
     ;; Default: try using the driver name as dialect
     (name driver)))
 
+(defn driver->name-case
+  "How the database of `driver` reads a table name, as the `name_case` of
+  [[metabase.sql-parsing.core/replace-names]] takes it:
+
+  - `:lower`: it folds an unquoted name to lower case and takes a quoted one as written (Postgres).
+  - `:exact`: it takes every name as written (ClickHouse).
+  - `:insensitive`: every other driver. Whether such a database ignores case in a name depends on a setting or on the
+    collation of the server, so a name, quoted or not, matches a table in any case.
+
+  With `:lower` and `:exact`, the keys of the `:tables` replacements must be the names that the database stores."
+  [driver]
+  (case driver
+    :postgres   :lower
+    :clickhouse :exact
+    :insensitive))
+
 ;;;; Tables
 
 (defn- referenced-tables
@@ -191,13 +207,13 @@
   (sql-parsing/add-insert-clause (sql-parsing/parser backend) (driver->dialect driver) sql table-name))
 
 (defmethod sql-tools/replace-names-impl :sqlglot
-  [backend driver sql-string replacements {:keys [name-case]}]
+  [backend driver sql-string replacements _opts]
   ;; Convert map keys to list-of-pairs for JSON serialization
   ;; {:tables {{:table "a"} "b"}} -> {:tables [[{:table "a"} "b"]]}
   (let [replacements' (-> replacements
                           (update :tables #(when % (vec %)))
                           (update :columns #(when % (vec %)))
-                          (cond-> name-case (assoc :name_case (name name-case))))]
+                          (assoc :name_case (name (driver->name-case driver))))]
     (sql-parsing/replace-names (sql-parsing/parser backend) (driver->dialect driver) sql-string replacements')))
 
 (defmethod sql-tools/transpile-sql-impl :sqlglot

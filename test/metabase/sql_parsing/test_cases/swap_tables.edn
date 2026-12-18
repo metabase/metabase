@@ -926,4 +926,31 @@
    :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_o"}]
                            [{:table "staging"} {:db nil :schema nil :table "mb_s"}]
                            [{:table "extra"} {:db nil :schema nil :table "mb_e"}]]}
-   :refused      {:reason "unaliased-name-reused" :detail "orders"}}]}
+   :refused      {:reason "unaliased-name-reused" :detail "orders"}}
+
+  {:name         "with quoted names in any case, a quoted name is the table in any case"
+   :dialect      "tsql"
+   :sql          "SELECT [Orders].id, [DBO].[ORDERS].v FROM [Dbo].[Orders]"
+   :replacements {:name_case "insensitive"
+                  :tables    [[{:schema "dbo" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT [Orders].id, [ORDERS].v FROM [mb_tmp] AS [Orders]"}
+
+  {:name         "with quoted names in any case, so is the quoted name of a written table and of its qualifier"
+   :dialect      "tsql"
+   :sql          "UPDATE [Orders] SET n = 0 WHERE [ORDERS].id = 1"
+   :replacements {:name_case "insensitive"
+                  :tables    [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "UPDATE [mb_tmp] SET n = 0 WHERE [mb_tmp].id = 1"}
+
+  {:name         "without quoted names in any case, a quoted name is only the table of the same case"
+   :dialect      "tsql"
+   :sql          "SELECT [Orders].id FROM [Dbo].[Orders]"
+   :replacements {:tables [[{:schema "dbo" :table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT [Orders].id FROM [Dbo].[Orders]"}
+
+  {:name         "with unquoted names in lower case, a quoted name with capitals is not the table in lower case"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM \"Orders\", ORDERS AS o"
+   :replacements {:name_case "lower"
+                  :tables    [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "SELECT * FROM \"Orders\", mb_tmp AS o"}]}

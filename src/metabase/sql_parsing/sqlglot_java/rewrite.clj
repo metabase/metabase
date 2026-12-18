@@ -184,22 +184,24 @@
 (defn- find-table-replacement
   "The replacement for the table `[db schema table]`, most specific key shape first. Each shape is tried as written
   before it is tried part by part, so an exact key wins, and keys that differ only in the case of an unquoted part
-  answer nothing rather than one of them arbitrarily. With an `unquoted-case`, only a key that is the stored name of the
-  reference matches, see [[stored-name]]. Port of `_find_table_replacement`."
-  ([table-map db schema table quoted]
-   (find-table-replacement table-map db schema table quoted nil))
-  ([table-map db schema table quoted unquoted-case]
-   (let [[db schema table] (map #(stored-name %1 %2 unquoted-case) [db schema table] quoted)
-         shapes            [[db schema table] [nil schema table] [nil nil table]]]
-     (or (some #(not-empty (get table-map %)) shapes)
-         (when-not unquoted-case
-           (some (fn [shape]
-                   (let [matched (for [[map-key v] table-map
-                                       :when (every? true? (map part-matches? map-key shape quoted))]
-                                   v)]
-                     (when (seq matched)
-                       (if (apply = matched) (first matched) ::ambiguous))))
-                 shapes))))))
+  answer nothing rather than one of them arbitrarily. `name-case` is how the database reads a table name, as
+  [[replace-names]] describes it. With \"lower\" or \"exact\", only a key that is the stored name of the reference
+  matches, see [[stored-name]]. With \"insensitive\", a quoted part matches a key in any case, as an unquoted one does.
+  Port of `_find_table_replacement`."
+  [table-map db schema table quoted name-case]
+  (let [unquoted-case     (#{"lower" "exact"} name-case)
+        quoted            (if (= name-case "insensitive") [false false false] quoted)
+        [db schema table] (map #(stored-name %1 %2 unquoted-case) [db schema table] quoted)
+        shapes            [[db schema table] [nil schema table] [nil nil table]]]
+    (or (some #(not-empty (get table-map %)) shapes)
+        (when-not unquoted-case
+          (some (fn [shape]
+                  (let [matched (for [[map-key v] table-map
+                                      :when (every? true? (map part-matches? map-key shape quoted))]
+                                  v)]
+                    (when (seq matched)
+                      (if (apply = matched) (first matched) ::ambiguous))))
+                shapes)))))
 
 (defn- quoted-parts
   "Which parts of a table reference the query quoted, in replacement-key order.
@@ -292,10 +294,11 @@
 
 (defn- rewrite-statement
   "Port of `rewrite` and `rename_fn` in `replace_names`."
-  [stmt {:keys [schemas folded-schemas table-map column-map unquoted-case exact-parts]} dialect]
+  [stmt {:keys [schemas folded-schemas table-map column-map name-case]} dialect]
   ;; `exposed` holds what a column qualifier without a schema can name in each scope: scope -> folded name -> the
   ;; replacement, or nil, of each table or alias of that name.
   (let [exposed             (IdentityHashMap.)
+        unquoted-case       (#{"lower" "exact"} name-case)
         ;; The name under `arg` of `node`, equal for two names that refer to the same thing.
         folded-name         (fn [node arg]
                               (let [written (ast/text node arg)]
@@ -350,7 +353,7 @@
                                            (contains? (references/shadowing-cte-names table dialect)
                                                       (references/resolved-name table dialect)))
                               (usable (find-table-replacement table-map db schema table-name
-                                                              (exact-parts table "this") unquoted-case)))]
+                                                              (quoted-parts table "this") name-case)))]
             (when (empty? (ast/node-alias table))
               (expose! table (folded-name table "this") replacement))
             (when replacement
@@ -360,7 +363,7 @@
         (rename-unqualified! lock-target "this")
         (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text lock-target "catalog"))
                                                                (ast/text lock-target "db") (ast/node-name lock-target)
-                                                               (exact-parts lock-target "this") unquoted-case))]
+                                                               (quoted-parts lock-target "this") name-case))]
           (replace-table! lock-target replacement "this" dialect))))
     (doseq [column (vec (ast/find-all stmt Expressions$Column))]
       (let [column-name (ast/node-name column)
@@ -375,8 +378,8 @@
 
           (seq column-db)
           (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text column "catalog"))
-                                                                 column-db table-ref (exact-parts column "table")
-                                                                 unquoted-case))]
+                                                                 column-db table-ref (quoted-parts column "table")
+                                                                 name-case))]
             (replace-table! column replacement "table" dialect))
 
           (empty? (references/temp-table-prefix column "table"))
@@ -425,8 +428,7 @@
   (let [{:strs [schemas columns name_case]} replacements
         schemas  (or schemas {})
         context  {:schemas        schemas
-                  :unquoted-case  (#{"lower" "exact"} name_case)
-                  :exact-parts    (if (= name_case "insensitive") (constantly [false false false]) quoted-parts)
+                  :name-case      name_case
                   :folded-schemas (fold-keys (map (fn [[k v]] [[k] v]) schemas))
                   :table-map      (table-replacement-map replacements)
                   ;; (schema table column) -> new name, in the order the keys came: the first matching key wins
@@ -614,14 +616,15 @@
 (defn- statement-edits
   "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`, and an edit or a refusal for
   each lock target with a renamed name. `suffix-end` is as for [[table-edit]]."
-  [stmt table-map ^String sql token-spans inserts dialect suffix-end]
+  [stmt table-map name-case ^String sql token-spans inserts dialect suffix-end]
   (let [replaced    (vec (for [table (references/table-references stmt dialect)
                                :let  [replacement (usable (find-table-replacement
                                                            table-map
                                                            (not-empty (ast/text table "catalog"))
                                                            (ast/text table "db")
                                                            (ast/node-name table)
-                                                           (quoted-parts table "this")))]
+                                                           (quoted-parts table "this")
+                                                           name-case))]
                                :when replacement]
                            [table replacement]))
         table-name  #(ast/lower (ast/node-name %))
@@ -664,7 +667,8 @@
                                                                (not-empty (ast/text column "catalog"))
                                                                (ast/text column "db")
                                                                (ast/text column "table")
-                                                               (quoted-parts column "table")))]
+                                                               (quoted-parts column "table")
+                                                               name-case))]
                                  (qualifier-edit column replacement renamed? sql token-spans inserts dialect))
 
                                ;; A qualifier without a schema that names an aliased table names it as the alias
@@ -690,8 +694,8 @@
                          (not-located (ast/node-name target)))))))))
 
 (defn swap-tables
-  "`sql` with each table reference that [[replace-names]] would replace under the `tables` of `replacements` written
-  as its replacement, and every other character as given: `{:sql ...}`, or
+  "`sql` with each table reference that [[replace-names]] would replace under the `tables` and `name_case` of
+  `replacements` written as its replacement, and every other character as given: `{:sql ...}`, or
   `{:reason ... :reason_detail ...}` when a reference cannot be replaced in the text. Nothing in `sql` is
   reconstructed from the parsed tree: the tree only says where each name is.
 
@@ -722,6 +726,7 @@
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
   (let [table-map   (table-replacement-map replacements)
+        name-case   (get replacements "name_case")
         inserts     (statements/placeholder-cast-offsets sql dialect)
         token-spans (ast/token-spans sql dialect)
         tokens      (ast/tokenize sql dialect)
@@ -739,7 +744,7 @@
         parsed-sql  (blanked sql (mapcat identity only-parens))
         results     (vec
                      (for [stmt   (references/statements (statements/split-placeholder-casts parsed-sql dialect) dialect)
-                           result (statement-edits stmt table-map sql token-spans inserts dialect suffix-end)]
+                           result (statement-edits stmt table-map name-case sql token-spans inserts dialect suffix-end)]
                        result))
         ambiguous   (first (sort (for [[table-name aliases] (group-by first (keep :alias results))
                                        :when (< 1 (count (distinct (map second aliases))))]

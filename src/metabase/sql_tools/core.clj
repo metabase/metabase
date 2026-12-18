@@ -51,8 +51,7 @@
 (mr/def ::replace-names-opts
   "Schema for replace-names options."
   [:map {:closed true}
-   [:allow-unused? {:optional true} :boolean]
-   [:name-case {:optional true} [:maybe [:enum :lower :exact :insensitive]]]])
+   [:allow-unused? {:optional true} :boolean]])
 
 (mr/def ::simple-query-result
   "Schema for simple-query? return value."
@@ -138,13 +137,9 @@
 
    `opts` is an optional map with:
    - :allow-unused? - if true, don't error when a replacement isn't used
-   - :name-case - how the database reads a table name. The Macaw backend ignores it.
-     - `:lower` - it folds an unquoted name to lower case and takes a quoted one as written, as Postgres does.
-     - `:exact` - it takes every name as written.
-     With either, the keys of `:tables` are the names that the database stores, and each matches only the references
-     that name it.
-     - `:insensitive` - it may ignore case in every name: a name, quoted or not, matches a key in any case.
-     Without this option, an unquoted name matches a key in any case, and a quoted one only a key written as it is.
+
+   A table name in `sql-string` matches a key of `:tables` as the database of `driver` reads the name, see
+   [[metabase.sql-tools.sqlglot.core/driver->name-case]]. The Macaw backend ignores the case rule.
 
    Returns the modified SQL string.
 
@@ -296,11 +291,22 @@
   "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
   its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
   a reference cannot be replaced in the text. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the
-  reasons."
-  [driver :- :keyword
-   sql    :- :string
-   tables :- [:map-of ::table-spec ::table-replacement-value]]
-  (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql {:tables (vec tables)}))
+  reasons.
+
+  A table name matches a key of `tables` as the database of `driver` reads it, see
+  [[metabase.sql-tools.sqlglot.core/driver->name-case]], or as the `:name-case` of the options says when they have one."
+  ([driver :- :keyword
+    sql    :- :string
+    tables :- [:map-of ::table-spec ::table-replacement-value]]
+   (swap-tables driver sql tables {}))
+  ([driver              :- :keyword
+    sql                 :- :string
+    tables              :- [:map-of ::table-spec ::table-replacement-value]
+    {:keys [name-case]} :- [:map {:closed true}
+                            [:name-case {:optional true} [:enum :lower :exact :insensitive]]]]
+   (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql
+                            {:tables    (vec tables)
+                             :name_case (name (or name-case (sqlglot/driver->name-case driver)))})))
 
 (mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment :nested-comment]]
   "The comment form in `sql` that the SQL parser and some database read differently, or nil when `sql` holds none.
