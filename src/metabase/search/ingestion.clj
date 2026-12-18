@@ -189,12 +189,12 @@
   index holds for all of them."
   #{"database" "table"})
 
-(defn- own-tables-clause
-  "A where clause that selects the Tables of [[search.db/own-table-ids]] in the remote sync worktree this
-  thread works in, or nil when there are none."
+(defn- own-tables-clauses
+  "Where clauses that together select the Tables of [[search.db/own-table-ids]] in the remote sync worktree this
+  thread works in, one for each partition of their ids, so no statement exceeds the app DB's parameter limit."
   []
-  (when-let [ids (not-empty (search.db/own-table-ids (mdb/worktree-id)))]
-    [:in :this.id (vec (sort ids))]))
+  (map (fn [ids] [:in :this.id ids])
+       (mdb/select-partitions (sort (search.db/own-table-ids (mdb/worktree-id))))))
 
 (defn- worktree-items-reducible
   "The rows of the documents that the index of the remote sync worktree this thread works in holds.
@@ -203,8 +203,7 @@
   []
   (reduce u/rconcat []
           (concat (map spec-index-reducible (remove shared-search-models search.spec/search-models))
-                  (when-let [own-tables (own-tables-clause)]
-                    [(spec-index-reducible "table" own-tables)]))))
+                  (map (partial spec-index-reducible "table") (own-tables-clauses)))))
 
 (defn indexable-row?
   "Whether the row identified by `search-model` + `id` would be indexed, i.e. it satisfies the spec's `:where`.
@@ -478,12 +477,14 @@
              (when (seq (search.engine/writing-engines))
                (when (seq purge)
                  (update! [] (map (fn [id] ["table" (str id)]) purge)))
-               (when (or (seq reindex) (seq rederive))
-                 ;; These hold only the worktree's own Tables, so [[own-updates]] need not read them again.
-                 ;; Only a `[:= :this.id id]` message purges its document when it no longer resolves, so each removed
-                 ;; Table gets one of its own.
-                 (reindex! (cond-> (mapv (fn [id] ["table" [:= :this.id id]]) rederive)
-                             (seq reindex) (conj ["table" [:in :this.id reindex]]))))))))
+               ;; These hold only the worktree's own Tables, so [[own-updates]] need not read them again.
+               ;; [[reindex!]] joins its messages into one statement, so each partition of ids gets a call of its own.
+               (doseq [ids (mdb/select-partitions reindex)]
+                 (reindex! [["table" [:in :this.id ids]]]))
+               ;; Only a `[:= :this.id id]` message purges its document when it no longer resolves, so each removed
+               ;; Table gets one of its own.
+               (doseq [ids (mdb/select-partitions rederive)]
+                 (reindex! (mapv (fn [id] ["table" [:= :this.id id]]) ids)))))))
        (fn [[worktree-id] e]
          (log/errorf e "Failed to apply the default worktree's changes to Tables to the search index of worktree %d"
                      worktree-id))
@@ -505,45 +506,45 @@
 
 (defn- own-updates
   "The re-index messages `updates`, kept, in a remote sync worktree other than the default one, to the
-  documents its index holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]]."
+  documents its index holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]].
+  Returns the messages and a predicate that keeps only the documents the worktree's index holds."
   [updates]
   (if-not (mdb/non-default-worktree?)
-    updates
-    ;; with no Table of its own, the worktree gets a clause that no row satisfies
-    (let [own (delay (or (own-tables-clause) [:= 0 1]))]
-      (keep (fn [[search-model where-clause :as message]]
-              (cond
-                ;; Narrowed to the worktree's own Tables, a message for any other Table purges the worktree's document
-                ;; of it, which a Table that loses its settings rows no longer needs.
-                (= "table" search-model)            [search-model [:and where-clause @own]]
-                (shared-search-models search-model) nil
-                :else                               message))
-            updates))))
+    [updates (constantly true)]
+    ;; The worktree's own Tables can be too many for one `IN` list, so they filter the documents, not the statement.
+    (let [own (delay (into #{} (map str) (search.db/own-table-ids (mdb/worktree-id))))]
+      [(remove (fn [[search-model]] (and (shared-search-models search-model) (not= "table" search-model))) updates)
+       (fn [{:keys [model id]}]
+         (or (not= "table" model) (contains? @own (str id))))])))
 
 (defn- reindex!
   "Re-index the documents the re-index messages `updates` select, and purge the ones that no longer resolve.
-  Takes `updates` as they are, without narrowing them to the documents this thread's worktree index holds."
-  [updates]
-  (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
-                                (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
-                              ;; [[own-updates]] can leave no messages, so start from an empty collection
-                              (reduce u/rconcat [])
-                              query->documents)
-        passed-documents (map extract-model-and-id updates)
-        ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
-        ;; consumes it.
-        indexed-pairs    (into #{} (map (juxt :model (comp str :id))) documents)
-        ;; Only `:this.id` selectors name a document here, so this diff never purges documents reached through a
-        ;; relationship or keyed by a compound id.
-        ;; Deletes enumerate those up front instead, see [[metabase.search.core/cascading-documents]] and [[tombstone]].
-        to-delete        (remove indexed-pairs passed-documents)]
-    (update! documents to-delete)
-    (update-worktree-tables! (table-ids indexed-pairs) (table-ids to-delete))))
+  Indexes only the documents that `keep?` accepts; the others, when a message names them, are purged.
+  Otherwise takes `updates` as they are, without narrowing them to the documents this thread's worktree index holds."
+  ([updates]
+   (reindex! updates (constantly true)))
+  ([updates keep?]
+   (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
+                                 (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
+                               ;; [[own-updates]] can leave no messages, so start from an empty collection
+                               (reduce u/rconcat [])
+                               query->documents
+                               (eduction (filter keep?)))
+         passed-documents (map extract-model-and-id updates)
+         ;; Keep only [model id] pairs, not whole documents; the eduction replays the streaming query when update!
+         ;; consumes it.
+         indexed-pairs    (into #{} (map (juxt :model (comp str :id))) documents)
+         ;; Only `:this.id` selectors name a document here, so this diff never purges documents reached through a
+         ;; relationship or keyed by a compound id, nor one that `keep?` rejects under an `:in` selector.
+         ;; Deletes enumerate those up front instead, see [[metabase.search.core/cascading-documents]] and [[tombstone]].
+         to-delete        (remove indexed-pairs passed-documents)]
+     (update! documents to-delete)
+     (update-worktree-tables! (table-ids indexed-pairs) (table-ids to-delete)))))
 
 (defn- ingest-updates!
   "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve."
   [updates]
-  (reindex! (own-updates updates)))
+  (apply reindex! (own-updates updates)))
 
 ;; Each chunk's survivor check and re-index are statements of their own, so their `IN` lists stay this size however
 ;; many documents the delete reached.

@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.query :as mdb.query]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.core]
@@ -388,6 +389,34 @@
         (finally
           (remove-method search.engine/update! ::no-worktree-index)
           (remove-method search.engine/delete! ::no-worktree-index))))))
+
+(deftest ^:synchronized own-tables-in-partitions-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {table-1 :id} {:db_id (mt/id) :name "worktree_partition_1"}
+                     :model/Table {table-2 :id} {:db_id (mt/id) :name "worktree_partition_2"}]
+        ;; every read of the worktree's own Tables then spans several statements
+        (with-redefs [mdb.query/select-partition-size 1]
+          (do-with-worktree-index!
+           (fn [_worktree-id]
+             (mt/with-temp [:model/TableUserSettings {settings-1 :id} {:table_id table-1 :display_name "Partition 1"}
+                            :model/TableUserSettings {settings-2 :id} {:table_id table-2 :display_name "Partition 2"}]
+               (written! :model/TableUserSettings settings-1)
+               (written! :model/TableUserSettings settings-2)
+               (let [wt-index  (search.index/active-table)
+                     table-ids #(into #{} (filter (ids [table-1 table-2])) (indexed-ids wt-index "table"))]
+                 (testing "a worktree build holds every own Table across partitions"
+                   (search/build-worktree-index!)
+                   (is (= (ids [table-1 table-2]) (into #{} (filter (ids [table-1 table-2]))
+                                                        (indexed-ids (search.index/active-table) "table")))))
+                 (testing "main's change to several own Tables reaches the worktree across partitions"
+                   (mdb/with-default-worktree-scope
+                     (t2/update! :model/Table :id [:in [table-1 table-2]] {:description "partitioned"})
+                     (search/bulk-update! (t2/select :model/Table :id [:in [table-1 table-2]])))
+                   (is (=? {:description "partitioned"} (display-data (search.index/active-table) "table" table-1)))
+                   (is (=? {:description "partitioned"} (display-data (search.index/active-table) "table" table-2)))
+                   (is (= (ids [table-1 table-2]) (table-ids)))))))))))))
 
 (deftest shared-search-models-test
   (testing "the search models every worktree shares are those whose model is not scoped to a worktree"
