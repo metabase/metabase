@@ -54,6 +54,26 @@
     ;; Default: try using the driver name as dialect
     (name driver)))
 
+(defn driver->name-case
+  "How the database of `driver` reads a table name, as the `name_case` of
+  [[metabase.sql-parsing.core/replace-names]] takes it, or nil for the default:
+
+  - `:lower`: it folds an unquoted name to lower case and takes a quoted one as written (Postgres).
+  - `:exact`: it takes every name as written (ClickHouse).
+  - `:insensitive`: by default it ignores case in a name, quoted or not: SQL Server under its default collation, and
+    Redshift unless `enable_case_sensitive_identifier` is on.
+  - nil, for every other driver: an unquoted name matches a table in any case, and a quoted one only as written, since
+    on these databases two names that differ only in case can name two tables.
+
+  With `:lower` and `:exact`, the keys of the `:tables` replacements must be the names that the database stores."
+  [driver]
+  (case driver
+    :postgres   :lower
+    :clickhouse :exact
+    :sqlserver  :insensitive
+    :redshift   :insensitive
+    nil))
+
 ;;;; Tables
 
 (defn- referenced-tables
@@ -191,13 +211,14 @@
   (sql-parsing/add-insert-clause (sql-parsing/parser backend) (driver->dialect driver) sql table-name))
 
 (defmethod sql-tools/replace-names-impl :sqlglot
-  [backend driver sql-string replacements {:keys [unquoted-case]}]
+  [backend driver sql-string replacements _opts]
   ;; Convert map keys to list-of-pairs for JSON serialization
   ;; {:tables {{:table "a"} "b"}} -> {:tables [[{:table "a"} "b"]]}
-  (let [replacements' (-> replacements
-                          (update :tables #(when % (vec %)))
-                          (update :columns #(when % (vec %)))
-                          (cond-> unquoted-case (assoc :unquoted_case (name unquoted-case))))]
+  (let [name-case     (driver->name-case driver)
+        replacements' (cond-> (-> replacements
+                                  (update :tables #(when % (vec %)))
+                                  (update :columns #(when % (vec %))))
+                        name-case (assoc :name_case (name name-case)))]
     (sql-parsing/replace-names (sql-parsing/parser backend) (driver->dialect driver) sql-string replacements')))
 
 (defmethod sql-tools/transpile-sql-impl :sqlglot

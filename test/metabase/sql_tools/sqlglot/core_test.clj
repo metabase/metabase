@@ -52,3 +52,37 @@
       (testing "Valid query returns empty error set"
         (is (= #{}
                (sql-tools/validate-query-impl (sql-tools/sqlglot-backend) driver/*driver* query)))))))
+
+;;;; table name case per driver
+
+(defn- replaced
+  "`sql` after [[sql-tools/replace-names]] on the SQLGlot backend for `driver` replaced `dbo.orders` with `copy`."
+  [driver sql]
+  (sql-tools/replace-names-impl (sql-tools/sqlglot-backend) driver sql
+                                {:tables {{:schema "dbo" :table "orders"} {:schema "ws" :table "copy"}}}
+                                {:allow-unused? true}))
+
+(defn- swapped
+  "`sql` after [[sql-tools/swap-tables]] for `driver` replaced `dbo.orders` with `copy`."
+  [driver sql]
+  (:sql (sql-tools/swap-tables driver sql {{:schema "dbo" :table "orders"} {:schema "ws" :table "copy"}})))
+
+(deftest ^:parallel quoted-table-name-case-by-driver-test
+  (testing "a database that ignores case in a quoted name by default matches a quoted name in any case"
+    (doseq [[driver sql] [[:sqlserver "SELECT * FROM [Dbo].[Orders]"]
+                          [:redshift "SELECT * FROM \"Dbo\".\"Orders\""]]]
+      (testing driver
+        (is (re-find #"copy" (replaced driver sql)))
+        (is (re-find #"copy" (swapped driver sql))))))
+  (testing "a database that keeps the case of a quoted name matches a quoted name only as written"
+    (doseq [[driver sql] [[:h2 "SELECT * FROM \"Dbo\".\"Orders\""]
+                          [:snowflake "SELECT * FROM \"Dbo\".\"Orders\""]
+                          [:mysql "SELECT * FROM `Dbo`.`Orders`"]]]
+      (testing driver
+        (is (not (re-find #"copy" (replaced driver sql))))
+        (is (not (re-find #"copy" (swapped driver sql)))))))
+  (testing "an unquoted name matches in any case on every driver"
+    (doseq [driver [:sqlserver :redshift :h2 :snowflake :mysql]]
+      (testing driver
+        (is (re-find #"copy" (replaced driver "SELECT * FROM DBO.ORDERS")))
+        (is (re-find #"copy" (swapped driver "SELECT * FROM DBO.ORDERS")))))))

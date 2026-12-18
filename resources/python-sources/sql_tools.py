@@ -548,9 +548,14 @@ def _stored_name(name, quoted, unquoted_case):
     return name
 
 
-def _find_table_replacement(table_map, db, schema, table, quoted, unquoted_case=None):
+def _find_table_replacement(table_map, db, schema, table, quoted, name_case=None):
     """The replacement in `table_map` for the reference `db.schema.table`, whose parts were `quoted` as given, or
-    None. With an `unquoted_case`, only a key that is the stored name of the reference matches, see `_stored_name`."""
+    None. `name_case` is how the database reads a table name, as `replace_names` describes it. With "lower" or "exact",
+    only a key that is the stored name of the reference matches, see `_stored_name`. With "insensitive", a quoted part
+    matches a key in any case, as an unquoted one does."""
+    unquoted_case = name_case if name_case in ("lower", "exact") else None
+    if name_case == "insensitive":
+        quoted = (False, False, False)
     if unquoted_case:
         db, schema, table = (_stored_name(part, was_quoted, unquoted_case)
                              for part, was_quoted in zip((db, schema, table), quoted))
@@ -660,9 +665,11 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
             - tables: list of [[{schema?, table}, new_name], ...]. A key without a schema matches the table in any
               schema, and a key with the schema "" only a reference written without one.
             - columns: list of [[{schema?, table?, column}, new_name], ...]
-            - unquoted_case: "lower" or "exact", how the database reads an unquoted table name (see `_stored_name`).
-              The keys of `tables` are then stored names, and match only the references that name them. Without it, an
-              unquoted name matches a key in any case.
+            - name_case: how the database reads a table name. "lower" when it folds an unquoted name to lower case
+              and takes a quoted one as written, "exact" when it takes every name as written: the keys of `tables`
+              are then stored names, and match only the references that name them (see `_stored_name`).
+              "insensitive" when it may ignore case in every name: a name, quoted or not, matches a key in any case.
+              Without it, an unquoted name matches a key in any case, and a quoted one only a key written as it is.
         dialect: SQL dialect string
 
     Returns:
@@ -678,7 +685,8 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     replacements = json.loads(replacements_json)
     schemas = replacements.get("schemas") or {}
     table_map = _table_map(replacements)
-    unquoted_case = replacements.get("unquoted_case")
+    name_case = replacements.get("name_case")
+    unquoted_case = name_case if name_case in ("lower", "exact") else None
     # Columns: (schema, table, column) -> new name. `table` is None for a key that matches any table.
     column_map = {(key.get("schema"), key.get("table"), key["column"]): new_name
                   for key, new_name in replacements.get("columns") or []}
@@ -740,7 +748,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 replacement = None
                 if db or schema or resolved_name(node, dialect) not in shadowing_cte_names(node, dialect):
                     replacement = _find_table_replacement(
-                        table_map, db, schema, table, _quoted_parts(node, "this"), unquoted_case
+                        table_map, db, schema, table, _quoted_parts(node, "this"), name_case
                     )
                 if not node.alias:
                     expose(node, folded_name(node, "this"), replacement)
@@ -755,7 +763,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # It may name an alias, a nested column or a T-SQL temp table instead, which is left alone.
                 if table and node.db:
                     replacement = _find_table_replacement(
-                        table_map, node.catalog or None, node.db, table, _quoted_parts(node, "table"), unquoted_case
+                        table_map, node.catalog or None, node.db, table, _quoted_parts(node, "table"), name_case
                     )
                     if replacement:
                         _replace_table(node, replacement, "catalog", "db", "table", dialect)
@@ -791,7 +799,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
             else:
                 replacement = _find_table_replacement(
                     table_map, lock_target.catalog or None, lock_target.db, lock_target.name,
-                    _quoted_parts(lock_target, "this"), unquoted_case
+                    _quoted_parts(lock_target, "this"), name_case
                 )
                 if replacement:
                     _replace_table(lock_target, replacement, "catalog", "db", "this", dialect)
@@ -967,8 +975,8 @@ def _table_alias(identifier, written, dialect):
 
 def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     """
-    `sql` with each table reference that `replace_names` would replace under the `tables` of `replacements_json`
-    written as its replacement, and every other character as given.
+    `sql` with each table reference that `replace_names` would replace under the `tables` and `name_case` of
+    `replacements_json` written as its replacement, and every other character as given.
 
     Returns JSON: `{"sql": ...}`, or `{"reason": ..., "reason_detail": ...}` when a reference cannot be replaced in
     the text. Nothing in `sql` is reconstructed from the parsed tree: the tree only says where each name is.
@@ -1011,6 +1019,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     if replacements.get("schemas") or replacements.get("columns"):
         raise ValueError("swap_tables replaces tables only")
     table_map = _table_map(replacements)
+    name_case = replacements.get("name_case")
     inserts = _placeholder_cast_offsets(sql, dialect)
     tokens = list(sqlglot.tokenize(sql, read=dialect))
     tokens_by_start = {token.start: token for token in tokens}
@@ -1027,7 +1036,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         replaced = []
         for table in table_references(ast, dialect):
             replacement = _find_table_replacement(
-                table_map, table.catalog or None, table.db, table.name, _quoted_parts(table, "this")
+                table_map, table.catalog or None, table.db, table.name, _quoted_parts(table, "this"), name_case
             )
             if replacement:
                 replaced.append((table, replacement))
@@ -1073,7 +1082,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
             name = column.table.lower()
             if column.db:
                 replacement = _find_table_replacement(
-                    table_map, column.catalog or None, column.db, column.table, _quoted_parts(column, "table")
+                    table_map, column.catalog or None, column.db, column.table, _quoted_parts(column, "table"),
+                    name_case,
                 )
                 if not replacement:
                     continue

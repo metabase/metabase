@@ -19,6 +19,7 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.settings :as sql-tools.settings]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [next.jdbc]
    [toucan2.core :as t2])
@@ -214,6 +215,32 @@
                                           " WHERE NOT (" schema ".order.id = 1 AND \"order\".name = 'abc')")))))
             (testing "control: an expectation that the input's row violates fails"
               (is (= :failed (status (str "SELECT * FROM " schema ".order WHERE " schema ".ORDER.id = 1")))))))))))
+
+(deftest run-transform-test-reads-a-quoted-table-name-in-another-case-test
+  (testing "on SQL Server, which ignores case in a quoted name, a transform that quotes its input in another case reads
+           the input test data"
+    (mt/test-driver :sqlserver
+      (let [mp                            (mt/metadata-provider)
+            {schema :schema, table :name} (lib.metadata/table mp (mt/id :people))
+            [schema' table']              (map u/upper-case-en [schema table])]
+        (testing "control: the name is written in another case than the stored one"
+          (is (not= table table')))
+        (doseq [[form sql] {"unquoted" (str "SELECT id, name FROM " schema' "." table')
+                            "quoted"   (str "SELECT id, name FROM [" schema' "].[" table' "]")}]
+          (testing form
+            (mt/with-temp [:model/Transform transform
+                           {:source {:type :query :query (lib/native-query mp sql)}
+                            :target {:type "table" :schema schema :name "people_summary" :database (mt/id)}}]
+              (let [status (fn [where]
+                             (:status (run-test! schema table transform one-row
+                                                 [{:type :empty :name "check"
+                                                   :sql  (str "SELECT * FROM "
+                                                              (data-testing.test-util/qualified schema "people_summary")
+                                                              " WHERE " where)}])))]
+                (testing "the output holds the input's row only"
+                  (is (= :passed (status "NOT (id = 1 AND name = 'abc')"))))
+                (testing "control: an expectation that the input's row violates fails"
+                  (is (= :failed (status "id = 1"))))))))))))
 
 (deftest run-transform-test-input-sql-runs-as-written-test
   (testing "an input written in lower case with a comment fills its table with the rows that SQL returns"
