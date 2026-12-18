@@ -94,9 +94,14 @@
   has no used password (`used-password?`). [[sso-only-user?]] also counts a User that the LDAP directory finds."
   [sso-source     :- [:maybe [:or :keyword :string]]
    used-password? :- :boolean]
-  (boolean (and (some? sso-source)
-                (sso.settings/sso-source-enabled? sso-source)
-                (not used-password?))))
+  (and (sso.settings/sso-source-enabled? sso-source)
+       (not used-password?)))
+
+(mu/defn forced-reset-emails-link? :- :boolean
+  "Whether a password reset that an admin forces emails a reset link to a User with `sso-source`. A User whose SSO
+  provider is enabled gets none, also when they have used a password: the link would let them bypass the provider."
+  [sso-source :- [:maybe [:or :keyword :string]]]
+  (not (sso.settings/sso-source-enabled? sso-source)))
 
 (mu/defn sso-only-user? :- :boolean
   "Whether the User with `user-id`, `email` and `sso-source` signs in only through SSO: their SSO provider is enabled

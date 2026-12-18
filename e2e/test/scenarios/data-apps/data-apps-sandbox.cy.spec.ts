@@ -33,9 +33,18 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "window-open",
       "alert",
       "history",
-      "keydown-listener",
+      "paste-listener",
       "websocket",
       "sendbeacon",
+      "link-click",
+    ];
+
+    const ALLOWED_PROBE_IDS = [
+      "keydown-listener",
+      "composition-listener",
+      "click",
+      "request-submit",
+      "adopted-stylesheets",
     ];
 
     it("blocks dangerous globals, strips innerHTML, gates XHR, and blocks cross-origin fetch but permits allowed_hosts", () => {
@@ -56,6 +65,10 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
             "have.text",
             "blocked",
           );
+        });
+
+        ALLOWED_PROBE_IDS.forEach((id) => {
+          cy.findByTestId(`probe-${id}`).should("have.text", "not blocked");
         });
 
         cy.findByTestId("probe-innerhtml").should("have.text", "stripped");

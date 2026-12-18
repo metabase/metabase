@@ -2,12 +2,8 @@
   "Schemas for the `fingerprint` a Field carries: the summary statistics the analysis stage computes from a sample of
   its values.
 
-  Every map in here is deliberately open. A fingerprint is not something anybody sends us -- it is written by sync,
-  stored in the app DB, and read back by whatever version happens to be running later, so a row can easily hold stats
-  an older (or newer) version of this schema does not name, and rejecting one would make the whole column metadata map
-  it hangs off of invalid. It is provider content in the same sense `:metabase.lib.schema.metadata/column` is, and is
-  covered by the same `:lib/metadata` exception. Rather than a `:map-of`, the statistics we do know about are named
-  and typed, so a fingerprint with a nonsense *value* is still rejected."
+  Every map in here is closed: a fingerprint with a key that this schema does not name, such as a statistic of a newer
+  version, is rejected. The statistics are named and typed, so a fingerprint with a nonsense *value* is rejected too."
   (:require
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.util.malli.registry :as mr]

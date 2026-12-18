@@ -193,9 +193,14 @@
   (mt/with-temp [:model/User         {forced :id}   {}
                  :model/User         {live :id}     {}
                  :model/User         {sso-only :id} {:sso_source :google}
-                 :model/User         {granted :id}  {}
-                 :model/AuthIdentity _              {:user_id granted :provider "support-access-grant"}]
+                 :model/User         {granted :id}  {}]
     (mt/with-model-cleanup [:model/AuthIdentity :model/Session]
+      ;; A table insert skips the before-insert hook: only EE registers the validation of "support-access-grant".
+      (t2/insert! (t2/table-name :model/AuthIdentity) {:user_id     granted
+                                                       :provider    "support-access-grant"
+                                                       :provider_id (str granted "-support-access-grant")
+                                                       :created_at  [:now]
+                                                       :updated_at  [:now]})
       (doseq [user-id [forced live granted]]
         (auth-identity/set-password! user-id "old-pw-1!Abc"))
       (auth-identity/force-password-resets! [forced granted] nil)

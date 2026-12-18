@@ -176,6 +176,15 @@
                                                   "this account through SCIM, also after an admin changes it")
                                       (str (get sso-sources source source) " SSO")))))
 
+(defn- forced-reset-line
+  "What an account needs after an admin forced a password reset."
+  [{sso-source :sso_source}]
+  (str "  - Password reset forced by an admin: yes. The old password no longer works"
+       (if (sso/forced-reset-emails-link? sso-source)
+         (str ", and the person must set a new one from a reset link. `notification_channels` shows whether Metabase "
+              "can email that link")
+         ". The reset emailed no link, because the SSO method of this account is on: the person signs in with SSO")))
+
 (defn- account-lines
   "The lines of one account. Of `facts`, by user id: `group-ids`, the groups of each account; `identities`, its
   AuthIdentity rows; `reset-ids`, the accounts with a password reset that an admin forced. By other id: `groups`, the
@@ -203,8 +212,7 @@
        [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
              "reset link")])
      (when (contains? reset-ids id)
-       [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set "
-             "a new one from a reset link. `notification_channels` shows whether Metabase can email that link")])
+       [(forced-reset-line user)])
      [(two-factor-line identities)])))
 
 (defn- user-status
@@ -332,7 +340,7 @@
 (defn- duration-text
   "`minutes` as text, with the number of days or hours when it is a whole number of them."
   [minutes]
-  (let [whole (fn [n unit] (str " (" n " " unit (when (not= 1 n) "s") ")"))]
+  (let [whole (fn [n unit] (str " (" n " " (u/format-plural n unit) ")"))]
     (str minutes " minutes"
          (when (pos? minutes)
            (cond
@@ -402,18 +410,18 @@
 (defn- oidc-provider-lines
   "The lines of one OIDC provider, from its fields that are not secret. `groups` maps the id of each group to its
   name."
-  [groups {provider-key :key :keys [login-prompt enabled issuer-uri client-id client-secret group-sync] :as provider}]
+  [groups {provider-key :key :keys [login-prompt enabled issuer-uri client-id client-secret group-sync]}]
   (concat
    [(str "- " (doctor.common/quoted-name provider-key) ": " (on-off enabled)
          ", button " (doctor.common/quoted-name login-prompt)
-         ", issuer URI " (doctor.common/quoted-name issuer-uri)
+         ", issuer URI " (doctor.common/quoted-name (some-> issuer-uri doctor.common/without-url-credentials))
          ", client ID set: " (doctor.common/yes-no (boolean (seq client-id)))
          ", client secret set: " (doctor.common/yes-no (boolean (seq client-secret))))
     (str "  - Group sync: " (on-off (:enabled group-sync))
          (when (:enabled group-sync)
            (str ", group attribute " (doctor.common/quoted-name (:group-attribute group-sync)))))]
    (when (:enabled group-sync)
-     [(str "  - " (group-mappings-line groups "Its" (synced-group-mappings provider)))])))
+     [(str "  - " (group-mappings-line groups "Its" (:group-mappings group-sync)))])))
 
 (defn- sign-in-status
   "How this instance signs people in, as text for the model."

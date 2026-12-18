@@ -59,6 +59,7 @@
   database-permissions-for-user
   download-perms-level
   download-perms-levels
+  every-table-in-database-permissions-for-groups
   every-table-in-database-permissions-for-user
   every-table-in-schema-permission-for-user
   group-table-permissions
@@ -67,6 +68,7 @@
   is-data-analyst?
   permission-implications
   permissions-for-user
+  enforced-sandboxes-for-groups
   sandboxes-for-user
   with-sandboxes-for-user
   some-table-in-database-permissions-for-user
@@ -99,6 +101,7 @@
  [metabase.permissions.models.permissions
   namespace-clause
   collection-read-access-group-ids
+  collection-read-grants
   current-user-has-application-permissions?
   grant-application-permissions!
   grant-collection-read-permissions!
@@ -131,6 +134,7 @@
  [metabase.permissions.util
   PathSchema
   check-revision-numbers
+  enforced-impersonations-for-groups
   impersonated-user?
   impersonation-enforced-for-db?
   log-permissions-changes
@@ -151,6 +155,7 @@
   update-graph!]
  [metabase.permissions.published-tables
   can-access-via-collection?
+  published-table-collection-ids
   published-table-permissions
   user-has-any-published-table-permission?
   user-has-published-table-permission-for-database?])

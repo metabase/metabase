@@ -136,11 +136,13 @@
   [id {:keys [include_editable_data_model]}]
   (let [api-perm-check-fn (if include_editable_data_model
                             schema.table/check-data-model-perms
-                            api/read-check)]
-    (-> (api/check-404 (warehouse-schema-rest.db/table id))
-        api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
-        schema.table/present-table)))
+                            api/read-check)
+        hydrations        (cond-> [:db :pk_field :collection]
+                            (premium-features/any-transforms-enabled?) (conj :transform))]
+    (as-> (api/check-404 (warehouse-schema-rest.db/table id)) table
+      (api-perm-check-fn table)
+      (apply t2/hydrate table hydrations)
+      (schema.table/present-table table))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -392,7 +394,7 @@
       ;; async so as not to block the UI
       (quick-task/submit-task!
        (fn []
-         (sync/update-field-values-for-table! table))))
+         (sync/rescan-field-values-for-table! table))))
     {:status :success}))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API

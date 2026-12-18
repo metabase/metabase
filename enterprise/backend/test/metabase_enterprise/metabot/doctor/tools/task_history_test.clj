@@ -1,5 +1,6 @@
 (ns metabase-enterprise.metabot.doctor.tools.task-history-test
   (:require
+   [clj-http.fake :as http-fake]
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -10,12 +11,17 @@
    [metabase.notification.core :as notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.pulse.send :as pulse.send]
    [metabase.task-history.core :as task-history]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :notifications))
 
 (defn- run-tool [tool args]
   (mt/with-current-user (mt/user->id :crowberto)
@@ -213,6 +219,50 @@
                                       (-> rs first :task_details :ex-data :failed-handlers first :message))))
                             by-run)))))))))))
 
+(deftest notification-task-history-only-alerts-and-subscriptions-test
+  (testing "the rows of a system email, which has no run, and of the runs of other tasks do not show"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+        (let [since  (str (t/offset-date-time))
+              ids    (fn [tool args] (set (map :id (rows (run-tool tool (assoc args :since since :limit 100))))))
+              all    #(ids doctor.task-history/task-history-tool {:task ["notification-send" "channel-send"]})
+              sends  #(ids doctor.task-history/notification-task-history-tool %)
+              added! (fn [send!] (let [before (all)] (send!) (set/difference (all) before)))
+              record #(record-send! "notification-send" {:notification_id 42})
+              alert  (added! #(task-history/with-task-run {:run_type :alert :entity_type :card :entity_id 7
+                                                           :notification_id 42}
+                                (record)))
+              sub    (added! #(task-history/with-task-run {:run_type :subscription :entity_type :dashboard :entity_id 7
+                                                           :notification_id 42}
+                                (record)))
+              sync   (added! #(task-history/with-task-run {:run_type :sync :entity_type :database :entity_id (mt/id)}
+                                (record)))
+              system (notification.tu/with-temp-notification
+                       [n {:notification {:payload_type :notification/system-event}
+                           :handlers     [@notification.tu/default-email-handler]}]
+                       (with-redefs [channel/render-notification (constantly [{:message "stub"}])
+                                     channel/send!               (constantly nil)]
+                         (added! #(notification/send-notification!
+                                   (assoc n :payload {:event_info {} :event_topic :event/slack-token-invalid})
+                                   :notification/sync? true))))]
+          (testing "a system email writes the same two tasks, and task_history shows them"
+            (is (= [1 1 1 2] (map count [alert sub sync system]))))
+          (is (= (set/union alert sub) (sends {})))
+          (testing "a run_type narrows it further"
+            (is (= alert (sends {:run_type "alert"})))
+            (is (= sub (sends {:run_type "subscription"})))))))))
+
+(deftest notification-task-history-run-without-notification-id-test
+  (testing "a subscription run with no notification id, as older versions wrote it, is found by its dashboard"
+    (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+      (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Toucan board"}]
+        (task-history/with-task-run {:run_type :subscription :entity_type :dashboard :entity_id dashboard-id}
+          (record-send! "notification-send" {:notification_id 42}))
+        (let [sends #(rows (run-tool doctor.task-history/notification-task-history-tool %))]
+          (is (= [] (sends {:run_type "subscription" :notification_id 42 :entity_type "dashboard" :entity_id dashboard-id})))
+          (is (=? [{:task "notification-send" :entity_name "Toucan board" :task_details {:notification_id 42}}]
+                  (sends {:run_type "subscription" :entity_type "dashboard" :entity_id dashboard-id}))))))))
+
 (defn- send-with-channel-off!
   "Send a real alert once to `handler` with no setup of its channel, and return the rows of the alert that
   `notification_task_history` gives. The texts of the doctor tools say what such a send records, so this checks them.
@@ -250,6 +300,56 @@
                  {:task "notification-send" :status "success"}]
                 (send-with-channel-off! slack-handler {:display       :scalar
                                                        :dataset_query (mt/native-query {:query "SELECT 7 AS plovers"})})))))))
+
+(deftest notification-task-history-refused-slack-token-test
+  (testing "the email about a Slack token that Slack refuses during a send shows in the run of that send"
+    (mt/with-temporary-setting-values [slack-app-token    "xoxb-plover"
+                                       slack-token-valid? true
+                                       email-smtp-host    nil]
+      (http-fake/with-fake-routes {#"^https://slack\.com/api/.*"
+                                   (constantly {:status 200, :body (json/encode {:ok false, :error "invalid_auth"})})}
+        (let [sends (send-with-channel-off! {:channel_type :channel/slack
+                                             :recipients   [{:type    :notification-recipient/raw-value
+                                                             :details {:value "#plovers"}}]}
+                                            {:display       :scalar
+                                             :dataset_query (mt/native-query {:query "SELECT 7 AS plovers"})})
+              type-of #(or (get-in % [:task_details :notification_type])
+                           (get-in % [:task_details :original-info :notification_type]))]
+          (is (= {["notification-send" "failed" "notification/card"]          1
+                  ["channel-send" "failed" "notification/card"]               1
+                  ["notification-send" "success" "notification/system-event"] 1
+                  ["channel-send" "success" "notification/system-event"]      1}
+                 (frequencies (map (juxt :task :status type-of) sends))))
+          (is (= 1 (count (distinct (map :run_id sends))))))))))
+
+(deftest notification-task-history-subscription-with-no-slack-token-test
+  (testing (str "with no Slack app token, a dashboard subscription with a table shows success although nothing went out, "
+                "with one notification-send row for each channel, in one run")
+    (mt/with-temporary-setting-values [slack-app-token nil]
+      (notification.tu/with-notification-testing-setup!
+        (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+          (mt/with-temp [:model/Card          {card-id :id}      {:name          "Plover counts"
+                                                                  :display       :table
+                                                                  :dataset_query (mt/native-query {:query "SELECT 7 AS plovers, 2 AS nests"})}
+                         :model/Dashboard     {dashboard-id :id} {:name "Plover board"}
+                         :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id :card_id card-id}
+                         :model/Pulse         {pulse-id :id}     {:name "Plover report" :dashboard_id dashboard-id}
+                         :model/PulseCard     _                  {:pulse_id          pulse-id
+                                                                  :card_id           card-id
+                                                                  :dashboard_card_id dashcard-id
+                                                                  :position          0}
+                         :model/PulseChannel  _                  {:pulse_id     pulse-id
+                                                                  :channel_type "slack"
+                                                                  :details      {:channel "#plovers"}}
+                         :model/PulseChannel  _                  {:pulse_id     pulse-id
+                                                                  :channel_type "slack"
+                                                                  :details      {:channel "#terns"}}]
+            (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
+            (let [sends (rows (run-tool doctor.task-history/notification-task-history-tool
+                                        {:run_type "subscription" :notification_id pulse-id}))]
+              (is (= {["channel-send" "success"] 2, ["notification-send" "success"] 2}
+                     (frequencies (map (juxt :task :status) sends))))
+              (is (= 1 (count (distinct (map :run_id sends))))))))))))
 
 (deftest ^:parallel url-secrets-test
   (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"

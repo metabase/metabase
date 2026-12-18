@@ -111,13 +111,12 @@
   ;; `/C:/...`, which java.nio.file.Path rejects (#81733).
   (str (Paths/get uri)))
 
-(defn- jar-path-of-url
-  "The filesystem path of the jar that the resource at `url` is in, as for `jar:file:/app/metabase.jar!/x.yaml`. Nil
-  when the resource is not in a jar."
+(defn jar-holding
+  "Filesystem path of the jar a `jar:file:/...app.jar!/...` resource lives in, or nil for a real file."
   ^String [^URL url]
-  (let [file (.getFile url)]
-    (when-let [separator (str/index-of file ".jar!/")]
-      (code-location->path (URI. (subs file 0 (+ separator (count ".jar"))))))))
+  (let [path (.getFile url)]
+    (when-let [separator (str/index-of path "!/")]
+      (code-location->path (URI. (subs path 0 separator))))))
 
 (defn nio-fs
   "Open a fresh NIO zip filesystem for the file at `path`."
@@ -137,7 +136,7 @@
   (let [url (io/resource resource)]
     (when-not url
       (throw (FileNotFoundException. (trs "Resource does not exist."))))
-    (if-let [jar-path (jar-path-of-url url)]
+    (if-let [jar-path (jar-holding url)]
       ;; Each call opens its own filesystem ([[nio-fs]]), so that closing it cannot close the filesystem of another
       ;; reader of the same jar.
       (with-open [fs (nio-fs jar-path)]
@@ -199,6 +198,13 @@
   [path]
   (fs/relativize (fs/absolutize ".") path))
 
+(defn- keep-me-resource
+  "A resource at the root of the application: in the jar when the application runs from one."
+  ^URL []
+  (.. (Thread/currentThread)
+      getContextClassLoader
+      (getResource ".keep-me")))
+
 (defn running-from-jar?
   "Returns true iff we are running from a jar.
 
@@ -206,23 +212,15 @@
 
   More info: https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Thread.html"
   []
-  (= "jar" (.. (Thread/currentThread)
-               getContextClassLoader
-               (getResource ".keep-me")
-               getProtocol)))
+  (= "jar" (.getProtocol (keep-me-resource))))
 
 (defn get-jar-path
-  "Returns the path to the currently running jar file.
-
-  More info: https://stackoverflow.com/questions/320542/how-to-get-the-path-of-a-running-jar-file"
+  "Returns the path to the currently running jar file."
   []
   (assert (running-from-jar?) "Can only get-jar-path when running from a jar.")
-  (-> (class {})
-      (.getProtectionDomain)
-      (.getCodeSource)
-      (.getLocation)
-      (.toURI)
-      (code-location->path)))
+  ;; Not the code source of a class: for a class from a class data sharing archive (`-XX:SharedArchiveFile`) the JVM
+  ;; answers the path the jar had when the archive was dumped, and no location once no jar is at that path.
+  (jar-holding (keep-me-resource)))
 
 (defn find-in-current-jar
   "Find matching files in the current jar. See

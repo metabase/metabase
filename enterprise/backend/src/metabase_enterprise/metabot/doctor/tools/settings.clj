@@ -62,16 +62,6 @@
                     "shows it nowhere else, so do not send an admin to Admin settings for it. At most its environment "
                     "variable changes it, which on Metabase Cloud only Metabase support can set")})
 
-(defn- without-url-credentials
-  "`text` with the user name, password and query string of each URL in it removed, as they can hold a token. When a
-  URL has an `@`, the part before its last `@` is removed, also when that `@` is in the path or the query string."
-  [text]
-  (-> text
-      ;; A password can hold an `@`, a `/` or a `?` that is not escaped, so the match goes to the last `@` before a
-      ;; space or a quote.
-      (str/replace #"(?i)\b([a-z][a-z0-9+.-]*://)[^\s\"]*@" "$1")
-      (str/replace #"(?i)(\b[a-z][a-z0-9+.-]*://[^\s\"?]*)\?[^\s\"]*" "$1?[query not shown]")))
-
 (defn- plain-value?
   "Whether `value` cannot hold a secret. A custom getter can return a value of another type than its setting has."
   [value]
@@ -87,9 +77,9 @@
     (and (string? value)
          (str/blank? value))         "\"\""
     :else                            (quoting/quoted
-                                      (u.str/elide (without-url-credentials (if (string? value)
-                                                                              value
-                                                                              (json/encode value)))
+                                      (u.str/elide (doctor.common/without-url-credentials (if (string? value)
+                                                                                            value
+                                                                                            (json/encode value)))
                                                    max-value-length))))
 
 (defn- read-value
@@ -197,11 +187,15 @@
     (conj "internal")))
 
 (defn- description-text
-  "The first sentence of the English description of `setting`."
+  "The whole English description of `setting`, on one line."
   [{:keys [description]}]
-  (let [text (binding [i18n/*user-locale* "en"]
-               (str/replace (str (description)) #"\s+" " "))]
-    (u.str/elide (first (str/split text #"(?<=\.)\s" 2)) 200)))
+  (binding [i18n/*user-locale* "en"]
+    (str/replace (str (description)) #"\s+" " ")))
+
+(defn- short-description
+  "The first sentence of the [[description-text]] of `setting`, as a line shows it."
+  [setting]
+  (u.str/elide (first (str/split (description-text setting) #"(?<=\.)\s" 2)) 200))
 
 (defn- value-and-origin
   "The part of the line of a [[reading]] after the name: its value, or why the line does not show it, and its origin."
@@ -236,7 +230,7 @@
        (value-and-origin a-reading)
        (str/join (map #(str "; " %) (flags a-reading)))
        (when describe?
-         (str ". " (description-text setting)))))
+         (str ". " (short-description setting)))))
 
 (defn- haystack
   "The text that a query matches for `setting`: its name, its environment variable, its namespace and its English
@@ -262,11 +256,10 @@
   [settings k]
   (let [k (u/lower-case-en (str/trim k))]
     (if (str/starts-with? k "mb_")
-      (some-> (m/find-first (fn [[setting-name {:keys [deprecated-name]}]]
-                              (some #(= k (u/lower-case-en (setting/env-var-name %)))
-                                    (remove nil? [setting-name deprecated-name])))
-                            settings)
-              val)
+      (m/find-first (fn [{setting-name :name :keys [deprecated-name]}]
+                      (some #(= k (u/lower-case-en (setting/env-var-name %)))
+                            (remove nil? [setting-name deprecated-name])))
+                    (vals settings))
       (get settings (keyword (str/replace k #"^:" ""))))))
 
 (defn- near-names
@@ -305,12 +298,6 @@
                 (when-let [near (seq (near-names settings k))]
                   (str ". Near names: " (str/join ", " near))))))))
 
-(defn- ordered
-  "The `readings` with those that are [[not-default?]] first, else in the same order."
-  [readings]
-  (let [{is-set true not-set false} (group-by not-default? readings)]
-    (concat is-set not-set)))
-
 (defn- found-settings
   "The title of the result, the [[reading]] of each setting that it has, and the names in `ks` that are not settings
   that the tool reads."
@@ -324,7 +311,9 @@
               "The settings of this instance")
             (when query
               (str " that match " (doctor.common/quoted-name query))))
-       (ordered (cond->> (map reading (cond->> (vals settings)
+       ;; The settings that are set come first. The sort is stable, so the rest of the order stays.
+       (sort-by (complement not-default?)
+                (cond->> (map reading (cond->> (vals settings)
                                         query (filter (partial matches? (query-words query)))))
                   only-set? (filter not-default?)))
        nil])))

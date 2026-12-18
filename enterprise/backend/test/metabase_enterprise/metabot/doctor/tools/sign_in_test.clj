@@ -7,7 +7,8 @@
    [metabase.auth-identity.core :as auth-identity]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.permissions.core :as perms]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
 
@@ -33,12 +34,12 @@
     block))
 
 (defn- do-with-temp-users
-  "Call `f` with the users made from `rows`. The users exist only while `f` runs."
-  [rows f]
+  "Call `thunk` while the users made from `rows` exist."
+  [rows thunk]
   (if-let [[row & more] (seq rows)]
-    (mt/with-temp [:model/User user row]
-      (do-with-temp-users more #(f (cons user %))))
-    (f [])))
+    (mt/with-temp [:model/User _ row]
+      (do-with-temp-users more thunk))
+    (thunk)))
 
 ;;; --------------------------------------------------- user_status ----------------------------------------------------
 
@@ -59,7 +60,7 @@
      (cons {:first_name "Zeta" :last_name "Kestrel" :email "kestrel@example.com"}
            (for [i (range 11)]
              {:first_name "Kestrel" :last_name (str "Other " i) :email (str "a" i ".kestrel@example.com")}))
-     (fn [_]
+     (fn []
        (let [out (user-status "KESTREL@example.com")]
          (is (str/includes? out "(10 shown):"))
          (is (str/includes? out "- \"Zeta Kestrel\", kestrel@example.com (user id "))
@@ -72,7 +73,7 @@
     (testing "with more than 10 matching accounts, it shows 10 and says that more match"
       (do-with-temp-users
        rows
-       (fn [_]
+       (fn []
          (let [out (user-status "plover")]
            (is (str/includes? out "\"plover\" (10 shown):"))
            (is (= 10 (count (re-seq #"(?m)^- \"Plover Number \d+\", " out))))
@@ -80,7 +81,7 @@
     (testing "with exactly 10 matching accounts, it shows all and says nothing more"
       (do-with-temp-users
        (take 10 rows)
-       (fn [_]
+       (fn []
          (let [out (user-status "plover")]
            (is (str/includes? out "\"plover\" (10):"))
            (is (not (str/includes? out "More accounts match")))))))))
@@ -132,6 +133,24 @@
       (testing "it never shows the two-factor secret or the recovery codes"
         (is (not (str/includes? out "JBSWY3DPEHPK3PXP")))
         (is (not (str/includes? out "code-1")))))))
+
+(deftest user-status-forced-reset-of-an-sso-account-test
+  (mt/with-premium-features #{:sso-jwt}
+    (mt/with-temp [:model/User {user-id :id} {:first_name "Kite" :last_name "Jwt" :email "kite.jwt@example.com"
+                                              :sso_source :jwt}]
+      (auth-identity/set-password! user-id "p4ssw0rd-kite")
+      (auth-identity/force-password-resets! [user-id] (mt/user->id :crowberto))
+      (testing "while its SSO method is on, the forced reset emailed no link, so the output does not point to email"
+        (mt/with-temporary-setting-values [jwt-enabled true]
+          (let [out (user-status "kite.jwt@example.com")]
+            (is (str/includes? out (str "  - Password reset forced by an admin: yes. The old password no longer works. "
+                                        "The reset emailed no link, because the SSO method of this account is on")))
+            (is (not (str/includes? out "from a reset link")))
+            (is (not (str/includes? out "`notification_channels`"))))))
+      (testing "while its SSO method is off, the person needs a reset link"
+        (mt/with-temporary-setting-values [jwt-enabled false]
+          (is (str/includes? (user-status "kite.jwt@example.com")
+                             "must set a new one from a reset link. `notification_channels` shows")))))))
 
 (deftest user-status-two-factor-setup-not-finished-test
   (testing "an authenticator app that the person added but did not confirm is a setup that is not finished"
@@ -296,8 +315,7 @@
     (mt/with-temporary-setting-values [session-timeout nil]
       (let [out (status-out)]
         (is (str/includes? out "Session timeout: none, so no time without activity signs a person out\n"))
-        (is (str/includes? out "Max session age: 20160 minutes (14 days). A session ends this long after sign-in"))
-        (is (not (str/includes? out "until the person signs out"))))))
+        (is (str/includes? out "Max session age: 20160 minutes (14 days). A session ends this long after sign-in")))))
   (testing "the environment variable MAX_SESSION_AGE sets the max session age"
     (mt/with-temp-env-var-value! [max-session-age "1440"]
       (is (str/includes? (status-out) "Max session age: 1440 minutes (1 day). "))))
@@ -385,14 +403,15 @@
 
 (deftest sign-in-status-ldap-group-mappings-test
   (testing "the LDAP group mappings, whose keys are distinguished names and not keywords"
-    (mt/with-temporary-setting-values [ldap-host           "ldap.example.com"
-                                       ldap-user-base      "ou=people,dc=example,dc=org"
-                                       ldap-group-mappings {"cn=Admins,ou=groups,dc=example,dc=org"
-                                                            [(:id (perms/admin-group))]}]
-      (let [out (status-out)]
-        (is (str/includes? out "- LDAP: off, set up. `settings` with query \"ldap\" reads its settings"))
-        (is (str/includes? out (str "LDAP group mappings: \"cn=Admins,ou=groups,dc=example,dc=org\" -> \""
-                                    (:name (perms/admin-group)) "\"")))))))
+    (mt/with-temporary-setting-values [ldap-host      "ldap.example.com"
+                                       ldap-user-base "ou=people,dc=example,dc=org"]
+      ;; The setter ignores nil, so `with-temporary-setting-values` cannot restore a mapping that was not set.
+      (mt/with-temporary-raw-setting-values [ldap-group-mappings (json/encode {"cn=Admins,ou=groups,dc=example,dc=org"
+                                                                               [(:id (perms/admin-group))]})]
+        (let [out (status-out)]
+          (is (str/includes? out "- LDAP: off, set up. `settings` with query \"ldap\" reads its settings"))
+          (is (str/includes? out (str "LDAP group mappings: \"cn=Admins,ou=groups,dc=example,dc=org\" -> \""
+                                      (:name (perms/admin-group)) "\""))))))))
 
 (deftest sign-in-status-oidc-test
   (testing "an OIDC provider with group sync shows its fields that are not secret, and its group mappings"
@@ -418,6 +437,21 @@
             (is (not (str/includes? out "client-id-heron-123")))
             (is (not (str/includes? out "client-secret-heron-456")))))))))
 
+(deftest sign-in-status-oidc-issuer-credentials-test
+  (testing "the issuer URI of an OIDC provider does not show a password or a token"
+    (mt/with-premium-features #{:sso-oidc}
+      (mt/with-temporary-raw-setting-values [oidc-providers
+                                             (json/encode [{:key           "okta-heron"
+                                                            :login-prompt  "Sign in with Okta"
+                                                            :enabled       true
+                                                            :issuer-uri    "https://me:pw-heron@okta.example.com/a?t=tok-heron"
+                                                            :client-id     "id"
+                                                            :client-secret "secret"}])]
+        (let [out (status-out)]
+          (is (str/includes? out "issuer URI \"https://okta.example.com/a?[not shown]\""))
+          (is (not (str/includes? out "pw-heron")))
+          (is (not (str/includes? out "tok-heron"))))))))
+
 (deftest sign-in-status-saml-certificate-test
   (let [certificate (slurp "test_resources/sso/auth0-public-idp.cert")]
     (mt/with-premium-features #{:sso-saml}
@@ -432,8 +466,7 @@
             (let [out (status-out)]
               (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check this date"))
               (is (str/includes? out "when SAML sign-in fails since about that date, that new certificate"))
-              (is (str/includes? out "\"SAML response validation failed\""))
-              (is (not (str/includes? out "signs with a new one now"))))))))))
+              (is (str/includes? out "\"SAML response validation failed\"")))))))))
 
 (deftest sign-in-status-unreadable-saml-certificate-test
   (testing "a certificate that Metabase cannot read"

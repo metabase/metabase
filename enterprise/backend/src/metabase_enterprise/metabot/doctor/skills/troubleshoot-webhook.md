@@ -41,6 +41,6 @@ The webhook channel is inactive or gone
 Trap: Metabase calls the webhook from the Metabase server, not from the admin's computer. A call that works from their laptop does not prove that Metabase can reach the receiver.
 
 Docs pages for this problem:
-- configuring-metabase/webhooks.md
-- troubleshooting-guide/notifications.md
-- questions/alerts.md
+- https://www.metabase.com/docs/latest/configuring-metabase/webhooks.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/notifications.html
+- https://www.metabase.com/docs/latest/questions/alerts.html

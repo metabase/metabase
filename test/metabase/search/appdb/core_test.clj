@@ -175,9 +175,10 @@
         (tracing.tu/with-span-exporter [exporter]
           (mt/with-dynamic-fn-redefs [tracing/group-enabled? #(= % :search)]
             (is (= 2 (count (:data (search.impl/search (timing-search-context))))))
-            (is (=? {"search.query" {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
-                     "search.rank" {:search.row_count 4, :search.outcome "success"}
-                     "search.page" {:search.row_count 2, :search.outcome "success"}}
+            (is (=? {"search.query"   {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
+                     "search.rank"    {:search.row_count 4, :search.outcome "success"}
+                     "search.page"    {:search.row_count 2, :search.outcome "success"}
+                     "search.execute" {:search.row_count 2, :search.outcome "success"}}
                     (into {} (map (fn [{:keys [name attrs]}] [name (update-keys attrs keyword)]))
                           (tracing.tu/finished-spans exporter))))))))))
 

@@ -1,0 +1,7 @@
+creator_id: user@example.com
+entity_id: denormalized_00000022
+events: []
+icon: star
+name: Timeline every key
+serdes/meta:
+- model: Timeline

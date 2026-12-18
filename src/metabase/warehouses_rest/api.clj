@@ -1201,8 +1201,8 @@
         (if *rescan-values-async*
           (quick-task/submit-task!
            (fn []
-             (sync/update-field-values! (u/the-id db))))
-          (sync/update-field-values! (u/the-id db))))))
+             (sync/rescan-field-values! (u/the-id db))))
+          (sync/rescan-field-values! (u/the-id db))))))
   {:status :ok})
 
 (defn- delete-all-field-values-for-database! [database-or-id]
@@ -1238,7 +1238,9 @@
                     [:id ms/PositiveInt]]]
   (let [db (warehouses/get-database id)]
     (api/check-403 (or (:is_attached_dwh db)
-                       (perms/user-has-transforms-permission-for-database? (perms/user-info api/*current-user-id*) (:id db))
+                       (and (api/entitled-data-analyst?)
+                            (perms/user-has-transforms-permission-for-database? (perms/user-info api/*current-user-id*)
+                                                                                (:id db)))
                        (and (mi/can-write? (t2/hydrate db :can_write))
                             (mi/can-read? (t2/hydrate db :can_read)))))
     (->> (driver.u/lib-database (:id db))

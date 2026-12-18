@@ -196,6 +196,7 @@
    :security-center-email-recipients                   :show
    :security-center-severity-repeat-days               :show
    :security-center-slack-channel                      :show
+   :serialization-entity-files                         :show
    :session-timeout                                    :sign-in-status
    :settings-last-updated                              :show
    :setup-token                                        :secret

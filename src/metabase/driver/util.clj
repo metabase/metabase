@@ -446,9 +446,7 @@
                                  [:id   {:optional true} [:maybe pos-int?]]
                                  [:name {:optional true} [:maybe :string]]]]
    thunk             :- fn?]
-  (log/with-thread-context (cond-> {}
-                             id   (assoc :db-id id)
-                             name (assoc :db-name name))
+  (log/with-thread-context (u/remove-nils {:db-id id, :db-name name})
     (thunk)))
 
 (defmacro with-database-log-context
@@ -619,7 +617,10 @@
 
 (def ^:private skip-internal-features
   #{;; used intenrally during the sync process, does not really need to be hydrated
-    :metadata/table-writable-check})
+    :metadata/table-writable-check
+    :table-random-sample
+    ;; only sync checks this, for the driver itself; a client has no use for it
+    :table-statistics})
 
 (defn- feature-set
   "The set of features for which `supported?` returns truthy, minus the ones we never hydrate."

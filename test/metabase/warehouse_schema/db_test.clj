@@ -1,6 +1,7 @@
 (ns metabase.warehouse-schema.db-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
@@ -18,6 +19,9 @@
       (let [f #(update-vals (group-by :table_id (warehouse-schema.db/active-fields-for-tables table-ids))
                             (partial map :id))]
         (is (= (f) (mt/with-partition-size 2 (f))))))
+    (testing "rows in id order keep that order over partitions, also for ids given in another order"
+      (let [f #(map :id (warehouse-schema.db/fields-filter-settings (vec (reverse field-ids))))]
+        (is (= (sort field-ids) (f) (mt/with-partition-size 2 (f))))))
     (testing "maps and sets hold every row"
       (doseq [f [#(warehouse-schema.db/fields-by-ids field-ids)
                  #(warehouse-schema.db/pk-field-ids-by-table (vec table-ids))
@@ -33,7 +37,15 @@
         (let [ids [id-1 id-2 id-3 id-4 id-5]]
           (is (= 5 (warehouse-schema.db/set-fields-active! ids false)))
           (is (= 5 (mt/with-partition-size 2 (warehouse-schema.db/set-fields-active! ids true))))
-          (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids]))))))))
+          (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids])))
+          (doseq [id ids]
+            (t2/insert! :model/FieldValues {:field_id id :type :full :values ["a"]}))
+          (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))]
+            (is (= 5 (mt/with-partition-size 2
+                       (warehouse-schema.db/stamp-full-field-values-scanned! ids scanned-at))))
+            (is (= #{(t/instant scanned-at)}
+                   (into #{} (map t/instant)
+                         (t2/select-fn-set :last_scanned_at :model/FieldValues :field_id [:in ids]))))))))))
 
 (deftest fk-target-lookups-in-worktree-test
   (when config/ee-available?

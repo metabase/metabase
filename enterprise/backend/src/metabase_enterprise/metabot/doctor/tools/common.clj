@@ -70,6 +70,15 @@
   [{:keys [id name]} :- [:map [:id pos-int?] [:name :string]]]
   (str name " (id " id ")"))
 
+(mu/defn database-label :- :string
+  "The name and the id of `database`, as [[label]] gives them. A destination database of database routing has no name
+  in the output, because its name can be the value of a login attribute: only its id and the id of its router
+  database."
+  [{router-id :router_database_id :keys [id] :as database} :- [:map [:id pos-int?] [:name :string]]]
+  (if router-id
+    (str "a destination database of database routing (id " id ", router database id " router-id ")")
+    (label database)))
+
 (def ^:private max-name-length
   "The longest name that an output shows, for example of a question, a channel, a person or a group."
   100)
@@ -85,6 +94,65 @@
   [entity-name :- [:maybe :string]]
   (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
 
+(mu/defn without-url-credentials :- :string
+  "`text` with the parts of each URL in it that can hold a secret not shown: the user name and the password, and what
+  follows the first `?`, `#` or `;`. When a URL has an `@` after one of these, only its scheme shows. An `@` in the
+  path also removes the host."
+  [text :- :string]
+  (str/replace text
+               #"(?i)\b([a-z][a-z0-9+.-]*://)([^\s\"]*)"
+               (fn [[_ scheme address]]
+                 (str scheme
+                      ;; A password can hold an `@`, a `/`, a `?` or a `#` that is not escaped, and a query string can
+                      ;; hold an `@`. So with an `@` after a `?`, the text before the `?` can be the host or a part of
+                      ;; the password, and the text after the `@` can be the host or a part of a token.
+                      (if (re-find #"(?s)[?#;].*@" address)
+                        "[not shown]"
+                        (-> address
+                            (str/replace #"(?s)^.*@" "")
+                            (str/replace #"(?s)([?#;]).*" "$1[not shown]")))))))
+
+(mu/defn qualified-name :- :string
+  "The `names` of a table or a column and of what holds it, outermost first, joined with `.`, as
+  `\"schema\".\"table\"`. It leaves out a nil name, such as the schema of a table with none, and quotes each other name
+  as [[quoted-name]] does."
+  [& names :- [:* [:maybe :string]]]
+  (str/join "." (map quoted-name (remove nil? names))))
+
+(def max-candidates
+  "How many things that match a name a tool lists."
+  10)
+
+(mu/defn candidate-lines :- [:sequential :string]
+  "The lines that list `rows`, the things that match a name, when more than one matches: the heading `title`, one line
+  `- <line-fn row>` for each of the first [[max-candidates]] rows, a line when more match, and `call-again`, which tells
+  the model how to call again for one of them."
+  [title      :- :string
+   rows       :- [:sequential :map]
+   line-fn    :- ifn?
+   call-again :- :string]
+  (concat [title]
+          (for [row (take max-candidates rows)]
+            (str "- " (line-fn row)))
+          (when (> (count rows) max-candidates)
+            [(str "More than " max-candidates " match.")])
+          [call-again]))
+
+(mu/defn more-line :- [:maybe :string]
+  "The line `(N more <unit>)` when `total`, the number of items, is more than `cap`, the number shown, else nil."
+  [total :- :int
+   cap   :- pos-int?
+   unit  :- :string]
+  (when (> total cap)
+    (str "(" (- total cap) " more " unit ")")))
+
+(mu/defn capped-lines :- [:sequential :string]
+  "The first `cap` of `lines`, then a line `(N more <unit>)` when `lines` has more."
+  [lines :- [:sequential :string]
+   cap   :- pos-int?
+   unit  :- :string]
+  (into (vec (take cap lines)) (some-> (more-line (count lines) cap unit) vector)))
+
 (mu/defn format-time :- :string
   "`time` to the second, with its offset, or `not yet` when it is nil."
   [time :- [:maybe [:or (ms/InstanceOfClass OffsetDateTime) (ms/InstanceOfClass ZonedDateTime)]]]
@@ -97,39 +165,57 @@
   matches the end of many texts that do not quote the value."
   4)
 
-(defn- cut-start
-  "The index in `text`, which ends with `...`, where the earliest start of one of the `values` ends the text before the
-  `...`: a start of [[min-cut-length]] characters or more, compared with no regard to case. It is nil when there is
-  none."
-  [^String text values]
-  (let [end (- (count text) 3)]
-    (reduce (fn [found ^String value]
-              (if-let [length (some #(when (.regionMatches text true (- end ^long %) value 0 ^long %) %)
-                                    (range (min (count value) end) (dec min-cut-length) -1))]
-                (min (or found end) (- end ^long length))
-                found))
-            nil
-            values)))
+(defn- cut-span
+  "The `[start end]` of the longest start of `value` that ends `text` before its last `...`, from [[min-cut-length]]
+  characters on, compared with no regard to case. It is nil when there is none, or when `text` does not end with `...`."
+  [^String text ^String value]
+  (when (str/ends-with? text "...")
+    (let [end (- (count text) 3)]
+      (some (fn [^long length]
+              (let [start (- end length)]
+                (when (.regionMatches text true start value 0 length)
+                  [start end])))
+            (range (min (count value) end) (dec min-cut-length) -1)))))
+
+(defn- match-spans
+  "The `[start end]` of each match of `pattern` in `text`, also of the matches that overlap."
+  [^Pattern pattern ^String text]
+  (let [matcher (.matcher pattern text)]
+    (loop [from 0, spans []]
+      (if (.find matcher from)
+        (recur (inc (.start matcher)) (conj spans [(.start matcher) (.end matcher)]))
+        spans))))
+
+(defn- merge-spans
+  "The `spans` in order, with those that overlap joined to one."
+  [spans]
+  (reduce (fn [merged [start end :as span]]
+            (let [[last-start last-end] (peek merged)]
+              (if (and last-end (< start last-end))
+                (conj (pop merged) [last-start (max last-end end)])
+                (conj merged span))))
+          []
+          (sort spans)))
 
 (mu/defn redactor :- ifn?
-  "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles one pattern
+  "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles the patterns
   once, so a tool that redacts many texts with the same values calls it once. It trims each value and skips nil and
   blank values. A match ignores case and can be a part of a word, so a short value also changes the words that hold it.
 
-  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end is replaced
-  first, from [[min-cut-length]] characters on. The pattern then replaces in one pass from the start of the text, and
-  at each place it tries the longest value first. So a user name does not break up a URL that holds it, also when the
-  URL is cut, and no value matches inside an earlier `[redacted]`."
+  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end is a match
+  too, from [[min-cut-length]] characters on. Matches that overlap are replaced as one, so no part of a value stays."
   [values :- [:maybe [:sequential [:maybe :string]]]]
-  (let [values (->> values (keep u/trimmed-string) distinct (sort-by count >))]
-    (if (empty? values)
-      identity
-      (let [pattern (Pattern/compile (str/join "|" (map #(Pattern/quote %) values)) Pattern/CASE_INSENSITIVE)
-            replace #(str/replace % pattern "[redacted]")]
-        (fn [text]
-          (if-let [cut (when (str/ends-with? text "...") (cut-start text values))]
-            (str (replace (subs text 0 cut)) "[redacted]...")
-            (replace text)))))))
+  (let [values   (into [] (comp (keep u/trimmed-string) (distinct)) values)
+        ;; CASE_INSENSITIVE alone ignores the case of ASCII letters only
+        flags    (bit-or Pattern/CASE_INSENSITIVE Pattern/UNICODE_CASE)
+        patterns (mapv #(Pattern/compile (Pattern/quote %) flags) values)]
+    (fn [text]
+      ;; all matches are found in the original text, before a replacement changes it
+      (let [spans (merge-spans (concat (mapcat #(match-spans % text) patterns)
+                                       (keep #(cut-span text %) values)))]
+        (str/join "[redacted]" (map (fn [[_ end] [start _]] (subs text end start))
+                                    (cons [0 0] spans)
+                                    (concat spans [[(count text) nil]])))))))
 
 (mu/defn parse-url :- [:maybe (ms/InstanceOfClass URL)]
   "`url` as a `java.net.URL`, or nil when it is not a URL. It reads a host that `java.net.URI` refuses, such as one with

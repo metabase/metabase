@@ -11,7 +11,7 @@
    [metabase.logger.core :as logger]
    [metabase.test :as mt])
   (:import
-   (org.apache.logging.log4j Level ThreadContext)
+   (org.apache.logging.log4j CloseableThreadContext Level)
    (org.apache.logging.log4j.core Logger)
    (org.apache.logging.log4j.core.config LoggerConfig)))
 
@@ -185,17 +185,38 @@
       (is (some #(= "\t... 90 more causes cut" %) lines))
       (is (= (map #(str "cause " %) (range 8 -1 -1))
              (map #(re-find #"cause \d+" %) (rest heads))))))
-  (testing "it keeps at most 10000 characters of lines: the first and the last lines, so the innermost cause stays"
+  (testing "it keeps about 10000 characters of lines, and the first line of each exception that it keeps"
     (let [long-message (fn [i] (str/join "\n" (repeat 10 (str "cause " i " " (apply str (repeat 490 "x"))))))
           chain        (reduce (fn [cause i] (ex-info (long-message i) {} cause))
                                (ex-info (long-message 0) {})
                                (range 1 20))
           lines        (logger/exception-lines chain)]
-      (is (<= (reduce + (map count lines)) (+ 10000 30)))
-      (is (str/includes? (first lines) "cause 19 "))
-      (is (some #(str/includes? % "cause 0 ") lines))
-      (testing "it cuts the lines between them"
-        (is (not-any? #(str/includes? % "cause 5 ") lines)))))
+      ;; the lines that tell about a cut do not count: one for each of the 10 exceptions, and one for the cut causes
+      (is (<= (reduce + (map count lines)) (+ 10000 (* 11 30))))
+      (is (= (map #(str "cause " %) (cons 19 (range 8 -1 -1)))
+             (keep #(second (re-find #"ExceptionInfo: (cause \d+) " %)) lines)))
+      (is (some #(= "\t... 10 more causes cut" %) lines))
+      (testing "it cuts the other lines of the causes between"
+        (is (= 1 (count (filter #(str/includes? % "cause 5 ") lines)))))))
+  (testing "long messages of the outer exceptions do not remove a short cause near the innermost cause"
+    (let [long-message (fn [text] (str/join "\n" (repeat 10 (str text " " (apply str (repeat 600 "x"))))))
+          lines        (->> (caught "root error")
+                            (caught "Error running query for card 42")
+                            (caught (long-message "wrapper"))
+                            (caught (long-message "outer exception"))
+                            logger/exception-lines)]
+      (is (= ["outer exception" "wrapper" "Error running query for card 42" "root error"]
+             (keep #(second (re-find #"ExceptionInfo: (outer exception|wrapper|Error running query for card 42|root error)" %))
+                   lines)))
+      (is (= 20 (count (filter #(str/starts-with? % "\tat ")
+                               (drop-while #(not (str/includes? % "root error")) lines)))))))
+  (testing "a long innermost cause keeps its first line, which has its class and the start of its message"
+    (let [message   (fn [first-line] (str/join "\n" (cons first-line (repeat 9 (apply str (repeat 490 "x"))))))
+          innermost (caught (message "ERRCODE-42P01"))
+          lines     (logger/exception-lines (caught (message "outer exception") innermost))]
+      (is (= 1 (count (filter #(re-find #"^Caused by: .*ERRCODE-42P01" %) lines))))
+      (is (= 20 (count (filter #(str/starts-with? % "\tat ")
+                               (drop-while #(not (str/includes? % "ERRCODE-42P01")) lines)))))))
   (testing "an exception without causes keeps 20 frames"
     (let [lines (logger/exception-lines (caught "no cause"))]
       (is (= (+ 1 20 1) (count lines)))))
@@ -222,26 +243,54 @@
         (is (= "\tSuppressed: clojure.lang.ExceptionInfo: suppressed error" (last lines)))
         (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))))
 
+(deftest ^:parallel cut-to-max-chars-test
+  ;; each line holds 1000 characters, so at most 10 lines stay; the exceptions have the names a, b, c and d
+  (let [blocks (fn [line-counts]
+                 (mapv (fn [block-name n] (mapv #(format "%-1000s" (str block-name %)) (range n)))
+                       ["a" "b" "c" "d"]
+                       line-counts))
+        cut    (fn [line-counts]
+                 (mapv str/trim (#'logger/cut-to-max-chars (blocks line-counts))))]
+    (are [line-counts expected] (= expected (cut line-counts))
+      ;; all the lines fit
+      [4 6]     ["a0" "a1" "a2" "a3" "b0" "b1" "b2" "b3" "b4" "b5"]
+      ;; the innermost cause uses all the characters that the first lines do not use
+      [7 3 12]  ["a0" "... 6 more lines cut" "b0" "... 2 more lines cut"
+                 "c0" "... 4 more lines cut" "c5" "c6" "c7" "c8" "c9" "c10" "c11"]
+      ;; the outer exception comes after the innermost cause, and before the cause between
+      [7 3 4]   ["a0" "a1" "a2" "a3" "a4" "... 2 more lines cut" "b0" "... 2 more lines cut" "c0" "c1" "c2" "c3"]
+      ;; of the causes between, the one nearest to the innermost cause comes first
+      [3 3 3 3] ["a0" "a1" "a2" "b0" "... 2 more lines cut" "c0" "c1" "c2" "d0" "d1" "d2"]
+      ;; the innermost cause has no frames and a message of one line
+      [12 1]    ["a0" "a1" "a2" "a3" "a4" "a5" "a6" "a7" "a8" "... 3 more lines cut" "b0"]
+      ;; no causes
+      [12]      ["a0" "... 2 more lines cut" "a3" "a4" "a5" "a6" "a7" "a8" "a9" "a10" "a11"])
+    (testing "the result is not a part of a longer vector, which would keep the cut lines in memory"
+      (is (instance? clojure.lang.PersistentVector
+                     (#'logger/cut-to-max-chars (blocks [12 12])))))))
+
 (deftest ^:parallel buffer-with-test
   (let [entry  (fn [n chars] {:msg (apply str n (repeat (dec chars) "x"))})
         add    (fn [buffer entries max-entries max-chars]
                  (reduce #(#'logger/buffer-with %1 %2 max-entries max-chars) buffer entries))
+        ;; the first character of each message, oldest event first
+        firsts (fn [entries] (map #(subs (:msg (val %)) 0 1) (sort-by key entries)))
         empty* @#'logger/empty-buffer]
     (testing "it keeps at most max-entries events, newest last"
       (let [{:keys [entries chars dropped]} (add empty* (map #(entry % 10) (range 5)) 3 1000)]
-        (is (= ["2" "3" "4"] (map #(subs (:msg %) 0 1) entries)))
+        (is (= ["2" "3" "4"] (firsts entries)))
         (is (= 30 chars))
         (is (= 2 dropped))))
     (testing "it keeps at most max-chars characters of messages and exception lines"
       (let [{:keys [entries chars dropped]} (add empty* (concat (map #(entry % 10) (range 3))
                                                                 [(assoc (entry 3 10) :exception ["12345" "12345"])])
                                                  100 35)]
-        (is (= ["2" "3"] (map #(subs (:msg %) 0 1) entries)))
+        (is (= ["2" "3"] (firsts entries)))
         (is (= 30 chars))
         (is (= 2 dropped))))
     (testing "it always keeps the newest event, also when it alone is over the budget"
       (let [{:keys [entries dropped]} (add empty* [(entry 0 10) (entry 1 50)] 100 20)]
-        (is (= ["1"] (map #(subs (:msg %) 0 1) entries)))
+        (is (= ["1"] (firsts entries)))
         (is (= 1 dropped))))))
 
 (defmacro ^:private with-empty-buffer
@@ -316,30 +365,24 @@
     "metabase.task" "metabase"                     false
     'metabase.task  'metabase.task.sync            true))
 
-(defn- with-thread-context-entries
-  "Calls `thunk` with the `entries`, a map of strings, in the Log4j thread context."
-  [entries thunk]
-  (doseq [[k v] entries] (ThreadContext/put k v))
-  (try
-    (thunk)
-    (finally
-      (doseq [k (keys entries)] (ThreadContext/remove k)))))
-
 (deftest buffer-keeps-log-context-test
   (let [marker (str "buffer-keeps-log-context-test " (random-uuid))
         logged (fn [] (first (filter #(= marker (str (:msg %))) (logger/messages))))]
     (testing "an event keeps the log context that Metabase set, without the mb- prefix"
       (with-empty-buffer
-        (with-thread-context-entries {"mb-db-id" "1", "mb-db-name" "Toucans"} #(log/warn marker))
+        (with-open [_ (CloseableThreadContext/putAll {"mb-db-id" "1", "mb-db-name" "Toucans"})]
+          (log/warn marker))
         (is (= {"db-id" "1", "db-name" "Toucans"} (select-keys (:context (logged)) ["db-id" "db-name"])))))
     (testing "an event keeps no log context that other code set"
       (with-empty-buffer
-        (with-thread-context-entries {"not-metabase" "value of other code"} #(log/warn marker))
+        (with-open [_ (CloseableThreadContext/putAll {"not-metabase" "value of other code"})]
+          (log/warn marker))
         (is (some? (logged)))
         (is (not-any? #{"value of other code"} (vals (:context (logged)))))))
     (testing "the buffer cuts a long value, and counts the characters of the log context"
       (with-empty-buffer
-        (with-thread-context-entries {"mb-db-name" (apply str (repeat 1000 "x"))} #(log/warn marker))
+        (with-open [_ (CloseableThreadContext/putAll {"mb-db-name" (apply str (repeat 1000 "x"))})]
+          (log/warn marker))
         (let [entry (logged)]
           (is (= 200 (count (get-in entry [:context "db-name"]))))
           (is (<= (+ (count marker) (count "db-name") 200) (#'logger/entry-chars entry))))))))

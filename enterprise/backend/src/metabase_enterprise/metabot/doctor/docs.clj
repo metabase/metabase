@@ -110,35 +110,6 @@
   (boolean (re-matches #"> .* only available on Pro and Enterprise plans( \(only on self-hosted plans\))?\.\s*"
                        line)))
 
-(defn- included-markdown
-  "The Markdown that an `include_file` tag with `attributes` adds to the page at `path`: the included file, or only
-  its part between the `snippet` markers when the tag names a snippet. Nil when the tag does not include a Markdown
-  file of `files`. The other files that the tag includes are code samples of the SDK."
-  [files path attributes]
-  (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
-    (let [dir          (second (re-find #"^(.*/)" path))
-          snippet-name (second (re-find #"snippet=\"([^\"]+)\"" attributes))
-          text         (some-> (get files (str dir included)) yaml/split-frontmatter second)]
-      (if (and text snippet-name)
-        (second (re-find (re-pattern (str "(?s)<!-- \\[<snippet " (Pattern/quote snippet-name) ">\\] -->\n?"
-                                          "(.*?)\n?<!-- \\[<endsnippet " (Pattern/quote snippet-name) ">\\] -->"))
-                         text))
-        text))))
-
-(defn- render-liquid
-  "`text` of the page at `path` with the Liquid tags of the docs site rendered or removed. The plans blockquote says
-  that a feature needs a paid plan, so it becomes text. An `include_file` tag of a Markdown file of `files` becomes
-  the text of that file, such as the attribute tables of the embedding docs. Other tags (`raw`, YouTube videos, SDK
-  code samples) are removed."
-  [files path text]
-  ;; The other tags hold nothing that the model can use.
-  (-> text
-      (str/replace #"\{%-?\s*include_file\s([^%]*?)-?%\}"
-                   (fn [[_ attributes]] (or (included-markdown files path attributes) "")))
-      (str/replace #"\{%-?\s*include\s+plans-blockquote\.html([^%]*?)-?%\}"
-                   (fn [[_ attributes]] (render-plans-blockquote attributes)))
-      (str/replace #"\{%.*?%\}" "")))
-
 (defn- resolve-link
   "The path from the docs root of `link`, a relative link in the page at `path`: `../databases/sync.md` in
   `questions/start.md` gives `databases/sync.md`. Nil when `link` goes above the docs root."
@@ -150,13 +121,42 @@
       (= ".." part)     (when (seq parts) (recur (pop parts) more))
       :else             (recur (conj parts part) more))))
 
+(defn- included-markdown
+  "The Markdown that an `include_file` tag with `attributes` adds to the page at `path`: the included file, or only
+  its part between the `snippet` markers when the tag names a snippet. Nil when the tag does not include a Markdown
+  file of `files`. The other files that the tag includes are code samples of the SDK."
+  [files path attributes]
+  (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
+    (let [snippet-name (second (re-find #"snippet=\"([^\"]+)\"" attributes))
+          text         (some-> (get files (resolve-link path included)) yaml/split-frontmatter second)]
+      (if (and text snippet-name)
+        (second (re-find (re-pattern (str "(?s)<!-- \\[<snippet " (Pattern/quote snippet-name) ">\\] -->\n?"
+                                          "(.*?)\n?<!-- \\[<endsnippet " (Pattern/quote snippet-name) ">\\] -->"))
+                         text))
+        text))))
+
+(defn- render-liquid
+  "`text` of the page at `path` with the Liquid tags of the docs site rendered or removed. The plans blockquote says
+  that a feature needs a paid plan, so it becomes text. An `include_file` tag of a Markdown file of `files` becomes
+  the text of that file, such as the attribute tables of the embedding docs. Other tags (`raw`, YouTube videos, SDK
+  code samples) are removed, and so are the marker lines that name the parts of a snippet file."
+  [files path text]
+  ;; The other tags hold nothing that the model can use.
+  (-> text
+      (str/replace #"\{%-?\s*include_file\s([^%]*?)-?%\}"
+                   (fn [[_ attributes]] (or (included-markdown files path attributes) "")))
+      (str/replace #"\{%-?\s*include\s+plans-blockquote\.html([^%]*?)-?%\}"
+                   (fn [[_ attributes]] (render-plans-blockquote attributes)))
+      (str/replace #"\{%.*?%\}" "")
+      (str/replace #"(?m)^<!-- \[<(?:end)?snippet [^\]]*\] -->\n?" "")))
+
 (defn- root-links
-  "`text` of the page at `path` with each relative link to a Markdown file, inline (`[Name](../x.md#a)`) or as a
-  reference (`[label]: ../x.md`), as the path from the docs root, and each link to a section of the same page
+  "`text` of the page at `path` with each relative link to a page (`.md` or `.html`), inline (`[Name](../x.md#a)`) or
+  as a reference (`[label]: ../x.md`), as the path from the docs root, and each link to a section of the same page
   (`[Name](#a)`) as `path#a`, so that `read_doc` accepts the links of the text that it returns."
   [path text]
   (-> text
-      (str/replace #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)((?![a-z]+:|/)[^\s)#]+\.md)(?=[#)\s]|$)"
+      (str/replace #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)((?![a-z]+:|/)[^\s)#]+\.(?:md|html))(?=[#)\s]|$)"
                    (fn [[match prefix link]]
                      (if-let [resolved (resolve-link path link)]
                        (str prefix resolved)
@@ -362,13 +362,13 @@
 (defn- index-pages
   "The index of the pages in `files`, a map of `{relative-path text}`: `{path page}`, with each page from
   [[parse-page]]. The snippets are not pages, except the snippet of an SDK type ([[sdk-type-page]]), which `read_doc`
-  reads by its page path. Such a page has `:link-only? true`: the search skips it, because the pages that include it
-  hold its text."
+  reads by its page path. The search skips a page with `:link-only? true`: the list of all the SDK types."
   [files]
   (into {}
         (keep (fn [[path text]]
                 (if-let [[type-path type-name] (sdk-type-page path)]
-                  [type-path (assoc (parse-page files type-path text type-name) :link-only? true)]
+                  ;; The list (`index`) has a heading for each type, so it would be a hit for each type name.
+                  [type-path (assoc (parse-page files type-path text type-name) :link-only? (= "index" type-name))]
                   (when-not (snippet-path? path)
                     [path (parse-page files path text nil)]))))
         files))
@@ -441,7 +441,6 @@
     (some (fn [line]
             (let [line (str/trim line)]
               (when-let [index (and (not (re-find #"^(#|```)" line))
-                                    (some terms (tokens line))
                                     (first-match-index line terms))]
                 (if (or (<= (count line) max-snippet-length) (< index 60))
                   (u/truncate line max-snippet-length)
@@ -471,26 +470,25 @@
                  {:hits [], :per-page {}}
                  sections)))
 
-(mu/defn search :- [:maybe [:sequential ::search-hit]]
+(mu/defn search :- [:sequential ::search-hit]
   "The sections that best match `query`, best first, at most [[max-hits]] and at most [[max-hits-per-page]] of one page.
   Empty when the query has no words to match."
   [query :- :string]
   (let [terms (distinct (tokens query))
         pages (docs-index)]
-    (when (seq terms)
-      (->> (vals pages)
-           (remove :link-only?)
-           (mapcat :sections)
-           (keep #(some->> (section-score % terms) (assoc % :score)))
-           (sort-by (juxt (comp - :score) :path :start))
-           top-sections
-           (mapv (fn [{:keys [path anchor title heading] :as section}]
-                   {:path    path
-                    :anchor  anchor
-                    :title   title
-                    :heading heading
-                    :url     (doc-url path anchor)
-                    :snippet (snippet (get pages path) section terms)}))))))
+    (->> (vals pages)
+         (remove :link-only?)
+         (mapcat :sections)
+         (keep #(some->> (section-score % terms) (assoc % :score)))
+         (sort-by (juxt (comp - :score) :path :start))
+         top-sections
+         (mapv (fn [{:keys [path anchor title heading] :as section}]
+                 {:path    path
+                  :anchor  anchor
+                  :title   title
+                  :heading heading
+                  :url     (doc-url path anchor)
+                  :snippet (snippet (get pages path) section terms)})))))
 
 ;;; ------------------------------------------------ Read ------------------------------------------------
 

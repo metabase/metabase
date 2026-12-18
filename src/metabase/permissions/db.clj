@@ -125,21 +125,45 @@
                             :where  [:= :pgm.user_id user-id]}
                            :i]]}))
 
+(defn- database-most-restrictive-rank-pairs-query
+  "The query of [[database-most-restrictive-rank-pairs]] on the Databases with `ids`, for the groups that the rows of
+  `groups`, a FROM item aliased `pgm` with a `group_id` column, filtered by `where`, give."
+  [groups where perm-type ids]
+  {:select   [:i.db_id [[:min :i.worst] :mn] [[:max :i.worst] :mx]]
+   :from     [[^:allow-subquery
+               {:select [[:d.id :db_id] [(worst-rank-case perm-type (conj (scope-clauses perm-type {}) [:= :p.db_id :d.id])) :worst]]
+                :from   [groups]
+                :join   [[(t2/table-name :model/Database) :d] [:in :d.id ids]]
+                :where  where}
+               :i]]
+   :group-by [:i.db_id]})
+
 (mu/defn database-most-restrictive-rank-pairs :- [:sequential [:map [:db_id :int] [:mn [:maybe :int]] [:mx [:maybe :int]]]]
   "[[most-restrictive-rank-pair]] of the scope of each of the Databases with `db-ids`, probed for all of them at once."
   [user-id   :- [:maybe ::lib.schema.id/user]
    perm-type :- ::permissions.schema/data-permission-type
    db-ids    :- [:sequential ::lib.schema.id/database]]
   (mdb/select-batched
-   (fn [ids]
-     (t2/query {:select   [:i.db_id [[:min :i.worst] :mn] [[:max :i.worst] :mx]]
-                :from     [[^:allow-subquery
-                            {:select [[:d.id :db_id] [(worst-rank-case perm-type (conj (scope-clauses perm-type {}) [:= :p.db_id :d.id])) :worst]]
-                             :from   [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
-                             :join   [[(t2/table-name :model/Database) :d] [:in :d.id ids]]
-                             :where  [:= :pgm.user_id user-id]}
-                            :i]]
-                :group-by [:i.db_id]}))
+   #(t2/query (database-most-restrictive-rank-pairs-query [(t2/table-name :model/PermissionsGroupMembership) :pgm]
+                                                          [:= :pgm.user_id user-id]
+                                                          perm-type
+                                                          %))
+   db-ids))
+
+(mu/defn groups-database-most-restrictive-rank-pairs :- [:sequential [:map [:db_id :int] [:mn [:maybe :int]] [:mx [:maybe :int]]]]
+  "[[database-most-restrictive-rank-pairs]] for the groups with `group-ids` in place of the groups of a User."
+  [group-ids :- [:set ms/PositiveInt]
+   perm-type :- ::permissions.schema/data-permission-type
+   db-ids    :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched
+   #(t2/query (database-most-restrictive-rank-pairs-query [^:allow-subquery
+                                                           {:select [[:id :group_id]]
+                                                            :from   [(t2/table-name :model/PermissionsGroup)]
+                                                            :where  [:in :id group-ids]}
+                                                           :pgm]
+                                                          nil
+                                                          perm-type
+                                                          %))
    db-ids))
 
 (defn- database-level-values-query
@@ -657,15 +681,6 @@
   "Insert the Permissions `rows`."
   [rows :- [:sequential ::permissions.schema/permissions.create]]
   (t2/insert! :model/Permissions rows))
-
-(mu/defn permission-objects-for-user
-  "The Permissions objects granted, via group membership, to the User with `user-id`."
-  [user-id :- ::lib.schema.id/user]
-  (map :object (mdb/query {:select [:p.object]
-                           :from   [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
-                           :join   [[(t2/table-name :model/PermissionsGroup) :pg] [:= :pgm.group_id :pg.id]
-                                    [(t2/table-name :model/Permissions) :p]        [:= :p.group_id :pg.id]]
-                           :where  [:= :pgm.user_id user-id]})))
 
 ;;; --------------------------------------------- PermissionsGroup ---------------------------------------------
 
@@ -1342,9 +1357,3 @@
   "The ID, visibility type, and Table ID of the Fields with `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
   (mdb/select-batched #(t2/select [:model/Field :id :visibility_type :table_id] :id [:in %]) field-ids))
-
-(mu/defn instance-by-id
-  "The instance of `model` with `id`, or nil."
-  [model :- :keyword
-   id    :- ms/PositiveInt]
-  (t2/select-one model :id id))

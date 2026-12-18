@@ -13,6 +13,7 @@
 
 (p/import-vars
  [metabase.sso.common
+  forced-reset-emails-link?
   ldap-directory-user
   sso-only-user?
   sso-source-only?

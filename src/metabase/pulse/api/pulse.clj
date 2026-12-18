@@ -291,7 +291,7 @@
   accepted and ignored."
   [id {:keys [cards] :as pulse-updates}]
   ;; Validate `:cards` up front so a bad card ref is a clean 400, not a 500. This fn is called
-  ;; directly (e.g. from the agent API), not only through the PUT endpoint whose schema already
+  ;; directly, not only through the PUT endpoint whose schema already
   ;; coerces `:cards` — without this, `check-card-read-permissions`'s `(assert (integer? card-id))`
   ;; throws a bare AssertionError (no :status-code) on a string id and surfaces as a 500.
   (when (some? cards)

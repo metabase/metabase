@@ -29,6 +29,36 @@
         (doctor.common/error-text error))
       (is (= error @seen)))))
 
+(deftest ^:parallel without-url-credentials-test
+  (doseq [[why cases]
+          {"a URL with nothing to hide does not change"
+           {"https://metabase.example.com/base" "https://metabase.example.com/base"
+            "no URL, me@example.com; a?b"       "no URL, me@example.com; a?b"}
+           "the user name and the password do not show, also when the password holds an `@` or a `/`"
+           {"https://me:pw@host.com/x"       "https://host.com/x"
+            "https://me:p@ssw0rd@host/a.git" "https://host/a.git"
+            "https://u:p/w@host.com/x"       "https://host.com/x"}
+           "the query string, the fragment and the path parameters do not show"
+           {"https://host/path?token=abc123"         "https://host/path?[not shown]"
+            "https://host/path#token=abc123"         "https://host/path#[not shown]"
+            "https://host/path;jsessionid=abc123"    "https://host/path;[not shown]"
+            "https://me:pw@host/path?a=b#token=abc1" "https://host/path?[not shown]"}
+           "with an `@` after a `?`, a `#` or a `;`, no part of a token or of a password shows"
+           {"https://host/path?email=me@example.com&token=secret"   "https://[not shown]"
+            "https://host/cb?redirect=https://a@b.com/x&sig=SECRET" "https://[not shown]"
+            "https://host/p?token=abc@def"                          "https://[not shown]"
+            "https://host/p#token=abc@def"                          "https://[not shown]"
+            "https://host/p;token=abc@def"                          "https://[not shown]"
+            "https://u:p?w@host.com/x?a=b"                          "https://[not shown]"}
+           "an `@` in the path also removes the host"
+           {"https://medium.com/@acme/post" "https://acme/post"}
+           "each URL of a text is handled on its own"
+           {"see \"https://u:pw@a.example.com\" or https://b.example.com/x?t=1 now"
+            "see \"https://a.example.com\" or https://b.example.com/x?[not shown] now"}}
+          [text expected] cases]
+    (testing why
+      (is (= expected (doctor.common/without-url-credentials text))))))
+
 (deftest ^:parallel format-time-test
   (testing "a time is shown to the second, and nil as `not yet`"
     (is (= "2026-12-01T10:15:30Z" (doctor.common/format-time #t "2026-12-01T10:15:30.123Z")))
@@ -59,6 +89,29 @@
   (testing "a value is trimmed, and it also matches a part of a word"
     (is (= "[redacted]istrator" (redact "administrator" [" admin "])))))
 
+(deftest ^:parallel redactor-overlapping-values-test
+  (testing "no part of a value stays when it overlaps with another value"
+    (is (= "login [redacted] refused" (redact "login admin-secret-pw refused" ["admin" "min-secret-pw"])))
+    (is (= "login [redacted] refused" (redact "login abcdefgh refused" ["abcd" "cdef" "efgh"]))))
+  (testing "a value that overlaps with itself is replaced whole"
+    (is (= "key [redacted] refused" (redact "key abababa refused" ["ababa"]))))
+  (testing "two values next to each other are replaced one by one"
+    (is (= "login [redacted][redacted]" (redact "login bobS3CRET" ["bob" "s3cret"])))))
+
+(deftest ^:parallel redactor-non-ascii-case-test
+  (testing "a match ignores the case of letters outside ASCII too"
+    (is (= "login [redacted] refused" (redact "login JÖRG refused" ["jörg"])))
+    (is (= "login [redacted] refused" (redact "login JÖRG-secret refused" ["jörg" "rg-secret"])))
+    (is (= "login [redacted]..." (redact "login JÖRG-SEC..." ["jörg-secret"])))))
+
+(deftest ^:parallel redactor-value-across-the-cut-test
+  (testing "a whole value that the start of another value at the cut overlaps is replaced whole"
+    (let [url "https://prod:pw@hooks.example.com/SECRET/prod"]
+      (is (= "[redacted]..." (redact (str url ":...") [url "prod:pw"]))))
+    (is (= "login [redacted]..." (redact "login admin-secret-p..." ["admin" "min-secret-pw"]))))
+  (testing "a value that holds the `...` is replaced whole"
+    (is (= "login [redacted]" (redact "login s3cret..." ["s3cret..."])))))
+
 (deftest ^:parallel redactor-cut-text-test
   (testing "at the end of a text cut with `...`, the start of a value is replaced"
     (is (= "connect to [redacted]..." (redact "connect to hooks.exa..." ["hooks.example.com"]))))
@@ -75,3 +128,37 @@
   (testing "a long value that is cut is replaced"
     (let [token (apply str (repeat 1000 "aB3+/="))]
       (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))
+
+(deftest ^:parallel capped-lines-test
+  (testing "lines over the cap end with a count of the rest"
+    (is (= ["a" "b" "(2 more tables)"] (doctor.common/capped-lines ["a" "b" "c" "d"] 2 "tables"))))
+  (testing "lines within the cap stay as they are"
+    (is (= ["a" "b"] (doctor.common/capped-lines ["a" "b"] 2 "tables")))))
+
+(deftest ^:parallel candidate-lines-test
+  (testing "the first rows, then a line when more match, then how to call again"
+    (let [rows  (mapv (fn [i] {:id i}) (range 12))
+          lines (doctor.common/candidate-lines "Things that match:" rows #(str "id " (:id %)) "Call again with the id.")]
+      (is (= "Things that match:" (first lines)))
+      (is (= doctor.common/max-candidates (count (filter #(str/starts-with? % "- ") lines))))
+      (is (= ["More than 10 match." "Call again with the id."] (take-last 2 lines)))))
+  (testing "no line about more when all are listed"
+    (is (= ["T:" "- 1" "- 2" "Again."] (doctor.common/candidate-lines "T:" [{:id 1} {:id 2}] #(str (:id %)) "Again.")))))
+
+(deftest ^:parallel more-line-test
+  (is (= "(3 more filters)" (doctor.common/more-line 13 10 "filters")))
+  (is (nil? (doctor.common/more-line 10 10 "filters"))))
+
+(deftest ^:parallel database-label-test
+  (testing "a destination database of database routing is named by its id only"
+    (is (= "a destination database of database routing (id 5, router database id 2)"
+           (doctor.common/database-label {:id 5 :name "tenant-secret" :router_database_id 2}))))
+  (is (= "Sales (id 2)" (doctor.common/database-label {:id 2 :name "Sales"}))))
+
+(deftest ^:parallel qualified-name-test
+  (is (= "\"PUBLIC\".\"ORDERS\"" (doctor.common/qualified-name "PUBLIC" "ORDERS")))
+  (is (= "\"PUBLIC\".\"ORDERS\".\"ID\"" (doctor.common/qualified-name "PUBLIC" "ORDERS" "ID")))
+  (testing "a table with no schema"
+    (is (= "\"ORDERS\"" (doctor.common/qualified-name nil "ORDERS"))))
+  (testing "a name cannot add a line or close its quotes"
+    (is (= "\"a\\nb\".\"c\\\"d\"" (doctor.common/qualified-name "a\nb" "c\"d")))))

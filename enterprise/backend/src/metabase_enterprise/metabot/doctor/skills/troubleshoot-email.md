@@ -44,8 +44,8 @@ Only one alert or subscription, or only some recipients
 - The recipient is not on the list of the alert or subscription, their address has a typo, or their user account is deactivated. `alerts_and_subscriptions` lists the email addresses of each channel, and the deactivated users of an alert.
 
 Docs pages for this problem:
-- troubleshooting-guide/cant-send-email.md
-- configuring-metabase/email.md
-- troubleshooting-guide/notifications.md
-- dashboards/subscriptions.md
-- questions/alerts.md
+- https://www.metabase.com/docs/latest/troubleshooting-guide/cant-send-email.html
+- https://www.metabase.com/docs/latest/configuring-metabase/email.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/notifications.html
+- https://www.metabase.com/docs/latest/dashboards/subscriptions.html
+- https://www.metabase.com/docs/latest/questions/alerts.html

@@ -74,15 +74,14 @@
       (is (not (str/includes? (channels-out) "Custom SMTP server"))))))
 
 (deftest notification-channels-slack-test
-  (testing (str "with no Slack app token, it says that a send with a chart fails, and with which error, and that a "
-                "message of text only shows a success")
+  (testing (str "with no Slack app token, it says that an alert with a chart fails, and with which error, and that "
+                "a subscription and an alert of text only show a success")
     (mt/with-temporary-setting-values [slack-app-token nil]
       (let [out (channels-out)]
-        (is (str/includes? out (str "- Slack app token set: no. Metabase sends no Slack message. A send of an alert or "
-                                    "a dashboard subscription whose Slack message has a chart or a table fails: its "
-                                    "notification-send row has the error \"Slack is not connected: no Slack app "
-                                    "token is set\"")))
-        (is (str/includes? out "A Slack message of text only, such as an alert on a single number, shows a successful")))))
+        (is (str/includes? out (str "- Slack app token set: no. Metabase sends no Slack message. An alert whose Slack "
+                                    "message has a chart or a table fails: its notification-send row has the error "
+                                    "\"Slack is not connected: no Slack app token is set\"")))
+        (is (str/includes? out "A dashboard subscription, or an alert whose Slack message is text only, such as a single number, shows a successful")))))
   (testing "after a Disconnect, which stores the token as refused, it does not say that Slack refused a token"
     (mt/with-temporary-setting-values [slack-app-token nil slack-token-valid? false]
       (is (not (str/includes? (channels-out) "Slack refused the token")))))
@@ -220,8 +219,7 @@
 (deftest alerts-and-subscriptions-subscription-test
   (mt/with-temp [:model/Channel               {hook-id :id}     {:name    "Puffin hook"
                                                                  :type    :channel/http
-                                                                 :details {:url "https://hooks.example.com"
-                                                                           :auth-method "none"}}
+                                                                 :details hook-details}
                  :model/Dashboard             {dash-id :id}     {:name "Puffin dashboard"}
                  :model/Pulse                 {pulse-id :id}    {:name          "Puffin report"
                                                                  :dashboard_id  dash-id

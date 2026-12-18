@@ -75,9 +75,8 @@ export function MetricsFilterPillPopover({
                 {(metricCount ?? 0) > 1 && (
                   <Badge
                     circle
-                    color="core-filter"
-                    // override background from Badge.config.tsx
-                    styles={{ root: { background: "var(--badge-bg)" } }}
+                    c="core-filter"
+                    bg="button-light-filter-default"
                     ml="xxs"
                     variant="light"
                   >

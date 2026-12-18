@@ -154,6 +154,10 @@ export const TOOL_MESSAGES = {
     active: () => t`Retrieving table metadata`,
     done: () => t`Retrieved table metadata`,
   },
+  filter_status: {
+    active: () => t`Reading the filter settings`,
+    done: () => t`Read the filter settings`,
+  },
   instance_status: {
     active: () => t`Reading the instance status`,
     done: () => t`Read the instance status`,
@@ -167,6 +171,10 @@ export const TOOL_MESSAGES = {
   notification_task_history: {
     active: () => t`Reading the notification history`,
     done: () => t`Read the notification history`,
+  },
+  permission_status: {
+    active: () => t`Reading the permissions`,
+    done: () => t`Read the permissions`,
   },
   question_status: {
     active: () => t`Reading the question status`,
@@ -197,6 +205,10 @@ export const TOOL_MESSAGES = {
             `Read ${count} resources`,
             count,
           ),
+  },
+  read_task_logs: {
+    active: () => t`Reading the task logs`,
+    done: () => t`Read the task logs`,
   },
   run_dashboard_card: {
     active: () => t`Running a dashboard card`,

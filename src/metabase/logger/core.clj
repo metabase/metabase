@@ -14,7 +14,8 @@
    [metabase.config.core :as config]
    [metabase.global-system.system :as system]
    ;; no alias: `log` is clojure.tools.logging here
-   [metabase.util.log])
+   [metabase.util.log]
+   [metabase.util.string :as u.str])
   (:import
    (java.lang AutoCloseable)
    (org.apache.commons.lang3.exception ExceptionUtils)
@@ -74,9 +75,11 @@
   20)
 
 (def ^:private empty-buffer
-  "A log buffer with no events: the events from oldest to newest, the number of characters that they hold, and how
-  many events went out of the buffer since the process started."
-  {:entries clojure.lang.PersistentQueue/EMPTY, :chars 0, :dropped 0})
+  "A log buffer with no events: a map from the number of each event to the event, the number of characters that the
+  events hold, and how many events went out of the buffer since the process started. The events have the numbers from
+  `:dropped` (the oldest) up, with no gaps."
+  ;; not a `PersistentQueue`: it keeps removed events in memory, up to as many as the events that it holds
+  {:entries {}, :chars 0, :dropped 0})
 
 ;; The component holds an atom, and each log event swaps that atom. A swap of the component itself would write the
 ;; shared root map of the global system on each log event.
@@ -87,19 +90,19 @@
 (defn- entry-chars
   "The characters of `entry` that count against [[max-log-chars]]."
   ^long [{:keys [msg exception context]}]
-  (reduce + (count msg) (concat (map count exception) (map #(+ (count (key %)) (count (val %))) context))))
+  (reduce + (count msg) (map count (concat exception (keys context) (vals context)))))
 
 (defn- buffer-with
   "The log buffer with `entry` added as the newest event. It removes the oldest events while the buffer holds more than
   `max-entries` events or more than `max-chars` characters. It always keeps the newest event."
   [{:keys [entries dropped], buffer-chars :chars} entry max-entries max-chars]
-  (loop [entries     (conj entries entry)
+  (loop [entries     (assoc entries (+ dropped (count entries)) entry)
          total-chars (+ buffer-chars (entry-chars entry))
          dropped     dropped]
     (if (and (> (count entries) 1)
              (or (> (count entries) max-entries)
                  (> total-chars max-chars)))
-      (recur (pop entries) (- total-chars (entry-chars (peek entries))) (inc dropped))
+      (recur (dissoc entries dropped) (- total-chars (entry-chars (entries dropped))) (inc dropped))
       {:entries entries, :chars total-chars, :dropped dropped})))
 
 (defn buffer-snapshot
@@ -107,7 +110,7 @@
   events went out of the buffer since the process started, and its limits `:max-entries` and `:max-chars`."
   []
   (let [{:keys [entries dropped]} @@buffer]
-    {:events      (rseq (vec entries))
+    {:events      (rseq (mapv entries (range dropped (+ dropped (count entries)))))
      :dropped     dropped
      :max-entries max-log-entries
      :max-chars   max-log-chars}))
@@ -116,13 +119,6 @@
   "Get the currently buffered log entries, from most-recent to oldest."
   []
   (:events (buffer-snapshot)))
-
-(defn- elide-string
-  "Elides the string to the specified length, adding '...' if it exceeds that length."
-  [s max-length]
-  (if (> (count s) max-length)
-    (str (subs s 0 (- max-length 3)) "...")
-    s))
 
 (defn text-lines
   "The lines of `text`. It splits at each line end: `\\r\\n`, `\\r` or `\\n`."
@@ -165,21 +161,38 @@
 (defn- count-within
   "How many of the first `lines` together hold at most `max-chars` characters."
   [lines max-chars]
-  (count (take-while #(<= % max-chars) (reductions + (map count lines)))))
+  (count (take-while #(<= % max-chars) (rest (reductions + 0 (map count lines))))))
 
 (defn- cut-to-max-chars
-  "The vector `lines` when it holds at most [[max-exception-chars]] characters. Else its first lines and its last lines,
-  each part with at most half of that, and between them a line that tells how many lines it cut. The last lines are
-  the innermost cause."
-  [lines]
-  (if (<= (transduce (map count) + lines) max-exception-chars)
-    lines
-    (let [half   (quot max-exception-chars 2)
-          n-head (count-within lines half)
-          n-tail (count-within (rseq lines) half)]
-      (-> (subvec lines 0 n-head)
-          (conj (str "\t... " (- (count lines) n-head n-tail) " more lines cut"))
-          (into (subvec lines (- (count lines) n-tail)))))))
+  "One vector of the lines of `blocks`, cut to [[max-exception-chars]] characters. Each block is a vector of lines: the
+  first block is the outer exception and the last block is the innermost cause. It always keeps the first line of each
+  block, which has the class of an exception and the start of its message. The innermost cause gets the characters that
+  are left first, then the outer exception, then the other blocks, from the one nearest to the innermost cause. The
+  innermost cause keeps its last lines, and each other block keeps its first lines. A line in each place where it cut
+  lines tells how many. These lines do not count against the limit."
+  [blocks]
+  (let [total-chars (fn [lines] (transduce (map count) + lines))
+        innermost   (dec (count blocks))
+        cut-line    (fn [cut]
+                      (when (pos? cut)
+                        [(str "\t... " cut " more lines cut")]))
+        cut-block   (fn [[result chars-left] i]
+                      (let [block      (blocks i)
+                            others     (subvec block 1)
+                            innermost? (= i innermost)
+                            kept-count (count-within (if innermost? (rseq others) others) chars-left)
+                            cut        (- (count others) kept-count)
+                            kept       (if innermost? (subvec others cut) (subvec others 0 kept-count))]
+                        [(assoc result i (if innermost?
+                                           (concat [(first block)] (cut-line cut) kept)
+                                           (concat [(first block)] kept (cut-line cut))))
+                         (- chars-left (total-chars kept))]))]
+    ;; a new vector: a vector made from a `subvec` keeps all the lines of its source in memory, also the cut ones
+    (into [] cat (if (<= (total-chars (eduction cat blocks)) max-exception-chars)
+                   blocks
+                   (first (reduce cut-block
+                                  [blocks (- max-exception-chars (total-chars (map first blocks)))]
+                                  (distinct (concat [innermost 0] (range (dec innermost) 0 -1)))))))))
 
 (defn exception-lines
   "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
@@ -192,27 +205,27 @@
   [^Throwable throwable]
   (let [chain   (vec (ExceptionUtils/getThrowableList throwable))
         lines   (fn [i max-frames]
-                  (if (zero? i)
-                    (throwable-lines (chain i) nil nil max-frames)
-                    (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i))) max-frames)))
+                  (mapv #(u.str/elide % max-exception-line-length)
+                        (if (zero? i)
+                          (throwable-lines (chain i) nil nil max-frames)
+                          (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i)))
+                                           max-frames))))
         last-i  (dec (count chain))
         middles (range (max 1 (- last-i max-middle-causes)) last-i)
-        cut     (- last-i 1 (count middles))]
-    (cut-to-max-chars
-     (into []
-           (map #(elide-string % max-exception-line-length))
-           (if (zero? last-i)
-             (lines 0 max-innermost-frames)
-             (concat (lines 0 max-outer-frames)
-                     (when (pos? cut) [(str "\t... " cut " more causes cut")])
-                     (mapcat #(lines % max-middle-frames) middles)
-                     (lines last-i max-innermost-frames)))))))
+        cut     (- last-i 1 (count middles))
+        ;; an exception without causes is its own innermost cause
+        blocks  (cond-> []
+                  (pos? last-i) (conj (lines 0 max-outer-frames))
+                  (pos? cut)    (conj [(str "\t... " cut " more causes cut")])
+                  true          (into (map #(lines % max-middle-frames)) middles)
+                  true          (conj (lines last-i max-innermost-frames)))]
+    (cut-to-max-chars blocks)))
 
 (defn message-text
   "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
   [[max-message-length]] characters."
   ^String [msg]
-  (elide-string (str msg) max-message-length))
+  (u.str/elide (str msg) max-message-length))
 
 (defn- event-context
   "The log context of `event` that Metabase set, as [[metabase.util.log/metabase-context]] gives it, for example
@@ -222,7 +235,7 @@
     ;; most events have no context, and this runs for each event
     (when-not (.isEmpty context-data)
       (not-empty (update-vals (metabase.util.log/metabase-context (.toMap context-data))
-                              #(elide-string (str %) max-context-value-length))))))
+                              #(u.str/elide (str %) max-context-value-length))))))
 
 (defn- event->log-data [^LogEvent event]
   {:timestamp    (t/format :iso-instant (t/instant (.getTimeMillis event)))

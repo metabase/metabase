@@ -29,8 +29,14 @@
 (def ^:private max-limit 100)
 
 (def ^:private notification-tasks
-  "The task names that the send of an alert or a dashboard subscription writes."
+  "The task names that the send of an alert or a dashboard subscription writes. The send of a system email, such as an
+  invitation, writes them too, but with no run: [[notification-run-types]] leaves it out. The email about a refused
+  Slack token is not left out: Slack refuses the token during a send, and the email gets the run of that send."
   ["notification-send" "channel-send"])
+
+(def ^:private notification-run-types
+  "The run types of the sends of alerts and dashboard subscriptions."
+  #{"alert" "subscription"})
 
 (def ^:private row-keys
   "The keys of a row that the output shows, in this order."
@@ -48,11 +54,12 @@
                         {::bad-arg true}))))))
 
 (defn- filters
-  "The filters of [[task-history/matching-rows]] from the tool `args`."
+  "The filters of [[task-history/matching-rows]] from the tool `args`. With no `run_type`, only the rows of runs of
+  the `:default-run-types` match, when the tool adds them to `args`."
   [{run-id :run_id, run-type :run_type, entity-type :entity_type, entity-id :entity_id,
-    notification-id :notification_id, :keys [task status hours since until]}]
+    notification-id :notification_id, :keys [task status hours since until default-run-types]}]
   ;; alert ids come from the notification table and subscription ids from the pulse table, so one id can name both
-  (when (and notification-id (not (#{"alert" "subscription"} run-type)))
+  (when (and notification-id (not (notification-run-types run-type)))
     (throw (ex-info (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
                          "have the same id.")
                     {::bad-arg true})))
@@ -65,7 +72,7 @@
      :since           (if (and since hours) (t/max since hours) (or since hours))
      :until           (parse-time "until" until)
      :run-id          run-id
-     :run-type        (some-> run-type keyword)
+     :run-types       (some->> (if run-type [run-type] default-run-types) (into #{} (map keyword)))
      :entity-type     (some-> entity-type keyword)
      :entity-id       entity-id
      :notification-id notification-id}))
@@ -120,19 +127,18 @@
   "The rows that match the tool `args`, as text for the model."
   [args]
   (let [limit                (min max-limit (or (:limit args) default-limit))
-        {:keys [total rows]} (task-history/matching-rows (filters args) limit)
-        redactor             (doctor.common/redactor (secret-values))]
-    (str/join
-     "\n"
-     (concat
-      (if (zero? total)
-        [(str "No rows match. The task names in the task history: " (str/join ", " (task-history/unique-tasks)) ".")]
-        [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")])
-      (map #(row-json redactor %) rows)
-      (when (pos? total)
-        [(str "In task_details, each configured SMTP user and password, Slack app token, and webhook URL, user "
-              "info and auth info value shows as [redacted]. A part of such a value, for example the token in the "
-              "path of a webhook URL, is not replaced. The stack traces are left out.")])))))
+        {:keys [total rows]} (task-history/matching-rows (filters args) limit)]
+    (if (zero? total)
+      (str "No rows match. The task names in the task history: " (str/join ", " (task-history/unique-tasks)) ".")
+      (let [redactor (doctor.common/redactor (secret-values))]
+        (str/join
+         "\n"
+         (concat
+          [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")]
+          (map #(row-json redactor %) rows)
+          [(str "In task_details, each configured SMTP user and password, Slack app token, and webhook URL, user "
+                "info and auth info value shows as [redacted]. A part of such a value, for example the token in the "
+                "path of a webhook URL, is not replaced. The stack traces are left out.")]))))))
 
 (defn- output
   "The tool result for `args`: the rows, or the error of an argument that cannot be read."
@@ -166,7 +172,9 @@
    [:notification_id {:optional true}
     [:maybe [:int {:min 1, :description (str "Only the rows of runs of the alert or subscription with this id. Give "
                                              "run_type alert or subscription too. The run of a test send of a "
-                                             "subscription has no id: find it by entity_type and entity_id.")}]]]
+                                             "subscription has no id, and the run of a scheduled send from an older "
+                                             "Metabase version can have none: find these by entity_type and "
+                                             "entity_id.")}]]]
    [:limit {:optional true}
     [:maybe [:int {:min 1, :max max-limit, :description (str "The most rows to give, newest first. Default "
                                                              default-limit ".")}]]]])
@@ -174,7 +182,8 @@
 (def ^:private rows-description
   (str "Each row is one run of a task; a failed row has its error in task_details.message and task_details.ex-data. "
        "Rows of one scheduled run share run_id. The output starts with the count of matching rows: narrow the filters "
-       "when it is more than you got."))
+       "when it is more than you got. To read the log lines that the task of a row kept, call read_task_logs with "
+       "the id of the row."))
 
 (defrecord TaskHistoryTool []
   tools/Tool
@@ -199,21 +208,26 @@
   tools/Tool
   (declaration [_]
     {:name        "notification_task_history"
-     :description (str "Read the task history rows of the sends of alerts and dashboard subscriptions. "
+     :description (str "Read the task history rows of the sends of alerts and dashboard subscriptions. The "
+                       "sends of system emails, such as invitations, are only in task_history, but for one: when Slack "
+                       "refuses the app token, the run of that send also has the rows of the email that tells the "
+                       "admins, with the notification_type notification/system-event. Their success is not a success "
+                       "of the alert or subscription. "
                        rows-description
-                       " Each send has one notification-send row; when messages failed, its "
+                       " A send of an alert has one notification-send row, and a send of a subscription has one for "
+                       "each of its channels; when messages failed, its "
                        "task_details.ex-data.failed-handlers lists them. Each message that Metabase tried to deliver "
                        "has a channel-send row in the same run, so a failed handler with no channel-send row failed "
                        "before the send. A success means the channel accepted the message, not that it arrived: with "
                        "no SMTP host, an email channel-send shows success although no email went out. With no Slack "
-                       "app token, a send with a chart or a table for Slack fails with \"Slack is not connected: no "
-                       "Slack app token is set\", and a Slack message of text only shows success although nothing "
-                       "went out. notification_channels shows both. Errors outside one send show only in read_logs, "
-                       "namespace metabase.notification.")
+                       "app token, an alert with a chart or a table for Slack fails with \"Slack is not connected: "
+                       "no Slack app token is set\", and a dashboard subscription, or an alert of text only, shows "
+                       "success although nothing went out. notification_channels shows both. Errors outside one send "
+                       "show only in read_logs, namespace metabase.notification.")
      :scope       doctor.common/agent-doctor-read
      :args        (into [:map {:closed true}] filter-args)})
   (handle [_ args _ctx]
-    (output (assoc args :task notification-tasks))))
+    (output (assoc args :task notification-tasks :default-run-types notification-run-types))))
 
 (def notification-task-history-tool
   "The `notification_task_history` tool."

@@ -41,13 +41,15 @@
           (is (= (str "Question: Stripe invoices (id " card-id "), a saved question, built in the query builder")
                  (first lines)))
           (is (= (str "Database: " (:name (mt/db)) " (id " (mt/id) ")") (second lines))))
+        (testing "its collection, the root collection here, for permission_status"
+          (is (str/starts-with? (nth lines 2) "Collection: Our analytics (the root collection, \"root\").")))
         (testing "the source table is active in Metabase, and a join can read other tables"
           (is (= (str "Source table: PUBLIC.VENUES (id " (mt/id :venues) "), active in Metabase: the newest "
                       "sync found it in the database. A join can read other tables. Read the question with "
                       "read_resource to see them.")
-                 (nth lines 2))))
+                 (nth lines 3))))
         (testing "when the newest sync of the database ended"
-          (is (re-find #"^Newest successful sync of the database ended: \d{4}-" (nth lines 3))))
+          (is (re-find #"^Newest successful sync of the database ended: \d{4}-" (nth lines 4))))
         (testing "the runs, newest first, with the error of each failed run on one line"
           (let [newest (str/index-of out "failed: the newest error")
                 older  (str/index-of out "failed: ERROR: relation \"stripe_data.invoice\" does not exist Position: 15")
@@ -90,6 +92,13 @@
         (let [out (status-of {:database_id (mt/id)})]
           (doseq [note [routed-note other-note sync-note]]
             (is (not (str/includes? out note)))))))))
+
+(deftest question-status-collection-test
+  (mt/with-temp [:model/Collection {collection-id :id} {:name "Finance"}
+                 :model/Card {card-id :id} {:name "In a collection" :dataset_query (venues-query)
+                                            :collection_id collection-id}]
+    (is (str/includes? (run-tool card-id)
+                       (str "\nCollection: id " collection-id ". Call permission_status with this collection_id")))))
 
 (deftest question-status-no-runs-test
   (mt/with-temp [:model/Card {card-id :id} {:name "Never run" :dataset_query (venues-query)}]

@@ -271,7 +271,7 @@
 
 (defn changed-settings
   "The names of the settings in `settings` set to a value other than nil, the setting's default, and its value in
-  `original-settings`."
+  `original-settings`. Settings that can't be decrypted are a string, which names none."
   [settings original-settings]
   (into []
         (keep (fn [[setting-name value]]
@@ -279,7 +279,7 @@
                            (not= value (setting-default setting-name))
                            (not= value (get original-settings setting-name)))
                   setting-name)))
-        settings))
+        (when (map? settings) settings)))
 
 (defn- check-settings-driver-features
   "Throws a 400 unless `database`'s driver has the driver feature of each registered setting among `setting-names`."

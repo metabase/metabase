@@ -66,11 +66,11 @@
                         "about an earlier token when the token comes from the MB_SLACK_APP_TOKEN environment variable.")
              true  "no, the token was valid when it was saved"
              nil   "not known, no request has said so"))]
-     [(str "- Slack app token set: no. Metabase sends no Slack message. A send of an alert or a dashboard "
-           "subscription whose Slack message has a chart or a table fails: its notification-send row has the error "
-           "\"Slack is not connected: no Slack app token is set\". A Slack message of text only, such as an alert on "
-           "a single number, shows a successful channel-send although nothing went out. The other channels of the "
-           "send get their messages.")])))
+     [(str "- Slack app token set: no. Metabase sends no Slack message. An alert whose Slack message has a "
+           "chart or a table fails: its notification-send row has the error \"Slack is not connected: no Slack app "
+           "token is set\". A dashboard subscription, or an alert whose Slack message is text only, such as a single "
+           "number, shows a successful channel-send although nothing went out. The other channels of the send get "
+           "their messages.")])))
 
 (defn- url-origin
   "The scheme, host and port of `url`, without its user info, path and query, which can hold a token."
@@ -329,7 +329,7 @@
   "The dashboard subscriptions and the alerts on questions, or those that match `query`, as text for the model."
   [query]
   (let [query           (u/trimmed-string query)
-        webhooks        (into {} (map (juxt :id identity)) (webhook-channels))
+        webhooks        (u/index-by :id (webhook-channels))
         subscriptions   (cond->> (concat (pulse/retrieve-pulses {:archived? false :dashboard-name? true})
                                          (pulse/retrieve-pulses {:archived? true :dashboard-name? true}))
                           query (filter #(matches? query [(:id %) (:dashboard_id %)]

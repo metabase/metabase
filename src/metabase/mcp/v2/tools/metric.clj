@@ -9,13 +9,13 @@
    execute tool), the metric shape gate (`lib/can-save?`: one stage, exactly one aggregation, at
    most one breakout), and refusing to retype an existing question or model."
   (:require
-   [metabase.agent-api.query-guards :as query-guards]
    [metabase.api.common :as api]
    [metabase.channel.urls :as channel.urls]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.mcp.db :as mcp.db]
+   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.projections :as projections]

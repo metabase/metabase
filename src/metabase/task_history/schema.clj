@@ -212,8 +212,9 @@
 (mr/def ::task-history.filters
   "What a read of TaskHistory rows narrows to. Each filter is optional, and the rows match all filters that are given.
   `:since` and `:until` bound the start time: `:since` included, `:until` excluded. The run filters match the TaskRun of
-  a row, so a row with no run matches none of them. `:notification-id` needs `:run-type` `:alert` or `:subscription`,
-  as alert ids come from the notification table and subscription ids from the pulse table, so one id can name both."
+  a row, so a row with no run matches none of them. `:run-types` matches a run of any of its types. `:notification-id`
+  needs `:run-types` of only `:alert` or only `:subscription`, as alert ids come from the notification table and
+  subscription ids from the pulse table, so one id can name both."
   [:and
    [:map {:closed true}
     [:tasks           {:optional true} [:maybe [:set ms/NonBlankString]]]
@@ -221,13 +222,13 @@
     [:since           {:optional true} [:maybe ms/TemporalInstant]]
     [:until           {:optional true} [:maybe ms/TemporalInstant]]
     [:run-id          {:optional true} [:maybe ms/PositiveInt]]
-    [:run-type        {:optional true} [:maybe ::task-run.run-type]]
+    [:run-types       {:optional true} [:maybe [:set {:min 1} ::task-run.run-type]]]
     [:entity-type     {:optional true} [:maybe ::task-run.entity-type]]
     [:entity-id       {:optional true} [:maybe ms/PositiveInt]]
     [:notification-id {:optional true} [:maybe ms/PositiveInt]]]
-   [:fn {:error/message ":notification-id needs :run-type :alert or :subscription"}
-    (fn [{:keys [notification-id run-type]}]
-      (or (nil? notification-id) (contains? #{:alert :subscription} run-type)))]])
+   [:fn {:error/message ":notification-id needs :run-types #{:alert} or #{:subscription}"}
+    (fn [{:keys [notification-id run-types]}]
+      (or (nil? notification-id) (contains? #{#{:alert} #{:subscription}} run-types)))]])
 
 (mr/def ::task-run.status
   [:enum {:decode/normalize keyword} :started :success :failed :abandoned])
