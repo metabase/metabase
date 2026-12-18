@@ -297,3 +297,16 @@
                   "all_collections" false, "data_model" false, "settings" false, "field_values" false
                   "error_count" 0, "success" true, "error_message" nil}
                  (event))))))))
+
+(deftest import-field-values-without-type-test
+  (testing "An import of FieldValues without a type updates the full FieldValues of their Field"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [field-id (t2/select-one-pk :model/Field :name "status")]
+       (import-log 200 "?reindex=false"
+                   {(first field-values-files)
+                    (serialization/yaml-content {:field_id    ["Data" "public" "orders" "status"]
+                                                 :values      ["closed"]
+                                                 :serdes/meta [{:model "FieldValues"}]})})
+       (is (= [[:full ["closed"]]]
+              (t2/select-fn-vec (juxt :type :values) :model/FieldValues :field_id field-id)))))))
