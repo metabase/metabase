@@ -5,6 +5,7 @@
    [clojure.core.async :as a]
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
@@ -441,6 +442,32 @@
            (testing "a writable connection to the same file keeps every privilege"
              (is (= [{:role nil, :schema nil, :table "t", :select true, :insert true, :update true, :delete true}]
                     (privileges {:db path} connection?))))))))))
+
+(deftest describe-wide-table-test
+  (mt/test-driver :sqlite
+    (do-with-registered-sample-path!
+     (fn [path]
+       (let [details {:db path :read-only? true}
+             spec    {:classname "org.sqlite.JDBC" :subprotocol "sqlite" :subname path}
+             columns (concat ["id INTEGER PRIMARY KEY AUTOINCREMENT"
+                              "label VARCHAR(20) NOT NULL"
+                              "quantity INTEGER NOT NULL DEFAULT 42"
+                              "doubled INTEGER GENERATED ALWAYS AS (quantity * 2) VIRTUAL"]
+                             (map #(str "c" % " INTEGER") (range 497)))]
+         (jdbc/execute! spec [(str "CREATE TABLE wide (" (str/join ", " columns) ")")])
+         (mt/with-temp [:model/Database db {:engine :sqlite :details details}]
+           (let [{:keys [fields]} (driver/describe-table :sqlite (driver.u/ensure-lib-database db)
+                                                        {:name "wide" :schema nil})
+                 by-name         (into {} (map (juxt :name identity)) fields)]
+             (is (= 501 (count fields)))
+             (is (true? (get-in by-name ["id" :pk?])))
+             (is (true? (get-in by-name ["id" :database-is-auto-increment])))
+             (is (= {:base-type :type/Text :database-is-nullable false :database-required true}
+                    (select-keys (by-name "label") [:base-type :database-is-nullable :database-required])))
+             (is (= {:database-default "42" :database-required false}
+                    (select-keys (by-name "quantity") [:database-default :database-required])))
+             (is (true? (get-in by-name ["doubled" :database-is-generated])))
+             (is (= 500 (get-in by-name ["c496" :database-position]))))))))))
 
 (deftest ^:parallel filter-by-date-test
   (testing "Make sure filtering against a LocalDate works correctly in SQLite"
