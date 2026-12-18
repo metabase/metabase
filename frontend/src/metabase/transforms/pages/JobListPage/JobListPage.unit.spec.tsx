@@ -10,12 +10,14 @@ import {
   setupUpdateTransformJobEndpoint,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { TransformJob, TransformJobId } from "metabase-types/api";
 import {
+  createMockTokenFeatures,
   createMockTransformJob,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -74,13 +76,19 @@ jest.mock("metabase/ui/components/data-display/TreeTable/TreeTable", () => {
   };
 });
 
+type SetupOpts = {
+  jobs: TransformJob[];
+  isAdmin?: boolean;
+  isDataAnalyst?: boolean;
+  isRemoteSyncReadOnly?: boolean;
+};
+
 async function setup({
   jobs,
   isAdmin = false,
-}: {
-  jobs: TransformJob[];
-  isAdmin?: boolean;
-}) {
+  isDataAnalyst = true,
+  isRemoteSyncReadOnly = false,
+}: SetupOpts) {
   setupUserMetabotPermissionsEndpoint();
   setupListTransformJobsEndpoint(jobs);
   jobs.forEach(setupUpdateTransformJobEndpoint);
@@ -93,7 +101,17 @@ async function setup({
       withRouter: true,
       initialRoute: path,
       storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: isAdmin }),
+        currentUser: createMockUser({
+          is_superuser: isAdmin,
+          is_data_analyst: isDataAnalyst,
+        }),
+        settings: mockSettings({
+          "token-features": createMockTokenFeatures({
+            advanced_permissions: true,
+          }),
+          "git-sync-enabled": isRemoteSyncReadOnly,
+          "git-sync-type": isRemoteSyncReadOnly ? "read-only" : "read-write",
+        }),
       }),
     },
   );
@@ -108,6 +126,33 @@ async function findRow(jobId: number) {
 }
 
 describe("JobListPage", () => {
+  it("disables New with permission tooltip for user who cannot create jobs", async () => {
+    await setup({ jobs: [], isDataAnalyst: false });
+    const button = screen.getByRole("button", { name: /New/ });
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("link", { name: /New/ })).not.toBeInTheDocument();
+    await userEvent.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "You don't have permission to create jobs",
+    );
+  });
+
+  it("offers New as link where synced content is read-only", async () => {
+    await setup({ jobs: [], isRemoteSyncReadOnly: true });
+    expect(screen.getByRole("link", { name: /New/ })).toHaveAttribute(
+      "href",
+      Urls.newTransformJob(),
+    );
+  });
+
+  it("offers New as link for user who can create jobs", async () => {
+    await setup({ jobs: [] });
+    expect(screen.getByRole("link", { name: /New/ })).toHaveAttribute(
+      "href",
+      Urls.newTransformJob(),
+    );
+  });
+
   it("hides the bulk-action menu for admins when there are no jobs", async () => {
     await setup({ jobs: [], isAdmin: true });
     expect(screen.queryByLabelText("ellipsis icon")).not.toBeInTheDocument();
@@ -210,9 +255,16 @@ describe("JobListPage", () => {
     expect(router?.location.pathname).toBe(Urls.transformJobList());
   });
 
-  it("hides the row action menu for non-admin users", async () => {
+  it("hides row action menu for users who cannot edit job", async () => {
     await setup({
-      jobs: [createMockTransformJob({ id: 1, name: "Job", active: true })],
+      jobs: [
+        createMockTransformJob({
+          id: 1,
+          name: "Job",
+          active: true,
+          can_write: false,
+        }),
+      ],
       isAdmin: false,
     });
 
@@ -225,8 +277,18 @@ describe("JobListPage", () => {
   it("hides the bulk-action menu for non-admin users even with jobs", async () => {
     await setup({
       jobs: [
-        createMockTransformJob({ id: 1, name: "Job A", active: true }),
-        createMockTransformJob({ id: 2, name: "Job B", active: true }),
+        createMockTransformJob({
+          id: 1,
+          name: "Job A",
+          active: true,
+          can_write: false,
+        }),
+        createMockTransformJob({
+          id: 2,
+          name: "Job B",
+          active: true,
+          can_write: false,
+        }),
       ],
       isAdmin: false,
     });

@@ -2,7 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.serialization.protocol.stub :as protocol.stub]
-   [metabase.serialization.visualization-settings :as viz]))
+   [metabase.serialization.visualization-settings :as viz]
+   [metabase.util.json :as json]))
 
 (defn- export-one [stubs x]
   (first (viz/export-visualization-settings (protocol.stub/stub-store stubs) [x])))
@@ -141,6 +142,29 @@
                                                                   :linkType "dashboard"
                                                                   :tabId    ["XXXXXXXXXXXXXXXXXXXXX" tab-eid]}}))))))
 
+(deftest ^:parallel action-click-behavior-test
+  (let [dashcard-eid "DDDDDDDDDDDDDDDDDDDDD"
+        insert       {:click_behavior {:type "action" :actionType "insert" :tableId 1}}
+        update       {:column_settings {"[\"name\",\"ID\"]"
+                                        {:click_behavior {:type "action" :actionType "update" :objectDetailDashCardId 2}}}}
+        exported     [(assoc-in insert [:click_behavior :tableId] ["DB" "S" "T"])
+                      (assoc-in update [:column_settings "[\"name\",\"ID\"]" :click_behavior :objectDetailDashCardId]
+                                dashcard-eid)]]
+    (testing "export converts the ids of the table and the dashcard to references"
+      (is (= exported
+             (map (partial export-one {:table (constantly ["DB" "S" "T"])
+                                       :fk    (constantly dashcard-eid)})
+                  [insert update]))))
+    (testing "import resolves the references"
+      (is (=? [insert update]
+              (map (partial import-one {:table (constantly 1)
+                                        :fk    (constantly 2)})
+                   exported))))
+    (testing "import drops the database ids that older exports wrote"
+      (is (= [{:click_behavior {:type "action" :actionType "insert"}}
+              {:column_settings {"[\"name\",\"ID\"]" {:click_behavior {:type "action" :actionType "update"}}}}]
+             (map (partial import-one {}) [insert update]))))))
+
 (deftest ^:parallel document-link-card-test
   (let [viz {:virtual_card {:display "link"}
              :link         {:entity {:id 2 :model "document" :name "My document"}}}]
@@ -234,3 +258,41 @@
       (is (= no-goals (goals-of (export-one goal-stubs (unknown-goals 1))))))
     (testing "and imports as no goal rather than an id from another instance"
       (is (= no-goals (goals-of (import-one goal-stubs (unknown-goals card-eid))))))))
+
+;;; ------------------------------------------------ Columns and names ------------------------------------------------
+
+(def ^:private column-names
+  "Names of columns that read as MBQL when a list starts with them."
+  ["field" "segment" "metric" "dimension" "ref" "name"])
+
+(deftest ^:parallel column-names-that-look-like-mbql-test
+  (testing "the names of columns stay as they are, whatever they are"
+    (let [settings {:pivot_table.column_split   {:rows column-names :columns column-names :values column-names}
+                    :pivot_table.collapsed_rows {:rows column-names :value column-names}
+                    :graph.dimensions           column-names
+                    :graph.metrics              column-names
+                    :table.columns              (mapv #(hash-map :name % :enabled true) column-names)
+                    :table.column_formatting    [{:columns column-names}]
+                    :column_settings            (into {} (for [column (conj column-names "a/b")]
+                                                           [(json/encode ["name" column]) {:column_title column}]))}
+          nested   (assoc settings :visualization {:settings settings})]
+      (is (= nested (export-one {} nested)))
+      (is (= settings (dissoc (import-one {} nested) :visualization))))))
+
+(deftest ^:parallel columns-by-reference-test
+  (testing "every place that refers to a column takes a reference to a Field, next to names"
+    (let [id-ref   [:field 1 {:source-field 2}]
+          path-ref [:field ["DB" nil "T" "F1"] {:source-field ["DB" nil "T" "F2"]}]
+          settings (fn [field-ref]
+                     (let [columns ["field" field-ref]]
+                       {:pivot_table.column_split   {:rows columns :columns columns :values columns}
+                        :pivot_table.collapsed_rows {:rows columns}
+                        :table.columns              [{:name "a" :fieldRef field-ref}]
+                        :table.column_formatting    [{:columns columns}]
+                        :column_settings            {(json/encode ["ref" field-ref]) {:column_title "A"}}}))
+          nested   (fn [field-ref]
+                     (assoc (settings field-ref) :visualization {:settings (settings field-ref)}))]
+      (is (= (nested path-ref)
+             (export-one {:field (fn [id] ["DB" nil "T" (str "F" id)])} (nested id-ref))))
+      (is (= (settings id-ref)
+             (dissoc (import-one {:field (comp {"F1" 1 "F2" 2} peek)} (nested path-ref)) :visualization))))))

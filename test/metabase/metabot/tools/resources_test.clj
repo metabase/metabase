@@ -1554,7 +1554,7 @@
           (is (= 2 (count (re-seq (re-pattern (str "tab_id=\"" tab1-id "\"")) output))))
           (is (= 2 (count (re-seq (re-pattern (str "tab_id=\"" tab2-id "\"")) output)))))
         (testing "a dashcard with no tab shows on every tab, so it carries all_tabs instead"
-          (is (re-find #"<item [^>]*all_tabs=\"true\"[^>]*>Legacy Heading" output)))))))
+          (is (re-find #"<item [^>]*all_tabs=\"true\"[^>]*>\"Legacy Heading\"</item>" output)))))))
 
 (deftest read-dashboard-items-includes-virtual-dashcards-test
   (mt/with-current-user (mt/user->id :crowberto)
