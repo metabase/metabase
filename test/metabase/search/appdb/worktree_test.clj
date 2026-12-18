@@ -306,7 +306,9 @@
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     (search.tu/with-sync-search-indexing
-      (mt/with-temp [:model/Table {table-id :id :as table} {:db_id (mt/id) :name "worktree_settings_edit"}]
+      (mt/with-temp [:model/Table {table-id :id :as table} {:db_id       (mt/id)
+                                                            :name        "worktree_settings_edit"
+                                                            :description "Described in main"}]
         (do-with-worktree-index!
          (fn [_worktree-id]
            (let [wt-index  (search.index/active-table)
@@ -315,10 +317,14 @@
              ;; the settings row, which the worktree's view of the Table reads.
              (table-user-settings/upsert-table-user-settings! table {:display_name "First worktree name"})
              (testing "creating the worktree's settings row gives its index its own document of the table"
-               (is (=? {:display_name "First worktree name"} (display-data wt-index "table" table-id))))
+               (is (=? {:display_name "First worktree name", :description "Described in main"}
+                       (display-data wt-index "table" table-id))))
              (table-user-settings/upsert-table-user-settings! table {:display_name "Second worktree name"})
              (testing "editing the worktree's existing settings row re-derives its document"
                (is (=? {:display_name "Second worktree name"} (display-data wt-index "table" table-id))))
+             (table-user-settings/upsert-table-user-settings! table {:description nil})
+             (testing "setting only a flag, here that the worktree's description is unset, re-derives its document"
+               (is (=? {:description nil} (display-data wt-index "table" table-id))))
              (table-user-settings/upsert-table-user-settings! table {:data_layer :hidden})
              (testing "hiding the table in the worktree's existing settings row drops its document"
                (is (false? (in-index?)))))))))))
@@ -537,24 +543,27 @@
                     (mdb/with-default-worktree-scope
                       (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id     set-table
                                                                                  :is_published true}]
-                        (mt/with-dynamic-fn-redefs [search.ingestion/update! failing-update!]
-                          (let [result   (mt/with-log-messages-for-level [messages :error]
-                                           {:thrown   (try
-                                                        (written! :model/TableUserSettings settings-id)
-                                                        nil
-                                                        (catch Exception e e))
-                                            :messages (messages)})
-                                other-id (first (remove #{@failed} [worktree-a worktree-b]))]
-                            (testing "a failure in one worktree is logged, and the other worktree still gets the change"
-                              (is (=? {:thrown   nil
-                                       :messages [{:level   :error
-                                                   :message (str "Failed to apply the default worktree's changes to"
-                                                                 " Tables to the search index of worktree " @failed)}]
-                                       :failed   #{}
-                                       :other    (ids [set-table])}
-                                      (assoc result
-                                             :failed (table-ids @failed)
-                                             :other  (table-ids other-id))))))))))))))))))))
+                        (mt/with-prometheus-system! [_ system]
+                          (mt/with-dynamic-fn-redefs [search.ingestion/update! failing-update!]
+                            (let [result   (mt/with-log-messages-for-level [messages :error]
+                                             {:thrown   (try
+                                                          (written! :model/TableUserSettings settings-id)
+                                                          nil
+                                                          (catch Exception e e))
+                                              :messages (messages)})
+                                  other-id (first (remove #{@failed} [worktree-a worktree-b]))]
+                              (testing "a failure in one worktree is logged, and the other worktree still gets the change"
+                                (is (=? {:thrown   nil
+                                         :messages [{:level   :error
+                                                     :message (str "Failed to apply the default worktree's changes to"
+                                                                   " Tables to the search index of worktree " @failed)}]
+                                         :failed   #{}
+                                         :other    (ids [set-table])}
+                                        (assoc result
+                                               :failed (table-ids @failed)
+                                               :other  (table-ids other-id)))))
+                              (testing "the failure is counted"
+                                (is (== 1 (mt/metric-value system :metabase-search/index-error))))))))))))))))))))
 
 (deftest ^:synchronized failed-worktree-lookup-leaves-main-table-changes-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -581,6 +590,23 @@
                      (is (contains? messages
                                     "Failed to find the worktree indexes for the default worktree's changes to Tables"))
                      (is (== 1 (mt/metric-value system :metabase-search/index-error))))))))))))))
+
+(deftest ^:synchronized failed-worktree-lookup-leaves-the-transaction-usable-test
+  (when (and (= :postgres (mdb/db-type))
+             config/ee-available?
+             (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "worktree_fanout_sql_failure"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (mdb/with-default-worktree-scope
+             (mt/with-dynamic-fn-redefs [search.db/table-settings-worktree-ids
+                                         (fn [_table-ids] (t2/query {:select [:*] :from [:no_such_table_for_this_test]}))]
+               (t2/with-transaction [_conn]
+                 (written! :model/Table table-id)
+                 (testing "a failed statement finding the Tables each worktree holds leaves the caller's transaction usable"
+                   (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]})))))))))))))
 
 (deftest ^:synchronized queued-updates-apply-in-their-worktree-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))

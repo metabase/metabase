@@ -20,6 +20,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]
    [metabase.util.queue :as queue]
+   [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
   (:import
    (java.util.concurrent DelayQueue)))
@@ -436,6 +437,15 @@
           nil
           xs))
 
+(defn- isolated
+  "Call `f`, in a savepoint when this thread is in a PostgreSQL transaction, which a failed statement would otherwise
+  abort, so that a caller that catches the failure can still use the transaction."
+  [f]
+  (if (and (= :postgres (mdb/db-type)) (mdb/in-transaction?))
+    (t2/with-transaction [_conn]
+      (f))
+    (f)))
+
 (defn- own-table-ids-by-worktree
   "A map from each of `worktree-ids` to the ids among `table-ids` of the Tables whose documents its index
   holds itself: those with a TableUserSettings row in the default worktree or in that one."
@@ -461,11 +471,12 @@
   [reindexed-ids removed-ids]
   (when (and (not (mdb/non-default-worktree?))
              (or (seq reindexed-ids) (seq removed-ids)))
-    ;; The default worktree's write has already applied, so a failure here does not cost it.
+    ;; The default worktree's write has already applied, so a failure here does not cost it. Each read and each
+    ;; worktree's writes are [[isolated]], since a synchronous write can run in the caller's transaction.
     (try
-      (when-let [worktree-ids (not-empty (search.db/indexed-worktree-ids :appdb
-                                                                         (search.spec/index-version-hash)
-                                                                         (i18n/site-locale-string)))]
+      (when-let [worktree-ids (not-empty (isolated #(search.db/indexed-worktree-ids :appdb
+                                                                                    (search.spec/index-version-hash)
+                                                                                    (i18n/site-locale-string))))]
         (first-failure
          (fn [[worktree-id own]]
            (let [own         (set own)
@@ -478,22 +489,24 @@
                  ;; worktree's.
                  purge       (sort (remove own (concat removed-ids reindexed-ids)))]
              (mdb/with-worktree-scope worktree-id
-               (when (seq (search.engine/writing-engines))
-                 (when (seq purge)
-                   (update! [] (map (fn [id] ["table" (str id)]) purge)))
-                 ;; These hold only the worktree's own Tables, so [[own-updates]] need not read them again.
-                 ;; [[reindex!]] joins its messages into one statement, so each partition of ids gets a call of its own.
-                 (doseq [ids (mdb/select-partitions reindex)]
-                   (reindex! [["table" [:in :this.id ids]]]))
-                 ;; Only a `[:= :this.id id]` message purges its document when it no longer resolves, so each removed
-                 ;; Table gets one of its own.
-                 (doseq [ids (mdb/select-partitions rederive)]
-                   (reindex! (mapv (fn [id] ["table" [:= :this.id id]]) ids)))))))
+               (isolated
+                #(when (seq (search.engine/writing-engines))
+                   (when (seq purge)
+                     (update! [] (map (fn [id] ["table" (str id)]) purge)))
+                   ;; These hold only the worktree's own Tables, so [[own-updates]] need not read them again.
+                   ;; [[reindex!]] joins its messages into one statement, so each partition of ids gets a call of its
+                   ;; own.
+                   (doseq [ids (mdb/select-partitions reindex)]
+                     (reindex! [["table" [:in :this.id ids]]]))
+                   ;; Only a `[:= :this.id id]` message purges its document when it no longer resolves, so each removed
+                   ;; Table gets one of its own.
+                   (doseq [ids (mdb/select-partitions rederive)]
+                     (reindex! (mapv (fn [id] ["table" [:= :this.id id]]) ids))))))))
          (fn [[worktree-id] e]
            (analytics/inc! :metabase-search/index-error)
            (log/errorf e "Failed to apply the default worktree's changes to Tables to the search index of worktree %d"
                        worktree-id))
-         (own-table-ids-by-worktree worktree-ids (into (set reindexed-ids) removed-ids))))
+         (isolated #(own-table-ids-by-worktree worktree-ids (into (set reindexed-ids) removed-ids)))))
       (catch InterruptedException e
         (.interrupt (Thread/currentThread))
         (throw e))
