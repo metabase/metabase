@@ -74,13 +74,29 @@
                    (guest-get 200 token "list"))))
          (testing "an entity id in the token works like a numeric id"
            (is (= ["guest-a"] (listed-identifiers (question-token entity-id)))))
-         (testing "the bundle is served as JSON"
+         (testing "the bundle is served as plain text that no page can load as a script"
            (let [response (client/client-full-response
                            :get 200 (format "ee/custom-viz-plugin/guest/%s/%d/bundle" token plugin-a))]
-             (is (= {:source "console.log('hi')"} (:body response)))
-             (is (re-find #"^application/json" (get-in response [:headers "Content-Type"])))))
+             (is (= "console.log('hi')" (:body response)))
+             (is (= "text/plain; charset=utf-8" (get-in response [:headers "Content-Type"])))
+             (is (= "nosniff" (get-in response [:headers "X-Content-Type-Options"])))
+             (is (= "same-origin" (get-in response [:headers "Cross-Origin-Resource-Policy"])))))
          (testing "a plugin that the signed question does not use is not served"
            (is (= "Not found." (guest-get 400 token (str plugin-b "/bundle"))))))))))
+
+(deftest bundle-non-ascii-test
+  (let [source "const label = \"Größe – 売上 🚀\";"
+        bundle (cvp.tu/make-tgz-bytes
+                [["metabase-plugin.json" "{\"name\":\"guest-utf8\"}"]
+                 ["dist/index.js" source]])]
+    (mt/with-model-cleanup [:model/CustomVizPlugin]
+      (let [plugin-id (:id (custom-viz-plugin/insert-bundle! "guest-utf8" (cache/validate-bundle! bundle)))]
+        (mt/with-temp [:model/Card {card-id :id} {:display "custom:guest-utf8" :enable_embedding true}]
+          (testing "the bundle reaches the guest byte for byte, as UTF-8"
+            (let [response (client/client-full-response
+                            :get 200 (format "ee/custom-viz-plugin/guest/%s/%d/bundle"
+                                             (question-token card-id) plugin-id))]
+              (is (= source (:body response))))))))))
 
 (deftest dashboard-token-test
   (do-with-plugins!

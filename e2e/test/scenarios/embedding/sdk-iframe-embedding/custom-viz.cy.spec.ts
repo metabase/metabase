@@ -156,12 +156,18 @@ describe(
           );
         });
 
-        cy.log("The plugin list and bundle are served as JSON");
+        cy.log(
+          "The plugin list is served as JSON and the bundle as plain text",
+        );
         cy.get("@pluginRequest.all").each(
-          (interception: { response?: { headers: object } }) => {
+          (interception: {
+            request: { url: string };
+            response?: { headers: object };
+          }) => {
+            const isBundle = interception.request.url.includes("/bundle");
             expect(interception.response?.headers)
               .to.have.property("content-type")
-              .that.includes("application/json");
+              .that.includes(isBundle ? "text/plain" : "application/json");
           },
         );
 

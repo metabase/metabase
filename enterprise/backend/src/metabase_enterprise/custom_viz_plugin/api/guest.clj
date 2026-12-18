@@ -94,15 +94,20 @@
                  :warnings   []))
         (token-plugins token)))
 
-(api.macros/defendpoint :get "/:token/:id/bundle" :- [:map {:closed true} [:source :string]]
-  "The JS bundle of a plugin used by the question or dashboard signed in `token`, wrapped in a JSON object so that no
-  page can load this URL as a script."
+(api.macros/defendpoint :get "/:token/:id/bundle" :- :any
+  "The JS bundle of a plugin used by the question or dashboard signed in `token`, as plain text, the way GitHub serves
+  raw files. It is not `application/javascript`, and `nosniff` stops a browser from guessing it is, so that no page can
+  load this URL as a script."
   [{:keys [token id]} :- [:map {:closed true}
                           [:token ms/NonBlankString]
                           [:id    ms/PositiveInt]]]
   (let [plugin (api/check-404 (u/seek #(= id (:id %)) (token-plugins token)))
         bundle (api/check-404 (cache/get-bundle plugin))]
-    {:source (:content bundle)}))
+    {:status  200
+     :headers {"Content-Type"                 "text/plain; charset=utf-8"
+               "X-Content-Type-Options"       "nosniff"
+               "Cross-Origin-Resource-Policy" "same-origin"}
+     :body    (:content bundle)}))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/custom-viz-plugin/guest` routes."

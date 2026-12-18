@@ -489,7 +489,7 @@ async function fetchAndRegisterCustomVizPlugin(
         isLatest() && error instanceof BundleFetchError && error.status >= 500,
     });
 
-    const source = await readBundleSource(res);
+    const text = await res.text();
 
     // Lazy-load the sandbox so its top-level references to browser globals
     // (Document/Window/Navigator/etc. in sandbox/distortions-*.ts) don't end
@@ -497,7 +497,7 @@ async function fetchAndRegisterCustomVizPlugin(
     // DOM constructors.
     const { createPluginSandbox } = await import("./sandbox");
     const sandbox = await createPluginSandbox(plugin.id, sandboxMode);
-    const factory = sandbox.evaluate(source);
+    const factory = sandbox.evaluate(text);
 
     if (typeof factory !== "function") {
       throw new Error(
@@ -594,25 +594,6 @@ async function fetchAndRegisterCustomVizPlugin(
     failedPluginHashes.set(plugin.id, currentHash);
     return null;
   }
-}
-
-/**
- * A guest embed gets the bundle wrapped in JSON, so that its public URL can't be
- * loaded as a script by any page.
- */
-async function readBundleSource(response: Response): Promise<string> {
-  const isJson = response.headers
-    .get("content-type")
-    ?.startsWith("application/json");
-  if (!isJson) {
-    return response.text();
-  }
-
-  const body: unknown = await response.json();
-  if (!isObject(body) || typeof body.source !== "string") {
-    throw new Error("Unexpected custom visualization bundle response");
-  }
-  return body.source;
 }
 
 /**

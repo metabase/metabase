@@ -185,11 +185,7 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
 
   it("keeps the display that another guest embed on the page shows", async () => {
     fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
-    fetchMock.get(
-      `path:${GUEST_BUNDLE_URL}`,
-      { source: "bundle source" },
-      { delay: 40 },
-    );
+    fetchMock.get(`path:${GUEST_BUNDLE_URL}`, "bundle source", { delay: 40 });
     fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
     const renderEmbeds = (otherDisplay: string) => (
       <>
@@ -214,19 +210,13 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
 
   it("keeps showing a guest's display after another guest embed loads a newer bundle of it", async () => {
     fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
-    fetchMock.get(
-      `path:${GUEST_BUNDLE_URL}`,
-      { source: "first bundle" },
-      { delay: 40 },
-    );
+    fetchMock.get(`path:${GUEST_BUNDLE_URL}`, "first bundle", { delay: 40 });
     fetchMock.get(OTHER_GUEST_LIST_ROUTE, [
       createPlugin(OTHER_GUEST_BUNDLE_URL, "second-hash"),
     ]);
-    fetchMock.get(
-      `path:${OTHER_GUEST_BUNDLE_URL}`,
-      { source: "new bundle" },
-      { delay: 40 },
-    );
+    fetchMock.get(`path:${OTHER_GUEST_BUNDLE_URL}`, "new bundle", {
+      delay: 40,
+    });
     const renderEmbeds = (otherDisplay: string) => (
       <>
         <Embed name="first" token="signed-token" display={DISPLAY} />
@@ -250,11 +240,7 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
 
   it("removes the display when a guest's new token no longer lists the plugin", async () => {
     fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
-    fetchMock.get(
-      `path:${GUEST_BUNDLE_URL}`,
-      { source: "bundle source" },
-      { delay: 40 },
-    );
+    fetchMock.get(`path:${GUEST_BUNDLE_URL}`, "bundle source", { delay: 40 });
     fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
     // two cards of one dashboard
     const renderEmbeds = (token: string) => (
@@ -284,11 +270,7 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
     "stops drawing a disabled plugin in one guest embed once the other $name",
     async ({ secondToken }) => {
       fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
-      fetchMock.get(
-        `path:${GUEST_BUNDLE_URL}`,
-        { source: "bundle source" },
-        { delay: 40 },
-      );
+      fetchMock.get(`path:${GUEST_BUNDLE_URL}`, "bundle source", { delay: 40 });
       fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
       fetchMock.get(
         "path:/api/ee/custom-viz-plugin/guest/empty-token/list",
@@ -323,11 +305,7 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
 
   it("stops drawing a disabled plugin again when a guest embed returns to earlier tokens", async () => {
     fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
-    fetchMock.get(
-      `path:${GUEST_BUNDLE_URL}`,
-      { source: "bundle source" },
-      { delay: 40 },
-    );
+    fetchMock.get(`path:${GUEST_BUNDLE_URL}`, "bundle source", { delay: 40 });
     fetchMock.get(OTHER_GUEST_LIST_ROUTE, []);
     const renderEmbed = (token: string) => (
       <Embed name="first" token={token} display={DISPLAY} />
@@ -348,19 +326,13 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
 
   it("shows a plugin in both guest embeds when they load two versions of it at once", async () => {
     fetchMock.get(GUEST_LIST_ROUTE, [createPlugin(GUEST_BUNDLE_URL)]);
-    fetchMock.get(
-      `path:${GUEST_BUNDLE_URL}`,
-      { source: "first bundle" },
-      { delay: 40 },
-    );
+    fetchMock.get(`path:${GUEST_BUNDLE_URL}`, "first bundle", { delay: 40 });
     fetchMock.get(OTHER_GUEST_LIST_ROUTE, [
       createPlugin(OTHER_GUEST_BUNDLE_URL, "second-hash"),
     ]);
-    fetchMock.get(
-      `path:${OTHER_GUEST_BUNDLE_URL}`,
-      { source: "new bundle" },
-      { delay: 200 },
-    );
+    fetchMock.get(`path:${OTHER_GUEST_BUNDLE_URL}`, "new bundle", {
+      delay: 200,
+    });
 
     renderWithProviders(
       <>
@@ -381,11 +353,7 @@ describe("useAutoLoadCustomVizPlugin when embeds share the registry of the page"
     fetchMock.get(OTHER_GUEST_LIST_ROUTE, [
       createPlugin(OTHER_GUEST_BUNDLE_URL),
     ]);
-    fetchMock.get(
-      `path:${OTHER_GUEST_BUNDLE_URL}`,
-      { source: "bundle" },
-      { delay: 40 },
-    );
+    fetchMock.get(`path:${OTHER_GUEST_BUNDLE_URL}`, "bundle", { delay: 40 });
 
     renderWithProviders(
       <>

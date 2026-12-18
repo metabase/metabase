@@ -101,7 +101,7 @@ describe("loadCustomVizPluginForDisplay", () => {
     });
   });
 
-  it("loads a guest's plugin from the endpoints of its token, with the bundle unwrapped from JSON", async () => {
+  it("loads a guest's plugin from the endpoints of its token, with the bundle read as plain text", async () => {
     const guestPath = "/api/ee/custom-viz-plugin/guest/signed-token";
     const plugin = createMockCustomVizPluginRuntime({
       id: 903,
@@ -110,7 +110,7 @@ describe("loadCustomVizPluginForDisplay", () => {
     });
     fetchMock.get(LIST_ROUTE, []);
     fetchMock.get(`path:${guestPath}/list`, [plugin]);
-    fetchMock.get(`path:${guestPath}/903/bundle`, { source: "bundle source" });
+    fetchMock.get(`path:${guestPath}/903/bundle`, "bundle source");
     const evaluate = jest.fn(() => () => ({ mount: jest.fn() }));
     jest.mocked(createPluginSandbox).mockResolvedValue({ evaluate });
     const { dispatch, listCalls } = setup();
