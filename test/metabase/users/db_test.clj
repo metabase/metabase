@@ -45,3 +45,13 @@
           (mt/with-dynamic-fn-redefs [perms/sandboxed-or-impersonated-user? (constantly true)]
             (is (= [cat] (map :id (users.db/users-matching [:id] token 10))))
             (is (= [] (map :id (users.db/users-matching [:id] (str "bob." token) 10))))))))))
+
+(deftest user-group-names-test
+  (testing "the names of the groups of a user, in order"
+    (mt/with-temp [:model/PermissionsGroup           {zebras :id}    {:name "Zebras"}
+                   :model/PermissionsGroup           {aardvarks :id} {:name "Aardvarks"}
+                   :model/User                       {user-id :id}   {}
+                   :model/PermissionsGroupMembership _               {:user_id user-id :group_id zebras}
+                   :model/PermissionsGroupMembership _               {:user_id user-id :group_id aardvarks}]
+      (is (= ["Aardvarks" "Zebras"]
+             (users.db/user-group-names user-id))))))

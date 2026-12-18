@@ -35,6 +35,7 @@
    [metabase-enterprise.email.api]
    [metabase-enterprise.erd.api]
    [metabase-enterprise.gsheets.api :as gsheets.api]
+   [metabase-enterprise.http-actions.api]
    [metabase-enterprise.http-request.api]
    [metabase-enterprise.library.api]
    [metabase-enterprise.lint.api]
@@ -154,6 +155,7 @@
    "/gsheets"                      (-> gsheets.api/routes ;; gsheets requires both features.
                                        (premium-handler :attached-dwh)
                                        (premium-handler :etl-connections))
+   "/http-action"                  (premium-handler metabase-enterprise.http-actions.api/routes :data-apps)
    "/http-service"                 (premium-handler metabase-enterprise.http-request.api/routes :data-apps)
    "/library"                      (premium-handler metabase-enterprise.library.api/routes :library)
    "/lint"                         (premium-handler metabase-enterprise.lint.api/routes :dependencies)
