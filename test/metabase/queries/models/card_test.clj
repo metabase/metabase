@@ -36,6 +36,7 @@
    [metabase.query-processor.card-test :as qp.card-test]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.test-util :as search.tu]
    [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
    [metabase.staleness.core :as staleness]
@@ -2601,12 +2602,19 @@
 
 (deftest collection-archive-cards-statement-count-test
   (testing "archiving a Collection takes as many statements for many Cards as for few"
-    (let [archive (fn [n]
-                    (mt/with-temp [:model/Collection {collection-id :id} {}]
-                      (card/create-cards! (cards-with-metadata n collection-id))
-                      (statement-count #(collection/update-collections! [{:id collection-id :archived true}] nil))))]
-      (archive 2)
-      (is (= (archive 2) (archive 6))))))
+    (mt/initialize-if-needed! :db)
+    ;; Keep indexing the archive events without a periodic refresh of the shared index metadata.
+    (search.tu/with-temp-index-table-if-supported
+      (let [archive (fn [n]
+                      (mt/with-temp [:model/Collection {collection-id :id} {}]
+                        (let [card-ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))
+                              calls    (statement-count
+                                        #(collection/update-collections! [{:id collection-id :archived true}] nil))]
+                          (is (true? (t2/select-one-fn :archived :model/Collection :id collection-id)))
+                          (is (= n (t2/count :model/Card :id [:in card-ids] :archived true)))
+                          calls)))]
+        (archive 2)
+        (is (= (archive 2) (archive 6)))))))
 
 (deftest card-hooks-run-no-statement-test
   (testing "plain writes of Cards take as many statements for many Cards as for few, since the hooks run none"
