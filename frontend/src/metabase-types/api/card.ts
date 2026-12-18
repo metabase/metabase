@@ -505,6 +505,12 @@ export type VisualizationSettings = {
    */
   "graph.series_order_dimension"?: string;
 
+  /**
+   * Whether a stacked chart's tooltip has total rows, and each value's
+   * percentage of its total. Not user-editable. Defaults to true.
+   */
+  "graph.tooltip_show_stack_totals"?: boolean;
+
   // Timeline events settings
   "timeline.selected_timeline_ids"?: TimelineId[];
   "timeline.excluded_timeline_event_ids"?: TimelineEventId[];

@@ -260,8 +260,8 @@ const INTERACTIVE_CARDS = [
     value: "svelte",
     label: "Svelte",
     description: "Cybernetically enhanced web apps",
-    attrs: "",
-    props: {},
+    attrs: ' indicatorColor="var(--mb-color-accent2)"',
+    props: { indicatorColor: "var(--mb-color-accent2)" },
   },
   {
     value: "ng",

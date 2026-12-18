@@ -882,6 +882,57 @@ describe("getTooltipModel", () => {
   });
 });
 
+describe("getTooltipModel for a stack of positive and negative values", () => {
+  type SetupOpts = { settings?: ComputedVisualizationSettings };
+
+  const setup = ({ settings = {} }: SetupOpts = {}) => {
+    const dataset: Datum[] = [
+      { [X_AXIS_DATA_KEY]: "May", [INDEX_KEY]: 0, new: 10, back: 5, quiet: -4 },
+    ];
+    const seriesKeys = ["new", "back", "quiet"];
+    return getTooltipModel(
+      createMockCartesianChartModel({
+        seriesModels: seriesKeys.map((dataKey) =>
+          createMockSeriesModel({ dataKey, name: dataKey }),
+        ),
+        stackModels: [{ axis: "left", display: "bar", seriesKeys }],
+        dataset,
+        transformedDataset: dataset,
+      }),
+      createMockVisualizationSettings(settings),
+      0,
+      "bar",
+      "new",
+    );
+  };
+
+  it("totals the stack, and each side of the axis", () => {
+    const tooltipModel = setup();
+
+    expect(tooltipModel?.rows.map((row) => row.name)).toEqual([
+      "back",
+      "new",
+      "Total positive",
+      "quiet",
+      "Total negative",
+    ]);
+    expect(tooltipModel?.footer?.name).toBe("Total");
+  });
+
+  it("has no totals, or percentages of them, when the chart turns them off", () => {
+    const tooltipModel = setup({
+      settings: { "graph.tooltip_show_stack_totals": false },
+    });
+
+    expect(tooltipModel?.rows.map((row) => [row.name, ...row.values])).toEqual([
+      ["back", "5"],
+      ["new", "10"],
+      ["quiet", "-4"],
+    ]);
+    expect(tooltipModel?.footer).toBeUndefined();
+  });
+});
+
 describe("row chart folded Other row", () => {
   const COUNT_KEY = "count";
   const SUM_KEY = "sum";

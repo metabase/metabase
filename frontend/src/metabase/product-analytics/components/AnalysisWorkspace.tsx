@@ -140,8 +140,10 @@ export const AnalysisWorkspace = ({
   // A saved analysis opens on its result. A new one opens on its setup, and
   // keeps it and the display panel open through the first save, which opens
   // the saved analysis.
-  const [isSetupOpen, { close: closeSetup, toggle: toggleSetup }] =
-    useDisclosure(saved === undefined || isJustCreated(location.state));
+  const [
+    isSetupOpen,
+    { open: openSetup, close: closeSetup, toggle: toggleSetup },
+  ] = useDisclosure(saved === undefined || isJustCreated(location.state));
   const [isDisplayOpen, { close: closeDisplay, toggle: toggleDisplay }] =
     useDisclosure(isJustCreatedWithDisplay(location.state));
   const [isSegmentsOpen, { close: closeSegments, toggle: toggleSegments }] =
@@ -189,6 +191,7 @@ export const AnalysisWorkspace = ({
     dataset,
     isRunning,
     error: buildError,
+    incompleteMessage,
   } = useAnalysis({
     analysis,
     analysisInfo,
@@ -309,6 +312,7 @@ export const AnalysisWorkspace = ({
     savedCard: saved?.card,
     name: getNewAnalysisTitle(kind, eventTable?.display_name),
     analysis,
+    isIncomplete: incompleteMessage !== null,
     datasetQuery,
     display,
     vizSettings,
@@ -468,6 +472,9 @@ export const AnalysisWorkspace = ({
                     rawSeries={shownRawSeries}
                     isRunning={isRunning}
                     error={analysisError}
+                    incompleteMessage={incompleteMessage}
+                    isSetupOpen={isSetupOpen}
+                    onOpenSetup={openSetup}
                     mode={mode}
                     isDisplayOpen={isDisplayOpen}
                     onToggleDisplay={toggleDisplay}

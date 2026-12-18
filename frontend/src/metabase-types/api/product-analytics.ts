@@ -1,4 +1,8 @@
-export const PRODUCT_ANALYTICS_KINDS = ["habit", "cohorts"] as const;
+export const PRODUCT_ANALYTICS_KINDS = [
+  "habit",
+  "lifecycle",
+  "cohorts",
+] as const;
 
 export type ProductAnalyticsKind = (typeof PRODUCT_ANALYTICS_KINDS)[number];
 
@@ -20,6 +24,20 @@ export type ProductAnalysisGranularity = "day" | "week" | "month";
 
 /** Whether Habit shows a count of people or a percentage. */
 export type HabitAnalysisValues = "count" | "percent";
+
+/**
+ * What a person is in a period, in the order Lifecycle lists them. Resurrected
+ * people were active before, but not in the period just before. Dormant people
+ * were active in the period just before, and aren't in this one.
+ */
+export const LIFECYCLE_STATES = [
+  "new",
+  "returning",
+  "resurrected",
+  "dormant",
+] as const;
+
+export type LifecycleState = (typeof LIFECYCLE_STATES)[number];
 
 /**
  * When a person counts as back in a period: when they did the return event in
