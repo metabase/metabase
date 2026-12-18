@@ -1,0 +1,13 @@
+name: Cycle 2
+entity_id: cyclecard_00000000002
+creator_id: user@example.com
+display: table
+dataset_query:
+  database: Fixture Database
+  stages:
+  - source-card: cyclecard_00000000001
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+visualization_settings: {}
+serdes/meta:
+- model: Card

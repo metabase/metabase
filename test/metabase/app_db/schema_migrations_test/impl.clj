@@ -44,8 +44,12 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
+(def ^:private temp-db-counter (atom 0))
+
 (defn- random-schema-migrations-test-db-name []
-  (format "schema-migrations-test-db-%05d" (rand-int 100000)))
+  (format "schema-migrations-test-db-%d-%05d"
+          (swap! temp-db-counter inc)
+          (rand-int 100000)))
 
 (defmethod do-with-temp-empty-app-db* :default
   [driver f]

@@ -217,7 +217,7 @@
                                                             :status     :failed
                                                             :start_time (t/plus boundary (t/seconds 1))
                                                             :members    [{:test_type        :transform
-                                                                          :test_entity_id   "x"
+                                                                          :test_entity_id   "testtesttesttesttestt"
                                                                           :position         0
                                                                           :status           :failed
                                                                           :data_test_run_id member-id}]}]

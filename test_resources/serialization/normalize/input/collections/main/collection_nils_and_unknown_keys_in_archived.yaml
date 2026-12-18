@@ -1,0 +1,7 @@
+name: Collection tenant specific root collection
+entity_id: denormalized_00000032
+archived: null
+serdes/meta:
+- model: Collection
+is_remote_synced: null
+is_sample: null

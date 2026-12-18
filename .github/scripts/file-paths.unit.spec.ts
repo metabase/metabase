@@ -100,7 +100,7 @@ describe("file-paths.yaml", () => {
   );
 
   it("checks the package when only the Mantine core patch changes", () => {
-    const file = "patches/@mantine+core+8.3.18.patch";
+    const file = "patches/@mantine+core+9.9.1.patch";
     expect(matches("ui_package", file)).toBe(true);
     expect(matches("frontend_all", file)).toBe(false);
   });
@@ -235,6 +235,14 @@ describe("file-paths.yaml", () => {
     expect(matches("e2e_all", "metaplow/sink.js")).toBe(true);
     expect(matches("e2e_infra", "metaplow/sink.js")).toBe(true);
     expect(matches("frontend_specs", "metaplow/sink.unit.spec.js")).toBe(true);
+  });
+
+  it.each([
+    "e2e/support/ci_conductor.ts",
+    "e2e/support/ci_conductor.unit.spec.ts",
+    "e2e/coverage/manifest.unit.spec.js",
+  ])("runs the frontend unit tests when %s changes", (path) => {
+    expect(matches("frontend_specs", path)).toBe(true);
   });
 
   // e2e-containers.unit.spec.ts asserts over these, and it runs in the ci-scripts suite.
