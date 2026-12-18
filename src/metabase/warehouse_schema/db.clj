@@ -161,6 +161,17 @@
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select [:model/Field :id :table_id] :id [:in %]) field-ids))
 
+(mu/defn fingerprint-origin-rows :- [:sequential [:map {:closed true}
+                                                  [:id                 ::lib.schema.id/field]
+                                                  [:fingerprint_origin [:maybe :string]]]]
+  "The stored `fingerprint_origin` text of each of the Fields with `field-ids` that has one. Reads the table, not the
+  model, which does not return the column."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select [(t2/table-name :model/Field) :id :fingerprint_origin]
+                                     :id [:in %]
+                                     :fingerprint_origin [:not= nil])
+                         field-ids))
+
 (mu/defn field-id-by-name
   "The ID of the ::warehouse-schema.schema/field named `field-name` under `parent-id` in the ::warehouse-schema.schema/table with `table-id`, or nil."
   [table-id   :- ::lib.schema.id/table
