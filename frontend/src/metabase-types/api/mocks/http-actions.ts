@@ -1,10 +1,16 @@
-import type { BaseEntityId, HttpAction, HttpService } from "metabase-types/api";
+import type {
+  BaseEntityId,
+  HttpAction,
+  HttpService,
+  StoredHttpRequestSecret,
+  StoredHttpRequestVariable,
+} from "metabase-types/api";
 
 import { createMockEntityId } from "./entity-id";
 import { createMockUserInfo } from "./user";
 
 /** The entity id of [[createMockHttpService]]'s service, which [[createMockHttpAction]] names. */
-const MOCK_HTTP_SERVICE_ENTITY_ID: BaseEntityId = createMockEntityId(
+export const MOCK_HTTP_SERVICE_ENTITY_ID: BaseEntityId = createMockEntityId(
   "crmservicehttpaction1",
 );
 
@@ -52,5 +58,33 @@ export const createMockHttpService = (
   action_count: 0,
   status: "ok",
   status_reasons: [],
+  ...opts,
+});
+
+export const createMockHttpRequestSecret = (
+  opts?: Partial<StoredHttpRequestSecret>,
+): StoredHttpRequestSecret => ({
+  id: 1,
+  service_entity_id: MOCK_HTTP_SERVICE_ENTITY_ID,
+  name: "crm_api_token",
+  allowed_hosts: ["https://crm.acme.com"],
+  set: true,
+  actions: [],
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  ...opts,
+});
+
+export const createMockHttpRequestVariable = (
+  opts?: Partial<StoredHttpRequestVariable>,
+): StoredHttpRequestVariable => ({
+  id: 1,
+  service_entity_id: MOCK_HTTP_SERVICE_ENTITY_ID,
+  name: "crm_base_url",
+  value: "https://crm.acme.com",
+  set: true,
+  actions: [],
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
   ...opts,
 });
