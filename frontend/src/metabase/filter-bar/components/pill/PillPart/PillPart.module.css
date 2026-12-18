@@ -28,8 +28,7 @@
   );
 }
 
-.part.column,
-.part.expression {
+.part.column {
   color: var(--filter-bar-column-color, var(--mb-color-text-primary));
 }
 

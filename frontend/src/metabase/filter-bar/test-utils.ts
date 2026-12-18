@@ -27,7 +27,6 @@ import type {
   FilterOperatorGroup,
   FilterParts,
   FilterTree,
-  FilterTrees,
   PillContent,
 } from "./types";
 
@@ -201,8 +200,9 @@ const toMockPill = (filter: MockFilter): PillContent => {
   }
   if (filter.type === "expression") {
     return {
-      type: "expression",
-      expression: filter.expression,
+      type: "opaque",
+      displayName: filter.expression,
+      icon: "function",
       editor: "custom-expression",
     };
   }
@@ -290,27 +290,6 @@ export const mockExpression = (expression: string): MockFilter => ({
   type: "expression",
   expression,
 });
-
-export const MOCK_TREES: FilterTrees<MockFilter> = [
-  and(
-    leaf(mockFilter("id", ">=", "10")),
-    or(
-      leaf(
-        mockFilter(
-          "status",
-          "=",
-          "paid",
-          "shipped",
-          "pending",
-          "lost",
-          "refunded",
-        ),
-      ),
-      leaf(mockFilter("subtotal", "between", "20", "100")),
-    ),
-  ),
-  leaf(mockFilter("count", ">", "5")),
-];
 
 export type KeyModifiers = Pick<
   KeyboardEventInit,
