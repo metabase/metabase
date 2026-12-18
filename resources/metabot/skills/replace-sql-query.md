@@ -20,4 +20,4 @@ The SQL editor examples below omit `show_chart`. Include it when the tool offers
 
 **When to use:** large changes to a SQL query that is already in the conversation context (use `edit_sql_query` for small targeted edits). Never execute SQL or act outside the current query.
 
-SELECT-only — never emit DDL/DML. Quote identifiers containing spaces or reserved words in double quotes (e.g. `"order"`). Use the target database's SQL dialect. See the `create-sql-query` skill for the full SQL contract (read-only rules, model reference syntax, fully-qualified table names).
+SELECT-only — never emit DDL/DML. SQL shown to you in a `<code-…>` block is XML-escaped. Write `<`, `>` and `&` themselves, not `&lt;`, `&gt;` or `&amp;`. Quote identifiers containing spaces or reserved words in double quotes (e.g. `"order"`). Use the target database's SQL dialect. See the `create-sql-query` skill for the full SQL contract (read-only rules, model reference syntax, fully-qualified table names).

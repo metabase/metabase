@@ -17,7 +17,7 @@ Edit an existing SQL query by applying targeted string replacements. This update
 **Safety:**
 - An edit fails if `old_string` matches multiple locations (unless `replace_all=true`) — either add surrounding context to make the match unique, or set `replace_all=true`.
 - All edits are applied atomically: either all succeed or none are applied.
-- Copy `old_string` exactly, including whitespace, tabs, and newlines.
+- Copy `old_string` exactly, including whitespace, tabs, and newlines. SQL shown to you in a `<code-…>` block is XML-escaped. Write `<`, `>` and `&` themselves, not `&lt;`, `&gt;` or `&amp;`.
 
 **Examples:**
 The SQL editor examples below omit `show_chart`. Include it when the tool offers it.
