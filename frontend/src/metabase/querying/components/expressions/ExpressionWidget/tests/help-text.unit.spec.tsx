@@ -1,25 +1,5 @@
 jest.unmock("@uiw/react-codemirror");
 
-// HighlightExpressionParts formats the help text example again on each render
-// and sets state when the result arrives. Deliver the result on a timer, so the
-// update lands inside the act() or waitFor() that the test awaits, not in the
-// gap after one of them.
-jest.mock("metabase/querying/expressions", () => {
-  const actual = jest.requireActual("metabase/querying/expressions");
-  return {
-    ...actual,
-    formatExpressionParts: async (
-      ...args: Parameters<typeof actual.formatExpressionParts>
-    ) => {
-      const result = await actual.formatExpressionParts(...args);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      return result;
-    },
-  };
-});
-
-import userEvent from "@testing-library/user-event";
-
 import { createMockMetadata } from "__support__/metadata";
 import { fireEvent, screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
@@ -53,6 +33,7 @@ import {
   setCursorPosition,
   setup,
   typeText,
+  user,
   waitForCompletions,
   waitForHelpTextExample,
   waitForValidationDebounce,
@@ -103,9 +84,7 @@ async function assertHelpTextIsVisible() {
 
 // the example is highlighted asynchronously
 async function waitForExample() {
-  await waitFor(() =>
-    expect(screen.getByTestId("helptext-example")).not.toBeEmptyDOMElement(),
-  );
+  await waitForHelpTextExample();
 }
 
 function assertNeitherAreVisible() {
@@ -507,7 +486,6 @@ function findHelpTextHeader() {
 }
 
 async function formatSource() {
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Auto-format" }),
-  );
+  await waitForValidationDebounce();
+  await user.click(await screen.findByRole("button", { name: "Auto-format" }));
 }

@@ -318,8 +318,10 @@ export const setupListDatabaseSchemasEndpoint = (
 export function setupDatabaseIdFieldsEndpoints({
   database: { id, tables = [] },
   delay,
+  responseGate,
 }: {
   database: Database;
+  responseGate?: Promise<unknown>;
   /** Holds the response for this many milliseconds */
   delay?: number;
 }) {
@@ -332,10 +334,17 @@ export function setupDatabaseIdFieldsEndpoints({
   const name = `database-${id}-idfields`;
   fetchMock.removeRoute(name);
 
-  fetchMock.get(`path:/api/database/${id}/idfields`, fields, {
-    name,
-    delay,
-  });
+  fetchMock.get(
+    `path:/api/database/${id}/idfields`,
+    async () => {
+      await responseGate;
+      return fields;
+    },
+    {
+      name,
+      delay,
+    },
+  );
 }
 
 export const setupUnauthorizedSchemaEndpoints = (db: Database) => {
