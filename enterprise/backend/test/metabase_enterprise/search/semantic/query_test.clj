@@ -386,6 +386,8 @@
                        (testing "a leaf collection returns only its own matches"
                          (is (= #{"Zebra in grandchild"}
                                 (names-in grandchild-id))))
+                       (testing "an ID beyond the int range matches nothing"
+                         (is (= #{} (names-in (inc Integer/MAX_VALUE)))))
                        (testing "a top-level collection fills the limit from its subtree only"
                          (let [names (names-in parent-id)]
                            (is (= 2 (count names)))
