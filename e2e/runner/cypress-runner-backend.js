@@ -52,6 +52,9 @@ process.env.MB_LLM_ALLOWED_NETWORKS = "allow-all";
 // before the same call reaches prod, where the default only logs a warning. Set to "warn" to only log.
 process.env.MB_ARG_CHECK_FAILURES =
   process.env.MB_ARG_CHECK_FAILURES || "throw";
+// HTTP action specs call the test backend on localhost (`e2e/support/http-actions-test-backend`). The setting is
+// environment-only, so a spec can't set it through the API.
+process.env.MB_HTTP_REQUEST_ALLOWED_NETWORKS = "allow-all";
 
 if (!process.env.CI) {
   // Use a temporary copy of the sample db so it won't use and lock the db used for local development

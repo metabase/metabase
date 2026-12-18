@@ -1,0 +1,6 @@
+name: 'Data App: Deal desk'
+entity_id: U6nFIuNdfNoGKXe39FJZ6
+slug: data_app__deal_desk
+namespace: data-apps
+serdes/meta:
+- model: Collection
