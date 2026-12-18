@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb eid"
-summary: "Translate Metabase entity ids (string EIDs) to numeric ids."
+summary: "Translate entity ids (string EIDs) to numeric ids."
 ---
 
 # mb eid
 
-Translate Metabase entity ids (string EIDs) to numeric ids.
+Translate entity ids (string EIDs) to numeric ids.
 
 Entity ids are NanoIDs that can start with `-`; pass those via `--body` so the positional parser doesn\'t read them as a flag.
 

@@ -169,6 +169,7 @@ config:
     git-sync-task-time-limit-ms: 300000
     git-sync-timeout-seconds: 60
     git-sync-token: null
+    git-sync-transforms: false
     git-sync-type: read-only
     git-sync-url: null
     google-auth-auto-create-accounts-domain: null

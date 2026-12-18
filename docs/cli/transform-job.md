@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb transform-job"
-summary: "Manage Metabase transform jobs."
+summary: "Manage transform jobs."
 ---
 
 # mb transform-job
 
-Manage Metabase transform jobs.
+Manage transform jobs.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
