@@ -1,0 +1,19 @@
+name: Card metric
+entity_id: denormalized_00000014
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  stages:
+  - native: []
+    params: []
+    projections:
+    - field
+    - date
+    lib/type: mbql.stage/native
+  lib/type: mbql/query
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

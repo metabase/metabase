@@ -32,7 +32,8 @@
                       :type/Time     temporal-bucketing/time-bucketing-units
                       :type/DateTime temporal-bucketing/datetime-bucketing-units
                       nil))]
-     (contains? units temporal-unit)
+     (and (keyword? temporal-unit)
+          (contains? units temporal-unit))
      true)))
 
 (defn normalize-field-options-map
@@ -40,7 +41,7 @@
   [m]
   (when (map? m)
     (let [m (-> m
-                common/normalize-options-map
+                common/normalize-map
                 ;; rename old long-namespaced keys to short :lib/* equivalents
                 common/rename-deprecated-lib-keys)]
       ;; remove nil values

@@ -261,25 +261,28 @@
 ;;; only support fixing really broken types like `:type/creationtime` to `:type/CreationTime` in prod... Malli checks
 ;;; will throw in dev. See [[metabase.lib.schema.common-test/normalize-base-type-test]] for more info
 
-(mu/defn- normalize-base-type* :- [:maybe [:ref ::base-type]]
-  [x :- [:or :nil :string :keyword]]
-  (normalize-keyword x))
+(mu/defn- check-base-type :- [:maybe [:ref ::base-type]]
+  [x :- :keyword]
+  x)
+
+(defn- lower-cased-base-type
+  "The base type whose lower-cased name the keyword `k` is, or nil."
+  [k]
+  (when (and (= (namespace k) "type")
+             (not (isa? k :type/*))
+             (= (u/lower-case-en (name k)) (name k)))
+    (m/find-first (fn [base-type]
+                    (= (u/lower-case-en (name base-type)) (name k)))
+                  (descendants :type/*))))
 
 (defn normalize-base-type
   "Normalize `x` to a base type keyword, repairing the lower-cased type names some prod fingerprints were stored
-  under (#63397). Returns `nil` if it isn't keyword-able."
+  under (#63397), which throws where Malli is enforced. Returns anything else as it is, for the schema to reject."
   [x]
-  (when-let [k (normalize-base-type* x)]
-    (or (cond
-          (isa? k :type/*)
-          k
-
-          (and (= (namespace k) "type")
-               (= (u/lower-case-en (name k)) (name k)))
-          (m/find-first (fn [base-type]
-                          (= (u/lower-case-en (name base-type)) (name k)))
-                        (descendants :type/*)))
-        k)))
+  (let [k (normalize-keyword x)]
+    (if-let [base-type (when (keyword? k) (lower-cased-base-type k))]
+      (do (check-base-type k) base-type)
+      k)))
 
 (mr/def ::base-type
   [:and
@@ -304,15 +307,19 @@
                       (str "Not a valid coercion strategy: " (pr-str value)))}
     coercion-strategy?]])
 
+(defn- normalize-external-options-map
+  "[[normalize-options-map]] for the options of an exported clause, which can have no `:lib/uuid`."
+  [m]
+  ;; remove deprecated `:ident` key
+  (dissoc (normalize-map m) :ident))
+
 (defn normalize-options-map
   "Basic normalization behavior for an MBQL clause options map."
   [m]
-  (let [m (normalize-map m)]
-    (-> m
-        ;; add `:lib/uuid` if it's missing
-        (cond-> (not (:lib/uuid m)) (assoc :lib/uuid (str (random-uuid))))
-        ;; remove deprecated `:ident` key
-        (dissoc :ident))))
+  (let [m (normalize-external-options-map m)]
+    ;; add `:lib/uuid` if it's missing
+    (cond-> m
+      (not (:lib/uuid m)) (assoc :lib/uuid (str (random-uuid))))))
 
 (defn- unfussy-sorted-map-compare [x y]
   (cond
@@ -470,10 +477,11 @@
   "[[::options]] as serialization writes them, keeping only the `:lib/uuid`s other clauses refer to."
   (update (mr/schema ::options) 2
           (fn [map-form]
-            (mapv #(if (and (vector? %) (= :lib/uuid (first %)))
-                     [:lib/uuid {:optional true} (peek %)]
-                     %)
-                  map-form))))
+            (-> (mapv #(if (and (vector? %) (= :lib/uuid (first %)))
+                         [:lib/uuid {:optional true} (peek %)]
+                         %)
+                      map-form)
+                (assoc-in [1 :decode/normalize] #'normalize-external-options-map)))))
 
 (mr/def ::external-op
   [:map {:closed true}

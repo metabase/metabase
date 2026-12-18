@@ -32,6 +32,10 @@ To create an API key:
 
 If you're on a [Pro or Enterprise self-hosted plan](https://www.metabase.com/pricing), you can [create API keys via the configuration file](../configuring-metabase/config-file.md#api-keys).
 
+### Creating API keys from the command line
+
+Admins can also create, list, and delete API keys with the Metabase CLI. See [`mb api-key`](../cli/api-key.md).
+
 ## Managing API Keys
 
 To view and manage existing API keys:

@@ -1,0 +1,9 @@
+# An HTTP action, which an import no longer loads.
+name: Older
+entity_id: older_http_action_000
+creator_id: user@example.com
+type: http
+http:
+- template: {method: GET, url: https://example.com}
+serdes/meta:
+- {id: older_http_action_000, label: older, model: Action}

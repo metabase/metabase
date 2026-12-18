@@ -1,0 +1,11 @@
+name: Earlier 17
+engine: postgres
+auto_run_queries: true
+is_full_sync: true
+is_on_demand: false
+is_audit: false
+is_attached_dwh: false
+serdes/meta:
+- id: Earlier 17
+  model: Database
+uploads_enabled: false
