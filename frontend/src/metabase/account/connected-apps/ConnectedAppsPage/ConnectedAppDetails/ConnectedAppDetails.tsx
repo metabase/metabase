@@ -1,37 +1,51 @@
-import { c } from "ttag";
+import { Fragment, type ReactNode } from "react";
+import { t } from "ttag";
 
 import { getFormattedTime } from "metabase/common/components/DateTime";
 import CS from "metabase/css/core/index.css";
-import { Stack, Text } from "metabase/ui";
+import { Box, Text } from "metabase/ui";
 import type { OAuthGrant } from "metabase-types/api";
 
-import { getRedirectDescription } from "../utils";
+import { getRedirectTargets } from "../utils";
 
-type ConnectedAppDetailsProps = {
-  redirectsTo: OAuthGrant["redirects_to"];
-  connectedAt: OAuthGrant["connected_at"];
+import S from "./ConnectedAppDetails.module.css";
+
+export type ConnectedAppDetail = {
+  label: string;
+  value: ReactNode;
 };
 
-/**
- * Where an app redirects and the day it connected, which tell apart two apps with the same name. The day is the
- * viewer's, as they remember approving it, not the report timezone's.
- */
+/** Facts about an app as labeled rows, the labels in one column and every row in body text. */
 export function ConnectedAppDetails({
-  redirectsTo,
-  connectedAt,
-}: ConnectedAppDetailsProps) {
-  const redirectDescription = getRedirectDescription(redirectsTo);
-  const connectedOn = getFormattedTime(connectedAt, "day", { local: true });
+  details,
+}: {
+  details: ConnectedAppDetail[];
+}) {
   return (
-    <Stack gap="xs">
-      {redirectDescription && (
-        <Text c="text-secondary" className={CS.textWrap}>
-          {redirectDescription}
-        </Text>
-      )}
-      <Text c="text-secondary" size="sm">
-        {c("{0} is the date the app was connected").t`Connected ${connectedOn}`}
-      </Text>
-    </Stack>
+    <Box component="dl" m={0} className={S.details}>
+      {details.map(({ label, value }) => (
+        <Fragment key={label}>
+          <Text component="dt" c="text-secondary">
+            {label}
+          </Text>
+          <Box component="dd" m={0} className={CS.textWrap}>
+            {value}
+          </Box>
+        </Fragment>
+      ))}
+    </Box>
   );
+}
+
+/** The redirect row, or no row when none of the app's redirect URIs says where it goes. */
+export function getRedirectDetails(
+  redirectsTo: OAuthGrant["redirects_to"],
+): ConnectedAppDetail[] {
+  const targets = getRedirectTargets(redirectsTo);
+  return targets == null ? [] : [{ label: t`Redirects to`, value: targets }];
+}
+
+/** The day an app connected, in the viewer's timezone, as they remember approving it, not the report timezone's. */
+export function formatConnectedDate(connectedAt: OAuthGrant["connected_at"]) {
+  return getFormattedTime(connectedAt, "day", { local: true });
 }
