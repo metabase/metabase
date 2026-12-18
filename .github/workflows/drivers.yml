@@ -1043,7 +1043,13 @@ jobs:
       # opt out via the explicit 'skip' sentinel.
       MB_SNOWFLAKE_TEST_WIF_ACCOUNT:   ${{ secrets.MB_SNOWFLAKE_TEST_ACCOUNT }}
       MB_SNOWFLAKE_TEST_WIF_WAREHOUSE: ${{ secrets.MB_SNOWFLAKE_TEST_WAREHOUSE }}
-      MB_SNOWFLAKE_TEST_WIF_USER:      ${{ github.event_name == 'pull_request' && 'METABASE WIF' || (github.ref == 'refs/heads/master' && 'METABASE WIF MAIN' || 'skip') }}
+      # Each Snowflake WIF user trusts the GitHub OIDC subject of one repository and one event.
+      MB_SNOWFLAKE_TEST_WIF_USER: >-
+        ${{ github.event_name == 'pull_request'
+        && (github.repository == 'metabase/metabase' && 'METABASE WIF' || 'METABASE WIF PRIVATE')
+        || (github.ref == 'refs/heads/master'
+        && (github.repository == 'metabase/metabase' && 'METABASE WIF MAIN' || 'METABASE WIF PRIVATE MAIN')
+        || 'skip') }}
       MB_SNOWFLAKE_TEST_WIF_DB:        SNOWFLAKE_SAMPLE_DATA
       MB_SNOWFLAKE_TEST_WIF_ROLE:      PUBLIC
     name: Snowflake ${{ matrix.job.name }}
