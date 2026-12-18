@@ -654,8 +654,9 @@
      [:not= :root_collection_type collection/instance-analytics-collection-type]]))
 
 (defn- with-collection-scope
-  "Resolve the `:collection-id` filter of `search-context`, if any, to the IDs of that Collection and its descendants,
-  once, so that every arm of a search (and the diagnosis) shares one app DB lookup."
+  "Return `search-context` with its `:collection-id` filter, if any, resolved under `::collection-scope-ids` to the IDs
+  of that Collection and its descendants.
+  A context that already holds them is returned unchanged, so every arm of a search shares one app DB lookup."
   [search-context]
   (let [collection-id (get-in search-context [:filters :collection-id])]
     (cond-> search-context
@@ -664,15 +665,16 @@
 
 (defn- collection-scope-filter
   "WHERE condition keeping the documents in the `:collection-id` Collection or below it, or nil without that filter.
-  Documents without a Collection never match, as in the appdb engine. The IDs go in as one array literal, so the
-  statement does not grow a parameter per Collection."
+  Documents without a Collection never match, as in the appdb engine."
   [search-context]
+  ;; One array literal, so the statement does not grow a parameter per Collection.
   (when-let [ids (::collection-scope-ids (with-collection-scope search-context))]
     [:= :collection_id [:any [:cast [:inline (str "{" (str/join "," (sort ids)) "}")] [:raw "int[]"]]]]))
 
 (defn- filter-conditions
-  "Named predicates for structural filters in semantic search. The `:collection-id` filter is applied here by Collection
-  ID, and again after hydration by [[apply-collection-id-filter]]."
+  "Named predicates for structural filters in semantic search.
+  The `:collection-id` filter is applied here by Collection ID, and again after hydration by
+  [[apply-collection-id-filter]]."
   [{:keys [models], :as search-context}]
   (concat
    (keep (fn [[k clause]] (when clause [k clause]))
@@ -854,10 +856,12 @@
       (semantic-settings/semantic-search-vector-strategy)))
 
 (defn- with-scoped-strategy
-  "Run a collection-scoped search as `:brute-force` when the plain `:hnsw` strategy is selected. `:hnsw` filters only
-  after taking its nearest candidates, so documents outside the Collection could crowd out every match inside it.
-  The scope is applied before ranking on the other strategies, and an exact scan over one subtree is cheap."
+  "Return `search-context` set to the `:brute-force` strategy when it is collection-scoped and selects plain `:hnsw`."
   [search-context]
+  ;; Plain `:hnsw` filters only after taking its nearest candidates, so documents outside the Collection could crowd
+  ;; out every match inside it. The other strategies apply the scope before ranking. The exact scan is the default
+  ;; strategy's cost: it computes the distance only for the rows in scope, but with no index on `collection_id` it
+  ;; still reads the whole table.
   (cond-> search-context
     (and (contains? search-context ::collection-scope-ids)
          (= :hnsw (vector-search-strategy search-context)))

@@ -24,8 +24,7 @@
   (t2/select-pks-set :model/Collection :location [:like (str "/" root-id "/%")]))
 
 (mu/defn collection-and-descendant-ids
-  "The IDs of the Collection with `collection-id` and of every Collection below it, at any depth. A Collection's
-  descendants have a `location` that contains `/<collection-id>/`."
+  "The IDs of the Collection with `collection-id` and of every Collection below it, at any depth."
   [collection-id :- ms/PositiveInt]
   (conj (t2/select-pks-set :model/Collection :location [:like (str "%/" collection-id "/%")])
         collection-id))
