@@ -6489,3 +6489,30 @@
       (t2/query "DROP TABLE remote_sync_object_for_downgrade")
       (migrate! :down 64)
       (is (= 0 (t2/count :remote_sync_object))))))
+
+(deftest ^:parallel search-index-metadata-worktree-rollback-test
+  (testing "zf2n8u..jbdmt2: the rollback deletes the other worktrees' index metadata before it restores the old key"
+    (impl/test-migrations ["zf2n8u" "jbdmt2"] [migrate!]
+      (let [boundary    (with-open [conn (.getConnection (mdb/data-source))]
+                          (liquibase/with-liquibase [liquibase conn]
+                            (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            _           (migrate!)
+            worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "search-rollback-test"})
+            index-row   (fn [index-name]
+                          {:engine     "appdb"
+                           :version    "rollback-test"
+                           :lang_code  "en"
+                           :status     "active"
+                           :index_name index-name})]
+        ;; one active index per worktree for the same engine, version and locale, which the old key does not allow
+        (t2/insert! :search_index_metadata (assoc (index-row "search_index__main") :worktree_id 1))
+        (t2/insert! :search_index_metadata (assoc (index-row "search_index__worktree") :worktree_id worktree-id))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "only the default worktree's index metadata stays"
+          (is (= #{"search_index__main"}
+                 (t2/select-fn-set :index_name :search_index_metadata :version "rollback-test"))))
+        (testing "the old key allows one active index per engine, version and locale again"
+          (is (thrown? Exception
+                       (t2/insert! :search_index_metadata (index-row "search_index__second")))))))))
