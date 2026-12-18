@@ -103,7 +103,10 @@ jobs:
 
   list-release-branches:
     # ONLY run on internal metabase org forks — NEVER on the public repo or external forks
-    if: github.repository_owner == 'metabase' && github.repository != 'metabase/metabase'
+    # Skip when a manual run asks for 0 release branches.
+    if: >-
+      github.repository_owner == 'metabase' && github.repository != 'metabase/metabase' &&
+      (inputs.release_branch_count || 5) != 0
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     outputs:
       branches: ${{ steps.discover.outputs.branches }}
