@@ -76,7 +76,7 @@
     :description "PostgreSQL's English config stems words and removes stopwords; MySQL keeps literal words."
     :scenarios   ["english-stopword" "simple-stopword" "english-stopword-only" "simple-stopword-only"
                   "english-not-stopword" "english-stemming" "simple-no-stemming" "english-stem-prefix"
-                  "simple-stem-prefix"]}
+                  "simple-stem-prefix" "unstemmed-prefix-only" "unstemmed-prefix-fallback"]}
    {:id          "phrases"
     :label       "Quotes and phrases"
     :description "Quoted phrases, including unfinished quotes while typing."
@@ -199,9 +199,9 @@
 (defn- decode [dimensions input ^String encoded]
   (when-not (string? encoded)
     (throw (failure {:type :invalid-vector, :input input, :reason :encoding})))
-  (let [payload (try (.decode (Base64/getDecoder) encoded)
-                     (catch IllegalArgumentException _
-                       (throw (failure {:type :invalid-vector, :input input, :reason :encoding}))))]
+  (let [^bytes payload (try (.decode (Base64/getDecoder) encoded)
+                            (catch IllegalArgumentException _
+                              (throw (failure {:type :invalid-vector, :input input, :reason :encoding}))))]
     (when-not (= (alength payload) (* 4 dimensions))
       (throw (failure {:type :invalid-vector, :input input, :reason :length})))
     (let [buffer (ByteBuffer/wrap payload)

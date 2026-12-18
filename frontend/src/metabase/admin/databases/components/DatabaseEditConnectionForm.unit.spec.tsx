@@ -12,6 +12,8 @@ import { Route } from "metabase/router";
 import type { DatabaseData, Engine } from "metabase-types/api";
 import {
   createMockDatabase,
+  createMockEngine,
+  createMockEngineField,
   createMockEngines,
 } from "metabase-types/api/mocks";
 
@@ -19,14 +21,16 @@ import { DatabaseEditConnectionForm } from "./DatabaseEditConnectionForm";
 
 interface SetupOpts {
   database?: Partial<DatabaseData>;
-  engines?: Record<string, Engine>;
   isAttachedDWH?: boolean;
+  engines?: Record<string, Engine>;
+  initialRoute?: string;
 }
 
 function setup({
   database,
-  engines = createMockEngines(),
   isAttachedDWH = false,
+  engines = createMockEngines(),
+  initialRoute,
 }: SetupOpts = {}) {
   setupEnginesEndpoint(engines);
 
@@ -45,7 +49,7 @@ function setup({
         />
       }
     />,
-    { withRouter: true, storeInitialState },
+    { withRouter: true, initialRoute, storeInitialState },
   );
 }
 
@@ -73,6 +77,38 @@ describe("DatabaseEditConnectionForm", () => {
     expect(
       screen.getByText(/managed by Metabase Cloud and cannot be modified/i),
     ).toBeInTheDocument();
+  });
+
+  it("focuses the field named in the URL hash, as links to the connection settings ask", async () => {
+    setup({
+      database: { id: 1, engine: "postgres", details: { user: "metabase" } },
+      engines: createMockEngines({
+        postgres: createMockEngine({
+          "details-fields": [
+            createMockEngineField({
+              name: "host",
+              "display-name": "Host",
+              placeholder: "name.database.com",
+            }),
+            createMockEngineField({
+              name: "user",
+              "display-name": "Username",
+              placeholder: "username",
+            }),
+            createMockEngineField({
+              name: "password",
+              "display-name": "Password",
+              type: "password",
+              placeholder: "••••••••",
+            }),
+          ],
+        }),
+      }),
+      initialRoute: "/#user",
+    });
+
+    expect(await screen.findByPlaceholderText("username")).toHaveFocus();
+    expect(screen.getByPlaceholderText("name.database.com")).not.toHaveFocus();
   });
 
   it("sends only the scan-only-used-field-values setting in the update request when the scan mode changes", async () => {

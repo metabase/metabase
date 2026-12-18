@@ -1,0 +1,45 @@
+name: Card question
+description:
+  unexpected: true
+entity_id: malformed_00000000012
+creator_id: user@example.com
+collection_id:
+  unexpected: true
+collection_position:
+  unexpected: true
+database_id:
+  unexpected: true
+embedding_params:
+  unexpected: true
+made_public_by_id:
+  unexpected: true
+public_uuid:
+  unexpected: true
+parameters:
+  unexpected: true
+parameter_mappings:
+  unexpected: true
+dataset_query:
+  stages:
+    unexpected: true
+  unexpected: true
+  lib/type:
+    unexpected: true
+result_metadata:
+  unexpected: true
+serdes/meta:
+- model: Card
+curated_dimensions:
+  unexpected: true
+dashboard_id:
+  unexpected: true
+dimension_mappings:
+  unexpected: true
+dimensions:
+  unexpected: true
+document_id:
+  unexpected: true
+embedding_type:
+  unexpected: true
+type:
+  unexpected: true

@@ -9,8 +9,7 @@ import {
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { useParams } from "metabase/router";
-import { useJobHeaderState } from "metabase/transforms/hooks/use-job-header-state";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
+import { useUpdateJobName } from "metabase/transforms/hooks/use-update-job-name";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type {
@@ -43,22 +42,18 @@ export function JobPage() {
   const [isPolling, setIsPolling] = useState(false);
   const {
     data: job,
-    isLoading: isLoadingJob,
-    error: jobError,
+    isLoading,
+    error,
   } = useGetTransformJobQuery(jobId ?? skipToken, {
     pollingInterval: isPolling ? POLLING_INTERVAL : undefined,
   });
 
-  const { isLoadingDatabases, databasesError } = useTransformPermissions();
-  const { readOnly, isCheckingPermissions, onNameChange } =
-    useJobHeaderState(jobId);
+  const updateJobName = useUpdateJobName(jobId);
 
   if (isPolling !== isPollingNeeded(job)) {
     setIsPolling(isPollingNeeded(job));
   }
 
-  const isLoading = isLoadingJob || isLoadingDatabases;
-  const error = jobError || databasesError;
   if (isLoading || error != null || job == null) {
     return (
       <Center h="100%">
@@ -67,29 +62,16 @@ export function JobPage() {
     );
   }
 
-  return (
-    <JobPageBody
-      job={job}
-      readOnly={readOnly}
-      isCheckingPermissions={isCheckingPermissions}
-      onNameChange={onNameChange}
-    />
-  );
+  return <JobPageBody job={job} onNameChange={updateJobName} />;
 }
 
 type JobPageBodyProps = {
   job: TransformJob;
-  readOnly?: boolean;
-  isCheckingPermissions?: boolean;
   onNameChange: (name: string) => void;
 };
 
-function JobPageBody({
-  job,
-  readOnly,
-  isCheckingPermissions,
-  onNameChange,
-}: JobPageBodyProps) {
+function JobPageBody({ job, onNameChange }: JobPageBodyProps) {
+  const readOnly = !job.can_write;
   const [updateJob] = useUpdateTransformJobMutation();
   const [jobModal, setJobModal] = useState<JobModalState>();
   const { sendErrorToast, sendSuccessToast, sendUndoToast } =
@@ -144,7 +126,6 @@ function JobPageBody({
         menu={!readOnly && <JobMoreMenu job={job} onOpenModal={setJobModal} />}
         tabs={<JobTabs jobId={job.id} />}
         readOnly={readOnly}
-        isCheckingPermissions={isCheckingPermissions}
         onNameChange={onNameChange}
         onScheduleChange={handleScheduleChange}
         onTagListChange={handleTagListChange}

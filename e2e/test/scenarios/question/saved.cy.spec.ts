@@ -310,8 +310,6 @@ describe("scenarios > question > saved", () => {
       cy.signInAsAdmin();
     });
 
-    // The `technical` and `cruft` visibility types, which only the API can
-    // set since v56, are covered in ViewOnly.unit.spec.tsx.
     function hideTable(name: string) {
       H.DataModel.visit();
       H.DataModel.TablePicker.getTable(name).click();

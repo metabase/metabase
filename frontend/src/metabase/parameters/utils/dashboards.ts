@@ -87,17 +87,21 @@ export function setParameterType(
   type: string,
   sectionId: string,
 ): Parameter {
-  // reset default value
+  const { default: _, ...rest } = parameter;
+
+  if (parameter.sectionId === sectionId) {
+    return { ...rest, type, sectionId };
+  }
+
   const {
-    default: _,
     values_source_type,
     values_source_config,
     values_query_type,
-    ...rest
-  } = parameter;
+    ...restWithoutValuesSource
+  } = rest;
 
   return {
-    ...rest,
+    ...restWithoutValuesSource,
     type,
     sectionId,
   };

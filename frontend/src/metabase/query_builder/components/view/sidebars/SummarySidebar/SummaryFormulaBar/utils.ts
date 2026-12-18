@@ -3,6 +3,7 @@ import {
   editExpression,
   findExpression,
   isDefaultFormulaName,
+  renameAggregationDependents,
 } from "metabase/querying/components/FormulaEditor";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -198,18 +199,18 @@ function rebucketFormulaBreakouts(
   stageIndex: number,
   name: string,
   nextName: string,
-): Lib.Query {
+): { query: Lib.Query; isInPlace: boolean } {
   const column = findFormulaColumn(query, stageIndex, name);
   const nextColumn = findFormulaColumn(nextQuery, stageIndex, nextName);
   if (!column || !nextColumn) {
-    return nextQuery;
+    return { query: nextQuery, isInPlace: false };
   }
   const isSameType =
     Lib.displayInfo(query, stageIndex, column).effectiveType ===
     Lib.displayInfo(nextQuery, stageIndex, nextColumn).effectiveType;
   if (isSameType) {
     // Lib already kept each grouping, its bucket, and the references to it in later stages.
-    return nextQuery;
+    return { query: nextQuery, isInPlace: true };
   }
   // A new type can drop the old bucket and leave groupings that duplicate each other, which
   // Lib removes. A clause, not a column, keeps the references to the grouping in later stages.
@@ -237,7 +238,7 @@ function rebucketFormulaBreakouts(
     },
     nextQuery,
   );
-  return previousBreakouts
+  const result = previousBreakouts
     .slice(currentBreakouts.length)
     .reduce((currentQuery, previousBreakout) => {
       const column = findFormulaColumn(currentQuery, stageIndex, nextName);
@@ -250,15 +251,18 @@ function rebucketFormulaBreakouts(
         withPreviousBucket(currentQuery, stageIndex, column, previousBreakout),
       );
     }, rebucketedQuery);
+  // The edit rebuilt each grouping where it was, unless Lib removed some as duplicates.
+  const isInPlace = previousBreakouts.length === currentBreakouts.length;
+  return { query: result, isInPlace };
 }
 
-export function editSummaryFormula(
+export async function editSummaryFormula(
   query: Lib.Query,
   stageIndex: number,
   formula: SummaryFormula,
   expression: NamedExpression,
   hasCustomName: boolean,
-): { query: Lib.Query; options: SummaryQueryChangeOptions } {
+): Promise<{ query: Lib.Query; options: SummaryQueryChangeOptions }> {
   if (formula.wellId === "values" || formula.name == null) {
     const name = getEditedAggregationName(
       formula.name,
@@ -271,25 +275,48 @@ export function editSummaryFormula(
       formula.clause,
       Lib.withExpressionName(expression.clause, name),
     );
-    return { query: nextQuery, options: { editedFormula: true } };
+    const result =
+      formula.wellId === "values"
+        ? await renameAggregationDependents(
+            query,
+            nextQuery,
+            stageIndex,
+            formula.clause,
+          )
+        : { query: nextQuery, renamedExpressions: [] };
+    return {
+      query: result.query,
+      options: {
+        editedFormula: true,
+        isInPlaceColumnChange: true,
+        renamedFormulas: result.renamedExpressions,
+      },
+    };
   }
-  const { query: nextQuery, name: nextName } = editExpression(
+  const {
+    query: nextQuery,
+    name: nextName,
+    renamedExpressions,
+  } = await editExpression(
     query,
     stageIndex,
     formula.clause,
     expression,
     hasCustomName,
   );
-  const renamedFormula =
-    nextName === formula.name ? undefined : { name: formula.name, nextName };
+  const result = rebucketFormulaBreakouts(
+    query,
+    nextQuery,
+    stageIndex,
+    formula.name,
+    nextName,
+  );
   return {
-    query: rebucketFormulaBreakouts(
-      query,
-      nextQuery,
-      stageIndex,
-      formula.name,
-      nextName,
-    ),
-    options: { editedFormula: true, renamedFormula },
+    query: result.query,
+    options: {
+      editedFormula: true,
+      isInPlaceColumnChange: result.isInPlace,
+      renamedFormulas: renamedExpressions,
+    },
   };
 }

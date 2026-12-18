@@ -7,7 +7,10 @@ import {
 import type { ParameterId, ParameterValueOrArray } from "metabase-types/api";
 
 export const RESET_UI_CONTROLS = "metabase/qb/RESET_UI_CONTROLS";
-export const resetUIControls = createAction(RESET_UI_CONTROLS);
+export type ResetUIControlsPayload = { keepSummarySidebar: boolean };
+export const resetUIControls = createAction<ResetUIControlsPayload | void>(
+  RESET_UI_CONTROLS,
+);
 
 export const navigateBackToDashboard = createAction(NAVIGATE_BACK_TO_DASHBOARD);
 

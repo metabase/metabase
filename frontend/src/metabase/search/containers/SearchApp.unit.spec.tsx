@@ -547,6 +547,33 @@ describe("SearchApp", () => {
     );
   });
   describe("type filter", () => {
+    it("reuses the page request when no type is selected", async () => {
+      await setup({ searchText: "orders" });
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(1);
+      expectLastSearchRequestParam("include_model_counts", ["true"]);
+    });
+
+    it("removes only the type and paging from the search filters", async () => {
+      await setup({
+        searchText: "e",
+        searchFilters: { type: ["card"], created_at: "past30days" },
+      });
+      expectLastSearchRequestParam("include_model_counts", []);
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(2);
+      expectLastSearchRequestParam("context", ["type-filter"]);
+      expectLastSearchRequestParam("created_at", ["past30days"]);
+      expectLastSearchRequestParam("models", []);
+      expectLastSearchRequestParam("limit", []);
+    });
+
     it("should send the type filter from the URL as `models` and remove it with `X`", async () => {
       const { router } = await setup({
         searchText: "e",
@@ -690,24 +717,24 @@ describe("SearchApp", () => {
       await waitFor(() => expectLastSearchRequestParam("offset", ["0"]));
     });
   });
-  describe("verified filter", () => {
-    it("should hydrate the verified filter from the URL and turn it off", async () => {
+  describe("curated filter", () => {
+    it("should hydrate curated filter from URL and turn it off", async () => {
       const { router } = await setup({
         searchText: "e",
-        searchFilters: { verified: true },
+        searchFilters: { curated: true },
         hasContentVerification: true,
       });
-      const getVerifiedSwitch = () => getFilter("verified").getByRole("switch");
+      const getCuratedSwitch = () => getFilter("curated").getByRole("switch");
 
-      expect(getVerifiedSwitch()).toBeChecked();
-      expectLastSearchRequestParam("verified", ["true"]);
+      expect(getCuratedSwitch()).toBeChecked();
+      expectLastSearchRequestParam("curated", ["true"]);
       expect(screen.getByText('Results for "e"')).toBeInTheDocument();
 
-      await userEvent.click(getVerifiedSwitch());
+      await userEvent.click(getCuratedSwitch());
 
-      expectLocationParam(router, "verified", []);
-      await waitFor(() => expectLastSearchRequestParam("verified", []));
-      expect(getVerifiedSwitch()).not.toBeChecked();
+      expectLocationParam(router, "curated", []);
+      await waitFor(() => expectLastSearchRequestParam("curated", []));
+      expect(getCuratedSwitch()).not.toBeChecked();
     });
   });
 });

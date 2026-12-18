@@ -37,4 +37,13 @@ describe("light theme", () => {
       "hsla(204, 66%, 8%, 0.44)",
     );
   });
+
+  // Empty states, such as the one in the dashboard filter mapping picker
+  // (metabase#60987), use this color for their message.
+  it("should resolve text-secondary to the medium translucent dark shade", () => {
+    // Same color as rgba(7, 23, 34, 0.62).
+    expect(getLightTheme().colors["text-secondary"]).toBe(
+      "hsla(204, 66%, 8%, 0.62)",
+    );
+  });
 });

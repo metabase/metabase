@@ -22,7 +22,12 @@
          (let [response (mt/user-http-request :crowberto :post 200 "ee/library")]
            (is (= "Library" (:name response)))
            (is (some? (t2/select-one-pk :model/Collection :type collection/library-data-collection-type)))
-           (is (some? (t2/select-one-pk :model/Collection :type collection/library-metrics-collection-type)))))
+           (is (some? (t2/select-one-pk :model/Collection :type collection/library-metrics-collection-type)))
+           (testing "the Library and its default collections are already synced"
+             (is (true? (:is_remote_synced response)))
+             (is (= #{true}
+                    (t2/select-fn-set :is_remote_synced :model/Collection
+                                      :location (str "/" (:id response) "/")))))))
        (testing "a second call rejects with 400 'Semantic layer already exists'"
          (is (= "Semantic layer already exists"
                 (mt/user-http-request :crowberto :post 400 "ee/library"))))))))
@@ -42,6 +47,10 @@
            (is (= "Library" (:name response)))
            (is (= ["collection"] (:here response)))
            (is (= [] (:below response))))
+         (testing "Inactive published tables do not count as content"
+           (mt/with-temp [:model/Table {table-id :id} {:display_name "Inactive Table in Data" :active false}
+                          :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id data-id}]
+             (is (= [] (:below (mt/user-http-request :crowberto :get 200 "ee/library"))))))
          (testing "With content in the library"
            (mt/with-temp [:model/Table {table-id :id} {:display_name  "Table in Data"}
                           :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id data-id}

@@ -68,6 +68,19 @@ const parseSlug = (
   return value;
 };
 
+/** Throws an error that names `file` when `contents` is not valid YAML. */
+export const parseYamlFile = (file: string, contents: string): unknown => {
+  try {
+    return parseYaml(contents);
+  } catch (error) {
+    throw new Error(
+      `Could not parse ${file}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+};
+
 export const readManifest = (
   appRoot: string,
 ): { manifestPath: string; manifest: DataAppManifest } | null => {
@@ -79,17 +92,10 @@ export const readManifest = (
     return null;
   }
 
-  let parsed: unknown;
-
-  try {
-    parsed = parseYaml(fs.readFileSync(manifestPath, "utf8"));
-  } catch (error) {
-    throw new Error(
-      `Could not parse ${manifestPath}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  }
+  const parsed = parseYamlFile(
+    manifestPath,
+    fs.readFileSync(manifestPath, "utf8"),
+  );
 
   const raw: { slug?: unknown; allowed_hosts?: unknown; collection?: unknown } =
     typeof parsed === "object" && parsed !== null ? parsed : {};

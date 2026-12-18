@@ -3,6 +3,7 @@
 
   Currently only used for http channels."
   (:require
+   [malli.core :as mc]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.channel.core :as channel]
@@ -10,6 +11,8 @@
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.schema :as channel.schema]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
+   [metabase.pulse.core :as pulse]
    [metabase.util.api-error :as api-error]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -45,13 +48,16 @@
    ::channel.schema/channel.type
    (deferred-tru "Must be a namespaced channel. E.g: channel/http")))
 
-(defn- channel-body-schema
-  [common-entries & {:keys [details-optional?]}]
-  [:merge
-   (into [:map {:closed true}] common-entries)
-   (conj (channel.schema/details-by-type :details-optional? details-optional?)
-         [nil [:map {:closed true}
-               [:details {:optional true} [:maybe ::channel.schema/channel.details]]]])])
+(defn- channel-body
+  "The closed map of `entries` plus the `:details` of the `:type` of the body, or of any type when it has none."
+  [entries]
+  (let [body (fn [details-schema]
+               (conj (into [:map {:closed true}] entries)
+                     [:details {:optional true} [:maybe details-schema]]))]
+    (-> [:multi {:dispatch (comp keyword :type)}]
+        (into (for [[channel-type details-schema] channel.schema/channel-type->details-schema]
+                [channel-type (body details-schema)]))
+        (conj [::mc/default (body ::channel.schema/channel.details)]))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -61,7 +67,7 @@
   "Create a channel"
   [_route-params
    _query-params
-   {channel-name :name, :as body} :- (channel-body-schema
+   {channel-name :name, :as body} :- (channel-body
                                       [[:name        ms/NonBlankString]
                                        [:description {:optional true} [:maybe ms/NonBlankString]]
                                        [:type        ChannelType]
@@ -91,15 +97,28 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   body :- (channel-body-schema
+   body :- (channel-body
             [[:name        {:optional true} [:maybe ms/NonBlankString]]
              [:description {:optional true} [:maybe ms/NonBlankString]]
              [:type        {:optional true} [:maybe ChannelType]]
-             [:active      {:optional true} [:maybe :boolean]]]
-            :details-optional? true)]
+             [:active      {:optional true} [:maybe :boolean]]])]
   (api/write-check (channel.db/channel id))
   (models.channel/update-channels! [(assoc body :id id)])
   (channel.db/channel id))
+
+(api.macros/defendpoint :get "/:id/usage-info" :- [:merge
+                                                   ::models.notification/channel-usage
+                                                   [:map {:closed true}
+                                                    [:dashboard_subscriptions ms/IntGreaterThanOrEqualToZero]]]
+  "What sends to the channel with `id`: the number of active alerts, the number of those for which it is the only
+  destination, and the number of unarchived dashboard subscriptions. Returns a 400 outside the default remote sync
+  worktree, where the channel cannot be changed."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/read-check (channel.db/channel id))
+  (models.channel/check-default-worktree)
+  (assoc (models.notification/channel-usage id)
+         :dashboard_subscriptions (pulse/dashboard-subscription-count-for-channel id)))
 
 (defn- test-channel-connection!
   "Test if a channel can be connected, throw an exception if it fails."
@@ -124,7 +143,8 @@
   "Test a channel connection"
   [_route-params
    _query-params
-   {:keys [type details]} :- (channel-body-schema
+   {:keys [type details]} :- (channel-body
                               [[:type ChannelType]])]
   (api/create-check :model/Channel {:type type, :details details})
+  (models.channel/check-type-and-details {:type type, :details details})
   (test-channel-connection! type details))

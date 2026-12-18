@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform-tag]
@@ -97,6 +98,25 @@
               ;; Should be ordered alphabetically
               (is (= (sort tag-names) tag-names)))))))))
 
+(deftest list-tags-say-whether-user-can-write-tag-test
+  (testing "GET /api/transform-tag says whether the current user can write each tag"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+        (mt/with-temp [:model/TransformTag {tag-id :id} {:name "tag write check"}]
+          (let [can-write (fn [user]
+                            (:can_write (some #(when (= tag-id (:id %)) %)
+                                              (mt/user-http-request user :get 200 "transform-tag"))))]
+            (testing "a superuser"
+              (is (true? (can-write :crowberto))))
+            (mt/when-ee-evailable
+             (mt/with-data-analyst-role! (mt/user->id :lucky)
+               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
+                 (testing "an analyst, for a tag that no transform carries"
+                   (is (true? (can-write :lucky))))
+                 (testing "an analyst where synced content is read-only"
+                   (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+                     (is (false? (can-write :lucky))))))))))))))
+
 (deftest permissions-test
   (testing "Transform tag endpoints require data-analyst permissions"
     (mt/with-premium-features #{:advanced-permissions :transforms-basic}
@@ -110,6 +130,22 @@
                                            {:name "test"}))))
       (testing "DELETE /api/transform-tag/:tag-id"
         (is (string? (mt/user-http-request :rasta :delete 403 "transform-tag/1")))))))
+
+(deftest tag-entity-id-test
+  (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+    (testing "PUT and DELETE /api/transform-tag/:tag-id accept an entity id"
+      (with-transforms-api-users! [user]
+        (mt/with-temp [:model/TransformTag {tag-id :id entity-id :entity_id} {}]
+          (let [new-name (str "renamed-" (u/generate-nano-id))]
+            (testing "PUT"
+              (is (=? {:id tag-id :name new-name}
+                      (mt/user-http-request user :put 200 (str "transform-tag/" entity-id) {:name new-name})))))
+          (testing "an unknown entity id is a 404"
+            (is (= "Not found."
+                   (mt/user-http-request user :delete 404 "transform-tag/aaaaaaaaaaaaaaaaaaaaa"))))
+          (testing "DELETE"
+            (mt/user-http-request user :delete 204 (str "transform-tag/" entity-id))
+            (is (not (t2/exists? :model/TransformTag :id tag-id)))))))))
 
 (deftest list-tags-statement-count-test
   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}

@@ -352,6 +352,52 @@
                   (lib/filter (lib/= [:field {:lib/uuid (str (random-uuid)) :base-type :type/Integer} "a"] 1))
                   (lib/remove-clause 0 expr-a)))))))
 
+(deftest ^:parallel remove-clause-expression-used-in-aggregation-and-breakout-test
+  (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                (lib/expression q "Item price" 1.23)
+                (lib/aggregate q (lib/sum (lib/expression-ref q "Item price")))
+                (lib/breakout q (lib/expression-ref q "Item price"))
+                (lib/append-stage q))]
+    (is (=? {:stages [{:expressions (symbol "nil #_\"key is not present.\"")
+                       :aggregation (symbol "nil #_\"key is not present.\"")
+                       :breakout    (symbol "nil #_\"key is not present.\"")}]}
+            (lib/remove-clause query 0 (first (lib/expressions query 0)))))))
+
+(deftest ^:parallel remove-clause-expression-used-in-fields-and-aggregation-test
+  (let [query             (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                            (lib/with-fields q [(meta/field-metadata :orders :id)])
+                            (lib/expression q "column1" (lib/> (meta/field-metadata :orders :subtotal) 100))
+                            (lib/expression q "column2" (lib/case [[(lib/expression-ref q "column1") 0]]
+                                                          (meta/field-metadata :orders :total)))
+                            (lib/aggregate q (lib/sum (lib/expression-ref q "column2")))
+                            (lib/append-stage q))
+        [column1 column2] (lib/expressions query 0)]
+    (testing "Removing a custom column removes the custom column that uses it, and the aggregation of that one (#88598)"
+      (is (=? {:stages [{:fields      [[:field {} (meta/id :orders :id)]]
+                         :expressions (symbol "nil #_\"key is not present.\"")
+                         :aggregation (symbol "nil #_\"key is not present.\"")}
+                        {}]}
+              (lib/remove-clause query 0 column1))))
+    (testing "Removing a custom column used in an aggregation removes the aggregation (#88598)"
+      (is (=? {:stages [{:fields      [[:field {} (meta/id :orders :id)]
+                                       [:expression {} "column1"]]
+                         :expressions [column1]
+                         :aggregation (symbol "nil #_\"key is not present.\"")}
+                        {}]}
+              (lib/remove-clause query 0 column2))))))
+
+(deftest ^:parallel remove-clause-aggregation-used-in-other-aggregations-test
+  (let [query (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                (lib/aggregate q (lib/sum (meta/field-metadata :orders :total)))
+                (lib/aggregate q (lib/+ (lib/aggregation-ref q 0) 1))
+                (lib/aggregate q (lib/* (lib/aggregation-ref q 0) 2))
+                (lib/breakout q (meta/field-metadata :orders :product-id))
+                (lib/append-stage q))]
+    (is (=? {:stages [{:aggregation (symbol "nil #_\"key is not present.\"")
+                       :breakout    [[:field {} (meta/id :orders :product-id)]]}
+                      {}]}
+            (lib/remove-clause query 0 (first (lib/aggregations query 0)))))))
+
 (deftest ^:parallel replace-clause-order-by-test
   (binding [lib.schema.expression/*suppress-expression-type-check?* true]
     (let [query (-> (lib.tu/venues-query)
@@ -457,16 +503,18 @@
 
 (deftest ^:parallel replace-clause-breakout-test-3
   (testing "should ignore duplicate breakouts with the same temporal bucket when converting from legacy MBQL"
-    (let [base-query  (lib/query meta/metadata-provider (meta/table-metadata :people))
-          column      (meta/field-metadata :people :birth-date)
-          query       (-> base-query
-                          (lib/breakout (lib/with-temporal-bucket column :year))
-                          (lib/breakout (lib/with-temporal-bucket column :month)))
-          query       (->> query
-                           ;; existing usage -- do not use going forward
-                           #_{:clj-kondo/ignore [:deprecated-var]}
-                           lib/->legacy-MBQL
-                           (lib/query meta/metadata-provider))]
+    (let [column (meta/field-metadata :people :birth-date)
+          ;; legacy MBQL, written by hand: this test is about converting it
+          query  (lib/query meta/metadata-provider
+                            {:database (meta/id)
+                             :type     :query
+                             :query    {:source-table (meta/id :people)
+                                        :breakout     [[:field
+                                                        (meta/id :people :birth-date)
+                                                        {:base-type :type/Date, :temporal-unit :year}]
+                                                       [:field
+                                                        (meta/id :people :birth-date)
+                                                        {:base-type :type/Date, :temporal-unit :month}]]}})]
       (is (= query
              (lib/replace-clause query
                                  (first (lib/breakouts query))

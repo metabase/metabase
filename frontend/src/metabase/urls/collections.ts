@@ -8,6 +8,7 @@ import {
 import type {
   Collection as BaseCollection,
   CollectionId,
+  CollectionItem,
 } from "metabase-types/api";
 
 import { appendSlug, extractEntityId } from "./utils";
@@ -23,8 +24,8 @@ export const tenantUsersPersonalCollectionsForTenant = (tenantId: number) =>
 
 type Collection = Pick<
   BaseCollection,
-  "name" | "originalName" | "personal_owner_id" | "type"
-> & { id: CollectionId | null };
+  "name" | "originalName" | "personal_owner_id"
+> & { id: CollectionId | null; type?: CollectionItem["type"] };
 
 function slugifyPersonalCollection(collection: Collection) {
   // Current user's personal collection name is replaced with "Your personal collection"

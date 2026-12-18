@@ -1,12 +1,12 @@
 import { useMemo, useRef } from "react";
 
 import { useListApiKeysQuery } from "metabase/admin/settings/api/api-key";
-import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAdhocBreakoutQuery";
 import type { ApiKeyUsageFilters } from "metabase-enterprise/monitor/api-key-usage/query-utils";
 import {
   apiKeyMatchesScope,
   buildTotalCountQuery,
 } from "metabase-enterprise/monitor/api-key-usage/query-utils";
+import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import type {
   CardMetadata,
   MetadataProvider,

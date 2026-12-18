@@ -4,10 +4,9 @@ import { getColumnIcon } from "metabase/common/utils/columns";
 import * as Lib from "metabase-lib";
 
 import { formatIdentifier } from "../identifier";
-import { tokenAtPos } from "../position";
 
 import type { CompletionResult } from "./types";
-import { fuzzyMatcher } from "./util";
+import { fuzzyMatcher, referenceTokenMatcher } from "./util";
 
 export type Options = {
   query: Lib.Query;
@@ -35,11 +34,12 @@ export function suggestFields({
     return null;
   }
 
+  const matchToken = referenceTokenMatcher(columns);
   const matcher = fuzzyMatcher(columns);
 
   return function (context: CompletionContext): CompletionResult | null {
     const source = context.state.doc.toString();
-    const token = tokenAtPos(source, context.pos);
+    const token = matchToken(source, context.pos);
 
     if (!token) {
       return null;

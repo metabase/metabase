@@ -9,10 +9,9 @@ import type React from "react";
 import {
   type Ref,
   forwardRef,
+  isValidElement,
   useCallback,
-  useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { msgid, ngettext, t } from "ttag";
@@ -21,6 +20,7 @@ import _ from "underscore";
 import { ErrorMessage } from "metabase/common/components/ErrorMessage";
 import { ExplicitSize } from "metabase/common/components/ExplicitSize";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { Link } from "metabase/common/components/Link";
 import { useMemoizedCallback } from "metabase/common/hooks/use-memoized-callback";
 import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
 import { getRowCountMessage } from "metabase/common/utils/get-row-count-message";
@@ -44,8 +44,6 @@ import type {
   RowIdColumnOptions,
 } from "metabase/data-grid/types";
 import { getDefaultCellBackgroundColor } from "metabase/data-grid/utils/striped-background-color";
-import { useDispatch } from "metabase/redux";
-import { setUIControls } from "metabase/redux/query-builder";
 import { Flex, type MantineTheme } from "metabase/ui";
 import { getScrollBarSize } from "metabase/utils/dom";
 import { normalizeNewLines } from "metabase/utils/formatting";
@@ -87,6 +85,7 @@ import {
   type HeaderCellWithColumnInfoProps,
 } from "./cells/HeaderCellWithColumnInfo";
 import { MiniBarCell } from "./cells/MiniBarCell";
+import { useScrollToColumn } from "./hooks/use-scroll-to-column";
 import { useSyncColumnWidths } from "./hooks/use-sync-column-widths";
 import { getInfoPopoversDisabled } from "./utils/get-info-popovers-disabled";
 import { tableThemeToDataGridTheme } from "./utils/table-theme-to-data-grid-theme";
@@ -204,7 +203,6 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   ref: Ref<HTMLDivElement>,
 ) {
   const tableTheme = theme?.other?.table;
-  const dispatch = useDispatch();
   const isClientSideSortingEnabled = isDashboard;
   const isDashcardViewTable = isDashboard && !isSettings;
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -347,8 +345,9 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       );
       const clicked = getCellClickedObject(columnIndex, rowIndex);
 
-      // Unjustified type cast. FIXME
-      const isLink = (formattedValue as any)?.type === ExternalLink;
+      const isLink =
+        isValidElement(formattedValue) &&
+        (formattedValue.type === ExternalLink || formattedValue.type === Link);
       if (getIsCellClickable(clicked) && !isLink) {
         onVisualizationClick?.({
           ...clicked,
@@ -821,28 +820,13 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
 
   useSyncColumnWidths(onUpdateVisualizationSettings, data, columnWidths);
 
-  const scrolledColumnRef = useRef<number | null>(null);
-  useEffect(() => {
-    const hasColumns = getCenterColumns().length > 0;
-    if (hasColumns && scrollToLastColumn) {
-      const lastIndex = tableProps.table.getAllColumns().length - 1;
-      scrollTo({ column: { index: lastIndex, options: { align: "end" } } });
-      dispatch(setUIControls({ scrollToLastColumn: false }));
-    } else if (
-      scrollToColumn != null &&
-      scrolledColumnRef.current !== scrollToColumn
-    ) {
-      scrollTo({ column: { index: scrollToColumn } });
-      scrolledColumnRef.current = scrollToColumn;
-    }
-  }, [
-    scrollToColumn,
-    scrollToLastColumn,
-    dispatch,
-    tableProps.table,
+  useScrollToColumn({
+    table: tableProps.table,
     getCenterColumns,
     scrollTo,
-  ]);
+    scrollToColumn,
+    scrollToLastColumn,
+  });
 
   const handleWheel = useCallback(() => {
     if (clicked === null) {

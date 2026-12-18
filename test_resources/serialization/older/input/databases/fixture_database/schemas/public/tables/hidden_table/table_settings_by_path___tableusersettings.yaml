@@ -1,0 +1,7 @@
+# The settings of a Table, which up to release 64 named their Table only in `serdes/meta`.
+display_name: Renamed table
+serdes/meta:
+- {id: Fixture Database, model: Database}
+- {id: PUBLIC, model: Schema}
+- {id: OLDER, model: Table}
+- {id: '1', model: TableUserSettings}

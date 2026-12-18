@@ -21,13 +21,18 @@
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent BrokenBarrierException CyclicBarrier TimeUnit TimeoutException)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users :test-users-personal-collections))
 
@@ -52,7 +57,7 @@
                                                                                        (apply str (repeat 256 "Б"))
                                                                                        "MetaBase@metabase.com"
                                                                                        :site)))
-              (var-get #'collection/collection-slug-max-length))))))
+              (var-get #'collections.schema/collection-slug-max-length))))))
 
 (deftest user->personal-collection-name-test
   (testing "test that we can get the name of a user's personal collection as :site"
@@ -679,6 +684,28 @@
             (is (= [["A" false] ["C" true]]
                    (map (juxt :name :can_write) (:effective_ancestors (t2/hydrate d :effective_ancestors)))))))))))
 
+(deftest effective-ancestors-badge-metadata-test
+  (mt/with-temp [:model/Collection parent {:name "Warblers" :authority_level :official :is_remote_synced true}
+                 :model/Collection child  {:name "Finches" :location (collection/location-path parent)
+                                           :is_remote_synced true}]
+    (mt/with-test-user :crowberto
+      (is (=? {:id               (:id parent)
+               :name             "Warblers"
+               :authority_level  :official
+               :is_remote_synced true}
+              (some #(when (= (:id parent) (:id %)) %)
+                    (:effective_ancestors (t2/hydrate child :effective_ancestors))))))))
+
+(deftest effective-ancestors-personal-collection-name-test
+  (testing "a personal collection among the ancestors has its name in the locale of the user"
+    (mt/with-mock-i18n-bundles! {"fr" {:messages {"{0} {1}''s Personal Collection" "Collection personnelle de {0} {1}"}}}
+      (let [personal-id (:id (collection/user->personal-collection (mt/user->id :rasta)))]
+        (mt/with-temp [:model/Collection child {:name "Finches" :location (format "/%d/" personal-id)}]
+          (mt/with-test-user :rasta
+            (mt/with-user-locale "fr"
+              (is (= "Collection personnelle de Rasta Toucan"
+                     (last (effective-ancestors child)))))))))))
+
 (deftest effective-ancestors-statement-count-test
   (testing "hydrating ancestors costs as many statements for 10 collections as for 40, each in its own parent"
     (mt/with-non-admin-groups-no-root-collection-perms
@@ -882,6 +909,22 @@
       (testing "For the Root Collection: if we remove A and C we should get B, D and F"
         (is (= #{"B" "D" "F"}
                (with-current-user-perms-for-collections! [b d e f g]
+                 (effective-children collection/root-collection))))))))
+
+(deftest effective-children-skip-descendants-of-visible-collection-below-hidden-one-test
+  (testing "Collection below hidden one is effective child only of its nearest visible ancestor (#50598)"
+    (with-collection-hierarchy! [{:keys [a b c d e f g]}]
+      (let [effective-children (fn [collection]
+                                 (->> (collection/effective-children collection)
+                                      (filter #(contains? (set (map :id [a b c d e f g])) (:id %)))
+                                      (map :name)
+                                      set))]
+        (with-current-user-perms-for-collections! [a c g]
+          (is (= #{"C"}
+                 (effective-children a)))
+          (is (= #{"G"}
+                 (effective-children c)))
+          (is (= #{"A"}
                  (effective-children collection/root-collection))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -1589,6 +1632,18 @@
                "/collection/C/"}
              (group->perms [a b c] group))))))
 
+(deftest move-from-personal-to-impersonal-deeply-nested-test
+  (testing "Collections three levels below a Collection moved out of a Personal Collection get the new parent's perms"
+    (with-personal-and-impersonal-collections [group {[a b c d] :personal, [e] :root}]
+      (perms/grant-collection-readwrite-permissions! group e)
+      (collection/update-collections! [{:id (u/the-id a) :location (collection/children-location e)}] nil)
+      (is (= #{"/collection/A/"
+               "/collection/B/"
+               "/collection/C/"
+               "/collection/D/"
+               "/collection/E/"}
+             (group->perms [a b c d e] group))))))
+
 ;;; --------------------------------------------- Impersonal -> Personal ---------------------------------------------
 
 (deftest move-from-impersonal-to-personal-test
@@ -1941,6 +1996,18 @@
       (collection/clear-remote-synced-collection!)
       (is (false? (collection/has-remote-synced-collection?))))))
 
+(deftest clear-remote-synced-collection-keeps-library-test
+  (mt/with-empty-h2-app-db!
+    (let [library   (collection/create-library-collection!)
+          [other]   (collection/create-collections! [{:name "Synced" :location "/" :is_remote_synced true}])
+          library-ids (cons (:id library) (map :id (collection/descendants library)))]
+      (collection/clear-remote-synced-collection!)
+      (testing "Library and its collections stay synced"
+        (is (= #{true} (t2/select-fn-set :is_remote_synced :model/Collection :id [:in library-ids]))))
+      (testing "other collection is not synced"
+        (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id other)))))
+      (is (false? (collection/has-remote-synced-collection?))))))
+
 (deftest remote-synced-parent-validation-creating-regular-in-remote-test
   (mt/with-model-cleanup [:model/Collection]
     (testing "A regular collection cannot be placed in a remote-synced collection"
@@ -1949,7 +2016,7 @@
                                                         :is_remote_synced true}]
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
-             #"A Collection placed in a remote-synced Collection must also be remote-synced"
+             #"A collection placed in a synced collection must also be synced"
              (collection/create-collections! [{:name "Remote Synced Collection"
                                                :is_remote_synced false
                                                :location (format "/%d/" parent-id)}])))
@@ -1981,7 +2048,7 @@
         (mt/with-temp [:model/Collection parent-collection {}]
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
-               #"A remote-synced Collection can only be placed in another remote-synced Collection or the root Collection"
+               #"A synced collection can only be placed in another synced collection or the root collection"
                (collection/create-collections! [{:name "Child Remote Synced Collection"
                                                  :is_remote_synced true
                                                  :location (format "/%d/" (:id parent-collection))}]))))))))
@@ -2089,6 +2156,10 @@
       (let [library (collection/create-library-collection!)]
         (is (= "Library" (:name library)))
         (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants library)))))
+        (testing "Library and its collections are remote-synced"
+          (is (= #{true}
+                 (t2/select-fn-set :is_remote_synced :model/Collection
+                                   :id [:in (cons (:id library) (map :id (collection/descendants library)))]))))
         (testing "Only admins can write to the library, all users can read"
           (mt/with-current-user (mt/user->id :rasta)
             (is (true? (mi/can-read? (t2/hydrate (t2/select-one :model/Collection :id (:id library)) :can_read))))
@@ -2102,6 +2173,77 @@
     (t2/delete! :model/Collection :type [:in [collection/library-collection-type
                                               collection/library-data-collection-type
                                               collection/library-metrics-collection-type]])))
+
+(deftest imported-library-gets-library-permissions-test
+  (mt/with-empty-h2-app-db!
+    (let [[library] (collection/create-collections! [{:name      "Library"
+                                                      :type      collection/library-collection-type
+                                                      :location  "/"
+                                                      :entity_id collection/library-entity-id}]
+                                                    {:writer :import})]
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [library (t2/select-one :model/Collection :id (:id library))]
+          (is (true? (mi/can-read? (t2/hydrate library :can_read))))
+          (is (false? (mi/can-write? (t2/hydrate library :can_write)))))))))
+
+(deftest imported-library-entity-id-out-of-place-gets-parent-permissions-test
+  (mt/with-empty-h2-app-db!
+    (let [[private] (collection/create-collections! [{:name "Private" :location "/"}])
+          _         (perms/revoke-collection-permissions! (perms/all-users-group) private)
+          [data]    (collection/create-collections! [{:name      "Data"
+                                                      :location  (collection/children-location private)
+                                                      :entity_id @#'collection/library-data-entity-id}]
+                                                    {:writer :import})]
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (false? (mi/can-read? (t2/hydrate (t2/select-one :model/Collection :id (:id data)) :can_read))))))))
+
+(deftest create-library-gives-same-entity-ids-on-every-instance-test
+  (mt/with-empty-h2-app-db!
+    (let [library-types [collection/library-collection-type
+                         collection/library-data-collection-type
+                         collection/library-metrics-collection-type]
+          create!       (fn []
+                          (collection/create-library-collection!)
+                          (t2/select-fn-set :entity_id :model/Collection :type [:in library-types]))
+          first-ids     (create!)]
+      (t2/delete! :model/Collection :type [:in library-types])
+      (is (= 3 (count first-ids)))
+      (is (contains? first-ids collection/library-entity-id))
+      (is (= first-ids (create!)))
+      (t2/delete! :model/Collection :type [:in library-types]))))
+
+(deftest concurrent-library-creations-create-library-once-test
+  (when config/ee-available?
+    (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+      (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "concurrent-library-creations"})
+            calls       3
+            barrier     (CyclicBarrier. calls)
+            read-ids    (mt/original-fn #'collections.db/collection-ids-with-type)
+            create!     #(mdb/with-worktree-scope worktree-id
+                           (try
+                             (:entity_id (collection/create-library-collection!))
+                             (catch Exception e
+                               [(:status-code (ex-data e)) (ex-message e)])))]
+        (mdb/with-worktree-scope worktree-id
+          (remote-sync/ensure-built-ins!))
+        (testing "the calls run outside a transaction, so that each has a connection of its own"
+          (is (not (mdb/in-transaction?))))
+        (mt/with-dynamic-fn-redefs [collections.db/collection-ids-with-type
+                                    (fn [type]
+                                      (u/prog1 (read-ids type)
+                                        (try
+                                          (.await barrier 1 TimeUnit/SECONDS)
+                                          (catch BrokenBarrierException _)
+                                          (catch TimeoutException _))))]
+          (testing "concurrent calls: one creates the Library, the others get a 400"
+            (is (= {collection/library-entity-id          1
+                    [400 "Semantic layer already exists"] (dec calls)}
+                   (frequencies (mapv #(deref % 60000 :timeout) (mapv (fn [_] (future (create!))) (range calls))))))))
+        (testing "the worktree holds one Library, with its Data and Metrics"
+          (mdb/with-worktree-scope worktree-id
+            (let [libraries (t2/select :model/Collection :type collection/library-collection-type)]
+              (is (= 1 (count libraries)))
+              (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants (first libraries)))))))))))))
 
 (deftest is-library-collection?
   (mt/with-temp [:model/Collection {library-id :id} {:name "Test Library" :type collection/library-collection-type}
@@ -2378,20 +2520,21 @@
                 (mt/with-test-user :crowberto
                   (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read)))))
                 (mt/with-test-user :rasta
-                  (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read)))))))))))))
-  (defn- collection-permissions-call-count!
-    "The number of statements hydrating the permissions of `n` fresh Collections issues for rasta while the audit app is
+                  (is (false? (mi/can-read? (t2/hydrate (audit-collection) :can_read))))))))))))))
+
+(defn- collection-permissions-call-count!
+  "The number of statements hydrating the permissions of `n` fresh Collections issues for rasta while the audit app is
   off."
-    [n]
-    (mt/with-model-cleanup [:model/Collection]
-      (let [ids         (t2/insert-returning-pks! :model/Collection (for [i (range n)]
-                                                                      {:name (str "Fresh " i) :location "/"}))
-            collections (t2/select :model/Collection :id [:in ids])]
-        (mt/with-premium-features #{}
-          (mt/with-test-user :rasta
-            (t2/with-call-count [call-count]
-              (is (= n (count (doall (t2/hydrate collections :can_read :can_write)))))
-              (call-count))))))))
+  [n]
+  (mt/with-model-cleanup [:model/Collection]
+    (let [ids         (t2/insert-returning-pks! :model/Collection (for [i (range n)]
+                                                                    {:name (str "Fresh " i) :location "/"}))
+          collections (t2/select :model/Collection :id [:in ids])]
+      (mt/with-premium-features #{}
+        (mt/with-test-user :rasta
+          (t2/with-call-count [call-count]
+            (is (= n (count (doall (t2/hydrate collections :can_read :can_write)))))
+            (call-count)))))))
 
 (deftest collection-permissions-call-count-test
   (testing "hydrating the permissions of more fresh Collections issues no more statements"
@@ -2463,10 +2606,71 @@
                          roots)
                    (:values (hydrate 6))))))))))
 
+(deftest worktree-has-no-personal-collections-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (nil? (collection/user->personal-collection (mt/user->id :rasta))))
+        (is (nil? (:personal_collection_id (t2/hydrate (t2/select-one :model/User :id (mt/user->id :rasta))
+                                                       :personal_collection_id))))
+        (is (not (t2/exists? :model/Collection :personal_owner_id (mt/user->id :rasta))))))))
+
+(deftest worktree-library-gets-no-permissions-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (let [library (collection/create-library-collection!)
+              ids     (cons (:id library) (map :id (collection/descendants library)))]
+          (is (= 3 (count ids)))
+          (is (not (t2/exists? :model/Permissions :collection_id [:in ids]))))))))
+
+(deftest worktree-root-collections-are-synced-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (testing "root collection in default namespace and its child are synced"
+          (let [[root]  (collection/create-collections! [{:name "Root" :location "/"}])
+                [child] (collection/create-collections! [{:name "Child" :location (collection/children-location root)}])]
+            (is (true? (:is_remote_synced root)))
+            (is (true? (:is_remote_synced child)))))
+        (testing "shared tenant root collection is synced"
+          (mt/with-additional-premium-features #{:tenants}
+            (mt/with-temporary-setting-values [use-tenants true]
+              (let [[shared] (collection/create-collections! [{:name      "Shared"
+                                                               :location  "/"
+                                                               :namespace collection/shared-tenant-ns}])]
+                (is (true? (:is_remote_synced shared)))))))
+        (testing "root collection in another namespace keeps its default"
+          (let [[snippets] (collection/create-collections! [{:name "Snippets" :location "/" :namespace "snippets"}])]
+            (is (false? (:is_remote_synced snippets)))))
+        (testing "explicit is_remote_synced is kept"
+          (let [[unsynced] (collection/create-collections! [{:name "Unsynced" :location "/" :is_remote_synced false}])]
+            (is (false? (:is_remote_synced unsynced))))))
+      (testing "root collection in default worktree is not synced"
+        (mt/with-model-cleanup [:model/Collection]
+          (let [[main] (collection/create-collections! [{:name "Main" :location "/"}])]
+            (is (false? (:is_remote_synced main)))))))))
+
+(deftest worktree-personal-collection-is-refused-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Personal Collections can only be created in the default worktree"
+                              (collection/create-collections! [{:name              "Personal"
+                                                                :location          "/"
+                                                                :personal_owner_id (mt/user->id :rasta)}])))))))
+
+(deftest worktree-trash-collection-is-not-synced-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (collection/ensure-trash-collection!)
+        (is (false? (:is_remote_synced (collection/trash-collection))))))))
+
 (deftest worktree-collections-get-no-permissions-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (remote-sync/ensure-built-ins!)
         (let [[{collection-id :id}] (collection/create-collections! [{:name "Test Collection"}])]
           (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))

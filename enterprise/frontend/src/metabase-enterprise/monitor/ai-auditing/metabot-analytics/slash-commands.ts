@@ -11,12 +11,8 @@ export const handleMetabotSlashCommand: MetabotSlashCommandHandler = ({
   dispatch,
   getState,
 }) => {
-  if (command.cmd !== "inspect") {
+  if (command.cmd !== "inspect" || !getUserIsAdmin(getState())) {
     return false;
-  }
-  if (!getUserIsAdmin(getState())) {
-    dispatch(addUndo({ message: "Unknown command" }));
-    return true;
   }
   if (getIsConversationEmpty(getState(), conversationId)) {
     dispatch(addUndo({ message: "No message history to inspect" }));

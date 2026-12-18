@@ -1736,9 +1736,12 @@ function(bin) {
      :window {(driver-api/mbql-5-aggregation-name query stage-number ag) sum-expr}}))
 
 (mu/defmethod expand-aggregation :cum-count :- ::expanded-aggregation
-  [query stage-number ag :- :mbql.clause/cum-count]
-  (let [count-expr (name (gensym "$count-"))]
-    {:group {(subs count-expr 1) (aggregation->rvalue query stage-number (lib/count))}
+  [query stage-number [_tag _opts expr :as ag] :- :mbql.clause/cum-count]
+  (let [count-expr   (name (gensym "$count-"))
+        count-clause (if (some? expr)
+                       (lib/count expr)
+                       (lib/count))]
+    {:group {(subs count-expr 1) (aggregation->rvalue query stage-number count-clause)}
      :window {(driver-api/mbql-5-aggregation-name query stage-number ag) count-expr}}))
 
 (mu/defmethod expand-aggregation :default :- ::expanded-aggregation

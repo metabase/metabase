@@ -13,7 +13,8 @@
   (:require [babashka.fs :as fs]
             [clj-yaml.core :as yaml]
             [clojure.java.io :as io]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [edamame.core :as edamame]))
 
 (def ^:private config
   {:yaml-dir "resources/instance_analytics/collections/main/usage_analytics"
@@ -21,6 +22,7 @@
    :output   "docs/usage-and-performance-tools/usage-analytics-reference.md"
    :sources  {:query-sources     "src/metabase/lib/schema/info.cljc"
               :audit-log-events  "src/metabase/audit_app/events/audit_log.clj"
+              :source-dirs       ["src" "enterprise/backend/src"]
               :content-views     "resources/migrations/instance_analytics_views/content"
               :view-log-views    "resources/migrations/instance_analytics_views/view_log"}})
 
@@ -43,6 +45,38 @@
    only when the parent is a keyword, so its absence means the call shape drifted and we
    would silently drop that topic."
   #"\((?:[a-zA-Z0-9.-]+/)?derive!\s+:event/([a-z0-9-]+)(\s+:)?")
+
+(def ^:private audit-spec-namespaces
+  "Namespaces whose `spec` multimethod holds the audit spec of a model."
+  #{'metabase.audit-app.core 'metabase.audit-app.spec})
+
+(def ^:private default-topic-prefixes
+  "For each audited model whose spec has neither `:topics` nor `:parent`, the prefix of the
+   `:event/<prefix>-create|update|delete` events it publishes. The audit log stores such a write
+   under the name of its event. Hardcoded because the event name is not derivable from the model
+   name. [[default-spec-topics]] throws when an entry is missing or names an event that is not
+   in the code. [[audit-log-topics]] throws when an entry is unused."
+  {:model/ActionTest       "action-test"
+   :model/CardTest         "card-test"
+   :model/CustomVizPlugin  "custom-viz-plugin"
+   :model/Database         "database"
+   :model/Glossary         "glossary"
+   :model/Measure          "measure"
+   :model/MeasureTest      "measure-test"
+   :model/PermissionsGroup "group"
+   :model/Segment          "segment"
+   :model/SegmentTest      "segment-test"
+   :model/TestFixture      "test-fixture"
+   :model/TestSuite        "test-suite"
+   :model/TransformTest    "transform-test"})
+
+(def ^:private unaudited-events
+  "Events with a prefix from [[default-topic-prefixes]] that the audit log does not record.
+   [[check-prefixed-events!]] throws on any other unknown event with such a prefix, because it
+   could carry rows of the model under a topic that this generator does not list."
+  #{"database-router-create" "database-router-delete" "database-router-update"
+    ;; The :topics of PermissionsGroupMembership leave out :update, so an update records nothing.
+    "group-membership-update"})
 
 (def ^:private content-card-types
   "Values from report_card.type yielded by the `type AS entity_type` UNION
@@ -172,10 +206,9 @@
          (remove #(str/includes? % "/"))
          (sorted-values "query sources"))))
 
-(defn- audit-log-topics
-  "Grep [[event-derive-re]] over the audit-log event file, then apply the v_audit_log SQL
-   view's rename and exclusion rules so the list matches what users see in the analytics
-   model."
+(defn- derived-event-topics
+  "Grep [[event-derive-re]] over the audit-log event file: the topics of the events that it
+   records by name."
   [src]
   (let [forms   (re-seq event-derive-re (slurp src))
         ;; Guard against partial drift: `sorted-values` only catches the case where every
@@ -184,8 +217,170 @@
     (when (seq drifted)
       (throw (ex-info (str "`derive!` parent is no longer a keyword for: " (str/join ", " drifted))
                       {:source src :topics (vec drifted)})))
-    (->> forms
-         (map second)
+    (sorted-values "derived audit log topics" (map second forms))))
+
+;; Model writes record topics through the `audit/spec` multimethod (`:topics` and `:moments`),
+;; not through `derive!`, so those are read by parsing the source.
+
+(defn- parse-file
+  "The forms of the Clojure file `path`, as `{:path :forms :aliases}`, where `:aliases` maps each
+   `:as` or `:as-alias` of the `ns` form to its namespace."
+  [path]
+  (let [forms   (edamame/parse-string-all (slurp (str path))
+                                          {:all          true
+                                           :read-cond    :allow
+                                           :features     #{:clj}
+                                           :auto-resolve (fn [alias] (symbol (str alias)))})
+        ns-form (first (filter #(and (seq? %) (= 'ns (first %))) forms))]
+    {:path    path
+     :forms   forms
+     :aliases (some-> ns-form edamame/parse-ns-form :aliases)}))
+
+(defn- resolve-ns
+  "The namespace of the qualified symbol `sym` in `file`. A qualifier that is not an alias is
+   taken as the full namespace name."
+  [{:keys [aliases]} sym]
+  (when-let [q (some-> (namespace sym) symbol)]
+    (get aliases q q)))
+
+(defn- all-forms
+  "Every form in `file`, nested ones too."
+  [file]
+  (mapcat #(tree-seq coll? seq %) (:forms file)))
+
+(defn- audit-specs
+  "Every `(defmethod <audit>/spec :model/X [...] {...})` in `files`, as `{:model :spec :file}`."
+  [files]
+  (for [file  files
+        form  (all-forms file)
+        :when (and (seq? form)
+                   (= 'defmethod (first form))
+                   (symbol? (second form))
+                   (= "spec" (name (second form)))
+                   (contains? audit-spec-namespaces (resolve-ns file (second form))))
+        :let  [model (nth form 2)
+               spec  (last form)]]
+    (if (map? spec)
+      {:model model :spec spec :file file}
+      (throw (ex-info (str "Audit spec of " model " is no longer a map literal")
+                      {:source (str (:path file)) :model model})))))
+
+(defn- tail-topics
+  "The keywords that `form` can return. Throws on a tail form it does not understand, so a topic
+   fn that changes shape fails loudly instead of dropping topics."
+  [form]
+  (let [op (when (seq? form) (first form))]
+    (cond
+      (keyword? form)                    #{form}
+      (nil? form)                        #{}
+      ('#{if if-not} op)                 (into (tail-topics (nth form 2 nil)) (tail-topics (nth form 3 nil)))
+      ('#{when when-not let do} op)      (tail-topics (last form))
+      (= 'cond op)                       (into #{} (mapcat tail-topics) (take-nth 2 (drop 2 form)))
+      :else (throw (ex-info (str "Cannot tell which topics this form returns: " (pr-str form))
+                            {:form form})))))
+
+(defn- fn-topics
+  "The topics that the topic fn `sym`, named in the audit spec in `file`, returns."
+  [source-dirs file sym]
+  (let [ns-sym (or (resolve-ns file sym)
+                   (throw (ex-info (str "Topic fn " sym " is not namespace-qualified")
+                                   {:source (str (:path file)) :fn sym})))
+        base   (-> (str ns-sym) (str/replace "-" "_") (str/replace "." "/"))
+        path   (or (first (for [dir source-dirs, ext [".clj" ".cljc"]
+                                :let  [f (fs/path dir (str base ext))]
+                                :when (fs/exists? f)]
+                            f))
+                   (throw (ex-info (str "No source file for namespace " ns-sym) {:ns ns-sym})))
+        defn   (or (first (filter #(and (seq? %)
+                                        ('#{defn defn- mu/defn mu/defn-} (first %))
+                                        (= (name sym) (str (second %))))
+                                  (:forms (parse-file path))))
+                   (throw (ex-info (str "No defn of topic fn " sym " in " path) {:fn sym})))]
+    (tail-topics (last defn))))
+
+(defn- default-topics?
+  "True when the audit spec `spec` records writes under the names of the model's own events: it
+   has neither `:topics` nor `:parent`. `contains?`, because `:topics {}` records nothing."
+  [spec]
+  (not (or (:parent spec) (contains? spec :topics))))
+
+(defn- default-spec-topics
+  "The topics of `model`, whose spec has no `:topics`: the names of the events with its prefix
+   in [[default-topic-prefixes]], each checked against `events`, the event names in the code."
+  [events model]
+  (let [prefix (or (get default-topic-prefixes model)
+                   (throw (ex-info (str "Audit spec of " model " has no :topics. Add the prefix of its"
+                                        " lifecycle events to default-topic-prefixes.")
+                                   {:model model})))]
+    (for [op ["create" "update" "delete"]
+          :let [topic (str prefix "-" op)]]
+      (if (contains? events topic)
+        topic
+        (throw (ex-info (str "No :event/" topic " in source for " model)
+                        {:model model :topic topic}))))))
+
+(defn- spec-topics
+  "The topics that the audit spec of one model records: its `:topics` (keywords, or what its
+   topic fns return) or the default event names, and the topics of its `:moments`. A child
+   (`:parent`) records its writes under its parent's topics, but its moments are its own."
+  [source-dirs events {:keys [model spec file]}]
+  (concat
+   (cond
+     (default-topics? spec)    (default-spec-topics events model)
+     (:parent spec)            nil
+     :else                     (for [v     (vals (:topics spec))
+                                     topic (cond
+                                             (keyword? v) [v]
+                                             (symbol? v)  (fn-topics source-dirs file v)
+                                             :else (throw (ex-info (str "Unsupported :topics value in spec of " model)
+                                                                   {:model model :value v})))]
+                                 (name topic)))
+   (map (comp name :topic) (:moments spec))))
+
+(defn- check-prefixed-events!
+  "Throws when `events` has an event with a prefix from [[default-topic-prefixes]] that is not
+   in `topics` or [[unaudited-events]]."
+  [events topics]
+  (let [known   (into (set topics) unaudited-events)
+        unknown (sort (for [event  events
+                            :when  (not (known event))
+                            :when  (some #(str/starts-with? event (str % "-")) (vals default-topic-prefixes))]
+                        event))]
+    (when (seq unknown)
+      (throw (ex-info (str "Events with the prefix of a model without :topics, not known to the audit"
+                           " log topics: " (str/join ", " unknown) ". If the audit log records one,"
+                           " derive it; if not, add it to unaudited-events.")
+                      {:events (vec unknown)})))))
+
+(defn- audit-log-topics
+  "Combine the topics of events derived in the audit-log event file with those of the audit
+   specs of models, then apply the v_audit_log SQL view's rename and exclusion rules so the list
+   matches what users see in the analytics model."
+  [{:keys [audit-log-events source-dirs]}]
+  (let [files  (for [dir  source-dirs
+                     path (fs/glob dir "**.{clj,cljc}")
+                     :let [text (slurp (str path))]
+                     ;; For speed: only a file that names an event, or a namespace of the audit
+                     ;; spec, can hold an event or a spec.
+                     :when (or (str/includes? text ":event/")
+                               (some #(str/includes? text (str %)) audit-spec-namespaces))]
+                 (parse-file path))
+        events (set (for [file files, form (all-forms file)
+                          :when (and (keyword? form) (= "event" (namespace form)))]
+                      (name form)))
+        specs  (audit-specs files)
+        used   (set (for [{:keys [model spec]} specs
+                          :when (default-topics? spec)]
+                      model))
+        stale  (remove used (keys default-topic-prefixes))
+        topics (concat (derived-event-topics audit-log-events)
+                       (sorted-values "audit spec topics" (mapcat #(spec-topics source-dirs events %) specs)))]
+    (when (seq stale)
+      (throw (ex-info (str "default-topic-prefixes names models without an audit spec that uses it: "
+                           (str/join ", " stale))
+                      {:models (vec stale)})))
+    (check-prefixed-events! events topics)
+    (->> topics
          (remove audit-topic-exclusions)
          (map #(get audit-topic-renames % %))
          (sorted-values "audit log topics"))))
@@ -218,7 +413,7 @@
   [sources]
   [{:name        "Activity log topics"
     :description "The Topic column on the [Activity log](#activity-log) model takes one of:"
-    :items       (audit-log-topics (:audit-log-events sources))}
+    :items       (audit-log-topics sources)}
    {:name        "Query log query sources"
     :description "The Query Source column on the [Query log](#query-log) model takes one of:"
     :items       (query-sources (:query-sources sources))}

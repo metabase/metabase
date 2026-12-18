@@ -38,9 +38,10 @@
   "Up to `batch-size` entities of `entity-type` whose dependencies a write changed, are not computed yet, or were
   computed by an older analysis, those last, with the `stale` count the job clears afterwards."
   [entity-type :- ::deps.dependency-types/dependency-types
-   batch-size  :- ms/PositiveInt]
+   batch-size  :- ms/PositiveInt
+   opts        :- ::dependencies.schema/job-opts]
   (dependencies.db/take-pending-dependency-statuses!
-   entity-type batch-size models.dependency/current-dependency-analysis-version))
+   entity-type batch-size models.dependency/current-dependency-analysis-version opts))
 
 (mu/defn clear-statuses!
   "Record that the dependency job computed the dependencies of the entities `entity-type` whose ids are the keys of
@@ -54,6 +55,14 @@
   again."
   [type->ids :- ::dependencies.schema/type->ids]
   (dependencies.db/mark-dependency-statuses-stale! type->ids))
+
+(mu/defn mark-dependents-dependency-statuses-stale!
+  "[[dependencies.db/mark-dependents-dependency-statuses-stale!]]."
+  [dependent-type :- [:maybe ::dependencies.schema/entity-type]
+   entity-type    :- ::dependencies.schema/entity-type
+   entity-ids     :- [:set ms/PositiveInt]
+   via-type       :- [:maybe ::dependencies.schema/entity-type]]
+  (dependencies.db/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids via-type))
 
 (mu/defn mark-data-app-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with

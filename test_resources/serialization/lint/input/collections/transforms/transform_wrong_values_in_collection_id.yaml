@@ -1,0 +1,26 @@
+collection_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+indexes:
+  unexpected: true
+name:
+  unexpected: true
+owner_email:
+  unexpected: true
+owner_user_id:
+  unexpected: true
+source:
+  unexpected: true
+source_database_id:
+  unexpected: true
+tags:
+  unexpected: true
+target:
+  unexpected: true
+serdes/meta:
+- model: Transform

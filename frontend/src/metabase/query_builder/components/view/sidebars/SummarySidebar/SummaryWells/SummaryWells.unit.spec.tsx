@@ -44,12 +44,14 @@ const SUMMARIZED_QUERY: TestQuerySpec = {
 
 type SetupOpts = {
   spec?: TestQuerySpec;
+  stageIndex?: number;
   isPivotMode?: boolean;
   rowKeys?: string[];
 };
 
 function setup({
   spec = SUMMARIZED_QUERY,
+  stageIndex = STAGE_INDEX,
   isPivotMode = false,
   rowKeys = [],
 }: SetupOpts = {}) {
@@ -58,14 +60,14 @@ function setup({
   const onChange = jest.fn<void, [Lib.Query, SummaryQueryChangeOptions?]>();
   const { valueItems, columnItems, rowItems } = getWellItems(
     query,
-    STAGE_INDEX,
-    getPivotLayout(query, STAGE_INDEX, { ...NO_PIVOT_LAYOUT, rows: rowKeys }),
+    stageIndex,
+    getPivotLayout(query, stageIndex, { ...NO_PIVOT_LAYOUT, rows: rowKeys }),
   );
   renderWithProviders(
     <SummaryWells
       query={query}
-      stageIndex={STAGE_INDEX}
-      sections={getFieldSections(query, STAGE_INDEX)}
+      stageIndex={stageIndex}
+      sections={getFieldSections(query, stageIndex)}
       draggedItem={null}
       canPivot
       isPivotMode={isPivotMode}
@@ -75,6 +77,7 @@ function setup({
       onPivotToggle={jest.fn<void, []>()}
       onPick={onPick}
       onChange={onChange}
+      onFocusedWellChange={jest.fn<void, [SummaryWellId | null]>()}
     />,
   );
 
@@ -82,8 +85,8 @@ function setup({
     const [lastCall] = onChange.mock.calls.slice(-1);
     const [nextQuery] = lastCall;
     return {
-      values: getValueItems(nextQuery, STAGE_INDEX).map(({ label }) => label),
-      dimensions: getDimensionItems(nextQuery, STAGE_INDEX).map(
+      values: getValueItems(nextQuery, stageIndex).map(({ label }) => label),
+      dimensions: getDimensionItems(nextQuery, stageIndex).map(
         ({ label }) => label,
       ),
     };
@@ -261,7 +264,72 @@ describe("SummaryWells", () => {
       screen.getByRole("menuitem", { name: "Average of ..." }),
     );
 
-    expect(getLastChange().values).toEqual(["Count", "Average of Total"]);
+    await waitFor(() =>
+      expect(getLastChange().values).toEqual(["Count", "Average of Total"]),
+    );
+  });
+
+  it("renames the custom columns of later stages whose names are made from a value that changes how it is aggregated", async () => {
+    const { onChange } = setup({
+      spec: {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            aggregations: [
+              {
+                type: "operator",
+                operator: "sum",
+                args: [{ type: "column", name: "TOTAL" }],
+              },
+            ],
+            breakouts: [{ type: "column", name: "CREATED_AT", unit: "year" }],
+          },
+          {
+            expressions: [
+              {
+                name: "Sum of Total * 2",
+                value: {
+                  type: "operator",
+                  operator: "*",
+                  args: [
+                    { type: "column", name: "sum" },
+                    { type: "literal", value: 2 },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      stageIndex: 0,
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Change how Sum of Total is calculated",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Average of ..." }),
+    );
+
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const [nextQuery, options] = onChange.mock.calls[0];
+    expect(
+      Lib.expressions(nextQuery, 1).map(
+        (expression) => Lib.displayInfo(nextQuery, 1, expression).displayName,
+      ),
+    ).toEqual(["Average of Total * 2"]);
+    expect(options).toEqual({
+      isInPlaceColumnChange: true,
+      renamedFormulas: [
+        {
+          stageIndex: 1,
+          name: "Sum of Total * 2",
+          nextName: "Average of Total * 2",
+        },
+      ],
+    });
   });
 
   describe("grouping buckets", () => {
@@ -304,6 +372,22 @@ describe("SummaryWells", () => {
       );
 
       expect(getLastChange().dimensions).toEqual(["Created At"]);
+    });
+
+    it("moves the focus to the first unit that More shows", async () => {
+      setup();
+
+      await openBucketMenu("Created At: Month");
+      (await screen.findByRole("menuitem", { name: "More…" })).focus();
+      await userEvent.keyboard("{Enter}");
+
+      expect(
+        screen.getByRole("menuitem", { name: "Minute of hour" }),
+      ).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      expect(
+        screen.getByRole("menuitem", { name: "Hour of day" }),
+      ).toHaveFocus();
     });
 
     it("opens with every unit when the one in use is a less common one", async () => {
@@ -690,6 +774,10 @@ describe("SummaryWells", () => {
       expect(getValuesField()).toHaveFocus();
 
       await renameChip("Revenue", "Revenue", "{Enter}");
+      expect(onChange.mock.calls[0][1]).toEqual({
+        isInPlaceColumnChange: true,
+        renamedFormulas: [],
+      });
       expect(getLastChange().values).toEqual(["Count", "New Revenue"]);
       expect(getValuesField()).toHaveFocus();
     });
@@ -744,7 +832,14 @@ describe("SummaryWells", () => {
         "New Next day: Month",
       ]);
       expect(onChange.mock.calls[0][1]).toEqual({
-        renamedFormula: { name: "Next day", nextName: "New Next day" },
+        isInPlaceColumnChange: true,
+        renamedFormulas: [
+          {
+            stageIndex: 0,
+            name: "Next day",
+            nextName: "New Next day",
+          },
+        ],
       });
     });
 

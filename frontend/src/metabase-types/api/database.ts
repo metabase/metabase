@@ -11,6 +11,7 @@ export type InitialSyncStatus = LongTaskStatus;
 export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
+  "database-enable-workspaces"?: boolean;
   /** With `is_full_sync`, the scheduled scan reads only the value lists people used since their last scan */
   "scan-only-used-field-values"?: boolean;
 };
@@ -40,6 +41,7 @@ export type DatabaseFeature =
   | "nested-queries"
   | "standard-deviation-aggregations"
   | "percentile-aggregations"
+  | "percentile-aggregations/discrete"
   | "persist-models"
   | "persist-models-enabled"
   | "regex"

@@ -204,7 +204,10 @@
    :copy      [:index_name :structured]
    :skip      [:status :error_message :last_executed_at :created_by]
    :parent    {:model :model/Transform :key :transform_id :order :index_name}
-   :transform {:transform_id serialization/import-only-transform}})
+   :transform {:transform_id serialization/import-only-transform}
+   :insert!   create-table-indexes!
+   :update!   #(do (update-table-indexes! %) %)
+   :delete!   delete-table-indexes!})
 
 (defmethod remote-sync/spec :model/TableIndex
   [_model]
