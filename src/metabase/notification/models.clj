@@ -945,7 +945,10 @@
                                          ;; requests don't declare it, so the API drops a client-sent copy.
                                          [:creator                 {:optional true} [:maybe ::EchoedUser]]
                                          [:payload_id              {:optional true} [:maybe int?]]
-                                         [:triggering_subscription {:optional true} [:maybe ::NotificationSubscription]]])))
+                                         [:triggering_subscription {:optional true} [:maybe ::NotificationSubscription]]
+                                         ;; what the API tells a caller about the recipients, hidden ones included
+                                         [:caller_is_recipient     {:optional true} :boolean]
+                                         [:has_other_recipients    {:optional true} :boolean]])))
          entries (cond-> entries
                    update-input? update-input-entries)]
      [:merge
