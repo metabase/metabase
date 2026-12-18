@@ -200,9 +200,9 @@
                       card-ids))
 
 (mu/defn card-summary
-  "The name, kind, database, table and trash state of the Card with `card-id`, or nil."
+  "The name, kind, database, table, Collection and trash state of the Card with `card-id`, or nil."
   [card-id :- ::lib.schema.id/card]
-  (t2/select-one [:model/Card :id :name :type :query_type :database_id :table_id :archived] :id card-id))
+  (t2/select-one [:model/Card :id :name :type :query_type :database_id :table_id :collection_id :archived] :id card-id))
 
 (def ^:private referenced-run-contexts
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."

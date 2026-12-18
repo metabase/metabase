@@ -373,6 +373,26 @@
                     nil
                     (constantly mock-default-result))))))))))
 
+(deftest ^:parallel card-source-fallback-test
+  (testing "why a filter does not take its values from its source Card"
+    (let [mp          (mt/metadata-provider)
+          venues-name [:field (mt/id :venues :name) nil]]
+      (mt/with-temp [:model/Card {card-id :id} (mt/card-with-source-metadata-for-query
+                                                (lib/query mp (lib.metadata/table mp (mt/id :venues))))
+                     :model/Card {archived-id :id} {:archived true}]
+        (testing "nil when the Card returns the column of the values source"
+          (is (nil? (custom-values/card-source-fallback {:card_id card-id :value_field venues-name}))))
+        (testing ":no-value-column when the Card no longer returns the column"
+          (is (= :no-value-column
+                 (custom-values/card-source-fallback {:card_id     card-id
+                                                      :value_field [:field (mt/id :checkins :date) nil]}))))
+        (testing ":archived when the Card is in the trash"
+          (is (= :archived
+                 (custom-values/card-source-fallback {:card_id archived-id :value_field venues-name}))))
+        (testing ":not-found when the Card does not exist"
+          (is (= :not-found
+                 (custom-values/card-source-fallback {:card_id Integer/MAX_VALUE :value_field venues-name}))))))))
+
 (deftest ^:parallel parameter->values-input-box-test
   (testing "a parameter whose widget is an Input box offers no values, whatever its source"
     (mt/with-current-user (mt/user->id :crowberto)

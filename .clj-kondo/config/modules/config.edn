@@ -4688,15 +4688,18 @@
   enterprise/metabot.doctor
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
-   :uses #{api
+   :uses #{analytics
+           api
            api-scope
            app-db
            channel
+           dashboards
            driver
            global-system
            logger
            metabot
            notification
+           parameters
            permissions
            premium-features
            pulse
@@ -4711,7 +4714,8 @@
            util
            util.config
            warehouses
-           warehouses.schema}}
+           warehouses.schema
+           enterprise/permissions.debug}}
 
   enterprise/mfa
   {:team "Security"
@@ -4772,8 +4776,9 @@
   enterprise/permissions.debug
   {:team "Security"
    :ns-prefix "metabase-enterprise.permission-debug"
-   :api #{metabase-enterprise.permission-debug.api}
+   :api #{metabase-enterprise.permission-debug.api metabase-enterprise.permission-debug.core}
    :uses #{api
+           api-keys
            app-db
            audit-app
            collections
@@ -4781,6 +4786,7 @@
            lib.schema
            models
            permissions
+           query-permissions
            query-processor
            request
            session

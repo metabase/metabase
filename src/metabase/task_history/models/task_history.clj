@@ -164,7 +164,9 @@
   "The java.time.Clock used for captured log message `:timestamp` values. Can be overridden for tests."
   (Clock/systemUTC))
 
-(def ^:private log-capture-truncation-threshold 100)
+(def max-captured-log-lines
+  "How many log lines a TaskHistory row keeps at most: the newest. A truncation entry counts the older lines."
+  100)
 
 (defn- log-capture-atom []
   (atom {:queue PersistentQueue/EMPTY
@@ -195,7 +197,7 @@
     e (assoc :exception (logger/exception-lines e))))
 
 (defn- add-log-capture-entry [{:keys [queue, trunc]} entry]
-  (if (< (count queue) log-capture-truncation-threshold)
+  (if (< (count queue) max-captured-log-lines)
     {:queue (conj queue entry), :trunc trunc}
     (let [removed                           (peek queue)
           {:keys [start-timestamp, levels]} trunc]
