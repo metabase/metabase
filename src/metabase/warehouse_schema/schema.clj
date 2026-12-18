@@ -267,7 +267,8 @@
    [:caveats_set             {:optional true} :boolean]
    [:points_of_interest_set  {:optional true} :boolean]
    [:data_layer_set          {:optional true} :boolean]
-   [:data_source_set         {:optional true} :boolean]])
+   [:data_source_set         {:optional true} :boolean]
+   [:required_filter_set     {:optional true} :boolean]])
 
 (mr/def ::table-user-settings.create
   "What a caller gives to create a TableUserSettings: the columns of an update without the `:id`, and its Table."
@@ -392,8 +393,8 @@
                                          :caveats :points_of_interest :show_in_getting_started :data_authority
                                          :data_source :owner_email :is_published :description_set
                                          :data_layer_set :data_source_set :collection_id
-                                         :owner_user_id :data_layer :table_id :required_filter_field_id
-                                         :required_filter_default :default_segment_id]]
+                                         :owner_user_id :data_layer :table_id :required_filter_set
+                                         :required_filter_field_id :required_filter_default :default_segment_id]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
 

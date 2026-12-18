@@ -13,6 +13,7 @@
    [metabase.dependencies.core :as dependencies]
    [metabase.driver :as driver]
    [metabase.events.core :as events]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -365,7 +366,7 @@
   [_model k tables]
   (mi/instances-with-hydrated-data
    tables k
-   #(warehouse-schema.db/default-segment-ids-by-table-id (into #{} (keep :id) tables))
+   #(lib-be/default-segment-ids-by-table-id (into #{} (keep :id) tables))
    :id
    {:default nil}))
 
