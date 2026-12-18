@@ -318,7 +318,7 @@ export function getHandlerDetails(
   };
 }
 
-function isValidEmailRecipient(
+function isAllowedEmailRecipient(
   recipient: DashboardNotificationRecipient,
 ): boolean {
   return (
@@ -340,7 +340,7 @@ export function isHandlerTargetValid(
   }
   const shownRecipients = (handler.recipients ?? []).filter(isShownRecipient);
   return (
-    shownRecipients.length > 0 && shownRecipients.every(isValidEmailRecipient)
+    shownRecipients.length > 0 && shownRecipients.every(isAllowedEmailRecipient)
   );
 }
 
@@ -581,7 +581,7 @@ function getSavedHandlers(
         handler,
         true,
         (recipient) =>
-          !isShownRecipient(recipient) || isValidEmailRecipient(recipient),
+          !isShownRecipient(recipient) || isAllowedEmailRecipient(recipient),
       ),
     ),
     ...keptSlackHandlers.map((handler) => getRequestHandler(handler, true)),
