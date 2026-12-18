@@ -23,8 +23,6 @@
    [metabase.metabot.tools.shared :as shared]
    [metabase.queries.models.card :as card]
    [metabase.test :as mt]
-   [metabase.util :as u]
-   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -161,12 +159,6 @@
 (deftest ^:synchronized write-paths-reject-an-unfiltered-question-test
   (with-rule [_]
     (let [before (t2/count :model/Card)]
-      (testing "the agent API"
-        (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
-          (is (violation-of-orders?
-               (mt/user-http-request :crowberto :post 400 "agent/v1/question"
-                                     {:name  "Agent question"
-                                      :query (u/encode-base64 (json/encode (body-query (orders))))})))))
       (testing "the Metabot save tool"
         (let [query (orders)
               chart {:chart_id               "c-1"

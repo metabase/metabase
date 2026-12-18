@@ -1,6 +1,6 @@
 (ns metabase.dashboards.write
-  "Permission-checked create/update operations for Dashboards, used by the REST API, MCP's tools, the Metabot toolkit
-  and the Agent API.
+  "Permission-checked create/update operations for Dashboards, used by the REST API, MCP's tools and the Metabot
+  toolkit.
 
   These functions return the saved Dashboard row; response-shaping concerns such as hydration and
   `:last-edit-info` belong to the callers."

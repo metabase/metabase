@@ -16,7 +16,6 @@
    [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.pivot.test-util :as pivot.tu]
    [metabase.test :as mt]
-   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -244,16 +243,6 @@
              (testing (str "POST /api/" endpoint)
                (is (=? (missing-filter-response "Orders")
                        (http-error :rasta endpoint body)))))))))))
-
-(deftest agent-api-query-test
-  (testing "the Agent API runs an unfiltered query on orders with the check"
-    (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
-      (do-with-orders-rule!
-       (fn []
-         (let [handle (u/encode-base64 (json/encode (lib/prepare-for-serialization
-                                                     (lib/query (mt/metadata-provider) (unfiltered-orders-query)))))]
-           (is (=? (missing-filter-response "Orders")
-                   (http-error :rasta "agent/v1/execute" {:query handle})))))))))
 
 (defn- rejections
   "The value of the rejections counter for each source in `system`."

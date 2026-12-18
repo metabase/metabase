@@ -2,6 +2,7 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.models.interface :as mi]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
@@ -841,25 +842,63 @@
                    :model/Table    {upload :id}  {:db_id db-id :is_upload true}
                    :model/Table    {regular :id} {:db_id db-id}
                    :model/Table    {other :id}   {:db_id db-id}
-                   :model/Table    {kept :id}    {:db_id db-id :data_authority :computed}]
+                   :model/Table    {kept :id}    {:db_id db-id :data_authority :computed}
+                   :model/Table    {none :id}    {:db_id db-id}
+                   :model/Table    {unnamed :id} {:db_id db-id :data_authority :computed}]
       (doseq [[table-id authority] [[upload  "authoritative"]
                                     [regular "authoritative"]
                                     [other   "computed"]
-                                    [kept    "authoritative"]]]
+                                    [kept    "authoritative"]
+                                    [none    nil]
+                                    [unnamed nil]]]
         (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
           (serialization/load :model/Table [(assoc extracted :data_authority authority)])))
-      (testing "imports any other value as it is, and keeps a Table's configured value over the retired one"
+      (testing "imports any other value as it is, and keeps a Table's configured value over the retired one and none"
         (is (= {upload  :ingested
                 regular :unconfigured
                 other   :computed
-                kept    :computed}
-               (t2/select-pk->fn :data_authority :model/Table :id [:in [upload regular other kept]]))))
+                kept    :computed
+                none    :unconfigured
+                unnamed :computed}
+               (t2/select-pk->fn :data_authority :model/Table :id [:in [upload regular other kept none unnamed]]))))
       (testing "and maps it for a Table the import creates, which has no value of its own to keep"
         (mt/with-model-cleanup [:model/Table]
           (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id upload)]))
                 new-name  (mt/random-name)]
             (serialization/load :model/Table [(assoc extracted :name new-name :data_authority "authoritative")])
             (is (= :ingested (t2/select-one-fn :data_authority :model/Table :db_id db-id :name new-name)))))))))
+
+(deftest required-filter-set-at-serdes-import-test
+  (mt/with-temp [:model/Database {db-id :id}    {}
+                 :model/Table    {table-id :id} {:db_id db-id}
+                 :model/Field    {field-id :id} {:table_id table-id :base_type :type/DateTime}
+                 :model/Field    {other-id :id} {:table_id table-id :base_type :type/DateTime}]
+    (let [set-rule! #(t2/update! :model/Table :id table-id
+                                 {:required_filter_field_id %
+                                  :required_filter_default  (when % {:type "relative-date" :value -30 :unit "day"})
+                                  :required_filter_set_at   (when % (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0)))})
+          rule      #(t2/select-one [:model/Table :required_filter_field_id :required_filter_set_at] :id table-id)
+          _         (set-rule! field-id)
+          entity    (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))
+          stored    (rule)
+          import!   (fn [entity]
+                      (let [before (t/minus (t/offset-date-time) (t/seconds 1))]
+                        (serialization/load :model/Table [entity])
+                        before))]
+      (testing "an import that keeps the required filter field keeps the time it was set"
+        (import! entity)
+        (is (= stored (rule))))
+      (testing "an import that changes the field sets the time to the import time"
+        (set-rule! other-id)
+        (let [before (import! entity)]
+          (is (=? {:required_filter_field_id field-id :required_filter_set_at #(t/after? % before)} (rule)))))
+      (testing "an import that sets the field sets the time to the import time"
+        (set-rule! nil)
+        (let [before (import! entity)]
+          (is (=? {:required_filter_field_id field-id :required_filter_set_at #(t/after? % before)} (rule)))))
+      (testing "an import that clears the field clears the time"
+        (import! (assoc entity :required_filter_field_id nil :required_filter_default nil))
+        (is (=? {:required_filter_field_id nil :required_filter_set_at nil} (rule)))))))
 
 (deftest curation-column-defaults-test
   (testing "a new table gets consistent non-null data_layer and data_authority defaults"

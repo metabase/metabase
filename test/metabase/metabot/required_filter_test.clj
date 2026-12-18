@@ -1,6 +1,6 @@
 (ns metabase.metabot.required-filter-test
-  "Agents and a Table's required filter: the queries that Metabot, the MCP tools and the agent API build, and the Table
-  details they read. The shared setup is `orders` with a required filter on `created_at` and a default segment, set
+  "Agents and a Table's required filter: the queries that Metabot and the MCP tools build, and the Table details
+  they read. The shared setup is `orders` with a required filter on `created_at` and a default segment, set
   through the Table API."
   (:require
    [clojure.string :as str]
@@ -23,7 +23,6 @@
    [metabase.metabot.tools.construct :as construct]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -231,56 +230,3 @@
       (is (= (mt/with-dynamic-fn-redefs [tools.browse/attach-new-query-rules identity]
                (statements))
              (statements))))))
-
-;;; ---------------------------------------------------- Agent API -----------------------------------------------------
-
-(defmacro ^:private with-agent-api [& body]
-  `(mt/with-temporary-setting-values [~'deprecated-agent-api-enabled? true]
-     ~@body))
-
-(deftest ^:synchronized agent-api-default-filter-test
-  (with-agent-api
-    (do-with-orders-rule!
-     past-30-days
-     (fn [_segment-id]
-       (testing "/v2/construct-query adds the default of the required filter and no segment"
-         (let [encoded (:query (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
-                                                     {:query (orders-query)}))
-               query   (json/decode+kw (u/decode-base64 encoded))]
-           (is (=? (default-filters)
-                   (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) query))))))
-       (testing "/v2/query runs it"
-         (is (=? {:status "completed"}
-                 (mt/user-http-request :rasta :post 202 "agent/v2/query" {:query (orders-query)}))))))))
-
-(deftest ^:synchronized agent-api-no-default-value-test
-  (with-agent-api
-    (do-with-orders-rule!
-     nil
-     (fn [_segment-id]
-       (testing "with no default value /v2/query returns what is missing"
-         (is (=? {:status "failed"
-                  :error  violation-message}
-                 (mt/user-http-request :rasta :post 400 "agent/v2/query" {:query (orders-query)}))))
-       (testing "a query with a filter on created_at runs"
-         (is (=? {:status "completed"}
-                 (mt/user-http-request :rasta :post 202 "agent/v2/query"
-                                       {:query (orders-query (created-at-filter))}))))))))
-
-(deftest ^:synchronized agent-api-read-resource-test
-  (with-agent-api
-    (do-with-orders-rule!
-     nil
-     (fn [segment-id]
-       (testing "the Table details show the rule, as JSON and in the text the agent reads"
-         (let [{:keys [resources output]} (mt/user-http-request :rasta :post 200 "agent/v1/read-resource"
-                                                                {:uris [(str "metabase://table/" (mt/id :orders))]})
-               note (str "Queries on this table must filter on the field \"Created At\" (id "
-                         (mt/id :orders :created_at) "). There is no default value, so add a filter on it yourself. "
-                         "New queries on this table start with the segment \"Big orders\" (id " segment-id "): add it, "
-                         "and leave it out only when the user asks for all rows.")]
-           (is (=? {:note            note
-                    :required_filter {:field_id (mt/id :orders :created_at)}
-                    :default_segment {:id segment-id}}
-                   (get-in (first resources) [:content :structured-output :new_query_rule])))
-           (is (str/includes? output note))))))))

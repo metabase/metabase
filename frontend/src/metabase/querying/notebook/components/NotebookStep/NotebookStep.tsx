@@ -11,6 +11,7 @@ import * as Lib from "metabase-lib";
 
 import type {
   NotebookStep as INotebookStep,
+  NotebookQueryUpdate,
   NotebookStepAction,
 } from "../../types";
 import { useRequiredFilterState } from "../Notebook/context";
@@ -31,7 +32,7 @@ interface NotebookStepProps {
   reportTimezone: string;
   readOnly?: boolean;
   openStep: (id: string) => void;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: NotebookQueryUpdate;
 }
 
 export function NotebookStep({

@@ -51,10 +51,6 @@
    {:error/message "an instance of the root Collection"}
    #'collection.root/is-root-collection?])
 
-(def ^:private ^:const collection-slug-max-length
-  "Maximum number of characters allowed in a Collection `slug`."
-  510)
-
 (def ^:constant trash-collection-type
   "The value of the `:type` field for the Trash collection that holds archived items."
   collections.schema/trash-collection-type)
@@ -203,7 +199,7 @@
           parse-long))
 
 (defn- clearable-remote-synced-collection-locations
-  "The `:id` and `:location` of every remote-synced Collection but the Library and what is in it, which always sync."
+  "The `:id` and `:location` of every remote-synced Collection but the Library and what is in it."
   []
   (let [library-id (:id (library-collection))]
     (remove (fn [{:keys [id location]}]
@@ -377,18 +373,26 @@
   (api/check-500 (contains? collection :location) "No :location is set for a Collection.")
   (api/check-500 (contains? collection :is_remote_synced) "No :is_remote_synced is set for a Collection."))
 
-(def ^:private remote-synced-namespaces
-  "The namespaces whose Collections remote sync always syncs, whatever their `is_remote_synced`."
-  #{data-apps-ns transforms-ns snippets-ns data-actions-ns})
+(defn- remote-synced-namespaces
+  "The namespaces whose Collections remote sync syncs, whatever their `is_remote_synced`, with the
+  `::metabase.remote-sync.schema/synced-filter-opts` `opts`."
+  [{:keys [library-synced? transforms-synced?]}]
+  (cond-> #{data-apps-ns}
+    transforms-synced? (conj transforms-ns)
+    library-synced?    (conj snippets-ns data-actions-ns)))
 
-(defn- remote-sync-writable?
-  "Whether remote sync leaves `collection` writable: true unless synced content is read-only here and `collection` is
-  synced. A Collection is synced when remote sync always syncs its namespace, a root Collection included, or when it
-  is flagged `is_remote_synced`, as every Collection under a synced top-level one is."
-  [{collection-namespace :namespace, :keys [is_remote_synced]}]
-  (not (and (remote-sync/current-worktree-read-only?)
-            (or (contains? remote-synced-namespaces (some-> collection-namespace keyword))
-                (boolean is_remote_synced)))))
+(defn- remote-sync-writable-pred
+  "A predicate of whether remote sync leaves a Collection writable: true unless synced content is read-only here and the
+  Collection is synced. A Collection is synced when remote sync syncs its namespace, a root Collection included, or when
+  it is flagged `is_remote_synced`, as every Collection under a synced top-level one is."
+  []
+  (if (remote-sync/current-worktree-read-only?)
+    (let [synced-namespaces (remote-synced-namespaces {:library-synced?    (remote-sync/library-synced?)
+                                                       :transforms-synced? (remote-sync/transforms-synced?)})]
+      (fn [{collection-namespace :namespace, :keys [is_remote_synced]}]
+        (not (or (contains? synced-namespaces (some-> collection-namespace keyword))
+                 (boolean is_remote_synced)))))
+    (constantly true)))
 
 (defn remote-sync-writable-collection-ids
   "The ids among `collection-ids` of the Collections whose content remote sync leaves writable: all of them unless
@@ -399,7 +403,7 @@
   (let [ids (into #{} (remove nil?) collection-ids)]
     (cond-> (if (and (remote-sync/current-worktree-read-only?) (seq ids))
               (into #{}
-                    (comp (filter remote-sync-writable?) (map :id))
+                    (comp (filter (remote-sync-writable-pred)) (map :id))
                     (collections.db/collection-sync-columns (vec ids)))
               ids)
       (some nil? collection-ids) (conj nil))))
@@ -531,7 +535,8 @@
         _           (run! check-can-write-keys rows)
         permissions (collection-permissions rows)
         audit-ids   (when (seq rows) (audit/audit-collection-ids))
-        roots       (root-permissions collections :read-and-write)]
+        roots       (root-permissions collections :read-and-write)
+        sync-writable? (remote-sync-writable-pred)]
     (for [{:keys [id] :as collection} collections]
       (cond
         (nil? collection)
@@ -539,7 +544,7 @@
 
         (collection.root/is-root-collection? collection)
         (assoc collection :can_write (and (get roots (:namespace collection))
-                                          (remote-sync-writable? collection)))
+                                          (sync-writable? collection)))
 
         :else
         (assoc collection :can_write
@@ -548,7 +553,7 @@
                      (not (is-trash-or-descendant? collection))
                      (or (collection.root/unrestricted-snippets? collection)
                          (perms/collection-permission-at-least? (get permissions id) :read-and-write))
-                     (remote-sync-writable? collection))))))))
+                     (sync-writable? collection))))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Collection :can_read]
   [_model _k collections]
@@ -592,7 +597,7 @@
   (let [permissions   (perms/collection-permissions-for-user (api/current-user-info) (vec collection-ids)
                                                              (select-keys options [:root-namespace]))
         sync-writable (cond-> (remote-sync-writable-collection-ids (keys permissions))
-                        (not (remote-sync-writable? {:namespace (:root-namespace options)})) (disj nil))
+                        (not ((remote-sync-writable-pred) {:namespace (:root-namespace options)})) (disj nil))
         audit-id      (when audit-rules? (:audit-collection-id (audit/audit-collection-ids)))]
     (into #{}
           (filter (fn [id]
@@ -674,7 +679,7 @@
   (when (str/blank? collection-name)
     (throw (ex-info (tru "Collection name cannot be blank!")
                     {:status-code 400, :errors {:name (tru "cannot be blank")}})))
-  (u/slugify collection-name {:max-length collection-slug-max-length}))
+  (collections.schema/slug collection-name))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Nested Collections: Location Paths                                       |
@@ -734,7 +739,7 @@
    [:slug                  {:optional true} :string]
    [:namespace             {:optional true} [:maybe [:or :keyword :string]]]
    [:authority_level       {:optional true} [:maybe [:or :keyword :string]]]
-   [:entity_id             {:optional true} :string]
+   [:entity_id             {:optional true} ms/NanoIdString]
    [:created_at            {:optional true} ms/TemporalInstant]
    [:type                  {:optional true} [:maybe [:or :keyword :string]]]
    [:is_sample             {:optional true} :boolean]
@@ -1015,6 +1020,13 @@
   [collection]
   (first (maybe-localize-tenant-collection-names [collection])))
 
+(defn localize-collection-names
+  "`collections` with the names the current user sees for Personal and tenant Collections."
+  [collections]
+  (-> collections
+      personal-collections-with-ui-details
+      maybe-localize-tenant-collection-names))
+
 (def ^:private CollectionWithLocationAndPersonalOwnerID
   "Schema for a Collection instance that has a valid `:location`, and a `:personal_owner_id` key *present* (but not
   necessarily non-nil)."
@@ -1284,13 +1296,15 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- effective-ancestors*
-  "The effective ancestors at `effective-location`: `root` when the current user can read it, then the readable
-  Collections of `collection-id->collection` on that location, each keeping its `:can_write`."
-  [effective-location root collection-id->collection]
+  "The effective ancestors at `effective-location`: `root` when the current user can read it, then the Collections of
+  `readable-id->collection` on that location, each keeping its `:can_write`."
+  [effective-location root readable-id->collection]
   (->> (location-path->ids effective-location)
-       (keep collection-id->collection)
-       (filter mi/can-read?)
-       (map #(t2/instance :model/Collection (select-keys % [:name :id :personal_owner_id :type :can_write])))
+       (keep readable-id->collection)
+       (map maybe-mark-collection-as-library-root)
+       (map #(t2/instance :model/Collection
+                          (select-keys % [:name :id :personal_owner_id :type :can_write
+                                          :authority_level :is_remote_synced :is_library_root])))
        (concat (when (mi/can-read? root)
                  [root]))
        doall))
@@ -1317,9 +1331,12 @@
   (let [rows                      (filterv #(and (some? %) (not (collection.root/is-root-collection? %))) collections)
         row->location             (zipmap rows (map :effective_location (t2/hydrate rows :effective_location)))
         all-ids                   (mapcat location-path->ids (vals row->location))
-        collection-id->collection (if (seq all-ids)
-                                    (u/index-by :id (t2/hydrate (vals (collections.db/collections-by-ids all-ids))
-                                                                :can_read :can_write))
+        readable-id->collection   (if (seq all-ids)
+                                    (->> (t2/hydrate (vals (collections.db/collections-by-ids all-ids))
+                                                     :can_read :can_write)
+                                         (filter mi/can-read?)
+                                         localize-collection-names
+                                         (u/index-by :id))
                                     {})
         namespace->root           (into {}
                                         (map (fn [collection-namespace]
@@ -1331,7 +1348,7 @@
            (assoc collection
                   :effective_ancestors
                   (if-let [location (row->location collection)]
-                    (effective-ancestors* location (namespace->root (:namespace collection)) collection-id->collection)
+                    (effective-ancestors* location (namespace->root (:namespace collection)) readable-id->collection)
                     [])))
          collections)))
 
@@ -1637,10 +1654,17 @@
         (mi/can-write? (t2/hydrate new-parent :can_write))
         (can-write-collection-ids? (vec (collection-ids-for-moving collection new-parent))))))
 
+(defn- can-set-remote-synced?
+  "Whether the current user may set the `is_remote_synced` that `collection` has."
+  [collection]
+  (and (mi/superuser?) ((remote-sync-writable-pred) collection)))
+
 (defmethod mi/can-create? :model/Collection
-  [_model {:keys [parent_id location], collection-namespace :namespace}]
-  (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
-                                 {:root-namespace collection-namespace}))
+  [_model {:keys [parent_id location is_remote_synced], collection-namespace :namespace, :as collection}]
+  (and (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
+                                      {:root-namespace collection-namespace})
+       (or (not is_remote_synced)
+           (can-set-remote-synced? collection))))
 
 (def ^:private archivable-item-models
   "The models that follow the `archived` state of their Collection by `collection_id`, in the order their cascades run,
@@ -1678,6 +1702,9 @@
         (if-let [new-parent (move-target collection changes)]
           (can-move-to? collection new-parent)
           true)
+        (or (not (contains? changes :is_remote_synced))
+            (= (:is_remote_synced changes) (:is_remote_synced collection))
+            (can-set-remote-synced? (merge collection changes)))
         (archive-subtree-writable? collection changes)
         (archive-followers-updatable? collection changes))))
 
@@ -1979,7 +2006,7 @@
       (let [msg (tru "You cannot move a Collection to a different namespace once it has been created.")]
         (throw (ex-info msg {:status-code 400, :errors {:namespace msg}}))))
     (cond-> row
-      (:name changes) (assoc :slug (slugify (:name changes))))))
+      (or (:name changes) (nil? (:slug changes :unchanged))) (assoc :slug (slugify (:name row))))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defonce ^:dynamic ^{:doc "Whether to allow deleting Personal Collections. Normally we should *never* allow this, but
@@ -2158,15 +2185,6 @@
                                :allowed-namespaces   allowed-namespaces
                                :collection-namespace collection-namespace
                                :response/keys        #{:allowed-namespaces :collection-namespace}})))))))
-
-(defn check-collection-for
-  "Throws unless the Collection of `row`, if any, can hold `model`, is in an allowed namespace, and is not archived
-  unless `row` is."
-  [model {:keys [collection_id archived]}]
-  (when-let [parent (content-parent collection_id)]
-    (check-allowed-content model parent)
-    (check-collection-namespace model parent)
-    (check-collection-not-archived archived parent)))
 
 (def ^:private blocked-content-types
   "The `:type` of the Collections that hold no ordinary content, which a check of the content put in a Collection looks
@@ -2384,19 +2402,6 @@
                                               api/*is-superuser?*)
                                           (:archived item)
                                           (get can-write [(t2/model item) (:id item)]))))))))
-
-;;;; ------------------------------------------------- Search ----------------------------------------------------------
-
-(defn is-library-collection?
-  "Return true if the given collection ID corresponds to a collection in the library."
-  [collection-id]
-  (when collection-id
-    (pos-int? (collections.db/collection-count-of-types collection-id (vec library-collection-types)))))
-
-(defn collections-in-namespace
-  "Return all collections in the given namespace."
-  [namespace]
-  (collections.db/collections-in-namespace (name namespace)))
 
 ;;; ---------------------------------------------- SerDes dependencies -------------------------------------------------
 
@@ -3259,9 +3264,16 @@
 
 (defmethod remote-sync/spec :model/Collection
   [_model]
-  {:synced-items         collections.db/synced-collection-items
-   :synced-filter-clause (partial collections.db/synced-collections-clause (vec (sort remote-synced-namespaces)))
-   :ensure-built-ins     ensure-trash-collection!})
+  {:synced-items           collections.db/synced-collection-items
+   :synced-filter-clause   (fn [alias opts]
+                             (collections.db/synced-collections-clause (vec (sort library-collection-types))
+                                                                       (vec (sort (remote-synced-namespaces opts)))
+                                                                       alias
+                                                                       opts))
+   :ensure-built-ins       ensure-trash-collection!
+   :after-pull-synced-opts (fn [entity-ids]
+                             (when (some #{library-entity-id} entity-ids)
+                               {:library-synced? true}))})
 
 (defmethod search/spec :model/Collection
   [_model]
@@ -3276,10 +3288,8 @@
                    :created-at           true
                    ;; intentionally not tracked
                    :updated-at           false}
-    :search-terms [:name]
+    :search-terms [:name :description]
     :render-terms {:archived-directly          true
-                   ;; Why not make this a search term? I suspect it was just overlooked before.
-                   :description                true
                    :collection_authority_level :authority_level
                    :collection_name            :name
                    ;; `:location` is read by the toucan2 effective-location hydration when collection

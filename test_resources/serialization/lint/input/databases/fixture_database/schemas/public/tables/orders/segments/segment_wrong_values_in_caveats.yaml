@@ -1,0 +1,16 @@
+caveats:
+  unexpected: true
+creator_id:
+  unexpected: true
+definition:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+name:
+  unexpected: true
+points_of_interest:
+  unexpected: true
+serdes/meta:
+- model: Segment

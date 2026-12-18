@@ -1,0 +1,31 @@
+caveats: text
+collection_id: data_0000000000000000
+data_authority: unconfigured
+data_layer: internal
+data_source: metabase-transform
+default_segment_id: segment_0000000000003
+description: text
+display_name: text
+entity_type: entity/GenericTable
+field_order: database
+is_published: true
+owner_email: text
+owner_user_id: user@example.com
+points_of_interest: text
+required_filter_default:
+  type: relative-date
+  unit: day
+  value: -30
+required_filter_field_id:
+- Fixture Database
+- text
+- TABLE_EVERY_KEY
+- CREATED_AT
+required_filter_set: true
+show_in_getting_started: false
+table_id:
+- Fixture Database
+- text
+- TABLE_EVERY_KEY
+serdes/meta:
+- model: TableUserSettings

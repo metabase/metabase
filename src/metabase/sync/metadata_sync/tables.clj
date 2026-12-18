@@ -16,6 +16,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.user-settings :as warehouse-schema.user-settings])
   (:import
    (java.time.temporal Temporal)))
@@ -51,7 +52,7 @@
    :nfc_path :json_unfolding
    :display_name :description :visibility_type :caveats :points_of_interest :settings
    :has_field_values :preview_display :data_sensitivity
-   :fingerprint :fingerprint_version :last_analyzed :dimension_interestingness])
+   :fingerprint :fingerprint_version :fingerprint_origin :last_analyzed :dimension_interestingness])
 
 (def field-user-set-columns
   "The Field columns an entry can name in `user_set`: the ones a user can set that an entry carries, and the FK target,
@@ -127,7 +128,7 @@
 (def ^:private sensitive-left-out-columns
   "The columns of a sensitive Field that are not sent. Its fingerprint holds values of its column, such as the least
   and the greatest, and sync no longer keeps it up to date, so the analysis columns go with it."
-  [:fingerprint :fingerprint_version :last_analyzed])
+  [:fingerprint :fingerprint_version :fingerprint_origin :last_analyzed])
 
 (defn without-analysis-of-sensitive
   "`field`, a Field or a Field entry, without the [[sensitive-left-out-columns]] when it is sensitive."
@@ -152,12 +153,19 @@
   [row columns]
   (zipmap columns (map #(get row %) columns)))
 
+(defn- origin-wire-values
+  "The Field `entry` with the values of its fingerprint origin as an entry holds them."
+  [entry]
+  (cond-> entry
+    (map? (:fingerprint_origin entry)) (update :fingerprint_origin update-vals wire-value)))
+
 (defn- field-entry [field path settings]
   (let [user-set (field-user-set field settings)]
     (-> (column-values field field-columns)
         without-analysis-of-sensitive
         (coercion-pair user-set)
         (update-vals wire-value)
+        origin-wire-values
         (assoc :path path
                :user_set user-set)
         u/remove-nils)))
@@ -251,7 +259,7 @@
   [tables :- [:sequential ::sync.db/described-table]]
   (let [table-ids       (mapv :id tables)
         rows            (u/index-by :id (sync.db/tables-with-ids table-ids))
-        fields-by-table (group-by :table_id (sync.db/described-fields table-ids))
+        fields-by-table (group-by :table_id (field/with-fingerprint-origins (sync.db/described-fields table-ids)))
         settings-by-table (u/index-by :table_id (sync.db/table-user-settings-for-tables table-ids))
         settings-by-field (u/index-by :field_id (sync.db/field-user-settings-for-fields
                                                  (into [] (comp cat (map :id))

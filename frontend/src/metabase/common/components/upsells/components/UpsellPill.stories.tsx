@@ -8,22 +8,19 @@ import { UpsellPillInner } from "./UpsellPill";
 
 const args = {
   children: "Metabase Enterprise is so great",
-  link: "https://www.metabase.com",
+  upsellAction: { kind: "externalLink", url: "https://www.metabase.com" },
   campaign: "enterprise",
-  source: "enterprise-page-footer",
+  location: "enterprise-page-footer",
 };
 
 const argTypes = {
   children: {
     control: { type: "text" },
   },
-  link: {
-    control: { type: "text" },
-  },
   campaign: {
     control: { type: "text" },
   },
-  source: {
+  location: {
     control: { type: "text" },
   },
 };
@@ -61,7 +58,7 @@ export const WithOnClick = {
   render: DefaultTemplate,
   args: {
     ...args,
-    onClick: action("clicked"),
+    upsellAction: { kind: "callback", onClick: action("clicked") },
   },
 };
 

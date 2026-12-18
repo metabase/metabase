@@ -4,15 +4,10 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.apps :as data-apps.apps]
    [metabase-enterprise.data-apps.config :as data-app.config]
-   [metabase-enterprise.data-apps.generate.schema :as generate.schema]
-   [metabase-enterprise.data-apps.generate.schema.source :as schemas.source]
-   [metabase-enterprise.data-apps.generate.schema.table :as schemas.table]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
-   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.server.middleware.security :as security]
@@ -356,270 +351,162 @@
 
 ;;; --------------------------------------------------- Generate ---------------------------------------------------
 
-(def ^:private collection-entity-id "AppCollection12345678")
-
-(deftest generate-schema-test
-  (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/with-published-tables! [(mt/id :venues) (mt/id :checkins)]
-      (testing "a non-superuser cannot generate an app's files"
-        (mt/user-http-request :rasta :get 403 "ee/apps/generate/schema"))
-      (let [[{:keys [path contents]} :as files] (mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema")]
-        (is (= 1 (count files)))
-        (is (= "src/metabase.schema.ts" path))
-        (testing "the schema holds the published tables with their fields, and a section for the Library's metrics"
-          (is (str/includes? contents "export const venues = {"))
-          (is (str/includes? contents (str "id: " (mt/id :venues))))
-          (is (str/includes? contents (str "fieldId: " (mt/id :venues :name))))
-          (is (str/includes? contents "slug: \"category_id\""))
-          (is (str/includes? contents "metrics: {")))
-        (testing "and `schema`, holding them all, for apps that import it"
-          (is (str/includes? contents "export const schema = {"))
-          (is (re-find #"\n    venues[,\n]" contents)))
-        (testing "and no actions"
-          (is (not (str/includes? contents "actions")))))
-      (testing "`table-ids` narrows the published tables, and selects no table outside the Library"
-        (let [[{:keys [contents]}] (mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
-                                                         :table-ids (mt/id :checkins)
-                                                         :table-ids (mt/id :users))]
-          (is (str/includes? contents "export const checkins = {"))
-          (is (not (str/includes? contents "export const users = {")))
-          (is (not (str/includes? contents "export const venues = {"))))))))
-
-(deftest generate-schema-of-tables-read-together-test
-  (testing "the schema file of several tables is the one built from the schema of each table read alone"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-temp [:model/Segment _ {:table_id (mt/id :checkins)}
-                     :model/Measure _ {:table_id (mt/id :checkins)}]
-        (let [table-ids #{(mt/id :venues) (mt/id :checkins) (mt/id :users)}
-              file      (fn [tables-fn]
-                          (let [source (reify schemas.source/SchemaSource
-                                         (library-scope [_] {:data-collection-ids #{} :metric-collection-ids #{}})
-                                         (metrics [_ _ _] [])
-                                         (tables [_ ids] (tables-fn (schemas.table/select-tables ids)))
-                                         (library-tables [_ _ _] (map (fn [id] {:id id}) table-ids)))]
-                            (mt/with-current-user (mt/user->id :crowberto)
-                              (-> (generate.schema/fetch-items source {})
-                                  (generate.schema/create-schema {:generated-at "2026-01-01T00:00:00Z"
-                                                                  :instance-url "http://localhost:3000"})
-                                  generate.schema/render-typescript))))
-              together  (file schemas.table/table-schemas)]
-          (is (str/includes? together "export const checkins = {"))
-          (is (str/includes? together "Mock Measure"))
-          (is (= (file (fn [tables] (mapcat #(schemas.table/table-schemas [%]) tables)))
-                 together)))))))
-
-(deftest generate-schema-table-ids-statement-count-test
-  (testing "generating the schema of many tables takes as many statements as of few"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-model-cleanup [:model/Field :model/Table :model/Database]
-        (let [db-id    (t2/insert-returning-pk! :model/Database {:name    "data app schema tables"
-                                                                 :engine  :h2
-                                                                 :details {:db "mem:data-app-schema-tables"}})
-              tables!  (fn [n]
-                         (vec (for [i (range n)]
-                                (let [table-id (t2/insert-returning-pk! :model/Table {:db_id  db-id
-                                                                                      :name   (str "T" n "_" i)
-                                                                                      :schema "PUBLIC"
-                                                                                      :active true})]
-                                  (t2/insert! :model/Field (for [k (range 3)]
-                                                             {:table_id      table-id
-                                                              :name          (str "F" k)
-                                                              :position      k
-                                                              :base_type     (if (zero? k) :type/Integer :type/Text)
-                                                              :database_type (if (zero? k) "INTEGER" "VARCHAR")}))
-                                  table-id))))
-              generate (fn [table-ids]
-                         (data-apps.tu/with-published-tables! table-ids
-                           (t2/with-call-count [call-count]
-                             (let [[{:keys [contents]}] (apply mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
-                                                               (mapcat (fn [id] [:table-ids id]) table-ids))]
-                               (is (every? #(str/includes? contents (str "id: " %)) table-ids)))
-                             (call-count))))]
-          (generate (tables! 1))
-          (is (= (generate (tables! 2)) (generate (tables! 6)))))))))
-
-(deftest generate-schema-metric-ids-test
-  (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/do-with-sources!
-     (fn [{venues-metric-id :metric-id}]
-       (let [mp            (mt/metadata-provider)
-             checkins      (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :checkins))) (lib/count))
-             metrics-id    (:collection_id (t2/select-one [:model/Card :collection_id] :id venues-metric-id))
-             schema-metric (fn [contents metric-id]
-                             (re-find (re-pattern (str "type: \"metric\",\n  id: " metric-id ",\n")) contents))]
-         (mt/with-temp [:model/Card {checkins-metric-id :id} {:name          "Checkin count"
-                                                              :type          :metric
-                                                              :collection_id metrics-id
-                                                              :database_id   (mt/id)
-                                                              :dataset_query checkins}
-                        :model/Card {outside-metric-id :id}  {:name          "Outside checkin count"
-                                                              :type          :metric
-                                                              :database_id   (mt/id)
-                                                              :dataset_query checkins}]
-           (testing "without `metric-ids` the schema holds the Library's metrics"
-             (let [[{:keys [contents]}] (mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema")]
-               (is (schema-metric contents venues-metric-id))
-               (is (schema-metric contents checkins-metric-id))
-               (is (not (schema-metric contents outside-metric-id)))))
-           (testing "`metric-ids` narrows them, with the tables they are backed by, and selects no metric outside the Library"
-             (let [[{:keys [contents]}] (mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
-                                                              :metric-ids checkins-metric-id
-                                                              :metric-ids outside-metric-id)]
-               (is (schema-metric contents checkins-metric-id))
-               (is (not (schema-metric contents venues-metric-id)))
-               (is (not (schema-metric contents outside-metric-id)))
-               (is (str/includes? contents "export const checkins = {"))))))))))
-
-(deftest generate-schema-metric-ids-statement-count-test
-  (testing (str "generating the schema of many metrics that store no dimensions stores none, and computes their "
-                "default dimensions in no more statements than for a few metrics")
-    (mt/with-premium-features #{:data-apps}
-      (data-apps.tu/do-with-library!
-       (fn [{:keys [metrics-id]}]
-         (mt/with-model-cleanup [:model/Card]
-           (let [mp       (mt/metadata-provider)
-                 query    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))
-                 metrics! (fn [n]
-                            (vec (t2/insert-returning-pks! :model/Card
-                                                           (for [i (range n)]
-                                                             (assoc (mt/with-temp-defaults :model/Card)
-                                                                    :name          (str "Venue count " n " " i)
-                                                                    :type          :metric
-                                                                    :collection_id metrics-id
-                                                                    :database_id   (mt/id)
-                                                                    :dataset_query query)))))
-                 generate (fn [metric-ids]
-                            (let [[{:keys [contents]}] (apply mt/user-http-request
-                                                              :crowberto :get 200 "ee/apps/generate/schema"
-                                                              (mapcat (fn [id] [:metric-ids id]) metric-ids))]
-                              (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))
-                              contents))
-                 stored?  (fn [metric-ids]
-                            (some #(some? (:dimensions (metrics.tu/stored-dimension-list %))) metric-ids))]
-             (testing "the schema holds the default dimensions of the metric: the columns of its own table only"
-               (let [contents (generate (metrics! 1))]
-                 (is (str/includes? contents (str "venues: /* @__PURE__ */ pickFields(venues, [ "
-                                                  "\"categoryId\", \"id\", \"latitude\", "
-                                                  "\"longitude\", \"name\", \"price\" ])")))
-                 (is (not (str/includes? contents "categories")))))
-             (let [small (metrics! 2)
-                   large (metrics! 6)]
-               (testing "no dimension is written, and delivering events takes no more statements for more metrics"
-                 (is (= (events.tu/delivery-statement-count! #(generate small))
-                        (events.tu/delivery-statement-count! #(generate large))))
-                 (is (not (stored? small)))
-                 (is (not (stored? large))))
-               (testing "the default dimensions of more metrics take no more statements"
-                 (is (= (t2/with-call-count [call-count] (generate small) (call-count))
-                        (t2/with-call-count [call-count] (generate large) (call-count)))))))))))))
-
 (deftest generate-queries-test
   (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/with-published-tables! [(mt/id :venues)]
-      (let [definition {:entityId "VenuesByCategory12345"
-                        :query    {:stages [{:source       {:type "table" :id (mt/id :venues) :name "Venues"}
-                                             :aggregations [{:type "operator" :operator "count" :args []}]
-                                             :breakouts    [{:type        "column"
-                                                             :name        "CATEGORY_ID"
-                                                             :fieldId     (mt/id :venues :category_id)
-                                                             :displayName "Category ID"
-                                                             :jsType      "number"}]}]}}
-            [{:keys [path contents]} :as files]
-            (mt/user-http-request :crowberto :post 200 "ee/apps/generate/queries"
-                                  {:collection collection-entity-id
-                                   :queries    {:venuesByCategory definition}})]
-        (is (= 1 (count files)))
-        (testing "a question is named after its export and filed in the app's collection by its entity ID"
-          (is (= "venuesbycategory.yaml" path))
-          (is (str/includes? contents "name: venuesByCategory\n"))
-          (is (str/includes? contents "entity_id: VenuesByCategory12345\n"))
-          (is (str/includes? contents (str "collection_id: " collection-entity-id "\n"))))
-        (testing "its query is the definition's, with portable references"
-          (is (str/includes? contents "- count"))
-          (is (str/includes? contents "- CATEGORY_ID")))))))
-
-(defn- venues-definition
-  "A definition of a question on venues with entity ID `entity-id`, with `stage` merged into its one stage."
-  [entity-id stage]
-  {:entityId entity-id
-   :query    {:stages [(merge {:source {:type "table" :id (mt/id :venues) :name "Venues"}} stage)]}})
-
-(deftest generate-queries-refuses-invalid-definitions-test
-  (mt/with-premium-features #{:data-apps}
-    (data-apps.tu/with-published-tables! [(mt/id :venues)]
-      (testing "a definition that doesn't match its schema"
-        (mt/user-http-request :crowberto :post 400 "ee/apps/generate/queries"
-                              {:collection collection-entity-id
-                               :queries    {:venues (venues-definition "Venues123456789012345" {:limit "five"})
-                                            :valid  (venues-definition "Valid1234567890123456" {})}}))
-      (testing "export names whose files have the same path"
-        (mt/user-http-request :crowberto :post 400 "ee/apps/generate/queries"
-                              {:collection collection-entity-id
-                               :queries    {:venueList (venues-definition "VenueList123456789012" {})
-                                            :VenueList (venues-definition "VenueList223456789012" {})}})))))
-
-(deftest generate-queries-statement-count-test
-  (testing "POST /api/ee/apps/generate/queries runs as many statements for 6 definitions on distinct Tables as for 2"
-    (mt/with-premium-features #{:data-apps}
-      (let [tables [:venues :checkins :users :categories :orders :people]]
-        (data-apps.tu/with-published-tables! (mapv mt/id tables)
-          (let [statements (fn [table-keys]
-                             (let [queries (into {}
-                                                 (map-indexed
-                                                  (fn [i table]
-                                                    [(keyword (str (name table) i))
-                                                     {:entityId (format "Table%016d" i)
-                                                      :query    {:stages [{:source {:type "table"
-                                                                                    :id   (mt/id table)
-                                                                                    :name (t2/select-one-fn :display_name :model/Table
-                                                                                                            :id (mt/id table))}}]}}]))
-                                                 table-keys)]
-                               (t2/with-call-count [call-count]
-                                 (mt/user-http-request :crowberto :post 200 "ee/apps/generate/queries"
-                                                       {:collection collection-entity-id
-                                                        :queries    queries})
-                                 (call-count))))]
-            (statements (take 2 tables))
-            (is (= (statements (take 2 tables)) (statements tables)))))))))
-
-(deftest generate-actions-refuses-invalid-definitions-test
-  (mt/with-premium-features #{:data-apps}
-    (testing "a definition that doesn't match its schema"
-      (mt/user-http-request :crowberto :post 400 "ee/apps/generate/actions"
-                            {:collection collection-entity-id
-                             :actions    {:updateVenue {:entityId "UpdateVenue1234567890"
-                                                        :kind     "row/upsert"
-                                                        :table    {:id (mt/id :venues)}}
-                                          :valid       {:entityId "Valid1234567890123456"
-                                                        :kind     "row/update"
-                                                        :table    {:id (mt/id :venues)}}}}))
-    (testing "export names whose files have the same path"
-      (mt/user-http-request :crowberto :post 400 "ee/apps/generate/actions"
-                            {:collection collection-entity-id
-                             :actions    {:updateVenue {:entityId "UpdateVenue1234567890"
-                                                        :kind     "row/update"
-                                                        :table    {:id (mt/id :venues)}}
-                                          :UpdateVenue {:entityId "UpdateVenue2234567890"
-                                                        :kind     "row/update"
-                                                        :table    {:id (mt/id :venues)}}}}))))
+    (let [mp       (mt/metadata-provider)
+          query    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                       (lib/aggregate (lib/count))
+                       (lib/breakout (lib.metadata/field mp (mt/id :venues :name))))
+          question {:name "venuesByName", :entity_id "VenuesByName123456789", :query query}
+          generate (fn [user status questions]
+                     (mt/user-http-request user :post status "ee/apps/generate/queries" {:queries questions}))]
+      (testing "a question is declared under its name, with its entity ID and typed result columns"
+        (is (= {:path     "src/metabase.queries.ts"
+                :contents (str "// Generated from the app's question files by `mb data-app generate-queries <slug>`. "
+                               "Do not edit: change those files and run the command again.\n"
+                               "import { defineQuery } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                               "\n"
+                               "export const venuesByName = defineQuery({\n"
+                               "  entityId: \"VenuesByName123456789\",\n"
+                               "  columns: {\n"
+                               "    \"NAME\": { type: \"column\", name: \"NAME\", displayName: \"Name\", jsType: \"string\" },\n"
+                               "    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },\n"
+                               "  },\n"
+                               "});\n")}
+               (generate :crowberto 200 [question]))))
+      (testing "a column name is written as a string literal"
+        (let [named (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                   (lib/with-expression-name (lib/count) "a \"naïve\"\nname"))]
+          (is (= (str "    \"a \\\"naïve\\\"\\nname\": { type: \"column\", name: \"a \\\"naïve\\\"\\nname\","
+                      " displayName: \"a \\\"naïve\\\"\\nname\", jsType: \"number\" },")
+                 (nth (str/split-lines (:contents (generate :crowberto 200 [(assoc question :query named)]))) 6)))))
+      (testing "a name that is not a JavaScript identifier is refused"
+        (doseq [export-name ["x = 1; evil" "venuesByName\n"]]
+          (is (=? {:specific-errors {:queries [{:name [(str "must be a JavaScript identifier, received: "
+                                                            (pr-str export-name))]}]}}
+                  (generate :crowberto 400 [(assoc question :name export-name)])))))
+      (testing "a reserved word and the name of the function the file imports are refused"
+        (doseq [export-name ["default" "defineQuery"]]
+          (is (=? {:specific-errors {:queries [{:name [(str "must not be a reserved name, received: " (pr-str export-name))]}]}}
+                  (generate :crowberto 400 [(assoc question :name export-name)])))))
+      (testing "two result columns with one name are declared under the names the results give them"
+        (let [counts (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                         (lib/aggregate (lib/count))
+                         (lib/aggregate (lib/count)))]
+          (is (= ["    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },"
+                  "    \"count_2\": { type: \"column\", name: \"count_2\", displayName: \"Count\", jsType: \"number\" },"]
+                 (subvec (str/split-lines (:contents (generate :crowberto 200 [(assoc question :query counts)]))) 6 8)))))
+      (testing "a name that two questions share is refused"
+        (is (=? {:specific-errors {:queries [#"(?s)must have distinct names, received: .*"]}}
+                (generate :crowberto 400 [question question]))))
+      (testing "a breakout by a part of a date, such as the day of the week, is a number, unlike one by a period"
+        (let [db-name (:name (mt/db))
+              js-type (fn [unit]
+                        ;; the query as a question file writes it, whose reference names no type, which the CLI sends
+                        ;; in the form the instance gives it
+                        (let [external {:lib/type "mbql/query"
+                                        :database db-name
+                                        :stages   [{:lib/type     "mbql.stage/mbql"
+                                                    :source-table [db-name "PUBLIC" "USERS"]
+                                                    :aggregation  [["count" {}]]
+                                                    :breakout     [["field" {:temporal-unit unit}
+                                                                    [db-name "PUBLIC" "USERS" "LAST_LOGIN"]]]}]}
+                              instance (:query (mt/user-http-request :crowberto :post 200 "dataset/instance"
+                                                                     {:query external}))]
+                          (second (re-find #"\"LAST_LOGIN\": \{[^}]*jsType: \"(\w+)\""
+                                           (:contents (generate :crowberto 200 [(assoc question :query instance)]))))))]
+          (is (= {:day-of-week "number", :hour-of-day "number", :month "Date"}
+                 (into {} (map (juxt identity js-type)) [:day-of-week :hour-of-day :month])))))
+      (testing "only superusers can generate files"
+        (generate :rasta 403 [question])))))
 
 (deftest generate-actions-test
   (mt/with-premium-features #{:data-apps}
-    (let [[{:keys [path contents]} :as files]
-          (mt/user-http-request :crowberto :post 200 "ee/apps/generate/actions"
-                                {:collection collection-entity-id
-                                 :actions    {:updateVenue {:entityId "UpdateVenue1234567890"
-                                                            :kind     "row/update"
-                                                            :table    {:id (mt/id :venues) :name "Venues"}}}})]
-      (is (= 1 (count files)))
-      (testing "an implicit action is named after its export and filed in the app's collection by its entity ID"
-        (is (= "updatevenue.yaml" path))
-        (is (str/includes? contents "name: updateVenue\n"))
-        (is (str/includes? contents "entity_id: UpdateVenue1234567890\n"))
-        (is (str/includes? contents (str "collection_id: " collection-entity-id "\n")))
-        (is (str/includes? contents "type: implicit\n"))
-        (is (str/includes? contents "kind: row/update"))
-        (is (str/includes? contents "- VENUES"))))))
+    (let [action   (fn [export-name kind]
+                     {:name      export-name
+                      :entity_id (subs (str export-name "Action000000000000000") 0 21)
+                      :kind      kind
+                      :table_id  (mt/id :categories)})
+          generate (fn [user status actions]
+                     (mt/user-http-request user :post status "ee/apps/generate/actions" {:actions actions}))]
+      (testing "an action is declared under its name, with its entity ID, its kind and typed parameters"
+        (is (= {:path     "src/metabase.actions.ts"
+                :contents (str "// Generated from the app's action files by `mb data-app generate-actions <slug>`. "
+                               "Do not edit: change those files and run the command again.\n"
+                               "import { defineAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                               "\n"
+                               "export const updateCategory = defineAction({\n"
+                               "  entityId: \"updateCategoryAction0\",\n"
+                               "  kind: \"row/update\",\n"
+                               "  parameters: {\n"
+                               "    \"id\": { jsType: \"number\", required: true },\n"
+                               "    \"name\": { jsType: \"string\", required: false },\n"
+                               "  },\n"
+                               "});\n"
+                               "\n"
+                               "export const createCategory = defineAction({\n"
+                               "  entityId: \"createCategoryAction0\",\n"
+                               "  kind: \"row/create\",\n"
+                               "  parameters: {\n"
+                               "    \"name\": { jsType: \"string\", required: true },\n"
+                               "  },\n"
+                               "});\n"
+                               "\n"
+                               "export const deleteCategory = defineAction({\n"
+                               "  entityId: \"deleteCategoryAction0\",\n"
+                               "  kind: \"row/delete\",\n"
+                               "  parameters: {\n"
+                               "    \"id\": { jsType: \"number\", required: true },\n"
+                               "  },\n"
+                               "});\n")}
+               (generate :crowberto 200 [(action "updateCategory" "row/update")
+                                         (action "createCategory" "row/create")
+                                         (action "deleteCategory" "row/delete")]))))
+      (testing "an action's form settings shape its parameters as they shape its runs"
+        (testing "a hidden field is no parameter, since a run refuses a value for it"
+          (is (str/includes?
+               (:contents (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                           :visualization_settings
+                                                           {:fields {:name {:id "name" :hidden true}}})]))
+               (str "  parameters: {\n"
+                    "    \"id\": { jsType: \"number\", required: true },\n"
+                    "  },\n"))))
+        (testing "a field with a default is optional, since a run writes the default when it is left out"
+          (is (str/includes?
+               (:contents (generate :crowberto 200 [(assoc (action "createCategory" "row/create")
+                                                           :visualization_settings
+                                                           {:fields {:name {:id "name" :defaultValue "Unnamed"}}})]))
+               "    \"name\": { jsType: \"string\", required: false },\n")))
+        (testing "on an update, a field with a default is required, since a run without it writes the default over the column"
+          (is (str/includes?
+               (:contents (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                           :visualization_settings
+                                                           {:fields {:name {:id "name" :defaultValue "Unnamed"}}})]))
+               "    \"name\": { jsType: \"string\", required: true },\n"))))
+      (testing "an unknown kind is refused"
+        (is (=? {:errors {:actions {:kind "Unsupported implicit action kind"}}}
+                (generate :crowberto 400 [(action "upsertCategory" "row/upsert")]))))
+      (mt/with-temp [:model/Table {two-pks-id :id} {:db_id (mt/id) :name "TWO_PKS"}
+                     :model/Field _                 {:table_id two-pks-id :name "a" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Field _                 {:table_id two-pks-id :name "b" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Table {clash-id :id}    {:db_id (mt/id) :name "CLASH"}
+                     :model/Field _                 {:table_id clash-id :name "id" :base_type :type/Integer
+                                                     :semantic_type :type/PK}
+                     :model/Field _                 {:table_id clash-id :name "Name" :base_type :type/Text}
+                     :model/Field _                 {:table_id clash-id :name "name" :base_type :type/Text}]
+        (testing "an action on a table without exactly one primary key is refused"
+          (doseq [table-id [two-pks-id Integer/MAX_VALUE]]
+            (is (= "The action updateCategory needs a table with exactly one primary key."
+                   (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id table-id)])))))
+        (testing "an action on a table whose column names clash once slugified is refused"
+          (is (= (str "The action updateCategory has no parameters: its table has no column it can write, or two "
+                      "columns whose names differ only in case or punctuation.")
+                 (generate :crowberto 400 [(assoc (action "updateCategory" "row/update") :table_id clash-id)])))))
+      (testing "only superusers can generate files"
+        (generate :rasta 403 [(action "updateCategory" "row/update")])))))
+
 (deftest bundle-policy-and-revalidation-test
   (mt/test-helpers-set-global-values!
     (mt/with-premium-features #{:data-apps}

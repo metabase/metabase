@@ -66,6 +66,7 @@
   (:import
    (java.sql Connection)
    (java.util.concurrent CountDownLatch Executors)
+   (org.apache.logging.log4j ThreadContext)
    (org.quartz JobDetail TriggerKey)))
 
 (set! *warn-on-reflection* true)
@@ -2244,19 +2245,19 @@
 (deftest can-rescan-fieldvalues-for-a-db
   (testing "Can we RESCAN all the FieldValues for a DB?"
     (mt/with-premium-features #{:audit-app}
-      (let [update-field-values-called? (promise)
+      (let [rescan-called? (promise)
             ;; Isolated pool, for the same reasons as in `sync-schema-executes-when-executor-busy-test`.
-            pool                        (Executors/newSingleThreadExecutor)]
+            pool           (Executors/newSingleThreadExecutor)]
         (try
           (mt/with-temp [:model/Database db {:engine "h2", :details (:details (mt/db))}]
             (with-redefs [quick-task/executor (delay pool)]
-              (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values! (fn [synced-db]
+              (mt/with-dynamic-fn-redefs [sync.field-values/rescan-field-values! (fn [synced-db]
                                                                                    (when (= (u/the-id synced-db) (u/the-id db))
-                                                                                     (deliver update-field-values-called? :sync-called)))]
+                                                                                     (deliver rescan-called? :sync-called)))]
                 (snowplow-test/with-fake-snowplow-collector
                   (mt/user-http-request :crowberto :post 200 (format "database/%d/rescan_values" (u/the-id db)))
                   (is (= :sync-called
-                         (deref update-field-values-called? long-timeout :sync-never-called)))
+                         (deref rescan-called? long-timeout :sync-never-called)))
                   (is (= (:id db) (:model_id (mt/latest-audit-log-entry "database-manual-scan"))))
                   (is (= (:id db) (-> (mt/latest-audit-log-entry "database-manual-scan")
                                       :details :id)))
@@ -2515,6 +2516,17 @@
         (testing "Non-admins don't have permission to see syncable schemas"
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (format "database/%d/syncable_schemas" (mt/id))))))))))
+
+(mt/when-ee-evailable
+ (deftest get-syncable-schemas-transforms-permission-test
+   (testing "GET /api/database/:id/syncable_schemas accepts the transforms permission only from an entitled data analyst"
+     (with-redefs [driver/syncable-schemas (constantly #{"PUBLIC"})]
+       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+         (mt/with-data-analyst-role! (mt/user->id :lucky)
+           (mt/with-db-perm-for-group! (perms-group/all-users) (mt/id) :perms/transforms :yes
+             (mt/user-http-request :rasta :get 403 (format "database/%d/syncable_schemas" (mt/id)))
+             (is (= ["PUBLIC"]
+                    (mt/user-http-request :lucky :get 200 (format "database/%d/syncable_schemas" (mt/id))))))))))))
 
 (deftest get-syncable-schemas-checks-permissions-correctly
   (testing "GET /api/database/:id/syncable_schemas"
@@ -2943,6 +2955,18 @@
   :visibility :internal
   :type :integer)
 
+(defsetting test-db-local-setting-admin-write-public-read
+  (deferred-tru "Test Database-local Setting with admin-write-public-read visibility.")
+  :database-local :only
+  :visibility :admin-write-public-read
+  :type :integer)
+
+(defsetting test-db-local-setting-admin-write-authed-read
+  (deferred-tru "Test Database-local Setting with admin-write-authed-read visibility.")
+  :database-local :only
+  :visibility :admin-write-authed-read
+  :type :integer)
+
 (deftest database-local-settings-come-back-with-database-test
   (testing "Database-local Settings should come back with"
     (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {:test-db-local-setting-public        1
@@ -3029,6 +3053,32 @@
             (is (=? {:database-enable-actions      false
                      :unaggregated-query-row-limit (symbol "nil #_\"key is not present.\"")}
                     (settings)))))))))
+
+(deftest database-managers-cannot-set-admin-only-database-local-settings-test
+  (testing "PUT /api/database/:id refuses admin-write database-local settings from a database manager"
+    (when config/ee-available?
+      (mt/with-premium-features #{:advanced-permissions}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db))}]
+          (mt/with-user-in-groups [group {:name "Database managers"}
+                                   user  [group]]
+            (data-perms/set-database-permission! group db-id :perms/manage-database :yes)
+            (letfn [(settings []
+                      (t2/select-one-fn :settings :model/Database :id db-id))]
+              (testing "control: the user can set an :authenticated database-local setting"
+                (mt/user-http-request user :put 200 (format "database/%d" db-id)
+                                      {:settings {:test-db-local-setting-authenticated 1}})
+                (is (=? {:test-db-local-setting-authenticated 1}
+                        (settings))))
+              (doseq [k [:test-db-local-setting-admin
+                         :test-db-local-setting-admin-write-public-read
+                         :test-db-local-setting-admin-write-authed-read]]
+                (testing k
+                  (mt/user-http-request user :put 403 (format "database/%d" db-id) {:settings {k 1}})
+                  (is (=? {k (symbol "nil #_\"key is not present.\"")}
+                          (settings)))
+                  (testing "while an admin can"
+                    (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:settings {k 2}})
+                    (is (= 2 (get (settings) k)))))))))))))
 
 (deftest hide-undefined-setting-test
   (testing "undefined settings are hidden from the response without logging an error"
@@ -4025,3 +4075,31 @@
                          (request-statement-count :get 200 path)))]
           (is (= (counts ["S0" "S1"])
                  (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))
+
+(deftest connection-test-log-context-test
+  (testing "each connection test of an endpoint runs with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+      (let [seen    (atom [])
+            in-db   {"mb-db-id" (str db-id), "mb-db-name" "Remote"}
+            request (fn [& args]
+                      (reset! seen [])
+                      (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details?
+                                                  (fn [& _]
+                                                    (swap! seen conj (select-keys (ThreadContext/getImmutableContext)
+                                                                                  ["mb-db-id" "mb-db-name"]))
+                                                    (throw (Exception. "connection refused")))]
+                        (apply mt/user-http-request :crowberto args))
+                      (distinct @seen))]
+        (testing "GET /api/database/:id/healthcheck"
+          (is (= [in-db] (request :get 200 (format "database/%d/healthcheck" db-id)))))
+        (testing "POST /api/database/:id/sync_schema"
+          (is (= [in-db] (request :post 422 (format "database/%d/sync_schema" db-id)))))
+        (testing "POST /api/database/validate with the id of a database"
+          (is (= [in-db] (request :post 200 "database/validate"
+                                  {:details {:engine "h2", :details {:db "mem:other"}, :id db-id}}))))
+        (testing "PUT /api/database/:id with new details"
+          (is (= [in-db] (request :put 400 (format "database/%d" db-id) {:details {:db "mem:other"}}))))
+        (testing "POST /api/database, before the database has an id"
+          (mt/with-model-cleanup [:model/Database]
+            (is (= [{"mb-db-name" "New"}]
+                   (request :post 400 "database" {:name "New", :engine "h2", :details {:db "mem:new"}})))))))))

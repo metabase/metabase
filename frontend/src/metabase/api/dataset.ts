@@ -5,6 +5,8 @@ import type {
   Dataset,
   DatasetQuery,
   FieldValue,
+  GetInstanceQueryRequest,
+  GetInstanceQueryResponse,
   GetRemappedParameterValueRequest,
   InternalDatasetQuery,
   JsonQuery,
@@ -156,6 +158,16 @@ export const datasetApi = Api.injectEndpoints({
       }),
       providesTags: (metadata) =>
         metadata ? provideAdhocQueryMetadataTags(metadata) : [],
+    }),
+    getInstanceQuery: builder.query<
+      GetInstanceQueryResponse,
+      GetInstanceQueryRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/dataset/instance",
+        body,
+      }),
     }),
     getNativeDataset: builder.query<NativeDatasetResponse, JsonQuery>({
       query: (body) => ({

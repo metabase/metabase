@@ -72,6 +72,7 @@ class FakeDevServer {
   readonly config = {
     root: "/app",
     mode: "development",
+    envDir: "/repo",
     logger: { error: jest.fn() },
     server: { headers: { "Content-Security-Policy": DEV_CSP } },
   };
@@ -87,6 +88,7 @@ class FakeDevServer {
   };
 
   readonly watcher = {
+    add: jest.fn(),
     on: jest.fn((event: string, handler: (...args: unknown[]) => unknown) => {
       this.watchListeners.set(event, [
         ...(this.watchListeners.get(event) ?? []),
@@ -197,7 +199,7 @@ function makePlugin(appSlug: string, allowedHosts: string[] = []): TestPlugin {
 }
 
 describe("dataAppSandboxDevPlugin", () => {
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => jest.resetAllMocks());
 
   it("only applies to the dev server", () => {
     const plugin = makePlugin(APP_SLUG);
@@ -350,6 +352,32 @@ describe("dataAppSandboxDevPlugin", () => {
       );
 
       expect(mockedBuild).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not watch collections of a repository that has none", async () => {
+      const { server } = await setup();
+
+      expect(server.watcher.add).not.toHaveBeenCalled();
+    });
+
+    it("watches the collections of the repository and reloads the preview when a YAML file in them changes", async () => {
+      mockedFs.existsSync.mockReturnValue(true);
+
+      const { server } = await setup();
+
+      expect(server.watcher.add).toHaveBeenCalledWith("/repo/collections");
+
+      await server.watcher.emit(
+        "all",
+        "change",
+        "/repo/collections/main/team_list.yaml",
+      );
+
+      expect(mockedBuild).toHaveBeenCalledTimes(1);
+      expect(server.ws.send).toHaveBeenCalledWith({
+        type: "custom",
+        event: DATA_APP_REBUILT_EVENT,
+      });
     });
 
     it("ignores changes outside the app's src/", async () => {

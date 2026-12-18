@@ -894,8 +894,7 @@
   (mt/with-model-cleanup [:model/Card :model/McpQueryHandle]
     (mt/with-current-user (mt/user->id :crowberto)
       (testing "a native handle — the shape execute_sql mints — is gated exactly like the native
-                source. A handle is not proof the SQL gates were spent: `construct_native_query`
-                mints under agent:sql:construct and never consults the kill switch, and a handle
+                source. A handle is not proof that this credential passed the SQL gates: a handle
                 resolves on core_session.user_id, so any credential of that user can spend one
                 minted by any other."
         (let [mp        (mt/metadata-provider)

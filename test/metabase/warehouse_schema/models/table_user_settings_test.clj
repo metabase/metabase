@@ -275,10 +275,33 @@
         (testing "an import of only the settings that clear the rule clears it on the Table"
           (is (= field-id (:required_filter_field_id (user-table table-id))))
           (serialization/load :model/TableUserSettings [cleared])
-          (is (=? {:required_filter_set true :required_filter_field_id nil}
+          (is (=? {:required_filter_set true :required_filter_field_id nil :required_filter_set_at nil}
                   (t2/select-one :model/TableUserSettings :table_id table-id)))
           (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
                   (user-table table-id))))))))
+
+(deftest required-filter-set-at-import-test
+  (mt/with-temp [:model/Table {table-id :id :as table} {}
+                 :model/Field {field-id :id}           {:table_id table-id :base_type :type/DateTime}]
+    (table-user-settings/upsert-table-user-settings!
+     table {:required_filter_field_id field-id
+            :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+            :required_filter_set_at   (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0))})
+    (let [set-ats #(vector (t2/select-one-fn :required_filter_set_at :model/TableUserSettings :table_id table-id)
+                           (:required_filter_set_at (user-table table-id)))
+          entity  (first (serialization/export-batch
+                          :model/TableUserSettings
+                          [(t2/select-one :model/TableUserSettings :table_id table-id)]))
+          stored  (set-ats)]
+      (testing "an import of the settings that keeps the required filter field keeps the time it was set, on the Table too"
+        (serialization/load :model/TableUserSettings [entity])
+        (is (= stored (set-ats))))
+      (testing "an import of the settings that sets the field sets the time to the import time, on the Table too"
+        (table-user-settings/upsert-table-user-settings!
+         table {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil})
+        (let [before (t/minus (t/offset-date-time) (t/seconds 1))]
+          (serialization/load :model/TableUserSettings [entity])
+          (is (=? [#(t/after? % before) #(t/after? % before)] (set-ats))))))))
 
 (deftest default-segment-change-skips-publication-check-test
   (mt/with-temp [:model/Table      {table-id :id :as table} {}

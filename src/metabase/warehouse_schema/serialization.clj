@@ -3,7 +3,8 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase.serialization.core :as serialization]))
+   [metabase.serialization.core :as serialization]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -19,7 +20,7 @@
 (defn field-entity-ref
   "The ref of a Field `entity`, the ref of its parent Field or Table with its name."
   [{:keys [table_id parent_id name]}]
-  (conj (or parent_id table_id) name))
+  (conj (vec (u/seek sequential? [parent_id table_id])) name))
 
 (defn field-storage-paths
   "The storage path of each of the Field `entities`, under `fields/` of its Table by its dotted name."
@@ -68,14 +69,48 @@
                 {:label (nth table_id 2) :suffix "___tableusersettings"}))
         entities))
 
-(defn table-user-settings-import-dependencies
-  "The Collection and the default Segment each of the TableUserSettings `entities` depends on, if any."
-  [entities]
-  (mapv (fn [{:keys [collection_id default_segment_id]}]
-          (cond-> #{}
-            collection_id      (conj [:model/Collection collection_id])
-            default_segment_id (conj [:model/Segment default_segment_id])))
+(defn- column-dependencies
+  "For each of `entities`, the set of `[model ref]` of the refs in its columns, by `column->model`."
+  [column->model entities]
+  (mapv (fn [entity]
+          (into #{} (keep (fn [[column model]] (some->> (get entity column) (vector model)))) column->model))
         entities))
+
+(defn table-import-dependencies
+  "The Database each of the Table `entities` depends on."
+  [entities]
+  (column-dependencies {:db_id :model/Database} entities))
+
+(defn field-import-dependencies
+  "The Table, parent Field and foreign key target each of the Field `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id           :model/Table
+                        :parent_id          :model/Field
+                        :fk_target_field_id :model/Field}
+                       entities))
+
+(defn dimension-import-dependencies
+  "The Fields each of the Dimension `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :human_readable_field_id :model/Field} entities))
+
+(defn field-values-import-dependencies
+  "The Field each of the FieldValues `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field} entities))
+
+(defn field-user-settings-import-dependencies
+  "The Fields each of the FieldUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :fk_target_field_id :model/Field} entities))
+
+(defn table-user-settings-import-dependencies
+  "The Table, and the Collection and the default Segment, if any, each of the TableUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id           :model/Table
+                        :collection_id      :model/Collection
+                        :default_segment_id :model/Segment}
+                       entities))
 
 (defn stamp-required-filter-set-at
   "The load `items` of Tables or TableUserSettings, each `:row` with its `required_filter_set_at`, which serialization
