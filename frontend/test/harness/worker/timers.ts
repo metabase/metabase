@@ -221,7 +221,7 @@ export function withDeadline<T>(
     realClearInterval(heapCheck);
   };
 
-  const body = Promise.resolve().then(run).finally(stop);
+  const body = runInNextTurn(run).finally(stop);
   const limits = new Promise<never>((_, reject) => {
     deadline = realSetTimeout(() => {
       stop();
@@ -249,6 +249,27 @@ export function withDeadline<T>(
     }, HEAP_CHECK_INTERVAL_MS);
   });
   return Promise.race([body, limits]);
+}
+
+// Runs a test body or hook one turn later, and settles one turn after the
+// promise it returns, as jest-circus does. Returning that promise from a then
+// callback would cost two turns, whether it had settled or not, and app code
+// that the body left running would get a different number of turns.
+function runInNextTurn<T>(run: () => T | Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    void Promise.resolve().then(() => {
+      try {
+        const returned = run();
+        if (returned instanceof Promise) {
+          returned.then(resolve, reject);
+        } else {
+          resolve(returned);
+        }
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
 }
 
 function heapUsedMb(): number {

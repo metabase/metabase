@@ -1,0 +1,30 @@
+name: Legacy card 1
+entity_id: legacycard_0000000001
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  native:
+    params:
+    - null
+    - false
+    - true
+    - text
+    - 0
+    - 1
+    - 1.5
+    - '2024-01-02'
+    - 03:04:05
+    - '2024-01-02T03:04:05Z'
+    - 00000000-0000-4000-8000-000000000001
+    projections:
+    - field
+    - date
+    query: text
+  type: native
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

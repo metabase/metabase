@@ -17,13 +17,13 @@ import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embeddin
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import { deleteConflictingCljsGlobals } from "metabase/embedding-sdk/test/delete-conflicting-cljs-globals";
 
-// MINIMUM_SUPPORTED_REACT_MAJOR_VERSION in host-react-version.ts, which is what
-// the check compares against. Change both together.
-const MINIMUM_SUPPORTED_REACT_MAJOR = 19;
+// MINIMUM_SUPPORTED_REACT_VERSION in host-react-version.ts, which is what the
+// check compares against. Change both together.
+const MINIMUM_SUPPORTED_REACT_VERSION = "19.2";
 
-const UNSUPPORTED_HOST_REACT_MAJOR = MINIMUM_SUPPORTED_REACT_MAJOR - 1;
+const UNSUPPORTED_HOST_REACT_VERSION = "19.1.1";
 
-const UNSUPPORTED_REACT_ERROR = `The Metabase modular embedding SDK requires React ${MINIMUM_SUPPORTED_REACT_MAJOR} or newer, but this application is running React ${UNSUPPORTED_HOST_REACT_MAJOR}. Upgrade your application to React ${MINIMUM_SUPPORTED_REACT_MAJOR} to display embedded content.`;
+const UNSUPPORTED_REACT_ERROR = `The Metabase modular embedding SDK requires React ${MINIMUM_SUPPORTED_REACT_VERSION} or later, but this application is running React ${UNSUPPORTED_HOST_REACT_VERSION}. Upgrade your application to React ${MINIMUM_SUPPORTED_REACT_VERSION} or later to display embedded content.`;
 
 // Component tests keep the page between tests, so each test has to load the
 // bundle again: it reads the host React and logs the error only once per load.
@@ -61,7 +61,7 @@ describe("scenarios > embedding-sdk > unsupported-react-version", () => {
       Object.assign(win, {
         METABASE_REACT: {
           ...React,
-          version: `${UNSUPPORTED_HOST_REACT_MAJOR}.0.0`,
+          version: UNSUPPORTED_HOST_REACT_VERSION,
         },
       });
     });
