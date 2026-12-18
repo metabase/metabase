@@ -144,6 +144,9 @@ export function dataStudioService(
   return withTab(`${dataStudioServices()}/${serviceId}`, tab);
 }
 
+/** The tabs of a secret's or a variable's page besides its definition, by their URL segment. */
+export type DataStudioHttpRequestValueTab = "dependencies";
+
 /** The tabs of a service's page that list its secrets and its variables. */
 type DataStudioServiceValueList = "secrets" | "variables";
 
@@ -151,8 +154,9 @@ export function dataStudioServiceValue(
   serviceId: HttpServiceId,
   list: DataStudioServiceValueList,
   id: number,
+  tab?: DataStudioHttpRequestValueTab,
 ) {
-  return `${dataStudioService(serviceId, list)}/${id}`;
+  return withTab(`${dataStudioService(serviceId, list)}/${id}`, tab);
 }
 
 /** The page that creates a secret or a variable, with `name` filled in when given. */

@@ -1,9 +1,15 @@
 import type {
+  CreateHttpRequestSecretRequest,
+  CreateHttpRequestVariableRequest,
   HttpRequestItemKey,
   HttpRequestSecret,
   HttpRequestVariable,
   HttpService,
   HttpServiceId,
+  StoredHttpRequestSecret,
+  StoredHttpRequestVariable,
+  UpdateHttpRequestSecretRequest,
+  UpdateHttpRequestVariableRequest,
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
@@ -27,7 +33,7 @@ const getItemChangeTags = (
   tag("action"),
 ];
 
-const httpRequestApi = EnterpriseApi.injectEndpoints({
+export const httpRequestApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({
     listHttpServices: builder.query<HttpService[], void>({
       query: () => ({ method: "GET", url: "/api/ee/http-service" }),
@@ -52,6 +58,42 @@ const httpRequestApi = EnterpriseApi.injectEndpoints({
       providesTags: (items = []) =>
         provideHttpRequestItemListTags("http-action-secret", items),
     }),
+    getHttpRequestSecret: builder.query<
+      StoredHttpRequestSecret,
+      HttpRequestItemKey
+    >({
+      query: ({ serviceId, id }) => ({
+        method: "GET",
+        url: `/api/ee/http-service/${serviceId}/secret/${id}`,
+      }),
+      providesTags: (_item, _error, { id }) => [
+        idTag("http-action-secret", id),
+      ],
+    }),
+    createHttpRequestSecret: builder.mutation<
+      StoredHttpRequestSecret,
+      CreateHttpRequestSecretRequest
+    >({
+      query: ({ serviceId, ...body }) => ({
+        method: "POST",
+        url: `/api/ee/http-service/${serviceId}/secret`,
+        body,
+      }),
+      invalidatesTags: (_item, error) =>
+        invalidateTags(error, getItemChangeTags("http-action-secret")),
+    }),
+    updateHttpRequestSecret: builder.mutation<
+      StoredHttpRequestSecret,
+      UpdateHttpRequestSecretRequest
+    >({
+      query: ({ serviceId, id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/http-service/${serviceId}/secret/${id}`,
+        body,
+      }),
+      invalidatesTags: (_item, error, { id }) =>
+        invalidateTags(error, getItemChangeTags("http-action-secret", id)),
+    }),
     deleteHttpRequestSecret: builder.mutation<void, HttpRequestItemKey>({
       query: ({ serviceId, id }) => ({
         method: "DELETE",
@@ -71,6 +113,42 @@ const httpRequestApi = EnterpriseApi.injectEndpoints({
       providesTags: (items = []) =>
         provideHttpRequestItemListTags("http-action-variable", items),
     }),
+    getHttpRequestVariable: builder.query<
+      StoredHttpRequestVariable,
+      HttpRequestItemKey
+    >({
+      query: ({ serviceId, id }) => ({
+        method: "GET",
+        url: `/api/ee/http-service/${serviceId}/variable/${id}`,
+      }),
+      providesTags: (_item, _error, { id }) => [
+        idTag("http-action-variable", id),
+      ],
+    }),
+    createHttpRequestVariable: builder.mutation<
+      StoredHttpRequestVariable,
+      CreateHttpRequestVariableRequest
+    >({
+      query: ({ serviceId, ...body }) => ({
+        method: "POST",
+        url: `/api/ee/http-service/${serviceId}/variable`,
+        body,
+      }),
+      invalidatesTags: (_item, error) =>
+        invalidateTags(error, getItemChangeTags("http-action-variable")),
+    }),
+    updateHttpRequestVariable: builder.mutation<
+      StoredHttpRequestVariable,
+      UpdateHttpRequestVariableRequest
+    >({
+      query: ({ serviceId, id, ...body }) => ({
+        method: "PUT",
+        url: `/api/ee/http-service/${serviceId}/variable/${id}`,
+        body,
+      }),
+      invalidatesTags: (_item, error, { id }) =>
+        invalidateTags(error, getItemChangeTags("http-action-variable", id)),
+    }),
     deleteHttpRequestVariable: builder.mutation<void, HttpRequestItemKey>({
       query: ({ serviceId, id }) => ({
         method: "DELETE",
@@ -86,7 +164,13 @@ export const {
   useListHttpServicesQuery,
   useGetHttpServiceQuery,
   useListHttpRequestSecretsQuery,
+  useGetHttpRequestSecretQuery,
+  useCreateHttpRequestSecretMutation,
+  useUpdateHttpRequestSecretMutation,
   useDeleteHttpRequestSecretMutation,
   useListHttpRequestVariablesQuery,
+  useGetHttpRequestVariableQuery,
+  useCreateHttpRequestVariableMutation,
+  useUpdateHttpRequestVariableMutation,
   useDeleteHttpRequestVariableMutation,
 } = httpRequestApi;
