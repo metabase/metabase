@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -10,6 +10,7 @@ import {
   type ActionExecuteError,
   useDataAppAction,
 } from "embedding-sdk-package/hooks/public/use-action";
+import { useActionInfiniteQuery } from "embedding-sdk-package/hooks/public/use-action-infinite-query";
 import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
 import type { ActionParametersFromDefinition } from "embedding-sdk-package/hooks/public/use-action/types";
@@ -125,6 +126,28 @@ function ProjectsReader({
           <FieldErrors errors={error.data.errors} />
         </>
       )}
+    </div>
+  );
+}
+
+function ProjectsPager() {
+  const { pages, hasNextPage, fetchNextPage, refetch, error } =
+    useActionInfiniteQuery(LINEAR_PROJECTS, {
+      params: { first: 50 },
+      getNextParams: (lastPage) =>
+        lastPage.has_next_page === true && lastPage.end_cursor !== undefined
+          ? { first: 50, after: lastPage.end_cursor }
+          : null,
+    });
+
+  return (
+    <div>
+      <p>Cursors {pages.map((page) => page.end_cursor).join(", ")}</p>
+      {hasNextPage && (
+        <button onClick={() => fetchNextPage()}>Next page</button>
+      )}
+      <button onClick={() => refetch()}>Refetch</button>
+      {error && <p>Pager error {error.data.message}</p>}
     </div>
   );
 }
@@ -344,6 +367,136 @@ describe("mockDataAppAction with an HTTP action", () => {
     expect(linearProjects.lastCall()).toEqual({
       parameters: { first: 50, after: "c-4" },
     });
+  });
+
+  it("answers useActionInfiniteQuery with a page for each parameters, and every page again on refetch", async () => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) =>
+      after === undefined
+        ? { end_cursor: "c-1", has_next_page: true }
+        : { end_cursor: "c-2", has_next_page: false },
+    );
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsPager />
+      </MetabaseTestProvider>,
+    );
+    expect(await screen.findByText("Cursors c-1")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Cursors c-1, c-2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Next page" }),
+    ).not.toBeInTheDocument();
+    expect(linearProjects.calls()).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refetch" }));
+
+    await waitFor(() => expect(linearProjects.calls()).toHaveLength(4));
+    expect(linearProjects.calls().slice(2)).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+    expect(screen.getByText("Cursors c-1, c-2")).toBeInTheDocument();
+  });
+
+  it("answers every reader of the same parameters from one read, as the bundle keeps it", async () => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, {
+      end_cursor: "c-1",
+    });
+    const { rerender } = render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50 }} />
+        <ProjectsReader parameters={{ first: 50 }} />
+      </MetabaseTestProvider>,
+    );
+    expect(await screen.findAllByText("Cursor c-1")).toHaveLength(2);
+
+    rerender(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50 }} />
+        <ProjectsReader parameters={{ first: 50 }} />
+        <ProjectsReader parameters={{ first: 50 }} />
+        <ProjectsPager />
+      </MetabaseTestProvider>,
+    );
+
+    expect(await screen.findAllByText("Cursor c-1")).toHaveLength(3);
+    expect(await screen.findByText("Cursors c-1")).toBeInTheDocument();
+    expect(linearProjects.calls()).toEqual([{ parameters: { first: 50 } }]);
+  });
+
+  it("reads the list again on fetchNextPage after a failed refetch, with each page it holds from memory", async () => {
+    let isSecondPageDown = false;
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) => {
+      if (after === undefined) {
+        return { end_cursor: "c-1", has_next_page: true };
+      }
+      if (isSecondPageDown) {
+        throw new Error("Upstream down");
+      }
+      return { end_cursor: "c-2", has_next_page: false };
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsPager />
+      </MetabaseTestProvider>,
+    );
+    expect(await screen.findByText("Cursors c-1")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Cursors c-1, c-2")).toBeInTheDocument();
+    isSecondPageDown = true;
+    await userEvent.click(screen.getByRole("button", { name: "Refetch" }));
+    expect(
+      await screen.findByText("Pager error Upstream down"),
+    ).toBeInTheDocument();
+    isSecondPageDown = false;
+
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText(/Pager error/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Cursors c-1, c-2")).toBeInTheDocument();
+    expect(linearProjects.calls().slice(4)).toEqual([
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+  });
+
+  it("reads a next page that failed again on fetchNextPage", async () => {
+    let isSecondPageDown = true;
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) => {
+      if (after === undefined) {
+        return { end_cursor: "c-1", has_next_page: true };
+      }
+      if (isSecondPageDown) {
+        throw new Error("Upstream down");
+      }
+      return { end_cursor: "c-2", has_next_page: false };
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsPager />
+      </MetabaseTestProvider>,
+    );
+    expect(await screen.findByText("Cursors c-1")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(
+      await screen.findByText("Pager error Upstream down"),
+    ).toBeInTheDocument();
+    isSecondPageDown = false;
+
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Cursors c-1, c-2")).toBeInTheDocument();
+    expect(linearProjects.calls()).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
   });
 });
 
