@@ -11,10 +11,12 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
+   [metabase.util.queue :as queue]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -267,26 +269,132 @@
                      (search/bulk-update! [table]))
                    (is (= #{} (table-ids)))))))))))))
 
-(deftest ^:synchronized main-hiding-a-table-keeps-a-worktree-that-shows-it-test
+(deftest ^:synchronized main-hiding-a-table-reaches-worktrees-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     (search.tu/with-sync-search-indexing
-      (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "worktree_hidden_in_main"}]
+      (mt/with-temp [:model/Table {shown-table :id}     {:db_id (mt/id) :name "worktree_shown_hidden_in_main"}
+                     :model/Table {inherits-table :id}  {:db_id (mt/id) :name "worktree_inherits_hidden_in_main"}]
         (do-with-worktree-index!
          (fn [_worktree-id]
-           (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id       table-id
+           (mt/with-temp [:model/TableUserSettings {shown-id :id}    {:table_id       shown-table
                                                                       :data_layer     :internal
-                                                                      :data_layer_set true}]
-             (written! :model/TableUserSettings settings-id)
-             (let [wt-index (search.index/active-table)]
+                                                                      :data_layer_set true}
+                          :model/TableUserSettings {inherits-id :id} {:table_id     inherits-table
+                                                                      :display_name "Inherits main's data layer"}]
+             (written! :model/TableUserSettings shown-id)
+             (written! :model/TableUserSettings inherits-id)
+             (let [wt-index  (search.index/active-table)
+                   in-index? (fn [index id] (contains? (indexed-ids index "table") (str id)))]
+               (testing "the worktree holds both tables before main hides them"
+                 (is (= [true true] [(in-index? wt-index shown-table) (in-index? wt-index inherits-table)])))
                (mdb/with-default-worktree-scope
-                 (t2/update! :model/Table :id table-id {:data_layer :hidden})
-                 (written! :model/Table table-id)
-                 (testing "main hiding a table leaves the document of a worktree whose own settings still show it"
-                   (is (= {:main     false
-                           :worktree true}
-                          {:main     (contains? (indexed-ids (search.index/active-table) "table") (str table-id))
-                           :worktree (contains? (indexed-ids wt-index "table") (str table-id))}))))))))))))
+                 (doseq [id [shown-table inherits-table]]
+                   (t2/update! :model/Table :id id {:data_layer :hidden, :description "hidden in main"})
+                   (written! :model/Table id))
+                 (testing "main's index drops both tables"
+                   (is (= [false false] [(in-index? (search.index/active-table) shown-table)
+                                         (in-index? (search.index/active-table) inherits-table)])))
+                 (testing "a worktree whose own settings still show the table re-derives its document"
+                   (is (=? {:description "hidden in main"} (display-data wt-index "table" shown-table))))
+                 (testing "a worktree that takes main's data layer drops its document"
+                   (is (false? (in-index? wt-index inherits-table)))))))))))))
+
+(deftest ^:synchronized main-database-delete-reaches-worktrees-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "worktree_tombstoned_table"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (let [settings-id (t2/insert-returning-pk! :model/TableUserSettings {:table_id     table-id
+                                                                                :display_name "Tombstoned"})
+                 wt-index    (search.index/active-table)]
+             (written! :model/TableUserSettings settings-id)
+             (testing "the worktree holds its own document of the table"
+               (is (contains? (indexed-ids wt-index "table") (str table-id))))
+             ;; as when main deletes the table's Database, whose delete cascades to its tables and their settings
+             (t2/delete! :model/Table :id table-id)
+             (mdb/with-default-worktree-scope
+               (#'search.ingestion/bulk-ingest! [(search.ingestion/tombstone "table" [table-id])]))
+             (testing "main's tombstone of a table removes the worktree's document of it"
+               (is (not (contains? (indexed-ids wt-index "table") (str table-id))))))))))))
+
+(deftest ^:synchronized queued-writes-carry-their-worktree-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (do-with-worktree-index!
+     (fn [worktree-id]
+       (mt/with-temp [:model/Card {wt-card :id} {:name "Queued and tagged worktree card"}]
+         (let [test-queue (queue/delay-queue)
+               message    ["card" [:= :this.id wt-card]]]
+           (with-redefs [search.ingestion/queue           test-queue
+                         search.ingestion/pending-updates (atom 0)
+                         ;; `mt/with-temp` holds a transaction that never commits
+                         mdb/do-after-commit              (fn [thunk] (thunk))]
+             ;; `sync? false` explicitly, or the write takes the sync branch
+             (search.ingestion/ingest-maybe-async! [message] false)
+             (let [queued (mapv :value test-queue)]
+               (testing "a queued write made in a worktree carries the worktree's id"
+                 (is (= [worktree-id] (map #'search.ingestion/message-worktree-id queued))))
+               (mdb/with-default-worktree-scope
+                 (#'search.ingestion/ingest-batch! queued))
+               (testing "the worker applies it to the worktree's index, not main's"
+                 (is (= {:worktree true, :main false}
+                        {:worktree (contains? (indexed-ids (search.index/active-table) "card") (str wt-card))
+                         :main     (contains? (indexed-ids (mdb/with-default-worktree-scope (search.index/active-table))
+                                                           "card")
+                                              (str wt-card))})))))))))))
+
+(deftest ^:synchronized sync-write-in-every-worktree-updates-main-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (mt/with-temp [:model/Card {main-card :id} {:name "Main card written in every worktree"}]
+      (do-with-worktree-index!
+       (fn [_worktree-id]
+         (mt/with-temp [:model/Card {wt-card :id} {:name "Worktree card written in every worktree"}]
+           (mdb/with-all-worktrees-scope
+             (search.ingestion/ingest-maybe-async! [["card" [:in :this.id [main-card wt-card]]]] true))
+           (testing "a synchronous write made in every worktree at once updates main's index with main's rows only"
+             (is (= (ids [main-card])
+                    (into #{}
+                          (filter (ids [main-card wt-card]))
+                          (indexed-ids (mdb/with-default-worktree-scope (search.index/active-table)) "card")))))))))))
+
+(deftest ^:synchronized worktree-writes-skip-engines-without-worktree-indexes-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (let [calls (atom [])
+          track (fn [_engine _ _] (swap! calls conj (mdb/worktree-id)) {})]
+      (.addMethod ^clojure.lang.MultiFn search.engine/update! ::no-worktree-index (fn [e docs] (track e docs nil)))
+      (.addMethod ^clojure.lang.MultiFn search.engine/delete! ::no-worktree-index track)
+      (try
+        (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb ::no-worktree-index])]
+          (search.tu/with-sync-search-indexing
+            (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "worktree_engine_filter_table"}]
+              (do-with-worktree-index!
+               (fn [_worktree-id]
+                 (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id     table-id
+                                                                            :display_name "Engine filter"}
+                                :model/Card              {card-id :id}     {:name "Engine filter card"}]
+                   (written! :model/TableUserSettings settings-id)
+                   (written! :model/Card card-id)
+                   (mdb/with-default-worktree-scope
+                     (t2/update! :model/Table :id table-id {:description "fanned out"})
+                     (written! :model/Table table-id)))))
+              (testing "an engine without worktree indexes takes main's writes, but none made in a worktree or fanned out to one"
+                (is (seq @calls))
+                (is (every? #{mdb/default-worktree-id} @calls))))))
+        (finally
+          (remove-method search.engine/update! ::no-worktree-index)
+          (remove-method search.engine/delete! ::no-worktree-index))))))
+
+(deftest shared-search-models-test
+  (testing "the search models every worktree shares are those whose model is not scoped to a worktree"
+    (is (= (into #{}
+                 (remove #(isa? (:model (search.spec/search-model-spec %)) :hook/worktree-id))
+                 search.spec/search-models)
+           @#'search.ingestion/shared-search-models))))
 
 (deftest ^:synchronized failed-worktree-leaves-other-worktrees-table-changes-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
