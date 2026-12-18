@@ -212,9 +212,10 @@ summary: Breaking changes to the Metabase API, listed by release.
     http_action}`, the keys of its YAML file, and declares it with `defineHttpAction`: its entity id, and the types
     of the parameters a caller sets, with an enum's values, and of its result's fields. It answers `400` for a
     definition the schema of an HTTP action refuses.
-  - `GET /api/ee/apps/:slug/bundle` answers, on a `200` and a `304`, with `X-Metabase-Data-App-Runnable-Actions`, a
-    JSON array of the entity ids of the live actions the app lists that the user runs through it, and
-    `Cache-Control: private, no-cache`.
+  - `GET /api/ee/apps/:slug` answers a superuser with `allowed_actions: [{id, entity_id, name, type, collection_id,
+    archived}]`, the actions the app lists, by name. `GET /api/ee/apps/:slug/bundle` answers, on a `200` and a `304`,
+    with `X-Metabase-Data-App-Runnable-Actions`, a JSON array of the entity ids of the live actions the app lists that
+    the user runs through it, and `Cache-Control: private, no-cache`.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it.
   - The new `/api/ee/http-service` endpoints read, for superusers only, the services that HTTP actions call: `GET`

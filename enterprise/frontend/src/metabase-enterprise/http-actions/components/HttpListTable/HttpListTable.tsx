@@ -28,6 +28,10 @@ type HttpListTableProps<TData extends TreeNodeData> = {
   error?: unknown;
   emptyMessage: string;
   notFoundMessage: string;
+  /** The columns' widths while loading, as fractions of the table's; even by default. */
+  skeletonColumnWidths?: number[];
+  /** Above the search input, such as an alert. */
+  banner?: ReactNode;
   /** Next to the search input, such as a New button. */
   toolbar?: ReactNode;
   /** The page a row links to and opens when activated by keyboard; none for a row it gives `undefined`. */
@@ -42,6 +46,8 @@ export function HttpListTable<TData extends TreeNodeData>({
   error,
   emptyMessage,
   notFoundMessage,
+  skeletonColumnWidths = columns.map(() => 1 / columns.length),
+  banner,
   toolbar,
   getRowUrl,
 }: HttpListTableProps<TData>) {
@@ -68,6 +74,7 @@ export function HttpListTable<TData extends TreeNodeData>({
 
   return (
     <Stack style={{ overflow: "hidden" }}>
+      {banner}
       <Flex gap="sm">
         <TextInput
           placeholder={t`Search...`}
@@ -83,9 +90,7 @@ export function HttpListTable<TData extends TreeNodeData>({
         {error ? (
           <LoadingAndErrorWrapper loading={false} error={error} />
         ) : isLoading ? (
-          <TreeTableSkeleton
-            columnWidths={columns.map(() => 1 / columns.length)}
-          />
+          <TreeTableSkeleton columnWidths={skeletonColumnWidths} />
         ) : (
           <TreeTable
             instance={instance}
