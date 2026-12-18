@@ -17,7 +17,7 @@
                                :serdes/meta [{:model "Collection" :id id :label "first"}]}))
 
 (defn- ingestion-of
-  "The errors and the keys of the ingestion of `files`, a map from paths to texts."
+  "Ingests `files`, a map from path to YAML text. Returns `{:keys #{[model ref]}, :errors [...]}`."
   [files]
   (mt/with-temp-dir [dir nil]
     (doseq [[path text] files
@@ -55,5 +55,5 @@
             (testing (:file (ex-data e))
               (is (serialization/read-error? e))
               (is (every? #(str/includes? (ex-message (ex-cause e)) %) paths)))))
-        (testing "none of the files is loaded, and the other entity is"
+        (testing "the entity's key is left out, and the other entity's key is listed"
           (is (= #{[:model/Collection other-id]} ks)))))))

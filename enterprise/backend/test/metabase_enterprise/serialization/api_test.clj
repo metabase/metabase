@@ -192,14 +192,14 @@
                                :serdes/meta [{:model "Collection" :id second-id :label "second"}]}))
 
 (def ^:private duplicate-files
-  "Two files of the Collection `first-id`, with different names, next to the file of another Collection."
+  "Two files with the entity id `first-id`, and one file with `second-id`."
   {collection-path                (collection-file {})
    copy-path                      (collection-file {:name "Copy"})
    "collections/main/second.yaml" second-collection-file})
 
 (deftest lint-duplicate-entity-test
   (mt/with-premium-features #{:serialization}
-    (testing "two files of one entity are a read error each, which names both"
+    (testing "two files with one entity id are two read errors"
       (let [detail (str "The files " collection-path ", " copy-path " hold the same entity")]
         (is (= {:status  "failed"
                 :summary {:errors 2 :warnings 0 :files 3}
@@ -219,7 +219,7 @@
      (let [log (import-log 500 "?reindex=false" duplicate-files)]
        (is (str/includes? log (str "Failed to read 2 file(s) during ingestion: " collection-path ", " copy-path)))
        (is (not (t2/exists? :model/Collection :entity_id [:in [first-id second-id]]))))))
-  (testing "with `continue_on_error`, it takes neither file of the entity, and takes the rest"
+  (testing "an import with `continue_on_error` takes neither file of the entity, and takes the rest"
     (do-in-empty-app-db
      (let [log (import-log 200 "?reindex=false&continue_on_error=true" duplicate-files)]
        (is (str/includes? log (str "The files " collection-path ", " copy-path " hold the same entity")))

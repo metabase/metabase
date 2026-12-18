@@ -68,8 +68,8 @@
       nil)))
 
 (defn- duplicate-errors
-  "A [[read-error]] for each of `files`, the files under `root-dir` that hold the entity with the key `k`, naming them
-  all."
+  "Takes the `files` under `root-dir` that hold the entity with the key `k`. Logs a warning that names them, and
+  returns a [[read-error]] for each file."
   [root-dir k files]
   (let [paths (sort (map #(relative-path root-dir %) files))
         cause (ex-info (format "The files %s hold the same entity" (str/join ", " paths)) {:key k :files paths})]
@@ -80,8 +80,8 @@
 (defn- ingest-all
   "Returns {:entities {key File}, :errors [Exception...]}.
   Dotfiles are silently skipped (editor temp files, see #41567).
-  Non-dotfile YAML parse failures are collected in :errors, and so is each file of an entity that more than one file
-  holds, which leaves the entity out of :entities."
+  Non-dotfile YAML parse failures are collected in :errors.
+  Entities appearing in more than one file are left out of :entities, and the corresponding files appear in :errors."
   [^File root-dir]
   (let [errors   (atom [])
         files-of (group-by first (for [^File file (file-seq root-dir)
