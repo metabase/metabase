@@ -758,15 +758,11 @@ describe("FilterBar", () => {
       await focusBar();
       await typeText("sub");
       await userEvent.keyboard("{Enter}{ArrowDown}{ArrowDown}");
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "is not",
-      );
+      expect(getSelectedOption()).toHaveTextContent("is not");
 
       rerender();
 
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "is not",
-      );
+      expect(getSelectedOption()).toHaveTextContent("is not");
     });
 
     it.each(["{Enter}", "{Tab}"])(
