@@ -3,7 +3,9 @@
    [clojure.string :as str]
    [clojure.test :refer [are deftest is testing]]
    [metabase.sql-parsing.core :as sql-parsing]
-   [metabase.sql-parsing.sqlglot-java.mutate :as mutate]))
+   [metabase.sql-parsing.sqlglot-java.ast :as ast]
+   [metabase.sql-parsing.sqlglot-java.mutate :as mutate]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]))
 
 (set! *warn-on-reflection* true)
 
@@ -28,14 +30,14 @@
       "SELECT a FROM t WHERE x = 1 OR y <> 2" "comparison-flip@8"     ["x = 1 OR y <> 2"] ["x <> 1 OR y <> 2"]
       "SELECT a FROM t WHERE x = 1 OR y <> 2" "or-to-and@7"           ["x = 1 OR y <> 2"] ["x = 1 AND y <> 2"]
       "SELECT a FROM t WHERE x IS NULL AND NOT y" "and-to-or@7"       ["x IS NULL AND NOT y"] ["x IS NULL OR NOT y"]
-      "SELECT a FROM t WHERE x IS NULL AND NOT y" "drop-conjunct@7.1" ["x IS NULL AND NOT y"] ["NOT y"]
+      "SELECT a FROM t WHERE x IS NULL AND NOT y" "drop-conjunct@7.0" ["x IS NULL AND NOT y"] ["NOT y"]
       "SELECT a FROM t WHERE x IS NULL AND NOT y" "is-null-flip@8"    ["x IS NULL AND NOT y"] ["x IS NOT NULL AND NOT y"]
       "SELECT a FROM t WHERE x IS NULL AND NOT y" "drop-not@12"       ["x IS NULL AND NOT y"] ["x IS NULL AND y"]
       "SELECT a FROM t WHERE x IS NOT NULL"   "is-null-flip@7"        ["x IS NOT NULL"] ["x IS NULL"]
       "SELECT COALESCE(a, 0) + b FROM t"      "drop-coalesce@2"       ["COALESCE(a, 0) + b"] ["a + b"]
       "SELECT COALESCE(a, 0) + b FROM t"      "arithmetic-swap@1"     ["COALESCE(a, 0) + b"] ["COALESCE(a, 0) - b"]
       "SELECT a FROM t LEFT JOIN u ON u.id = t.id AND u.k = t.k" "join-type@6"    ["LEFT JOIN u"] ["JOIN u"]
-      "SELECT a FROM t LEFT JOIN u ON u.id = t.id AND u.k = t.k" "widen-join@9.0" ["ON u.id = t.id AND u.k = t.k"] ["ON u.id = t.id"]
+      "SELECT a FROM t LEFT JOIN u ON u.id = t.id AND u.k = t.k" "widen-join@9.1" ["ON u.id = t.id AND u.k = t.k"] ["ON u.id = t.id"]
       "SELECT a FROM t JOIN u ON u.id = t.id" "join-type@6"           ["JOIN u"] ["LEFT JOIN u"]
       "SELECT MIN(a), SUM(c), COUNT(d) FROM t" "aggregate-swap@1"     ["MIN(a),"] ["MAX(a),"]
       "SELECT MIN(a), SUM(c), COUNT(d) FROM t" "aggregate-swap@4"     ["SUM(c),"] ["AVG(c),"]
@@ -45,7 +47,19 @@
       "SELECT k, j FROM t UNION ALL SELECT 1, 2" "union-flip@0"       ["UNION ALL"] ["UNION"]))
   (testing "dropping a GROUP BY key reads its column as MIN of itself, so the query stays valid"
     (is (= (str "SELECT\n  MIN(k) AS k,\n  j,\n  COUNT(*)\nFROM t\nGROUP BY\n  j")
-           (:sql (mutant "SELECT k, j, COUNT(*) FROM t GROUP BY k, j" "drop-group-key@10.0"))))))
+           (:sql (mutant "SELECT k, j, COUNT(*) FROM t GROUP BY k, j" "drop-group-key@10.0")))))
+  (testing "a key read by a select-list item without a name is not dropped, since its MIN would get another name"
+    (is (= ["drop-group-key"]
+           (into [] (comp (map :operator) (filter #{"drop-group-key"}))
+                 (:mutants (sql-parsing/mutants "postgres" "SELECT a, b + 1 FROM t GROUP BY a, b + 1" 100)))))))
+
+(deftest ^:parallel conjunct-chain-test
+  (testing "a chain of ANDs drops each conjunct once, whatever the nesting of its ANDs"
+    (let [ms (:mutants (sql-parsing/mutants "postgres" "SELECT a FROM t WHERE x = 1 AND y = 2 AND z = 3" 100))]
+      (is (= [["x = 1 AND y = 2 AND z = 3"] ["y = 2 AND z = 3"]
+              ["x = 1 AND y = 2 AND z = 3"] ["x = 1 AND z = 3"]
+              ["x = 1 AND y = 2 AND z = 3"] ["x = 1 AND y = 2"]]
+             (into [] (comp (filter #(= "drop-conjunct" (:operator %))) (mapcat (comp change :diff))) ms))))))
 
 (deftest ^:parallel ids-are-stable-test
   (let [sql "SELECT a FROM t LEFT JOIN u ON u.id = t.id WHERE x > 0 AND y IS NULL"
@@ -65,8 +79,21 @@
       (is (= (:total all) (:total cap)))
       (is (= 4 (count (:mutants cap))))
       (is (= 4 (count (distinct (map :operator (:mutants cap))))))
-      (is (= (mapv :id (:mutants cap))
-             (mapv :id (mutate/capped (:mutants all) 4)))))))
+      (is (= (take 4 (:mutants all)) (:mutants cap))))))
+
+(deftest render-stops-at-the-cap-test
+  (testing "only the mutants under the cap are rendered, so the work does not grow with the query"
+    (let [renders (atom 0)
+          pretty  (dynamic-redefs/original-fn #'ast/pretty-sql)
+          sql     "SELECT MIN(a), MAX(b), SUM(c) FROM t WHERE x > 0 AND y > 1 AND z < 2 OR w = 3"]
+      (dynamic-redefs/with-dynamic-fn-redefs [ast/pretty-sql (fn [tree dialect]
+                                                               (swap! renders inc)
+                                                               (pretty tree dialect))]
+        (let [{:keys [total mutants]} (mutate/mutants "postgres" sql 3)]
+          (is (< 10 total))
+          (is (= 3 (count mutants)))
+          (testing "the original and the three mutants"
+            (is (= 4 @renders))))))))
 
 (deftest ^:parallel unified-diff-test
   (testing "two changes far apart make two hunks, each with one line of context"

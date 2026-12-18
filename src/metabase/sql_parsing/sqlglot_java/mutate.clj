@@ -120,21 +120,37 @@
   [projection]
   (if (= "Alias" (type-name projection)) (ast/this projection) projection))
 
+(defn- key-projections
+  "The select-list items of `select` that are the `GROUP BY` key `key`."
+  [select key dialect]
+  (let [key-sql (ast/sql key dialect)]
+    (filter #(= key-sql (ast/sql (unaliased %) dialect)) (ast/expressions select))))
+
 (defn- drop-group-key!
   "Drop the key at `i` of `group`, a `GROUP BY` of a select, and read the select-list items that are that key as
   `MIN` of it under the same name, so the query stays valid and only its grain changes."
   [group i dialect]
   (let [keys   (ast/expressions group)
         key    (nth keys i)
-        select (ast/parent group)
-        key-sql (ast/sql key dialect)]
-    (doseq [projection (ast/expressions select)
-            :when (= key-sql (ast/sql (unaliased projection) dialect))]
+        select (ast/parent group)]
+    (doseq [projection (key-projections select key dialect)]
       (ast/replace! projection (ast/create "Alias" {"this"  (ast/create "Min" {"this" (ast/copy key)})
                                                     "alias" (ast/to-identifier (projection-name projection))})))
     (if (= 1 (count keys))
       (ast/set-arg! select "group" nil)
       (ast/set-arg! group "expressions" (into [] (keep-indexed (fn [j k] (when (not= i j) k))) keys)))))
+
+(defn- conjuncts
+  "The conjuncts of the chain of `AND`s at `node`, in order: `node` itself when it is not an `AND`."
+  [node]
+  (if (= "And" (type-name node))
+    (concat (conjuncts (ast/this node)) (conjuncts (ast/arg node "expression")))
+    [node]))
+
+(defn- conjunction
+  "The `AND` of `nodes`, at least one, as a chain from the left; the one node when there is one."
+  ^Expr [nodes]
+  (reduce (fn [l r] (ast/create "And" {"this" l "expression" r})) (first nodes) (rest nodes)))
 
 (defn- shifted-number
   "The number literal `node` plus one, keeping its scale."
@@ -158,10 +174,11 @@
            :let  [new-type (types t)]
            :when new-type]
        [operator #(ast/replace! % (binary new-type %))])
-     (when (= "And" t)
+     ;; A chain of `AND`s is one node per `AND`; its top one drops each conjunct in turn.
+     (when (and (= "And" t) (not= "And" (some-> (ast/parent node) type-name)))
        (when-let [operator ({:filter "drop-conjunct" :join "widen-join"} (condition-kind node))]
-         [[operator #(ast/replace! % (ast/this %))]
-          [operator #(ast/replace! % (ast/arg % "expression"))]]))
+         (for [i (range (count (conjuncts node)))]
+           [operator #(ast/replace! % (conjunction (keep-indexed (fn [j c] (when (not= i j) c)) (conjuncts %))))])))
      (case t
        "Not"      [["drop-not" #(ast/replace! % (ast/this %))]]
        ;; The port writes `x IS NOT NULL` as an `Is` with `negate`, not as a `Not` around it.
@@ -189,9 +206,13 @@
                         #(ast/replace! % (ast/create "Count" {"this" (ast/create "Distinct" {"expressions" [(ast/this %)]})}))]]))
        "Select"   (when (ast/arg node "distinct")
                     [["drop-distinct" #(ast/set-arg! % "distinct" nil)]])
+       ;; A key read by a select-list item without a name is left alone: the database names that column, and its
+       ;; `MIN` gets another name.
        "Group"    (when (= "Select" (some-> (ast/parent node) type-name))
                     (for [[i key] (map-indexed vector (ast/expressions node))
-                          :when (not= "Literal" (type-name key))]
+                          :when (and (not= "Literal" (type-name key))
+                                     (not-any? #(str/blank? (projection-name %))
+                                               (key-projections (ast/parent node) key dialect)))]
                       ["drop-group-key" #(drop-group-key! % i dialect)]))
        "Union"    [["union-flip" #(ast/set-arg! % "distinct" (not (ast/arg % "distinct")))]]
        nil))))
@@ -215,22 +236,36 @@
                    [[] {}]
                    operators))))
 
-(defn capped
-  "At most `max-mutants` of `mutants`, taken round-robin across their `:operator`s, each operator's in order, and the
-  operators in the order of their first mutant."
-  [mutants max-mutants]
-  (let [by-operator (group-by :operator mutants)
-        queues      (map by-operator (distinct (map :operator mutants)))]
+(defn- round-robin
+  "`candidates` taken round-robin across their `:operator`s, each operator's in order, and the operators in the order
+  of their first candidate."
+  [candidates]
+  (let [by-operator (group-by :operator candidates)
+        queues      (map by-operator (distinct (map :operator candidates)))]
     (into []
-          (take max-mutants)
-          (mapcat (fn [i] (keep #(nth % i nil) queues))
-                  (range (transduce (map count) max 0 queues))))))
+          (mapcat (fn [i] (keep #(nth % i nil) queues)))
+          (range (transduce (map count) max 0 queues)))))
+
+(defn- candidates
+  "Every one-edit mutation of `tree`, unrendered, each `{:id :operator :index :edit!}`, `:index` the pre-order index
+  of the node `edit!` edits."
+  [tree dialect]
+  (into []
+        (mapcat (fn [[index node]]
+                  (let [node-edits (edits node dialect)]
+                    (map (fn [id [operator edit!]] {:id id :operator operator :index index :edit! edit!})
+                         (ids (map first node-edits) index)
+                         node-edits))))
+        (map-indexed vector (preorder tree))))
 
 (defn mutants
   "The one-edit mutants of `sql`, one statement in `dialect`: `:original`, `sql` rendered from its tree; `:total`, the
-  number of mutants; and `:mutants`, at most `max-mutants` of them (see [[capped]]), each with `:id`, `:operator`,
-  `:sql` and `:diff`, a [[unified-diff]] of `:original` against `:sql`. A mutant that renders as `:original` is left
-  out. See [[metabase.sql-parsing.core/mutants]] for the operators and the ids."
+  number of one-edit mutations of the tree; and `:mutants`, at most `max-mutants` of them, each with `:id`,
+  `:operator`, `:sql` and `:diff`, a [[unified-diff]] of `:original` against `:sql`. The mutations are taken
+  round-robin across operators and rendered one at a time, until `max-mutants` render other than `:original`; a
+  mutation that renders as `:original` is left out. So the work is bounded by `max-mutants`, not by the size of the
+  query, unless many mutations render as `:original`. See [[metabase.sql-parsing.core/mutants]] for the operators and
+  the ids."
   [dialect sql max-mutants]
   (let [statements (ast/nonempty-statements (ast/parse sql dialect))
         _          (when (not= 1 (count statements))
@@ -238,20 +273,13 @@
                                               (str "mutants takes one statement, got " (count statements)))))
         tree       (first statements)
         original   (ast/pretty-sql tree dialect)
-        all        (into []
-                         (mapcat (fn [[index node]]
-                                   (let [node-edits (edits node dialect)]
-                                     (keep (fn [[id [operator edit!]]]
-                                             (let [copy (ast/copy tree)]
-                                               (edit! (nth (preorder copy) index))
-                                               (let [mutated (ast/pretty-sql copy dialect)]
-                                                 (when (not= original mutated)
-                                                   {:id       id
-                                                    :operator operator
-                                                    :sql      mutated
-                                                    :diff     (unified-diff original mutated)}))))
-                                           (map vector (ids (map first node-edits) index) node-edits)))))
-                         (map-indexed vector (preorder tree)))]
+        all        (candidates tree dialect)
+        render     (fn [{:keys [id operator index edit!]}]
+                     (let [copy (ast/copy tree)]
+                       (edit! (nth (preorder copy) index))
+                       (let [mutated (ast/pretty-sql copy dialect)]
+                         (when (not= original mutated)
+                           {:id id :operator operator :sql mutated :diff (unified-diff original mutated)}))))]
     {:original original
      :total    (count all)
-     :mutants  (capped all max-mutants)}))
+     :mutants  (into [] (comp (keep render) (take max-mutants)) (round-robin all))}))

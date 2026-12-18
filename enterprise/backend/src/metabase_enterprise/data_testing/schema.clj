@@ -976,14 +976,17 @@
   (mutant-verdict []))
 
 (mr/def ::adhoc-run.mutant
-  "One mutant of a health entry: its id, `<operator>@<n>`, its operator, a unified diff of the transform's SQL against
-  it, and its verdict, as [[::adhoc-run.mutant-verdict]] states it."
+  "One mutant of a health entry: its id, `<operator>@<n>`, n the index of the edited node in a pre-order walk of the
+  parsed SQL, with `.<k>` when the operator edits that node in more than one way; its operator; a unified diff of the
+  transform's SQL against it; and its verdict, as [[::adhoc-run.mutant-verdict]] states it."
   (mutant-verdict [[:id :string] [:operator :string] [:diff :string]]))
 
 (mr/def ::adhoc-run.health
-  "How many one-edit bugs planted in a transform its tests caught. `:measured`: the mutants run, how many of them
-  `:enumerated` before the cap, each verdict's count, and `:catch_rate`, killed over killed and survived, nil when
-  that is 0. `:not_measured`: why there is no catch rate."
+  "How many one-edit bugs planted in a transform its tests caught. `:measured`: the mutants run; `:enumerated`, how
+  many one-edit mutations the SQL has, before the cap and before leaving out any that renders as the SQL itself; each
+  verdict's count; and `:catch_rate`, killed over killed and survived, nil when that is 0. `:not_measured`: why there
+  is no catch rate; `mutants-failed` is a failure other than a parse error while making the mutants, such as the
+  parser's timeout."
   [:multi {:dispatch :status}
    [:measured
     [:map {:closed true}
@@ -1003,7 +1006,8 @@
      [:tests   [:sequential :string]]
      [:status  [:= :not_measured]]
      [:reason  [:map {:closed true}
-                [:code    [:enum "baseline-not-green" "not-native-sql" "unparseable" "control-not-green"]]
+                [:code    [:enum "baseline-not-green" "not-native-sql" "unparseable" "mutants-failed"
+                           "control-not-green"]]
                 [:message :string]]]]]])
 
 (mr/def ::adhoc-run

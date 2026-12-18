@@ -10,11 +10,12 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
-(def max-mutants
+(def ^:private max-mutants
   "The most mutants a transform's health runs."
   30)
 
@@ -41,7 +42,7 @@
   [transform sql]
   (update-in transform [:source :query] lib/with-native-query sql))
 
-(defn- outcome
+(defn- outcome!
   "What running the test with `definition` against `transform` gives: `{:status :passed}`, `{:status :failed
   :expectations names}` with the names of the expectations that did not pass, or `{:status :invalid :message m}` when
   the run was refused or failed."
@@ -53,6 +54,8 @@
         {:status :passed}
         {:status       :failed
          :expectations (into [] (comp (remove #(= :passed (:status %))) (map :name)) expectations)}))
+    (catch InterruptedException e
+      (throw e))
     (catch Exception e
       {:status :invalid :message (ex-message e)})))
 
@@ -75,21 +78,28 @@
       :else
       {:verdict :survived})))
 
-(defn- parsed-mutants
-  "The mutants of `sql` in `driver`'s dialect, as [[sql-tools/mutants]] gives them, or `{:parse-error message}` when
-  `sql` does not parse."
+(defn- mutants-or-reason
+  "The mutants of `sql` in `driver`'s dialect, as [[sql-tools/mutants]] gives them, or `{:reason {:code :message}}`
+  when they cannot be made: `unparseable` when `sql` does not parse, `mutants-failed` for any other failure, such as
+  the parser's timeout. Either way the subject gets no catch rate, and the other results of the request stand."
   [driver sql]
   (try
     (sql-tools/mutants driver sql max-mutants)
+    (catch InterruptedException e
+      (throw e))
     (catch Exception e
       (if (sql-parsing/parse-error? e)
-        {:parse-error (ex-message e)}
-        (throw e)))))
+        {:reason {:code    "unparseable"
+                  :message (tru "The SQL of the transform could not be parsed: {0}" (ex-message e))}}
+        (do
+          (log/warn e "Could not make the mutants of a transform")
+          {:reason {:code    "mutants-failed"
+                    :message (tru "The mutants of the transform could not be made: {0}" (ex-message e))}})))))
 
-(defn- run-all
+(defn- run-all!
   "The `[test outcome]` of each of `tests` run against `transform`."
   [transform tests privilege-verdicts]
-  (mapv (fn [test] [test (outcome transform (:definition test) privilege-verdicts)]) tests))
+  (mapv (fn [test] [test (outcome! transform (:definition test) privilege-verdicts)]) tests))
 
 (defn- not-measured
   "The health of a subject that gets no catch rate, for the reason `code` with `message`."
@@ -106,11 +116,12 @@
   (when (pos? (+ killed survived))
     (double (/ killed (+ killed survived)))))
 
-(mu/defn subject-health :- ::data-testing.schema/adhoc-run.health
+(mu/defn subject-health! :- ::data-testing.schema/adhoc-run.health
   "The health of `transform`, the subject named `subject`, and its `tests`: the verdict of each of at most
   [[max-mutants]] mutants of its SQL against all of `tests`, and the catch rate. A subject gets no catch rate when a
-  query is not native SQL, when a test did not pass as written, when its SQL does not parse, or when a test fails on
-  the SQL as the mutants render it before any edit. `privilege-verdicts` is the atom of the request's runs."
+  query is not native SQL, when a test did not pass as written, when its mutants cannot be made (its SQL does not
+  parse, or the parser fails or times out), or when a test fails on the SQL as the mutants render it before any
+  edit. `privilege-verdicts` is the atom of the request's runs."
   [subject            :- ::data-testing.schema/adhoc-run.health-subject
    transform          :- ::data-testing.subject/transform
    tests              :- [:sequential ::test]
@@ -128,18 +139,17 @@
       :else
       (let [driver  (keyword (:engine (data-testing.subject/testable-database
                                        (get-in transform [:source :query :database]))))
-            mutants (parsed-mutants driver sql)]
-        (if-let [parse-error (:parse-error mutants)]
-          (not-measured subject tests "unparseable"
-                        (tru "The SQL of the transform could not be parsed: {0}" parse-error))
-          (let [control (run-all (with-sql transform (:original mutants)) tests privilege-verdicts)]
+            mutants (mutants-or-reason driver sql)]
+        (if-let [{:keys [code message]} (:reason mutants)]
+          (not-measured subject tests code message)
+          (let [control (run-all! (with-sql transform (:original mutants)) tests privilege-verdicts)]
             (if-not (every? #(= :passed (:status (second %))) control)
               (not-measured subject tests "control-not-green"
                             (tru "A test fails on the SQL of the transform as the mutants render it, before any edit."))
               (let [results (mapv (fn [{:keys [id operator diff] mutant-sql :sql}]
                                     (merge {:id id :operator operator :diff diff}
-                                           (verdict (run-all (with-sql transform mutant-sql) tests
-                                                             privilege-verdicts))))
+                                           (verdict (run-all! (with-sql transform mutant-sql) tests
+                                                              privilege-verdicts))))
                                   (:mutants mutants))
                     counts  (frequencies (map :verdict results))
                     killed  (get counts :killed 0)

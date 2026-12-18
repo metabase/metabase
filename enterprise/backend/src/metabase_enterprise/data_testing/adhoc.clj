@@ -229,7 +229,7 @@
    :status    :missing
    :error     {:message (tru "The archive has no test with entity id {0}." eid)}})
 
-(mu/defn- health :- [:sequential ::data-testing.schema/adhoc-run.health]
+(mu/defn- health! :- [:sequential ::data-testing.schema/adhoc-run.health]
   "The health of each transform that `tests`, archive TransformTests sorted by file, ran against, in the order of their
   files, given each test's run `results` in the same order, `subject-by-eid`, their subjects by entity id, and the
   `fixtures` their inputs name."
@@ -243,7 +243,7 @@
           (keep (fn [eid]
                   (let [{:keys [from transform]} (subject-by-eid eid)]
                     (when transform
-                      (data-testing.health/subject-health
+                      (data-testing.health/subject-health!
                        {:entity_id eid :from from}
                        transform
                        (for [[entity result] pairs
@@ -260,7 +260,7 @@
   "Run the TransformTests in `ingestion`, the ingested serialization archive, that `:selection` names: `:all`, or a
   list of entity ids. Return each test's result, sorted by file, then a `missing` result for each entity id of
   `:selection` that no test of the archive has. Each test of another type is refused. With `:health?`, also return the
-  [[data-testing.health/subject-health]] of each transform the tests ran against. Records nothing. The subjects and
+  [[data-testing.health/subject-health!]] of each transform the tests ran against. Records nothing. The subjects and
   fixtures of the tests resolve against the whole archive.
 
   Assumes an archive that serialization lint reports no errors for. Throws the first file that ingestion could not
@@ -291,4 +291,4 @@
                      (into (map unknown-test-result) unknown))]
     (cond-> {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
              :results results}
-      health? (assoc :health (health tests ran by-eid fixtures verdicts)))))
+      health? (assoc :health (health! tests ran by-eid fixtures verdicts)))))
