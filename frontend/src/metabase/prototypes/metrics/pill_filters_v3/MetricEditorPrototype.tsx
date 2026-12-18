@@ -17,8 +17,10 @@ import {
   useGetCardQuery,
   useListMeasuresQuery,
   useListTablesQuery,
+  useUpdateCardMutation,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
+import { EditableText } from "metabase/common/components/EditableText";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
@@ -30,6 +32,7 @@ import {
   PaneHeaderInput,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
+import { useMetadataToasts } from "metabase/common/hooks";
 import {
   ReadOnlyContext,
   useIsPanelBesideChart,
@@ -37,6 +40,7 @@ import {
   useIsV7,
   useIsV8NoSidebar,
   useIsV8Sections,
+  useIsV9,
   useMeasureCreateStyle,
   useV8NonAdminCardId,
 } from "metabase/common/metrics/definition-prototype";
@@ -575,6 +579,10 @@ const DRAFTS = new SessionStore<MetricDraft>();
 /** The Definition tab's chart card, and the side panel's metric. */
 const DEFINITION_CHART_HEIGHT = 680;
 
+/** V9: on a short screen the page scrolls instead of squeezing the chart. */
+const MIN_SPLIT_HEIGHT = 760;
+const MIN_PREVIEW_HEIGHT = 400;
+
 /** The side panel's metric beside the chart: what's left of the card under the definition. */
 const PREVIEW_HEIGHT_BESIDE_CHART = 470;
 
@@ -670,7 +678,14 @@ function placementOf<T>(
 }
 
 /** V8 sections: the card grows to hold Show more under the chart. */
-function chartHeightsOf(isSections: boolean, isMappingBelow: boolean) {
+function chartHeightsOf(
+  isSections: boolean,
+  isMappingBelow: boolean,
+  isV9: boolean,
+) {
+  if (isV9) {
+    return { card: "100%", chart: "100%" };
+  }
   if (isSections) {
     return { card: "auto", chart: DEFINITION_CHART_HEIGHT };
   }
@@ -680,6 +695,50 @@ function chartHeightsOf(isSections: boolean, isMappingBelow: boolean) {
       : DEFINITION_CHART_HEIGHT,
     chart: "100%",
   };
+}
+
+/** V9: the Definition and its side column fill the height left on the screen. */
+const rowPropsOf = (isV9: boolean) =>
+  isV9
+    ? {
+        align: "stretch",
+        className: S.v9,
+        flex: 1,
+        mih: MIN_SPLIT_HEIGHT,
+      }
+    : { align: "flex-start" };
+
+/** The card around the bar and the chart. In V9 they have a card each. */
+function DefinitionCard({
+  footer,
+  heights,
+  children,
+}: {
+  /** V8 sections: Show more inside the card, under a divider. */
+  footer: ReactNode;
+  heights: { card: number | string; chart: number | string };
+  children: ReactNode;
+}) {
+  if (useIsV9()) {
+    return (
+      <Box flex={1} miw={0}>
+        {children}
+      </Box>
+    );
+  }
+  return (
+    <Card withBorder shadow="none" p={0} h={heights.card} flex={1} miw={0}>
+      <Box h={heights.chart}>{children}</Box>
+      {footer && (
+        <Box
+          p="sm"
+          style={{ borderTop: "1px solid var(--mb-color-border-neutral)" }}
+        >
+          {footer}
+        </Box>
+      )}
+    </Card>
+  );
 }
 
 /** V8 no sidebar: the editor sits in the one page's section, no padding or scroll of its own. */
@@ -798,7 +857,7 @@ export function FiltersInPillNewMetric({
   onCancel: () => void;
   onCreated: (cardId: CardId) => void;
   /** The Definition variant the created metric opens in, which keeps its formula. */
-  openedIn: "v7" | "v8";
+  openedIn: "v7" | "v9";
   renderHeader: RenderEditorHeader;
 }) {
   const sources = useSourceItems();
@@ -1000,6 +1059,8 @@ function MetricEditorPage({
   const isNoSidebar = useIsV8NoSidebar();
   /** V8 sections: the sidebar's cards (the Definition section) go above the chart. */
   const isSections = useIsV8Sections();
+  /** V9: the definition and the chart are two cards, as tall as the screen. */
+  const isV9 = useIsV9();
   const { sidebarBeside, sidebarBelow, footerInside, footerBelow } =
     placementOf(shownSidebar, footer, isNoSidebar, isSections);
   const [base, setBase] = useSessionState(DRAFTS, `${key}:base`, initial);
@@ -1162,6 +1223,23 @@ function MetricEditorPage({
       </Stack>
     ) : null;
 
+  const heights = chartHeightsOf(isSections, isMappingBelow, isV9);
+  const explorer = (
+    <EmbeddedExplorer
+      key={revision}
+      draft={draft}
+      items={items}
+      nameOf={nameOf}
+      resolver={resolver}
+      filterProblem={filterProblem}
+      segments={segments}
+      onCreateSegment={onCreateSegment}
+      onChange={setDraft}
+      autoFocus={isNew}
+      cardId={cardId}
+    />
+  );
+
   const page = (
     <PageContainer
       {...(renderHeader ? {} : { pt: "md", h: "auto" })}
@@ -1260,45 +1338,14 @@ function MetricEditorPage({
       {(fixedTab == null || fixedTab === "Definition") && (
         <Flex
           gap="lg"
-          align="flex-start"
+          {...rowPropsOf(isV9)}
           display={tab === "Definition" && !isMappingStep ? undefined : "none"}
         >
-          <Card
-            withBorder
-            shadow="none"
-            p={0}
-            h={chartHeightsOf(isSections, isMappingBelow).card}
-            flex={1}
-            miw={0}
-          >
-            <Box h={chartHeightsOf(isSections, isMappingBelow).chart}>
-              <EmbeddedExplorer
-                key={revision}
-                draft={draft}
-                items={items}
-                nameOf={nameOf}
-                resolver={resolver}
-                filterProblem={filterProblem}
-                segments={segments}
-                onCreateSegment={onCreateSegment}
-                onChange={setDraft}
-                autoFocus={isNew}
-              />
-            </Box>
-            {footerInside && (
-              // V8 sections: Show more inside the card, under a divider.
-              <Box
-                p="sm"
-                style={{
-                  borderTop: "1px solid var(--mb-color-border-neutral)",
-                }}
-              >
-                {footerInside}
-              </Box>
-            )}
-          </Card>
+          <DefinitionCard footer={footerInside} heights={heights}>
+            {explorer}
+          </DefinitionCard>
           <BesideChartColumn
-            height={chartHeightsOf(isSections, isMappingBelow).card}
+            height={heights.card}
             sidePanel={sidePanel}
             draft={draft}
             onChange={setDraft}
@@ -1395,6 +1442,7 @@ function BesideChartColumn({
   about: ReactNode;
 }) {
   const isPanelBesideChart = useIsPanelBesideChart();
+  const isV9 = useIsV9();
   const isWide = isPanelBesideChart && props.sidePanel.panel != null;
   // Whether the column has finished widening (true) or narrowing (false).
   const [settledIsWide, setSettledIsWide] = useState(isWide);
@@ -1410,7 +1458,8 @@ function BesideChartColumn({
     );
     return () => clearTimeout(timeout);
   }, [isResizing, isWide]);
-  if (!isWide && !about) {
+  // V9 has no About: its column stays, closed, so that it can slide open.
+  if (!isWide && !about && !isV9) {
     return null;
   }
   return (
@@ -1418,6 +1467,7 @@ function BesideChartColumn({
     <Box
       className={cx(CreateS.besideChartColumn, {
         [CreateS.wide]: isWide,
+        [CreateS.sliding]: isV9,
       })}
       onTransitionEnd={(event) => {
         if (
@@ -1429,12 +1479,20 @@ function BesideChartColumn({
       }}
     >
       {isWide ? (
-        <Box key="panel" className={CreateS.fadeIn} h={height}>
-          <PanelResizingContext.Provider value={isResizing}>
-            <SidePanelContent {...props} />
-          </PanelResizingContext.Provider>
-        </Box>
-      ) : (
+        <Stack key="panel" className={CreateS.fadeIn} h={height} gap="md">
+          {isV9 && (
+            // As tall as the Definition title, so the panel lines up with its card.
+            <Text fw={700} fz="lg" aria-hidden>
+              &nbsp;
+            </Text>
+          )}
+          <Box flex={1} mih={0}>
+            <PanelResizingContext.Provider value={isResizing}>
+              <SidePanelContent {...props} />
+            </PanelResizingContext.Provider>
+          </Box>
+        </Stack>
+      ) : about ? (
         <Stack
           key="about"
           className={CreateS.fadeIn}
@@ -1443,7 +1501,7 @@ function BesideChartColumn({
         >
           {about}
         </Stack>
-      )}
+      ) : null}
     </Box>
   );
 }
@@ -1859,8 +1917,11 @@ function EmbeddedExplorer({
   onCreateSegment,
   onChange,
   autoFocus = false,
+  cardId,
 }: {
   autoFocus?: boolean;
+  /** The saved metric, for V9's description. */
+  cardId?: CardId;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
   draft: MetricDraft;
@@ -1882,6 +1943,8 @@ function EmbeddedExplorer({
     isV7 && measureCreateStyle === "sidebar" ? requestPanel : null;
   // In the side panel, the section around it has the padding.
   const isDetached = useContext(DetachedViewerContext);
+  /** V9: a card for the definition and one for the chart, but not in the side panel. */
+  const isSplit = useIsV9() && !isDetached;
   const viewerState = useViewerState();
   const {
     initialLoadComplete,
@@ -2088,6 +2151,83 @@ function EmbeddedExplorer({
     );
   }
 
+  const modals = (
+    <>
+      {newSegment && newSegmentTerm?.kind === "term" && (
+        <NewSegmentModal
+          initialName={newSegment.name}
+          table={newSegment.table}
+          getItems={(query, exclude) =>
+            filtersForTerm(newSegmentTerm.measureId, query, exclude)
+          }
+          onClose={() => setNewSegment(null)}
+          onSave={(segment) => {
+            onCreateSegment(segment);
+            onChange({
+              ...draft,
+              formula: draft.formula.map((token) =>
+                token.key === newSegmentTerm.key && token.kind === "term"
+                  ? { ...token, filters: [...token.filters, segment.id] }
+                  : token,
+              ),
+            });
+            setNewSegment(null);
+          }}
+        />
+      )}
+      {newMeasure && (
+        <NewMeasureModal
+          table={newMeasure.table}
+          initialName={newMeasure.name}
+          onClose={() => setNewMeasure(null)}
+          onCreated={(measureId) => {
+            newMeasure.insert(measureId);
+            setNewMeasure(null);
+          }}
+        />
+      )}
+    </>
+  );
+
+  if (isSplit) {
+    return (
+      <MetricsViewerProvider value={viewerState}>
+        <Stack gap="xl" h="100%">
+          <Stack gap="md" flex="none">
+            <Text fw={700} fz="lg">
+              Definition
+            </Text>
+            <Card withBorder shadow="none" radius="sm" p="lg">
+              <Box className={S.v8Bar}>{definitionEditor}</Box>
+              {cardId != null && isReadOnly && (
+                <DefinitionDescription cardId={cardId} />
+              )}
+            </Card>
+          </Stack>
+          {cardId != null && !isReadOnly && <DescriptionCard cardId={cardId} />}
+          <Stack gap="md" flex={1} mih={MIN_PREVIEW_HEIGHT}>
+            <Text fw={700} fz="lg">
+              {isReadOnly ? "At a glance" : "Preview"}
+            </Text>
+            <Card withBorder shadow="none" radius="sm" p={0} flex={1} mih={0}>
+              <Stack
+                px="xl"
+                pt={isReadOnly ? "xl" : 0}
+                h="100%"
+                gap={0}
+                className={PageS.root}
+              >
+                {isReadOnly && <HeadlineValue isInline withoutChange />}
+                <ExplorerBody />
+              </Stack>
+            </Card>
+          </Stack>
+        </Stack>
+        {modals}
+      </MetricsViewerProvider>
+    );
+  }
+
   return (
     <MetricsViewerProvider value={viewerState}>
       <Stack
@@ -2129,42 +2269,61 @@ function EmbeddedExplorer({
             <HeadlineValue />
           )}
         </Box>
-        {newSegment && newSegmentTerm?.kind === "term" && (
-          <NewSegmentModal
-            initialName={newSegment.name}
-            table={newSegment.table}
-            getItems={(query, exclude) =>
-              filtersForTerm(newSegmentTerm.measureId, query, exclude)
-            }
-            onClose={() => setNewSegment(null)}
-            onSave={(segment) => {
-              onCreateSegment(segment);
-              onChange({
-                ...draft,
-                formula: draft.formula.map((token) =>
-                  token.key === newSegmentTerm.key && token.kind === "term"
-                    ? { ...token, filters: [...token.filters, segment.id] }
-                    : token,
-                ),
-              });
-              setNewSegment(null);
-            }}
-          />
-        )}
-        {newMeasure && (
-          <NewMeasureModal
-            table={newMeasure.table}
-            initialName={newMeasure.name}
-            onClose={() => setNewMeasure(null)}
-            onCreated={(measureId) => {
-              newMeasure.insert(measureId);
-              setNewMeasure(null);
-            }}
-          />
-        )}
+        {modals}
         <ExplorerBody withPreviewTitle={isV7 && !isReadOnly} />
       </Stack>
     </MetricsViewerProvider>
+  );
+}
+
+/** V9 non-admin: the metric's description, under its expression. */
+function DefinitionDescription({ cardId }: { cardId: CardId }) {
+  const { data: card } = useGetCardQuery({ id: cardId });
+  return card?.description ? (
+    <Text mt="md" maw={768}>
+      {card.description}
+    </Text>
+  ) : null;
+}
+
+/** V9 admin: the description's own section. A text area in a card, with its border on hover. */
+function DescriptionCard({ cardId }: { cardId: CardId }) {
+  const { data: card } = useGetCardQuery({ id: cardId });
+  const [updateCard] = useUpdateCardMutation();
+  const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
+  if (!card) {
+    return null;
+  }
+  return (
+    <Stack gap="md" flex="none">
+      <Text fw={700} fz="lg">
+        Description
+      </Text>
+      <Card withBorder shadow="none" radius="sm" p="sm">
+        <EditableText
+          className={S.descriptionInput}
+          maw={768}
+          initialValue={card.description ?? ""}
+          placeholder="Add a description"
+          aria-label="Description"
+          isDisabled={!card.can_write}
+          isMarkdown
+          isOptional
+          isMultiline
+          onChange={async (value) => {
+            const { error } = await updateCard({
+              id: card.id,
+              description: value.trim() || null,
+            });
+            if (error) {
+              sendErrorToast("Failed to update metric description");
+            } else {
+              sendSuccessToast("Metric description updated");
+            }
+          }}
+        />
+      </Card>
+    </Stack>
   );
 }
 

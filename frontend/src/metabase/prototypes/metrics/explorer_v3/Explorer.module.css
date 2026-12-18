@@ -668,6 +668,75 @@
   border-radius: 8px;
 }
 
+/* V9: the bar's text as large as its suggestions', in pills as tall as before. */
+.v9 .pill,
+.v9 .draftSeg,
+.v9 .draftSeg .input,
+.v9 .draftPill .input,
+.v9 .connector {
+  font-size: var(--mantine-font-size-md);
+}
+
+.v9 .pill,
+.v9 .draftSeg {
+  padding-block: 0.1875rem;
+}
+
+/* V9: a hovered measure or metric has a brand ring. Selected, edited or at fault, it keeps its own. */
+.v9 .bar:not(.readOnly) .pill:hover:not(.selected, .pillHost, .error) {
+  box-shadow:
+    var(--mantine-shadow-xs_outline),
+    0 0 0 1px var(--mb-color-background_surface-primary),
+    0 0 0 2px var(--mb-color-core-brand);
+}
+
+/* V9: operators and parentheses are circles, wider only if more is typed in one. */
+.v9 .connector {
+  box-sizing: border-box;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border-radius: 0.75rem;
+}
+
+/* V9: as much space above and under the pills as before the first one, which
+   has the bar's padding and a click target. The funnel stays centered. */
+.v9 {
+  --filter-trigger-margin: 1.0625rem;
+}
+
+.v9 .explorerBox .bar {
+  min-height: 3.875rem;
+  padding-block: calc(0.75rem + var(--token-gap));
+}
+
+/* V9: the editable bar's border: ocean 20 on hover (base palette, no token for
+   it), and the description's focus border while the caret is in it. */
+.v9 .explorerBox:not(:has(.readOnly)) {
+  border: 1px solid transparent;
+  transition: border-color 120ms;
+}
+
+.v9 .explorerBox:not(:has(.readOnly)):hover {
+  border-color: hsla(209, 73%, 88%, 1);
+}
+
+.v9 .explorerBox:not(:has(.readOnly)):has(.barFocused) {
+  border-color: var(--mb-color-core-brand);
+}
+
+/* V9: the description's text area: its border shows on hover and while it's edited. */
+.v9 .descriptionInput {
+  min-height: 4rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  cursor: text;
+}
+
+.v9 .descriptionInput:focus-within {
+  border-color: var(--mb-color-core-brand);
+}
+
 /* V8: operators and parentheses, bold on ocean alpha 10 (base palette, no token for it) */
 .connector.connectorOcean {
   background: hsla(208, 95%, 42%, 0.07);

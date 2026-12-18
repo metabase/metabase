@@ -6,6 +6,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
  * pages can both read it.
  */
 export const DEFINITION_VARIANTS = [
+  { value: "v9", label: "V9", iteration: 9 },
   { value: "v8", label: "V8", iteration: 8 },
   { value: "v8-notebook-picker", label: "Notebook picker", iteration: 8 },
   { value: "v8-beside-chart", label: "Beside chart", iteration: 8 },
@@ -31,7 +32,7 @@ export const DEFINITION_VARIANTS = [
 ] as const;
 
 /** The iterations the floating bar groups its prototypes by. */
-export const ITERATIONS = [4, 5, 6, 7, 8] as const;
+export const ITERATIONS = [4, 5, 6, 7, 8, 9] as const;
 
 /** On in the V5 prototype: its tweaks to V4's measure and segment flows. */
 export const V5Context = createContext(false);
@@ -56,6 +57,7 @@ const POPOVER_STYLES = {
   v8: "sidebar",
   "v8-notebook-picker": "sidebar",
   "v8-beside-chart": "sidebar",
+  v9: "sidebar",
   "v7-one-page": "pill-expression",
   "v7-tabs": "pill-expression",
   "v7-step-title": "pill-expression",
@@ -104,7 +106,18 @@ export const isNotebookPickerVariant = (variant: string) =>
 
 /** V8 beside chart: V8 notebook picker, but its side panels open beside the chart. */
 export const isBesideChartVariant = (variant: string) =>
-  variant === "v8-beside-chart";
+  variant === "v8-beside-chart" || isV9Variant(variant);
+
+/**
+ * V9, as an admin or not: V8 beside chart, with the definition and the chart in
+ * two cards as tall as the screen, and larger text in the expression bar.
+ */
+export const isV9Variant = (variant: string) =>
+  variant === "v9" || variant === "v9-non-admin";
+
+export const V9Context = createContext(false);
+
+export const useIsV9 = () => useContext(V9Context);
 
 /** V8 notebook picker: New measure's table is picked as in a question's Data step. */
 export const NotebookPickerContext = createContext(false);
@@ -126,8 +139,8 @@ export const isV5OrLater = (variant: string) =>
 
 export type DefinitionVariant = (typeof DEFINITION_VARIANTS)[number]["value"];
 
-const STORAGE_KEY = "metabase.prototypes.metric-definition-variant-v8";
-const DEFAULT_VARIANT: DefinitionVariant = "v8";
+const STORAGE_KEY = "metabase.prototypes.metric-definition-variant-v9";
+const DEFAULT_VARIANT: DefinitionVariant = "v9";
 
 const listeners = new Set<() => void>();
 
@@ -263,10 +276,12 @@ export const MAIN_APP_VARIANTS = [
     group: "Iteration 8 as non-admin",
     isOther: true,
   },
+  { value: "v9-non-admin", label: "V9", group: "Iteration 9 as non-admin" },
 ] as const;
 
-/** V8 as a non-admin, in any variant. */
+/** V8 as a non-admin, in any variant, and V9, which builds on it. */
 export const isV8NonAdminVariant = (variant: string) =>
+  variant === "v9-non-admin" ||
   variant === "v8-non-admin" ||
   variant === "v8-revised-about" ||
   isV8OnePagerVariant(variant);
@@ -302,13 +317,13 @@ export const useV8NonAdminCardId = () => useContext(V8NonAdminContext);
 
 export type MainAppVariant = (typeof MAIN_APP_VARIANTS)[number]["value"];
 
-const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant-v8";
+const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant-v9";
 
 function readMainAppVariant(): MainAppVariant {
   const stored = window.localStorage.getItem(MAIN_APP_STORAGE_KEY);
   return (
     MAIN_APP_VARIANTS.find(({ value }) => value === stored)?.value ??
-    "v8-non-admin"
+    "v9-non-admin"
   );
 }
 

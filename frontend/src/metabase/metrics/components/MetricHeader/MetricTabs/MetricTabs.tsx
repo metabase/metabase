@@ -58,9 +58,10 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   // Definition) and the Metric tree, nothing else.
   const isV7NonAdmin =
     !urls.hasDefinitionPrototypes && mainAppVariant === "v7-non-admin";
-  // Prototype: Iteration 8 in the main app: Definition, Overview, Metric tree.
+  // Prototype: Iterations 8 and 9 in the main app: Definition, Overview, Metric tree.
   const isV8NonAdmin =
-    !urls.hasDefinitionPrototypes && mainAppVariant === "v8-non-admin";
+    !urls.hasDefinitionPrototypes &&
+    (mainAppVariant === "v8-non-admin" || mainAppVariant === "v9-non-admin");
   // Prototype: V8 no sidebar is one page, with its own menu on the left.
   const isV8NoSidebar =
     !urls.hasDefinitionPrototypes && isV8OnePagerVariant(mainAppVariant);

@@ -32,6 +32,7 @@ const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   v6: V3_EXAMPLES,
   v7: V3_EXAMPLES,
   v8: V3_EXAMPLES,
+  v9: V3_EXAMPLES,
   "v8-notebook-picker": V3_EXAMPLES,
   "v8-beside-chart": V3_EXAMPLES,
   "v7-one-page": V3_EXAMPLES,

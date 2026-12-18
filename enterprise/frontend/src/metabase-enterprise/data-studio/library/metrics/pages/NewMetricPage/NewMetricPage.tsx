@@ -46,7 +46,7 @@ const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
 export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
   const isV8 = isV8NewMetricVariant(variant);
-  const openedIn = isV8 ? "v8" : "v7";
+  const openedIn = isV8 ? "v9" : "v7";
   const navigate = useNavigate();
   const { search } = useLocation();
   const collectionId = Urls.extractCollectionId(

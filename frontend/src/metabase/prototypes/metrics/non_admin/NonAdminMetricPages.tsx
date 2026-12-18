@@ -3,6 +3,7 @@ import cx from "classnames";
 import { type ComponentType, type ReactNode, useState } from "react";
 
 import { useGetMetricQuery } from "metabase/api/metric";
+import { ForwardRefLink } from "metabase/common/components/Link";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
   MAIN_APP_VARIANTS,
@@ -13,8 +14,10 @@ import {
   V8NoSidebarContext,
   V8NonAdminContext,
   V8SectionsContext,
+  V9Context,
   isV8NonAdminVariant,
   isV8OnePagerVariant,
+  isV9Variant,
   setMainAppVariant,
   useMainAppVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -36,12 +39,14 @@ import {
   FixedSizeIcon,
   Flex,
   Group,
+  Icon,
   Menu,
   Paper,
   Stack,
   Text,
   UnstyledButton,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type { CardId } from "metabase-types/api";
 
 import S from "../definition_variants/DefinitionVariantBar.module.css";
@@ -221,6 +226,7 @@ function NonAdminDefinition() {
   const variant = useMainAppVariant();
   const isV8 = isV8NonAdminVariant(variant);
   const isV7 = variant === "v7-non-admin" || isV8;
+  const isV9 = isV9Variant(variant);
   const isRevisedAbout = variant === "v8-revised-about";
   const isNoSidebar = isV8OnePagerVariant(variant) || isRevisedAbout;
   const isSections = variant === "v8-sections" || isRevisedAbout;
@@ -230,73 +236,98 @@ function NonAdminDefinition() {
   return (
     <MetricPageCard cardId={cardId}>
       {(card) => (
-        <V8NoSidebarContext.Provider value={isNoSidebar}>
-          <V8SectionsContext.Provider value={isSections}>
-            <ReadOnlyContext.Provider value>
-              <V5Context.Provider value>
-                <V6Context.Provider value>
-                  <V7Context.Provider value={isV7}>
-                    <V8NonAdminContext.Provider value={isV8 ? card.id : null}>
-                      <FiltersInPillDefinition
-                        key={version}
-                        card={card}
-                        exampleId={exampleId}
-                        sessionKey={`non-admin-${version}:${card.id}:${exampleId ?? ""}`}
-                        tab="Definition"
-                        renderHeader={() =>
-                          isNoSidebar ? null : (
-                            <MetricPageShell card={card} urls={metricUrls} />
-                          )
-                        }
-                        sidebar={
-                          isSections
-                            ? (_sourceTables, definition) => (
-                                <SectionsDefinition
-                                  description={card.description}
-                                  definition={definition}
-                                  chartTitle={
-                                    isRevisedAbout ? "At a glance" : "Overview"
-                                  }
-                                />
-                              )
-                            : isNoSidebar
+        <V9Context.Provider value={isV9}>
+          <V8NoSidebarContext.Provider value={isNoSidebar}>
+            <V8SectionsContext.Provider value={isSections}>
+              <ReadOnlyContext.Provider value>
+                <V5Context.Provider value>
+                  <V6Context.Provider value>
+                    <V7Context.Provider value={isV7}>
+                      <V8NonAdminContext.Provider value={isV8 ? card.id : null}>
+                        <FiltersInPillDefinition
+                          key={version}
+                          card={card}
+                          exampleId={exampleId}
+                          sessionKey={`non-admin-${version}:${card.id}:${exampleId ?? ""}`}
+                          tab="Definition"
+                          renderHeader={() =>
+                            isNoSidebar ? null : (
+                              <MetricPageShell
+                                card={card}
+                                urls={metricUrls}
+                                actions={
+                                  isV9 && <ExploreButton cardId={card.id} />
+                                }
+                              />
+                            )
+                          }
+                          sidebar={
+                            isSections
                               ? (_sourceTables, definition) => (
-                                  <AboutCard
+                                  <SectionsDefinition
                                     description={card.description}
                                     definition={definition}
+                                    chartTitle={
+                                      isRevisedAbout
+                                        ? "At a glance"
+                                        : "Overview"
+                                    }
                                   />
                                 )
-                              : isV7
-                                ? (sourceTables, definition) => (
-                                    <DescriptionSection
-                                      card={card}
-                                      urls={metricUrls}
-                                      sourceTables={sourceTables}
-                                      definition={isV8 ? undefined : definition}
-                                      withAboutTitle={isV8}
-                                      isNonAdmin
-                                      isCompact
+                              : isNoSidebar
+                                ? (_sourceTables, definition) => (
+                                    <AboutCard
+                                      description={card.description}
+                                      definition={definition}
                                     />
                                   )
-                                : undefined
-                        }
-                        footer={
-                          isRevisedAbout ? undefined : isSections ? (
-                            <ShowMoreBreakouts cardId={card.id} />
-                          ) : isV7 && !isV8 ? (
-                            <OverviewCharts cardId={card.id} />
-                          ) : undefined
-                        }
-                      />
-                    </V8NonAdminContext.Provider>
-                  </V7Context.Provider>
-                </V6Context.Provider>
-              </V5Context.Provider>
-            </ReadOnlyContext.Provider>
-          </V8SectionsContext.Provider>
-        </V8NoSidebarContext.Provider>
+                                : isV7 && !isV9
+                                  ? (sourceTables, definition) => (
+                                      <DescriptionSection
+                                        card={card}
+                                        urls={metricUrls}
+                                        sourceTables={sourceTables}
+                                        definition={
+                                          isV8 ? undefined : definition
+                                        }
+                                        withAboutTitle={isV8}
+                                        isNonAdmin
+                                        isCompact
+                                      />
+                                    )
+                                  : undefined
+                          }
+                          footer={
+                            isRevisedAbout ? undefined : isSections ? (
+                              <ShowMoreBreakouts cardId={card.id} />
+                            ) : isV7 && !isV8 ? (
+                              <OverviewCharts cardId={card.id} />
+                            ) : undefined
+                          }
+                        />
+                      </V8NonAdminContext.Provider>
+                    </V7Context.Provider>
+                  </V6Context.Provider>
+                </V5Context.Provider>
+              </ReadOnlyContext.Provider>
+            </V8SectionsContext.Provider>
+          </V8NoSidebarContext.Provider>
+        </V9Context.Provider>
       )}
     </MetricPageCard>
+  );
+}
+
+/** V9: in the page's header, so the definition has its card's full width. */
+function ExploreButton({ cardId }: { cardId: CardId }) {
+  return (
+    <Button
+      component={ForwardRefLink}
+      to={Urls.exploreMetric(cardId)}
+      leftSection={<Icon name="click" />}
+    >
+      Explore
+    </Button>
   );
 }
 
