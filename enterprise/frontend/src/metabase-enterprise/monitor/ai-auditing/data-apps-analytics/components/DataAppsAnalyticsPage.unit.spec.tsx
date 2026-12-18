@@ -23,7 +23,13 @@ import { Route } from "metabase/router";
 import { rem } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
-import type { Database, Dataset, Field, Tenant } from "metabase-types/api";
+import type {
+  Database,
+  Dataset,
+  Field,
+  RowValue,
+  Tenant,
+} from "metabase-types/api";
 import {
   createMockColumn,
   createMockDataApp,
@@ -53,6 +59,7 @@ const FIELD_IDS = {
   user_id: fieldId(4),
   action_id: fieldId(5),
   tenant_id: fieldId(6),
+  database_id: fieldId(17),
 };
 
 const GROUP_MEMBERS_TABLE_ID = 3002;
@@ -92,6 +99,7 @@ const QUERY_LOG_FIELDS: FieldSpec[] = [
   ["text", "database_qualified_id", "type/FK"],
   ["text", "action_qualified_id", "type/FK"],
   ["text", "query", "type/SerializedJSON"],
+  ["integer", "database_id", null],
 ];
 
 const GROUP_MEMBERS_FIELDS: FieldSpec[] = [
@@ -138,9 +146,12 @@ const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/141.0 Safari/537.36";
 const SANITIZED_USER_AGENT = "Browser (Chrome/OS X)";
 const QUERY = '{"lib/type":"mbql/query","stages":[{"source-card":306}]}';
+const HTTP_ACTION_QUERY =
+  '{"type":"internal","action":"http-action/execute","action-id":9}';
 
-// The first row reads a question, the second runs an action, and the third reads a question in
-// another app. The unfiltered log returns the first `total` rows.
+// The first row reads a question, the second runs an action, the third reads a question in
+// another app, and the fourth calls an HTTP action, which has no database. The unfiltered log
+// returns the first `total` rows.
 const logDataset: Dataset = createMockDataset({
   data: createMockDatasetData({
     cols: [
@@ -162,6 +173,7 @@ const logDataset: Dataset = createMockDataset({
         // The tenant's name is a second `name` column, which the query processor renames.
         createMockColumn({ name: "tenant_id", remapped_to: "name_2" }),
         createMockColumn({ name: "name_2", remapped_from: "tenant_id" }),
+        createMockColumn({ name: "database_id" }),
       ]),
     rows: [
       [
@@ -178,6 +190,7 @@ const logDataset: Dataset = createMockDataset({
         QUERY,
         null,
         null,
+        1,
       ],
       [
         "2026-10-01T09:00:00Z",
@@ -193,6 +206,7 @@ const logDataset: Dataset = createMockDataset({
         null,
         1,
         "Acme",
+        1,
       ],
       [
         "2026-10-01T08:00:00Z",
@@ -208,6 +222,23 @@ const logDataset: Dataset = createMockDataset({
         QUERY,
         null,
         null,
+        1,
+      ],
+      [
+        "2026-10-01T07:00:00Z",
+        "store-desk",
+        9,
+        null,
+        null,
+        "v1.0.5-SNAPSHOT",
+        1,
+        "Ada Lovelace",
+        null,
+        null,
+        HTTP_ACTION_QUERY,
+        null,
+        null,
+        null,
       ],
     ],
   }),
@@ -220,6 +251,18 @@ const LOG_COLUMN_INDEX = {
   embedding_client_identifier: 1,
   action_id: 2,
   tenant_id: 11,
+  database_id: 13,
+};
+
+const matchesNullFilter = (value: RowValue, operator: unknown) => {
+  switch (operator) {
+    case "not-null":
+      return value !== null;
+    case "is-null":
+      return value === null;
+    default:
+      return true;
+  }
 };
 
 /**
@@ -236,8 +279,11 @@ const createLogDataset = (
   const tenants = stage
     ? getEqualsFilterValues(stage, FIELD_IDS.tenant_id)
     : undefined;
-  const entityOperator = stage
+  const actionOperator = stage
     ? getFilterOperator(stage, FIELD_IDS.action_id)
+    : undefined;
+  const databaseOperator = stage
+    ? getFilterOperator(stage, FIELD_IDS.database_id)
     : undefined;
   const rows = logDataset.data.rows
     .filter(
@@ -250,17 +296,11 @@ const createLogDataset = (
         tenants === undefined ||
         tenants.includes(row[LOG_COLUMN_INDEX.tenant_id]),
     )
-    .filter((row) => {
-      const actionId = row[LOG_COLUMN_INDEX.action_id];
-      switch (entityOperator) {
-        case "not-null":
-          return actionId !== null;
-        case "is-null":
-          return actionId === null;
-        default:
-          return true;
-      }
-    })
+    .filter(
+      (row) =>
+        matchesNullFilter(row[LOG_COLUMN_INDEX.action_id], actionOperator) &&
+        matchesNullFilter(row[LOG_COLUMN_INDEX.database_id], databaseOperator),
+    )
     .slice(0, total);
   return {
     ...logDataset,
@@ -710,13 +750,14 @@ describe("DataAppsAnalyticsPage", () => {
   });
 
   it("shows each record's entity type, data app, and user", async () => {
-    setup();
+    setup({ total: 4 });
 
     const table = await screen.findByRole("treegrid", {
       name: "Data app activity",
     });
-    const [questionRow, actionRow] =
+    const [questionRow, actionRow, , httpActionRow] =
       await within(table).findAllByTestId("data-app-log-row");
+    expect(within(httpActionRow).getByText("HTTP action")).toBeInTheDocument();
     expect(within(questionRow).getByText("Question")).toBeInTheDocument();
     expect(within(questionRow).getByText("Reviews")).toBeInTheDocument();
     expect(
@@ -836,21 +877,38 @@ describe("DataAppsAnalyticsPage", () => {
     {
       label: "Action",
       type: "action",
-      operator: "not-null",
+      actionOperator: "not-null",
+      databaseOperator: "not-null",
       shownApp: "unknown-app",
       hiddenApp: "product-reviews",
     },
     {
+      label: "HTTP action",
+      type: "http-action",
+      actionOperator: "not-null",
+      databaseOperator: "is-null",
+      shownApp: "store-desk",
+      hiddenApp: "unknown-app",
+    },
+    {
       label: "Question",
       type: "question",
-      operator: "is-null",
+      actionOperator: "is-null",
+      databaseOperator: undefined,
       shownApp: "product-reviews",
       hiddenApp: "unknown-app",
     },
   ])(
     "scopes the log to $label records",
-    async ({ label, type, operator, shownApp, hiddenApp }) => {
-      const { router } = setup();
+    async ({
+      label,
+      type,
+      actionOperator,
+      databaseOperator,
+      shownApp,
+      hiddenApp,
+    }) => {
+      const { router } = setup({ total: 4 });
 
       const table = await screen.findByRole("treegrid", {
         name: "Data app activity",
@@ -869,11 +927,12 @@ describe("DataAppsAnalyticsPage", () => {
           scopedStages.map((stage) => [
             stage.page !== undefined,
             getFilterOperator(stage, FIELD_IDS.action_id),
+            getFilterOperator(stage, FIELD_IDS.database_id),
           ]),
         ).toEqual(
           expect.arrayContaining([
-            [false, operator],
-            [true, operator],
+            [false, actionOperator, databaseOperator],
+            [true, actionOperator, databaseOperator],
           ]),
         );
       });
@@ -939,6 +998,9 @@ describe("DataAppsAnalyticsPage", () => {
     ).toEqual(["store-archive"]);
     expect(
       getFilterOperator(lastRowsStage ?? {}, FIELD_IDS.action_id),
+    ).toBeUndefined();
+    expect(
+      getFilterOperator(lastRowsStage ?? {}, FIELD_IDS.database_id),
     ).toBeUndefined();
   });
 

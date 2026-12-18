@@ -2,6 +2,7 @@ import {
   DATA_APP_LOG_ID_COLUMN,
   DEFAULT_SORTING,
   type DataAppLogColumn,
+  type DataAppLogField,
 } from "metabase-enterprise/monitor/ai-auditing/data-apps-analytics/query-utils";
 import type {
   DatasetColumn,
@@ -11,7 +12,7 @@ import type {
 } from "metabase-types/api";
 
 export type LogRow = { id: string } & Partial<
-  Record<DataAppLogColumn, RowValue>
+  Record<DataAppLogField, RowValue>
 >;
 
 // A sort can outlive its column, e.g. a PII column after retention was turned off.
@@ -45,7 +46,7 @@ function getColumnIndexByName(
 
 export function getLogRows(
   { cols, rows }: Pick<DatasetData, "cols" | "rows">,
-  columns: readonly DataAppLogColumn[],
+  columns: readonly DataAppLogField[],
   page: number,
 ): LogRow[] {
   const columnIndex = getColumnIndexByName(cols);

@@ -6,6 +6,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.data-apps.core :as data-apps]
@@ -14,7 +15,10 @@
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise defenterprise-schema]]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -155,6 +159,55 @@
     (throw (data-app-error (tru "A data app can run only the actions in its own collection or listed in its data_app.yaml, not the action {0}."
                                 (str action-id)))))
   nil)
+
+(defn- not-allowed
+  "A 403 `not-allowed` with `message`."
+  [message]
+  (ex-info message {:status-code 403 :error-code "not-allowed"}))
+
+(defn- no-access
+  "A 403 `no-access` with `message`."
+  [message]
+  (ex-info message {:status-code 403 :error-code "no-access"}))
+
+(defn- action-missing
+  "A 404 `action-missing` with `message`."
+  [message]
+  (ex-info message {:status-code 404 :error-code "action-missing"}))
+
+(defenterprise http-action-grant
+  "The grant under which a data app's `request`, confined to the data-app scope by its middleware, runs the live HTTP
+  `action`: `{:http-grant :data-app :data-app app}` when the app, as [[request-data-app]] checks it, lists the action
+  in `allowed_actions`. A dev preview's request is no app's, nor is one that token scopes alone confine, an OAuth, agent
+  or MCP token's. Otherwise throws a 403 `not-allowed`, a 404 `action-missing` for an action it lists that is
+  archived, or a 403 `no-access` when the user can't read the action's Collection."
+  :feature :data-apps
+  [request action]
+  (let [app (when (:data-app-scoped? request)
+              (request-data-app request))]
+    (when (or (nil? app) (preview? app))
+      (throw (not-allowed (tru "This action can''t be run here."))))
+    (when-not (data-apps.db/opted-in-action? (:id app) (:id action))
+      (throw (not-allowed (tru "The data app {0} can''t run the action {1}: it isn''t among the app''s allowed actions."
+                               (:slug app) (str (:entity_id action))))))
+    (when (:archived action)
+      (throw (action-missing (tru "The action {0} no longer exists." (str (:entity_id action))))))
+    (when (empty? (actions/actions-in-readable-collections [action]))
+      (throw (no-access (tru "You don''t have access to this action."))))
+    {:http-grant :data-app :data-app app}))
+
+(mu/defn runnable-action-entity-ids :- [:sequential :string]
+  "The sorted entity ids of the live actions that `app` lists in `allowed_actions` that the current user runs through
+  the app: an HTTP action whose Collection they read as content, any other action they read."
+  [app :- [:map [:id ms/PositiveInt]]]
+  (let [listed                    (vec (get (data-apps.db/opted-in-action-ids [(:id app)]) (:id app)))
+        live                      (if (seq listed) (remove :archived (actions/select-actions-for-ids listed)) [])
+        {http true, other false} (group-by (comp boolean actions/http-type?) live)]
+    (->> (concat (actions/actions-in-readable-collections (vec http))
+                 (filter (comp :can_read meta) (t2/hydrate (vec other) :can_read)))
+         (map :entity_id)
+         sort
+         vec)))
 
 (defenterprise-schema check-adhoc-action :- :nil
   "Throws a 400 unless `data-app` is a dev preview and the ad-hoc `action` is an implicit action of no model on a table."
