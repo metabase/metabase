@@ -81,18 +81,10 @@
   [& body]
   `(do-with-worktree-scope all-worktrees-scope (^:once fn* [] ~@body)))
 
-(def ^:private worktree-tables
-  "The tables of the models with `:hook/worktree-id`, nil until [[init-worktree-tables!]] has loaded every model."
+(def ^:private worktree-state
+  "The tables of the models with `:hook/worktree-id` and the precomputed default-worktree sandbox options, nil until
+  [[init-worktree-tables!]] has loaded every model."
   (atom nil))
-
-(defn init-worktree-tables!
-  "Load every model and record the tables of those with `:hook/worktree-id`, which the sandbox keeps to a worktree."
-  []
-  (models.resolution/load-all-models!)
-  (reset! worktree-tables (into (sorted-set)
-                                (comp (filter #(= "model" (namespace %)))
-                                      (map t2/table-name))
-                                (descendants :hook/worktree-id))))
 
 (def ^:private view-substitutions
   "The views a query in a worktree other than the default one reads in place of the Table and Field tables, which
@@ -106,25 +98,34 @@
    worktree-id :- pos-int?]
   (into {} (map (fn [table] [table {:column :worktree_id :value worktree-id}])) tables))
 
-(mu/defn- main-options :- ::funnysql.schema/sandbox.options
-  "The options that keep a query to the rows of the default worktree, which reads the stored Table and Field rows."
+(defn init-worktree-tables!
+  "Load every model and record the tables of those with `:hook/worktree-id`, which the sandbox keeps to a worktree."
   []
-  {:row-filters (row-filters (vec @worktree-tables) default-worktree-id)})
+  (models.resolution/load-all-models!)
+  (let [tables (into (sorted-set)
+                     (comp (filter #(= "model" (namespace %)))
+                           (map t2/table-name))
+                     (descendants :hook/worktree-id))]
+    (reset! worktree-state
+            {:tables       tables
+             :main-options {:row-filters (row-filters (vec tables) default-worktree-id)}})))
 
 (mu/defn- worktree-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the worktree with `worktree-id`, reading Tables and Fields through the
   views that overlay them with its user settings."
-  [worktree-id :- pos-int?]
+  [tables      :- [:set :keyword]
+   worktree-id :- pos-int?]
   {:table-substitutions view-substitutions
-   :row-filters         (row-filters (into (vec @worktree-tables) (vals view-substitutions)) worktree-id)})
+   :row-filters         (row-filters (into (vec tables) (vals view-substitutions)) worktree-id)})
 
 (mu/defn sandbox-worktree-query :- ::funnysql.schema/query
   "`query` kept to the rows of the worktree this thread works in, or as it is across every worktree, which outside
   production still goes through the sandbox with no options so every query keeps to its restrictions."
   [query :- ::funnysql.schema/query]
-  (let [worktree-id (when @worktree-tables (worktree-id))]
+  (let [state       @worktree-state
+        worktree-id (when state (worktree-id))]
     (cond
       (nil? worktree-id)                  (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))
-      (= default-worktree-id worktree-id) (funnysql/sandbox-query (mdb.connection/db-type) query (main-options))
+      (= default-worktree-id worktree-id) (funnysql/sandbox-query (mdb.connection/db-type) query (:main-options state))
       :else                               (funnysql/sandbox-query (mdb.connection/db-type) query
-                                                                  (worktree-options worktree-id)))))
+                                                                  (worktree-options (:tables state) worktree-id)))))

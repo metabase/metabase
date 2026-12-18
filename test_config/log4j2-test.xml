@@ -20,7 +20,7 @@
     <Console name="ConsoleRaw" target="SYSTEM_OUT" follow="true">
       <PatternLayout pattern="%msg%n"/>
     </Console>
-    <File name="File" fileName="logs/test-log.json" append="false">
+    <File name="File" fileName="logs/test-log.json" append="false" immediateFlush="false">
       <JsonLayout locationInfo="false" properties="true" compact="true" eventEol="true"/>
       <Filters>
         <ThresholdFilter level="INFO" onMatch="ACCEPT" onMismatch="DENY"/>

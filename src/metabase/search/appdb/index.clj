@@ -465,6 +465,13 @@
   [status table]
   (mc/swap! indexes-component #(cond-> % (= table (get % status)) (assoc status nil))))
 
+(defn has-index?
+  "Whether an active or pending appdb search index table is currently tracked."
+  []
+  (sync-tracking-atoms-if-stale!)
+  (let [{:keys [active pending]} @indexes-component]
+    (boolean (or active pending))))
+
 (defn- batch-update!
   "Create the given search index entries in bulk. Commits after each batch.
 

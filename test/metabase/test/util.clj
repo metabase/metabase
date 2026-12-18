@@ -33,6 +33,7 @@
    [metabase.premium-features.test-util :as premium-features.test-util]
    [metabase.query-processor.util :as qp.util]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
    [metabase.search.spec :as search.spec]
    [metabase.settings.core :as setting]
    [metabase.settings.models.setting]
@@ -1089,8 +1090,8 @@
           (doseq [[model pk] models]
             (delete-new-rows! model pk (get model->old-max-id model)))
           ;; Search has no delete hook, so a row the body deleted may still have its document in the index.
-          ;; Reindex whenever the cleanup scope touches search, even when nothing is left to delete here.
-          (when reindex?
+          ;; Reindex whenever the cleanup scope touches search and an index exists, even when nothing is left to delete.
+          (when (and reindex? (search.engine/any-indexed?))
             (reindex-search-index!)))))))
 
 (defmacro with-model-cleanup
@@ -1142,12 +1143,20 @@
             (is (pos? (t2/count :model/Card)))))))))
 
 (deftest with-model-cleanup-reindexes-search-models-test
-  (testing "a search-relevant cleanup reindexes even when the body already removed every new row"
+  (testing "a search-relevant cleanup reindexes when an index exists, even if the body removed every new row"
     (let [reindexes (atom 0)]
       (dynamic-redefs/with-dynamic-fn-redefs
-        [reindex-search-index! #(swap! reindexes inc)]
+        [search.engine/any-indexed? (constantly true)
+         reindex-search-index!      #(swap! reindexes inc)]
         (with-model-cleanup [:model/Card]))
-      (is (= 1 @reindexes)))))
+      (is (= 1 @reindexes))))
+  (testing "a search-relevant cleanup skips reindexing when no search engine has an index"
+    (let [reindexes (atom 0)]
+      (dynamic-redefs/with-dynamic-fn-redefs
+        [search.engine/any-indexed? (constantly false)
+         reindex-search-index!      #(swap! reindexes inc)]
+        (with-model-cleanup [:model/Card]))
+      (is (= 0 @reindexes)))))
 
 (deftest reindex-search-index!-test
   (testing "a transient appdb failure is retried"

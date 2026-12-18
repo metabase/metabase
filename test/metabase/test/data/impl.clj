@@ -72,24 +72,25 @@
 
   That is memoized for the current application database."
   []
-  (let [cached (mdb/memoize-for-application-db
-                (fn [driver]
-                  (u/the-id (get-or-create-default-dataset! driver))))]
+  (let [cached           (mdb/memoize-for-application-db
+                          (fn [driver]
+                            (u/the-id (get-or-create-default-dataset! driver))))
+        created-globally (atom #{})]
     (fn [driver]
-      ;; A cached ID can outlive the transaction that created its Database. Bypass the cache within a transaction so
-      ;; rollback cannot leave a stale ID. Do not create the Database on a dedicated connection: the caller may hold
-      ;; cluster-lock rows that would block that connection until timeout.
-      ;; TODO (Chris 2026-08-18) -- On a cache miss, concurrent transactions cannot see one another's uncommitted
-      ;; Database and may each create and sync a duplicate because `(name, engine)` is not unique. Quartz triggers
-      ;; from the after-insert hook can also outlive a rollback. A dedicated connection can deadlock on cluster
-      ;; locks held by the caller, while coordination that lasts until commit would be complex for a test-only path.
-      ;; Materializing the dataset before opening the transaction avoids both problems.
-      ;;
-      ;; Inside a transaction, `mt/id` therefore costs a query, so a `t2/with-call-count` window expecting zero
-      ;; calls must resolve its ids before opening.
-      (if (mdb/in-transaction?)
-        (u/the-id (get-or-create-default-dataset! driver))
-        (cached driver)))))
+      ;; Once the default dataset has been committed outside a transaction for this `(app-db, driver)`, reuse its
+      ;; cached ID inside transactions too (following [[metabase.test.data.users/user->id]]). Before that, bypass the
+      ;; cache inside a transaction so rollback cannot leave a stale ID. Any `:model/Database` delete resets this fn.
+      (let [k [(mdb/unique-identifier) driver]]
+        (cond
+          (contains? @created-globally k)
+          (cached driver)
+
+          (mdb/in-transaction?)
+          (u/the-id (get-or-create-default-dataset! driver))
+
+          :else
+          (u/prog1 (cached driver)
+            (swap! created-globally conj k)))))))
 
 (def ^:private memoized-test-data-database-id-fn
   "Atom with a function with the signature
