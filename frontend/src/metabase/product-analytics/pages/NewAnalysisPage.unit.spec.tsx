@@ -1196,6 +1196,25 @@ describe("NewAnalysisPage", () => {
       });
     });
 
+    it("offers the periods after the last event for a current range, which the picker applies with no Apply button", async () => {
+      const { router } = setup({
+        initialRoute: `${COHORTS_ROUTE}#${encodeSettings({ date_range: "thisyear" })}`,
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /This year/ }),
+      );
+      await userEvent.click(
+        await screen.findByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getStoredSettings(router)).toEqual({
+        date_range: "thisyear",
+        "cohorts.show_empty_periods": true,
+      });
+    });
+
     it("forgets a change to the periods after the last event that wasn't applied", async () => {
       const { router } = setup({ initialRoute: COHORTS_ROUTE });
 

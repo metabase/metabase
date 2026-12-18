@@ -50,20 +50,24 @@ const getCohortsWidgets = (
   ).filter((widget) => widget.section === DATE_RANGE_SECTION);
 
 interface SetupOpts {
+  value?: string;
   hasWidgets?: boolean;
 }
 
-const setup = async ({ hasWidgets = false }: SetupOpts = {}) => {
+const setup = async ({
+  value = SETTINGS.date_range,
+  hasWidgets = false,
+}: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Partial<CohortsSettings>]>();
 
   renderWithProviders(
     <DateRangeButton
-      value={SETTINGS.date_range}
+      value={value}
       getWidgets={hasWidgets ? getCohortsWidgets : undefined}
       onChange={onChange}
     />,
   );
-  await userEvent.click(screen.getByRole("button", { name: /Previous 90/ }));
+  await userEvent.click(screen.getByRole("button"));
 
   return { onChange };
 };
@@ -131,6 +135,60 @@ describe("DateRangeButton", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({
       "cohorts.show_empty_periods": true,
+    });
+  });
+
+  describe("on a view of the picker with no Apply button", () => {
+    const toggleSetting = async () =>
+      userEvent.click(
+        await screen.findByRole("switch", {
+          name: "Show periods after the last event",
+        }),
+      );
+
+    it("offers its settings with an Apply button of its own", async () => {
+      const { onChange } = await setup({
+        value: "thismonth",
+        hasWidgets: true,
+      });
+
+      await toggleSetting();
+
+      expect(onChange).not.toHaveBeenCalled();
+
+      await apply();
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith({
+        "cohorts.show_empty_periods": true,
+      });
+    });
+
+    it("applies a change to one of its settings with a range picked there", async () => {
+      const { onChange } = await setup({
+        value: "thismonth",
+        hasWidgets: true,
+      });
+
+      await toggleSetting();
+      await userEvent.click(screen.getByText("Year"));
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith({
+        date_range: "thisyear",
+        "cohorts.show_empty_periods": true,
+      });
+    });
+
+    it("adds no Apply button without settings", async () => {
+      await setup({ value: "thismonth" });
+
+      expect(
+        await screen.findByRole("radiogroup", { name: "Current" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Apply" }),
+      ).not.toBeInTheDocument();
     });
   });
 });

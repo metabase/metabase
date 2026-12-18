@@ -34,6 +34,28 @@ describe("SwitchWidget", () => {
     expect(input).toHaveAccessibleDescription("Turn this on to see the rest.");
   });
 
+  it("shows the description in the info icon's tooltip, not under the label", async () => {
+    setup({ value: false });
+
+    expect(
+      screen.queryByText("Turn this on to see the rest."),
+    ).not.toBeVisible();
+
+    await userEvent.hover(screen.getByRole("img", { name: "info icon" }));
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Turn this on to see the rest.",
+    );
+  });
+
+  it("doesn't change when the info icon is clicked", async () => {
+    const { onChange } = setup({ value: false });
+
+    await userEvent.click(screen.getByRole("img", { name: "info icon" }));
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it.each([
     { value: false, expected: true },
     { value: true, expected: false },
