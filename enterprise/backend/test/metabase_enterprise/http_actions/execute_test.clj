@@ -36,9 +36,10 @@
                  [["execute-action!" #(actions/execute-action! action params %) app-grant
                    [nil {:context :action-execute} {:http-grant :superuser} {:http-grant :data-app}
                     {:http-grant :data-app :data-app {:slug "crm"}}]]
+                  ;; a grant the run's own check accepts, so that only this one's check refuses it
                   ["test-http-action!" #(http-actions.execute/test-http-action! action params %)
                    {:http-grant :admin-test}
-                   [nil {} {:http-grant :data-app} {:http-grant :superuser}]]]
+                   [{:http-grant :dev-run}]]]
                  :let [sent (count @requests)]]
            (testing desc
              (doseq [opts bad-grants]

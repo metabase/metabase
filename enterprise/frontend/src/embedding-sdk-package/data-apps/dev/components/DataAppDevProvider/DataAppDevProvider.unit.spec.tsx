@@ -15,10 +15,11 @@ jest.mock(
 );
 
 describe("DataAppDevProvider", () => {
-  it("registers the data-app dev context for the bundle realm and renders children", () => {
+  it("registers the data-app dev context and the runnable actions for the bundle realm, and renders children", () => {
     render(
       <DataAppDevProvider
         appSlug="sales"
+        runnableActions={["requestDiscount000001"]}
         authConfig={{ metabaseInstanceUrl: "http://localhost:3000" }}
       >
         <div>app content</div>
@@ -32,6 +33,7 @@ describe("DataAppDevProvider", () => {
       name: "sales",
       isDev: true,
       exportIframeGrant: hostRealmElementGuard.withIframeGrant,
+      runnableActions: ["requestDiscount000001"],
     });
   });
 });
