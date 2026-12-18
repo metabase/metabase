@@ -1,5 +1,6 @@
 import { type Editor, Extension, InputRule, type Range } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 
 import { PAREN_TEXT } from "../../../model";
 import { insertBoolOp } from "../../commands";
@@ -46,20 +47,35 @@ const wrapOnCompositioned = (editor: Editor) => {
   }
 };
 
+const handleTextInput = (
+  editor: Editor,
+  view: EditorView,
+  { from, to }: Range,
+  text: string,
+) => {
+  // For IME, delay draft insertion until composition ends to avoid breaking
+  // up composed text
+  if (view.composing || findDraftAt(view.state.selection.$from)) {
+    return false;
+  }
+  if (text.trim() === "") {
+    return true;
+  }
+  return replaceWithDraft(editor, { from, to }, text);
+};
+
 const createTyping = (editor: Editor) =>
   new Plugin({
     props: {
-      handleTextInput: (view, from, to, text) => {
-        // For IME, delay draft insertion until composition ends to avoid breaking
-        // up composed text
-        if (view.composing || findDraftAt(view.state.selection.$from)) {
-          return false;
-        }
-        if (text.trim() === "") {
-          return true;
-        }
-        return replaceWithDraft(editor, { from, to }, text);
-      },
+      handleTextInput: (view, from, to, text) =>
+        handleTextInput(editor, view, { from, to }, text),
+      handlePaste: (view, _event, slice) =>
+        handleTextInput(
+          editor,
+          view,
+          view.state.selection,
+          slice.content.textBetween(0, slice.content.size),
+        ),
       handleDOMEvents: {
         compositionend: () => {
           // ProseMirror reads the final composed text after this event
@@ -71,7 +87,7 @@ const createTyping = (editor: Editor) =>
   });
 
 /**
- * Typing outside a Draft starts one. Typing `and ` or `or ` into a Draft with
+ * Typing or pasting outside a Draft starts one. Typing `and ` or `or ` into a Draft with
  * no parts yet turns it into a boolean operator.
  */
 export const createDraftTyping = () =>

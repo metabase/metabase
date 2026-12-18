@@ -204,6 +204,25 @@ describe("draft", () => {
     });
   });
 
+  describe("pasting", () => {
+    it("pastes text like it was typed", () => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      editor.commands.setTextSelection(2);
+      fireEvent.paste(editor.view.dom, {
+        clipboardData: { getData: () => "sta" },
+      });
+      expect(findDraft(editor)).toEqual({ pos: 2, text: "sta" });
+    });
+
+    it("pastes into a draft that is already there", () => {
+      const { editor } = createWithDraft([A], 1, "s");
+      fireEvent.paste(editor.view.dom, {
+        clipboardData: { getData: () => "ta" },
+      });
+      expect(findDraft(editor)).toEqual({ pos: 1, text: "sta" });
+    });
+  });
+
   describe("text that becomes a bool op", () => {
     it.each([
       { text: "or ", boolOp: OR },
