@@ -1182,15 +1182,15 @@
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
     ;;
-    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? The sample uses the
-    ;; engine's own sampling syntax, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child
-    ;; driver keeps its own [[table-rows-sample]] unless it declares the feature too.
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? List it in the driver's
+    ;; feature map. A child driver inherits it; a driver whose child must not inherit it declares it for itself only,
+    ;; as Postgres does for Redshift.
     :table-random-sample
     ;;
     ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
-    ;; count, the values of its fields, and their distinct count and nil fraction? The statistics depend on the
-    ;; engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child driver does
-    ;; not inherit it.
+    ;; count, the values of its fields, and their distinct count and nil fraction? List it in the driver's feature map.
+    ;; A child driver inherits it; a driver whose child must not inherit it declares it for itself only, as Postgres
+    ;; does for Redshift.
     :table-statistics
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
