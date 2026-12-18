@@ -330,6 +330,7 @@ export {
 } from "./lib/small-multiples";
 export {
   SMALL_MULTIPLES_SETTINGS,
+  hasOneSeriesPerSmallMultiple,
   isProductAnalysisSeries,
 } from "./lib/settings/small-multiples";
 export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";

@@ -58,6 +58,7 @@ const createProvider = (segments: Segment[] = []) =>
               event_settings: {
                 "columns.person": "ID",
                 "columns.timestamp": "CREATED_AT",
+                "columns.session": "SOURCE",
               },
             }),
             createProductsTable(),
@@ -120,6 +121,13 @@ const PAST_90_DAYS: AnalysisDateRange = {
   type: "relative",
   value: -90,
   unit: "day",
+  options: {},
+};
+
+const PAST_13_WEEKS: AnalysisDateRange = {
+  type: "relative",
+  value: -13,
+  unit: "week",
   options: {},
 };
 
@@ -264,7 +272,7 @@ describe("fromTableMetadata", () => {
   it("gives every Cohorts setting its default, without a breakout", () => {
     expect(LibAnalysis.displayInfo(setup({ kind: "cohorts" }))).toEqual({
       kind: "cohorts",
-      date_range: PAST_90_DAYS,
+      date_range: PAST_13_WEEKS,
       counting: "person",
       granularity: "week",
       "columns.person": getColumnKey(ORDERS_QUERY, "USER_ID"),
@@ -276,6 +284,32 @@ describe("fromTableMetadata", () => {
       "cohorts.return": null,
       "cohorts.return_rule": "exactly",
     });
+  });
+
+  it("gives every Lifecycle setting its default, with the table's session column", () => {
+    expect(
+      LibAnalysis.displayInfo(setup({ kind: "lifecycle", tableId: PEOPLE_ID })),
+    ).toEqual({
+      kind: "lifecycle",
+      date_range: PAST_13_WEEKS,
+      counting: "person",
+      granularity: "week",
+      "columns.person": getColumnKey(PEOPLE_QUERY, "ID"),
+      "columns.timestamp": getColumnKey(PEOPLE_QUERY, "CREATED_AT"),
+      "columns.session": getColumnKey(PEOPLE_QUERY, "SOURCE"),
+      breakout: null,
+      drill: null,
+      "display.settings": {},
+      "display.colors": {},
+      "lifecycle.active": null,
+      "lifecycle.shown": ["new", "returning", "resurrected", "dormant"],
+    });
+  });
+
+  it("gives a Lifecycle analysis no session column when the table has none", () => {
+    expect(LibAnalysis.displayInfo(setup({ kind: "lifecycle" }))).toMatchObject(
+      { "columns.session": null },
+    );
   });
 
   it("gives an analysis without filters", () => {
@@ -330,6 +364,35 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         LibAnalysis.fromJsAnalysis(PROVIDER, toJsonText(jsAnalysis)),
       ),
     ).toEqual(jsAnalysis);
+  });
+
+  it("keep every Lifecycle setting through JSON text", () => {
+    const jsAnalysis = LibAnalysis.toJsAnalysis(
+      setup({
+        kind: "lifecycle",
+        changes: {
+          counting: "session",
+          granularity: "month",
+          date_range: PAST_30_DAYS,
+          filters: [getFilter(100)],
+          breakout: getBreakout("Product → Category"),
+          "columns.session": getColumnKey(ORDERS_QUERY, "PRODUCT_ID"),
+          "lifecycle.active": getEvent(200),
+          "lifecycle.shown": ["new", "dormant"],
+          "display.colors": { "state.new": "#509EE3" },
+        },
+      }),
+    );
+    const analysis = LibAnalysis.fromJsAnalysis(
+      PROVIDER,
+      toJsonText(jsAnalysis),
+    );
+
+    expect(LibAnalysis.toJsAnalysis(analysis)).toEqual(jsAnalysis);
+    expect(LibAnalysis.displayInfo(analysis)).toMatchObject({
+      counting: "session",
+      "lifecycle.shown": ["new", "dormant"],
+    });
   });
 
   it("fill in the settings a saved Cohorts analysis can leave out", () => {
@@ -660,6 +723,28 @@ describe("updateAnalysis for Cohorts", () => {
     ],
   ])("throws when it's given %s", (_name, changes) => {
     const analysis = setup({ kind: "cohorts" });
+
+    expect(() => LibAnalysis.updateAnalysis(analysis, changes)).toThrow(
+      "Invalid analysis",
+    );
+  });
+});
+
+describe("updateAnalysis for Lifecycle", () => {
+  it("can show no states", () => {
+    expect(
+      LibAnalysis.displayInfo(
+        setup({ kind: "lifecycle", changes: { "lifecycle.shown": [] } }),
+      ),
+    ).toMatchObject({ "lifecycle.shown": [] });
+  });
+
+  it.each<[string, ProductAnalyticsKind, AnalysisChanges]>([
+    ["another kind's setting", "lifecycle", { "habit.values": "percent" }],
+    ["sessions to count for Habit", "habit", { counting: "session" }],
+    ["events to count for Cohorts", "cohorts", { counting: "event" }],
+  ])("throws when it's given %s", (_name, kind, changes) => {
+    const analysis = setup({ kind });
 
     expect(() => LibAnalysis.updateAnalysis(analysis, changes)).toThrow(
       "Invalid analysis",

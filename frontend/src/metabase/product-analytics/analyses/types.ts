@@ -4,6 +4,7 @@ import type * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CardDisplayType,
+  ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
   VisualizationSettings,
@@ -13,6 +14,8 @@ import type { DrillValue } from "../drills/drill";
 
 /** What a kind of analysis offers in the toolbar. */
 export type ToolbarOptions = {
+  /** Sessions are only offered when the analysis has a session column. */
+  counting: readonly ProductAnalysisCounting[];
   granularity: readonly ProductAnalysisGranularity[];
 };
 
@@ -42,6 +45,13 @@ export type DrillVizSettingsQueries = {
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: ToolbarOptions;
   SetupSettings: ComponentType<SetupSettingsProps<K>>;
+  /**
+   * What the user has to do in the setup panel before the analysis has a
+   * result to show. Null when it's set up.
+   */
+  getIncompleteMessage: (
+    info: LibAnalysis.AnalysisDisplayInfo<K>,
+  ) => string | null;
   getTitle: (info: LibAnalysis.AnalysisDisplayInfo<K>) => string;
   getDisplay: (info: LibAnalysis.AnalysisDisplayInfo<K>) => CardDisplayType;
   /** The chart settings the analysis derives, with the picked colors. */

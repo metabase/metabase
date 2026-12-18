@@ -7,10 +7,21 @@ import { findColumnByUniqueKey, findTableRoleColumn } from "./columns";
 
 const STAGE_INDEX = -1;
 
-/** The roles whose columns an analysis keeps, by the table's key for them. */
-type RoleKey = Extract<keyof AnalysisDisplayInfo, keyof EventTableSettings>;
+type KeyOfAny<Union> = Union extends unknown ? keyof Union : never;
 
-type RoleColumns = Pick<AnalysisDisplayInfo, RoleKey>;
+type ValueOfAny<Union, Key extends PropertyKey> =
+  Union extends Record<Key, infer Value> ? Value : never;
+
+/**
+ * The roles whose columns some kind of analysis keeps, by the table's key for
+ * them.
+ */
+type RoleKey = Extract<KeyOfAny<AnalysisDisplayInfo>, keyof EventTableSettings>;
+
+/** An analysis's role columns, without the roles its kind doesn't have. */
+type RoleColumns = Partial<{
+  [Key in RoleKey]: ValueOfAny<AnalysisDisplayInfo, Key>;
+}>;
 
 // Every key both have, listed so they can be compared one by one. Each is shown
 // as a change of column, so one whose value isn't a column fails to compile
@@ -18,6 +29,7 @@ type RoleColumns = Pick<AnalysisDisplayInfo, RoleKey>;
 const ROLE_KEYS = {
   "columns.person": true,
   "columns.timestamp": true,
+  "columns.session": true,
 } as const satisfies Record<RoleKey, true>;
 
 /** A role whose column in the analysis isn't the table's column for it. */
@@ -42,7 +54,8 @@ type RoleColumnChangesOptions = {
 
 /**
  * The roles whose column in the analysis differs from the table's column for
- * them. A role the table has no column for isn't a change.
+ * them. A role that the table or the analysis has no column for isn't a
+ * change.
  */
 export const getRoleColumnChanges = ({
   query,
@@ -51,17 +64,21 @@ export const getRoleColumnChanges = ({
 }: RoleColumnChangesOptions): RoleColumnChange[] =>
   getObjectKeys(ROLE_KEYS).flatMap((key) => {
     const tableColumn = findTableRoleColumn(query, table, key);
+    const analysisColumnKey = analysisColumns[key];
     if (
       tableColumn === undefined ||
-      Lib.columnUniqueKey(tableColumn) === analysisColumns[key]
+      // Only Session can be null. The analysis worked without it when it was
+      // saved, so a column the table has gained since isn't worth a warning.
+      analysisColumnKey == null ||
+      Lib.columnUniqueKey(tableColumn) === analysisColumnKey
     ) {
       return [];
     }
-    const analysisColumn = findColumnByUniqueKey(query, analysisColumns[key]);
+    const analysisColumn = findColumnByUniqueKey(query, analysisColumnKey);
     return [
       {
         key,
-        analysisColumnKey: analysisColumns[key],
+        analysisColumnKey,
         analysisColumnName:
           analysisColumn !== undefined
             ? getColumnDisplayName(query, analysisColumn)
@@ -73,9 +90,7 @@ export const getRoleColumnChanges = ({
   });
 
 /** The table's column for each changed role. */
-export const getTableRoleColumns = (
-  changes: RoleColumnChange[],
-): Partial<RoleColumns> =>
+export const getTableRoleColumns = (changes: RoleColumnChange[]): RoleColumns =>
   Object.fromEntries(
     changes.map((change) => [change.key, change.tableColumnKey]),
   );
@@ -83,7 +98,7 @@ export const getTableRoleColumns = (
 /** The analysis's column for each changed role. */
 export const getAnalysisRoleColumns = (
   changes: RoleColumnChange[],
-): Partial<RoleColumns> =>
+): RoleColumns =>
   Object.fromEntries(
     changes.map((change) => [change.key, change.analysisColumnKey]),
   );

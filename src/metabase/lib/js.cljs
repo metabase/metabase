@@ -2971,19 +2971,25 @@
 (defn ^:export analysis-from-table-metadata
   "A new analysis of an event table, with default values. The table's event settings name its role columns."
   [metadata-provider {:keys [event-settings] :as table} kind]
-  (let [base-query   (lib.core/query metadata-provider table)
-        columns      (lib.core/returned-columns base-query)
-        role->column (fn [role]
-                       (let [column-name (get (js->clj event-settings) role)]
-                         (or (m/find-first #(= (:name %) column-name) columns)
-                             (throw (ex-info (str "No column for " role " in the event table") {:role role})))))
-        timestamp    (role->column "columns.timestamp")]
-    (doto (merge (lib.analysis/defaults (keyword kind))
-                 {:columns.person    (lib.metadata.column/column-unique-key (role->column "columns.person"))
-                  :columns.timestamp (lib.metadata.column/column-unique-key timestamp)
-                  ;; The previous 90 days.
-                  :date-range        (lib.core/relative-date-filter-clause timestamp -90 :day nil nil nil)
-                  :base-query        base-query})
+  (let [base-query       (lib.core/query metadata-provider table)
+        columns          (lib.core/returned-columns base-query)
+        settings         (js->clj event-settings)
+        find-role-column (fn [role]
+                           (m/find-first #(= (:name %) (get settings role)) columns))
+        role->column     (fn [role]
+                           (or (find-role-column role)
+                               (throw (ex-info (str "No column for " role " in the event table") {:role role}))))
+        timestamp        (role->column "columns.timestamp")
+        kind             (keyword kind)
+        defaults         (lib.analysis/defaults kind)]
+    (doto (cond-> (merge defaults
+                         {:columns.person    (lib.metadata.column/column-unique-key (role->column "columns.person"))
+                          :columns.timestamp (lib.metadata.column/column-unique-key timestamp)
+                          :date-range        (lib.analysis/default-date-range kind timestamp)
+                          :base-query        base-query})
+            (contains? defaults :columns.session)
+            (assoc :columns.session (some-> (find-role-column "columns.session")
+                                            lib.metadata.column/column-unique-key)))
       (lib.analysis/validate!))))
 
 (defn- event-display-info [{event-name :name, :keys [conditions] :as event}]
@@ -2995,12 +3001,16 @@
   "The display info of the settings that only the kind of `analysis` has."
   [analysis]
   (case (:kind analysis)
-    :habit   #js {"habit.active" (event-display-info (:habit.active analysis))
-                  "habit.values" (name (:habit.values analysis))
-                  "breakout"     (:breakout analysis)} ; opaque
-    :cohorts #js {"cohorts.start"       (event-display-info (:cohorts.start analysis))
-                  "cohorts.return"      (event-display-info (:cohorts.return analysis))
-                  "cohorts.return_rule" (name (:cohorts.return-rule analysis))}))
+    :habit     #js {"habit.active" (event-display-info (:habit.active analysis))
+                    "habit.values" (name (:habit.values analysis))
+                    "breakout"     (:breakout analysis)} ; opaque
+    :lifecycle #js {"columns.session"  (:columns.session analysis)
+                    "lifecycle.active" (event-display-info (:lifecycle.active analysis))
+                    "lifecycle.shown"  (to-array (map name (:lifecycle.shown analysis)))
+                    "breakout"         (:breakout analysis)} ; opaque
+    :cohorts   #js {"cohorts.start"       (event-display-info (:cohorts.start analysis))
+                    "cohorts.return"      (event-display-info (:cohorts.return analysis))
+                    "cohorts.return_rule" (name (:cohorts.return-rule analysis))}))
 
 (defn ^:export analysis-display-info
   "Return display info for analysis."
