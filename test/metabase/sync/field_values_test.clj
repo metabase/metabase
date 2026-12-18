@@ -879,7 +879,8 @@
   (testing "the scheduled scan reads a list that was too large at its last scan once a week"
     (mt/dataset test-data
       (let [table   (t2/select-one :model/Table :id (mt/id :people))
-            fv-id   (t2/select-one-pk :model/FieldValues :field_id (mt/id :people :state) :type :full)
+            fv-id   (:id (field-values/get-or-create-full-field-values!
+                          (t2/select-one :model/Field :id (mt/id :people :state))))
             ;; `people.state` was too large at a scan `days-ago`, or at no scan when nil
             scanned (fn [days-ago]
                       (t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
