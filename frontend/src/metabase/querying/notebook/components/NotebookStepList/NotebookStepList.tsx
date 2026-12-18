@@ -6,7 +6,11 @@ import type { Query } from "metabase-lib";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
-import type { NotebookStep as INotebookStep, OpenSteps } from "../../types";
+import type {
+  NotebookStep as INotebookStep,
+  NotebookQueryUpdateOptions,
+  OpenSteps,
+} from "../../types";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 import { NotebookStep } from "../NotebookStep";
 
@@ -15,7 +19,10 @@ interface NotebookStepListProps {
   question: Question;
   sourceQuestion?: Question;
   reportTimezone: string;
-  updateQuestion: (question: Question) => Promise<void>;
+  updateQuestion: (
+    question: Question,
+    options?: NotebookQueryUpdateOptions,
+  ) => Promise<void>;
   readOnly?: boolean;
 }
 
@@ -80,9 +87,13 @@ export function NotebookStepList({
   );
 
   const handleQueryChange = useCallback(
-    async (query: Query, step: INotebookStep) => {
+    async (
+      query: Query,
+      step: INotebookStep,
+      options?: NotebookQueryUpdateOptions,
+    ) => {
       const updatedQuestion = question.setQuery(Lib.dropEmptyStages(query));
-      await updateQuestion(updatedQuestion);
+      await updateQuestion(updatedQuestion, options);
 
       // mark the step as "closed" since we can assume
       // it's been added or removed by the updateQuery
@@ -100,8 +111,11 @@ export function NotebookStepList({
       {steps.map((step, index) => {
         const isLast = index === steps.length - 1;
         const isLastOpened = lastOpenedStep === step.id;
-        const onChange = async (query: Query) => {
-          await handleQueryChange(query, step);
+        const onChange = async (
+          query: Query,
+          options?: NotebookQueryUpdateOptions,
+        ) => {
+          await handleQueryChange(query, step, options);
         };
 
         return (

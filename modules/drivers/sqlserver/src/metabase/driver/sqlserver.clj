@@ -27,6 +27,7 @@
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sql-tools.core :as sql-tools]
@@ -86,7 +87,8 @@
                               :describe-is-generated                  true
                               :workspace                              true
                               :table-privileges                       true
-                              :stage-ctes                             true}]
+                              :stage-ctes                             true
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :sqlserver
@@ -104,12 +106,22 @@
   [_driver database]
   (:db (:details database)))
 
-(mu/defmethod driver/database-supports? [:sqlserver :percentile-aggregations]
-  [_ _ db :- ::lib.schema.metadata/database]
+(mu/defn- approx-percentiles-supported? :- :boolean
+  "Whether `db` has `APPROX_PERCENTILE_CONT` and `APPROX_PERCENTILE_DISC`, which both arrived in SQL Server 2022 (major
+  version 16)."
+  [db :- ::lib.schema.metadata/database]
   (let [major-version (get-in db [:dbms-version :semantic-version 0] 0)]
     (when (zero? major-version)
       (log/warn "Unable to determine sqlserver's dbms major version. Fallback to 0."))
     (>= major-version 16)))
+
+(mu/defmethod driver/database-supports? [:sqlserver :percentile-aggregations]
+  [_ _ db :- ::lib.schema.metadata/database]
+  (approx-percentiles-supported? db))
+
+(mu/defmethod driver/database-supports? [:sqlserver :percentile-aggregations/discrete]
+  [_ _ db :- ::lib.schema.metadata/database]
+  (approx-percentiles-supported? db))
 
 (defmethod driver/db-start-of-week :sqlserver
   [_]
@@ -927,25 +939,30 @@
   [driver [_ _opts field]]
   [:avg [:cast (sql.qp/->honeysql driver field) :float]])
 
-(defn- format-approx-percentile-cont
-  [_tag [expr p :as _args]]
-  (let [[expr-sql & expr-args] (sql/format-expr expr {:nested true})
-        [p-sql & p-args]       (sql/format-expr p {:nested true})]
-    (into [(format "APPROX_PERCENTILE_CONT(%s) WITHIN GROUP (ORDER BY %s)" p-sql expr-sql)]
-          cat
-          [p-args expr-args])))
-
-(sql/register-fn! ::approx-percentile-cont #'format-approx-percentile-cont)
+;; https://learn.microsoft.com/en-us/sql/t-sql/functions/approx-percentile-disc-transact-sql
+(def ^:private approx-percentile-disc-types
+  "The database types `APPROX_PERCENTILE_DISC` can order by. `decimal` and `numeric` are not among them."
+  #{"bigint" "bigint identity" "bit" "float" "int" "int identity" "money" "real" "smallint" "smallint identity"
+    "smallmoney" "tinyint" "tinyint identity"})
 
 (defmethod sql.qp/->honeysql [:sqlserver :percentile]
-  [driver [_ _opts arg val]]
-  [::approx-percentile-cont
-   (sql.qp/->honeysql driver arg)
-   (sql.qp/->honeysql driver val)])
+  [driver [_ _opts arg p :as clause]]
+  (let [expr (sql.qp/->honeysql driver arg)
+        p    (sql.qp/->honeysql driver p)]
+    (case (lib/percentile-type clause)
+      ;; `APPROX_PERCENTILE_DISC` fails for a `decimal` or `numeric` value ("The data types numeric and decimal are
+      ;; incompatible in the approx_percentile_disc operator"), so those are ordered as floats, and the result is a
+      ;; float. `APPROX_PERCENTILE_CONT` takes them as they are. A value with no database type is cast as well, unless its
+      ;; Metabase type is an integer: an expression is often a `numeric`, e.g. an `int` column times the literal `1.5`.
+      :discrete   [::h2x/percentile-within-group
+                   "APPROX_PERCENTILE_DISC"
+                   (h2x/cast-unless-type-in "float" approx-percentile-disc-types :type/Integer expr)
+                   p]
+      :continuous [::h2x/percentile-within-group "APPROX_PERCENTILE_CONT" expr p])))
 
 (defmethod sql.qp/->honeysql [:sqlserver :median]
-  [driver [_ _opts arg]]
-  (sql.qp/->honeysql driver [:percentile {} arg 0.5]))
+  [driver [_ opts arg]]
+  (sql.qp/->honeysql driver [:percentile opts arg 0.5]))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *compared-field-options*
@@ -1053,6 +1070,27 @@
 (defmethod sql-jdbc.sync/excluded-schemas :sqlserver
   [_]
   #{"sys" "INFORMATION_SCHEMA"})
+
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database of `conn`, by schema and table name."
+  [^Connection conn]
+  (sql-jdbc.sync/row-count-estimates
+   (juxt :table_schema :table_name) :row_count
+   ;; `rows` of `sys.partitions` is approximate. Index 0 is the heap and 1 the clustered index; a nonclustered index
+   ;; holds the same rows again. `sys.tables` has no views, and shows only the tables the user has a permission on.
+   (jdbc/query {:connection conn}
+               [(str "SELECT s.name AS table_schema, t.name AS table_name, SUM(p.rows) AS row_count"
+                     " FROM sys.tables t"
+                     " JOIN sys.schemas s ON s.schema_id = t.schema_id"
+                     " JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)"
+                     " GROUP BY s.name, t.name")]
+               {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
+
+(defmethod sql-jdbc.sync/active-tables :sqlserver
+  [driver ^Connection conn & args]
+  (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog conn))
+    #(query-row-count-estimates conn) (juxt :schema :name)
+    (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
 
 ;; From the dox:
 ;;
@@ -1879,7 +1917,7 @@
   "metabot/prompts/dialects/sqlserver.md")
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :sqlserver
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; role is NULL because HAS_PERMS_BY_NAME checks the current user's effective
   ;; permissions directly rather than querying role-based grants
   (->> (jdbc/query
@@ -1897,7 +1935,8 @@
           "FROM sys.objects o"
           "JOIN sys.schemas s ON o.schema_id = s.schema_id"
           ;; U = user table, V = view
-          "WHERE o.type IN ('U', 'V')"]))
+          "WHERE o.type IN ('U', 'V')"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        (map (fn [row]
               (-> row
                   (update :select pos?)

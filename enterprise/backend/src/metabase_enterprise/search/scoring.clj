@@ -10,7 +10,8 @@
 ;; Each `:expr` is built per search, because its cast depends on the app DB type.
 (def ^:private enterprise-scorers
   {:verified            {:expr #(search.scoring/truthy :verified)
-                         :pred #(premium-features/has-feature? :content-verification)}})
+                         :pred #(and (search.scoring/verified-counts?)
+                                     (premium-features/has-feature? :content-verification))}})
 
 (defn- additional-scorers
   "Which additional scorers are active?"
@@ -30,8 +31,8 @@
 ;; ------------ LEGACY ----------
 
 (defn- official-collection-score
-  "1 for an item outside the Library in an official collection while the official collections feature is active, or in
-  a remote-synced collection while the remote sync feature is active, else 0, as the Library tier is 0 by default."
+  "1 for an item outside the Library in an official or remote-synced collection, while that kind of collection is one
+  of [[search.scoring/official-collection-columns]], else 0, as the Library tier is 0 by default."
   [{:keys [collection_authority_level collection_is_remote_synced collection_type]}]
   (let [columns (set (search.scoring/official-collection-columns))]
     (if (and (not (search.scoring/library-collection-type? collection_type))
@@ -43,7 +44,7 @@
 (defn- verified-score
   "A scorer for verified items."
   [{:keys [moderated_status]}]
-  (if (contains? #{"verified"} moderated_status)
+  (if (and (= "verified" moderated_status) (search.scoring/verified-counts?))
     1
     0))
 

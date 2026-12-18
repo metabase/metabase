@@ -206,7 +206,7 @@
       (mt/with-temp [:model/Collection {coll-id :id} {:namespace "data-actions"}]
         (mt/with-model-cleanup [:model/Action]
           (let [insert!   (fn [collection-id]
-                            (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+                            (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                                 {:type          :query
                                                                                  :name          "No model"
                                                                                  :collection_id collection-id
@@ -246,7 +246,7 @@
       (testing "a query action cannot become implicit when its card is a question"
         (mt/with-temp [:model/Card {question-id :id} {:type :question :dataset_query (mt/mbql-query categories)}]
           (mt/with-model-cleanup [:model/Action]
-            (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+            (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                                 {:type          :query
                                                                                  :name          "On a question"
                                                                                  :model_id      question-id

@@ -647,7 +647,8 @@
             (is (= (mt/id) (t2/select-one-fn :database_id :model/QueryAction :action_id (:id created)))))))))
   (testing "a query action needs a query"
     (mt/with-actions-test-data-and-actions-enabled
-      (is (=? {:specific-errors {:dataset_query some?}}
+      (is (=? {:errors          {:dataset_query some?}
+               :specific-errors {:dataset_query some?}}
               (mt/user-http-request :crowberto :post 400 "action"
                                     (dissoc (model-less-query-action nil) :dataset_query))))
       (testing "that is not empty"
@@ -891,11 +892,11 @@
                                             "a composite one"       composite-pk-id
                                             "only a sensitive one"  sensitive-pk-id}]
               (testing description
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Bad needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :post 400 "action"
                                              {:name "Bad" :type "implicit" :kind "row/create"
                                               :table_id table-id})))
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Good needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :put 400 (str "action/" action-id)
                                              {:table_id table-id})))))))))))
 
@@ -1151,6 +1152,28 @@
         (mt/user-http-request :rasta :post 403 "action/execute" {:action implicit :parameters {:id 1 :name "European"}}))
       (testing "nothing is saved"
         (is (= action-count (t2/count :model/Action)))))))
+
+(deftest execute-adhoc-action-form-settings-test
+  (mt/with-actions-test-data-tables #{"users"}
+    (mt/with-actions-test-data-and-actions-enabled
+      (let [action (fn [fields]
+                     {:name                   "Update"
+                      :type                   "implicit"
+                      :kind                   "row/update"
+                      :table_id               (mt/id :users)
+                      :visualization_settings {:fields fields}})]
+        (testing "an ad-hoc action refuses a value for a field its form settings hide"
+          (is (re-find #"^No destination parameter found for #\{\"name\"\}"
+                       (:message (mt/user-http-request :crowberto :post 400 "action/execute"
+                                                       {:action     (action {"name" {:id "name" :hidden true}})
+                                                        :parameters {:id 1 :name "Darth Vader"}})))))
+        (testing "an ad-hoc action writes the default its form settings give a field the request leaves out"
+          (mt/user-http-request :crowberto :post 200 "action/execute"
+                                {:action     (action {"last_login" {:id           "last_login"
+                                                                    :defaultValue "2023-04-01T00:00:00Z"}})
+                                 :parameters {:id 1 :name "Darth Vader"}})
+          (is (= ["Darth Vader" "2023-04-01T00:00:00Z"]
+                 (first (mt/rows (mt/run-mbql-query users {:breakout [$name $last_login] :filter [:= $id 1]}))))))))))
 
 (deftest execute-action-test-3
   (mt/with-actions-test-data-and-actions-enabled

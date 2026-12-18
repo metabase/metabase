@@ -2,8 +2,8 @@ import * as Lib from "metabase-lib";
 import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
 import {
-  editExpression,
   getDefaultFormulaName,
+  getEditedExpression,
 } from "../../../components/FormulaEditor/utils";
 import type { FormulaDraft } from "../../../components/expressions/FormulaDraftEditor";
 
@@ -38,7 +38,7 @@ export function getExpressionDraftQuery(
     };
   }
 
-  return editExpression(
+  return getEditedExpression(
     query,
     stageIndex,
     editedClause,

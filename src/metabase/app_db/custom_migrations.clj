@@ -23,6 +23,7 @@
    [environ.core :as env]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
+   [metabase.app-db.custom-migrations.curated-dimensions :as curated-dimensions]
    [metabase.app-db.custom-migrations.llm-providers :as llm-providers]
    [metabase.app-db.custom-migrations.metrics-v2 :as metrics-v2]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
@@ -2363,7 +2364,8 @@
    "remote-sync-auto-import"         "git-sync-auto-import"
    "remote-sync-auto-import-rate"    "git-sync-auto-import-rate"
    "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
-   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"})
+   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"
+   "remote-sync-transforms"          "git-sync-transforms"})
 
 (defn- value-with-aad-for-key
   "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, in the form to store under the key
@@ -2429,3 +2431,6 @@
                                                 (encryption/default-encryption-enabled?)
                                                 (encryption/encrypt {:aad (mdb.setting/setting-aad
                                                                            "git-sync-mark-official")}))}]})))
+
+(define-migration ConvertMetricDimensionsToCuratedDimensions
+  (curated-dimensions/migrate-up!))

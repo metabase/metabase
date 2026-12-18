@@ -158,6 +158,22 @@ describe("Notebook > rename a summary", () => {
     },
   );
 
+  it("should keep a summary rename when removing another summary", async () => {
+    const { getUpdatedQuery } = setup();
+    await startRename("Average order", "Renamed");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove Total sum" }),
+    );
+
+    await waitFor(() =>
+      expect(getClauseNames(getUpdatedQuery()).aggregations).toEqual([
+        "Count",
+        "Renamed",
+        "Max of Total × 2",
+      ]),
+    );
+  });
+
   it("should keep the typed name when another clause changes", async () => {
     const { getUpdatedQuery, changeHostQuery } = setup();
     const nameInput = await startRename("Average order", "Renamed");

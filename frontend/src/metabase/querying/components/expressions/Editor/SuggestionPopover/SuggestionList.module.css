@@ -20,6 +20,9 @@
 }
 
 .item {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
   border-radius: var(--mantine-radius-xs);
   cursor: pointer;
 

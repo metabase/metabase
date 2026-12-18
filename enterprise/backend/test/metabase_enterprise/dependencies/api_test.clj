@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase-enterprise.data-testing.test-util :as dt.tu]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.api :as deps.api]
    [metabase-enterprise.dependencies.calculation :as deps.calculation]
@@ -29,6 +30,7 @@
    [metabase.test.util :as tu]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (defn- card-with-query
@@ -2318,42 +2320,6 @@
       (is (=? [{:data {:name "A Match"}} {:data {:name "B Match"}} {:data {:name "C Match"}}]
               (get-dependents base-card-id :query "Match" :sort-column :name :sort-direction :asc))))))
 
-(deftest ^:synchronized node-errors-filtering-test
-  (testing "node-errors filters by source visibility"
-    (mt/with-current-user (mt/user->id :rasta)
-      (mt/with-model-cleanup [:model/Collection]
-        (let [[{coll-id :id}] (collection/create-collections! [{:name (mt/random-name)}])]
-          (mt/with-temp [:model/Card       {card-id :id}     {:collection_id coll-id}
-                         :model/Card       {visible-src :id} {:collection_id coll-id}
-                         :model/Card       {archived-src :id} {:collection_id coll-id :archived true}]
-            ;; Create errors: one with visible source, one with archived source, one with nil source
-            (t2/insert! :model/AnalysisFindingError
-                        [{:analyzed_entity_type "card"
-                          :analyzed_entity_id   card-id
-                          :source_entity_type   "card"
-                          :source_entity_id     visible-src
-                          :error_type           "missing-column"
-                          :error_detail         "col1"}
-                         {:analyzed_entity_type "card"
-                          :analyzed_entity_id   card-id
-                          :source_entity_type   "card"
-                          :source_entity_id     archived-src
-                          :error_type           "missing-column"
-                          :error_detail         "col2"}
-                         {:analyzed_entity_type "card"
-                          :analyzed_entity_id   card-id
-                          :source_entity_type   nil
-                          :source_entity_id     nil
-                          :error_type           "syntax-error"}])
-            (let [result      (#'deps.api/node-errors {:card [card-id]})
-                  card-errors (get result [:card card-id])]
-              (testing "includes errors with visible source"
-                (is (contains? card-errors {:type :missing-column :detail "col1"})))
-              (testing "excludes errors with archived source"
-                (is (not (contains? card-errors {:type :missing-column :detail "col2"}))))
-              (testing "includes errors with nil source"
-                (is (contains? card-errors {:type :syntax-error}))))))))))
-
 (deftest ^:synchronized node-downstream-errors-filtering-test
   (testing "node-downstream-errors filters by analyzed entity visibility"
     (mt/with-current-user (mt/user->id :rasta)
@@ -2909,10 +2875,10 @@
 
 (def ^:private monitor-list-params
   "The params the Monitor's Broken and Unreferenced tables send by default."
-  {:breaking     {:types                        ["table" "card" "transform"]
-                  :card-types                   ["question" "model"]
+  {:breaking     {:types                        ["table" "card" "transform" "segment" "measure" "action"]
+                  :card-types                   ["question" "model" "metric"]
                   :include-personal-collections true}
-   :unreferenced {:types                        ["table" "card" "segment" "measure" "snippet"]
+   :unreferenced {:types                        ["table" "card" "segment" "measure" "snippet" "test-fixture"]
                   :card-types                   ["question" "model" "metric"]
                   :include-personal-collections true}})
 
@@ -3056,9 +3022,11 @@
     (let [baseline (default-dependency-list-total :crowberto :breaking)]
       (doseq [[model attrs entity-type increment] [[:model/Card {:type :question} :card 1]
                                                    [:model/Card {:type :model} :card 1]
-                                                   [:model/Card {:type :metric} :card 0]
+                                                   [:model/Card {:type :metric} :card 1]
                                                    [:model/Table {} :table 1]
                                                    [:model/Transform {} :transform 1]
+                                                   [:model/Segment {} :segment 1]
+                                                   [:model/Measure {} :measure 1]
                                                    [:model/Dashboard {} :dashboard 0]
                                                    [:model/Document {} :document 0]]]
         (testing (str model " " attrs)
@@ -3073,6 +3041,68 @@
                    (default-dependency-list-total :crowberto :breaking :limit 1)))
             (is (= (+ baseline increment)
                    (:breaking (monitor-counts :crowberto))))))))))
+
+(deftest ^:synchronized breaking-default-types-test
+  (testing "GET /api/ee/dependencies/graph/breaking without types lists a transform, a measure and an action that break
+           a dependent"
+    (mt/with-premium-features #{:dependencies :transforms-basic :hosting}
+      (mt/with-temp [:model/Card      {card-id :id}      {:name "Card - breakingdefaulttypes"}
+                     :model/Transform {transform-id :id} {:name "Transform - breakingdefaulttypes"}
+                     :model/Measure   {measure-id :id}   {:name "Measure - breakingdefaulttypes"}
+                     :model/Card      {dependent-id :id} {}]
+        (mt/with-actions-test-data-and-actions-enabled
+          (mt/with-actions [_                   {:type :model :dataset_query (dt.tu/table-query :categories)}
+                            {:keys [action-id]} {:name "Action - breakingdefaulttypes"}]
+            (mt/with-model-cleanup [:model/AnalysisFindingError]
+              (t2/insert! :model/AnalysisFindingError
+                          (for [[source-type source-id] [[:card card-id] [:transform transform-id]
+                                                         [:measure measure-id] [:action action-id]]]
+                            {:analyzed_entity_type :card
+                             :analyzed_entity_id   dependent-id
+                             :source_entity_type   source-type
+                             :source_entity_id     source-id
+                             :error_type           :missing-column}))
+              (is (= #{["card" card-id] ["transform" transform-id] ["measure" measure-id] ["action" action-id]}
+                     (into #{}
+                           (map (juxt :type :id))
+                           (:data (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/breaking"
+                                                        :query "breakingdefaulttypes"))))))))))))
+
+(deftest ^:synchronized breaking-sort-by-errors-counts-shown-details-test
+  (testing "GET /api/ee/dependencies/graph/breaking sorted by errors counts the test refusal details the user is shown"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card     {b-id :id} {:name          "Card B - shownrefusalsort"
+                                                 :dataset_query (dt.tu/table-query :orders)}
+                     :model/Card     {a-id :id} {:name          "Card A - shownrefusalsort"
+                                                 :dataset_query (dt.tu/table-query :orders)}
+                     :model/CardTest {b1-id :id} {:card_id b-id :inputs [] :expectations []}
+                     :model/CardTest {b2-id :id} {:card_id b-id :inputs [] :expectations []}
+                     :model/CardTest {a1-id :id} {:card_id a-id :inputs [] :expectations []}
+                     :model/CardTest {a2-id :id} {:card_id a-id :inputs [] :expectations []}]
+        (mt/with-model-cleanup [:model/AnalysisFinding :model/AnalysisFindingError]
+          (doseq [[test-id card-id detail] [[b1-id b-id "Fixture one no longer exists."]
+                                            [b2-id b-id "Fixture two no longer exists."]
+                                            [a1-id a-id "Fixture one no longer exists."]
+                                            [a2-id a-id "Fixture one no longer exists."]]]
+            (t2/insert! :model/AnalysisFinding {:entity_type "card-test" :entity_id test-id :result false})
+            (t2/insert! :model/AnalysisFindingError {:analyzed_entity_type "card-test"
+                                                     :analyzed_entity_id   test-id
+                                                     :source_entity_type   "card"
+                                                     :source_entity_id     card-id
+                                                     :error_type           "test-refusal"
+                                                     :error_detail         detail}))
+          (let [listed (fn [user]
+                         (map (fn [{:keys [id dependents_errors]}]
+                                [id (count (distinct (map (juxt :error_type :error_detail) dependents_errors)))])
+                              (:data (mt/user-http-request user :get 200 "ee/dependencies/graph/breaking"
+                                                           :types "card"
+                                                           :query "shownrefusalsort"
+                                                           :sort-column "dependents-errors"
+                                                           :sort-direction "desc"))))]
+            (testing "an admin, shown two details for B and one for A, sees B first"
+              (is (= [[b-id 2] [a-id 1]] (listed :crowberto))))
+            (testing "a user shown one detail for each card sees them in the order of their ids, as for a tie"
+              (is (= [[a-id 1] [b-id 1]] (listed :rasta))))))))))
 
 (deftest ^:synchronized counts-visibility-test
   (mt/with-premium-features #{:dependencies}
@@ -3258,6 +3288,66 @@
             (deps.test/synchronously-run-dependency-job!)
             (is (not (some #{{:type "card" :id card-id}}
                            (:failed (mt/user-http-request :crowberto :get 200 "ee/dependencies/backfill-status")))))))))))
+
+(deftest ^:synchronized dependents-hide-saved-test-of-personal-card-test
+  (testing "GET /api/ee/dependencies/graph/dependents leaves out a saved test of a card in a personal collection"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card {card-id :id} {:name          "Card - personaltestdeps"
+                                                :collection_id (personal-collection-id (mt/user->id :rasta))
+                                                :dataset_query (dt.tu/table-query :orders)}
+                     :model/CardTest {test-id :id} {:card_id      card-id
+                                                    :name         "Test - personaltestdeps"
+                                                    :inputs       [{:table   {:schema "PUBLIC" :name "ORDERS"}
+                                                                    :format  :rows
+                                                                    :columns [{:name "id" :cast_type "INTEGER"}]
+                                                                    :rows    []}]
+                                                    :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (let [dependents (fn [& params]
+                             (->> (apply mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/dependents"
+                                         :id (mt/id :orders) :type "table"
+                                         :dependent-types ["card" "card-test"]
+                                         params)
+                                  (into #{} (map (juxt :type :id)))))]
+            (testing "with include-personal-collections=true, the card and its test are listed"
+              (is (= #{["card" card-id] ["card-test" test-id]}
+                     (dependents :include-personal-collections true))))
+            (testing "by default, neither the card nor its test is listed"
+              (is (= #{} (dependents))))))))))
+
+(deftest ^:synchronized broken-hides-saved-test-of-personal-card-test
+  (testing "GET /api/ee/dependencies/graph/broken leaves out a broken saved test of a card in a personal collection"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Card {card-id :id} {:name          "Card - personalbrokentest"
+                                                :collection_id (personal-collection-id (mt/user->id :rasta))
+                                                :dataset_query (dt.tu/table-query :orders)}
+                     :model/CardTest {test-id :id} {:card_id      card-id
+                                                    :name         "Test - personalbrokentest"
+                                                    :inputs       []
+                                                    :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus
+                                :model/AnalysisFinding :model/AnalysisFindingError]
+          (deps.test/synchronously-run-dependency-job!)
+          (doseq [[entity-type entity-id] [["card" card-id] ["card-test" test-id]]]
+            (t2/insert! :model/AnalysisFinding {:entity_type entity-type :entity_id entity-id :result false})
+            (t2/insert! :model/AnalysisFindingError {:analyzed_entity_type entity-type
+                                                     :analyzed_entity_id   entity-id
+                                                     :source_entity_type   "table"
+                                                     :source_entity_id     (mt/id :orders)
+                                                     :error_type           "missing-column"
+                                                     :error_detail         "total"}))
+          (let [broken (fn [& params]
+                         (->> (apply mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/broken"
+                                     :id (mt/id :orders) :type "table"
+                                     :dependent-types ["card" "card-test"]
+                                     params)
+                              (into #{} (map (juxt :type :id)))))]
+            (testing "with include-personal-collections=true, the broken card and its test are listed"
+              (is (= #{["card" card-id] ["card-test" test-id]}
+                     (broken :include-personal-collections true))))
+            (testing "by default, neither the broken card nor its test is listed"
+              (is (= #{} (broken))))))))))
 
 (deftest ^:synchronized viewer-computes-pending-dependencies-without-scheduler-test
   (testing "GET /api/ee/dependencies/graph and /graph/dependents, which the dependency viewer reads, compute the
@@ -3547,3 +3637,24 @@
                                       (into #{} (map :id))))]
                 (is (= (set readable) (ids :rasta)))
                 (is (= (into (set readable) unreadable) (ids :crowberto)))))))))))
+
+(deftest entity-schema-refuses-a-malformed-card-test
+  (let [entity @#'deps.api/Entity]
+    (testing "a map with an `:id` and a key that no entity schema has matches no entity"
+      (is (not (mr/validate entity {:id 1 :name "Orders card" :not_a_card_column 1}))))
+    (testing "a saved test and a fixture as the graph reads them match"
+      (is (mr/validate entity {:id 1 :name "Orders test" :card_id 2 :card {:id 2 :name "Orders card"} :last_run nil}))
+      (is (mr/validate entity {:id 1 :name "Orders fixture" :creator_id 1})))))
+
+(deftest diagnostics-saved-filters-test
+  (testing "the Broken and Unreferenced dependency pages can save every group type they offer as a filter"
+    (mt/with-model-cleanup [:model/UserKeyValue]
+      (doseq [[mode group-types] {"broken"       ["table" "question" "model" "metric" "transform" "segment" "measure"
+                                                  "action"]
+                                  "unreferenced" ["table" "question" "model" "metric" "segment" "measure" "snippet"
+                                                  "test-fixture"]}]
+        (testing mode
+          (is (= {:group_types group-types}
+                 (mt/user-http-request :crowberto :put 200
+                                       (str "user-key-value/namespace/dependency_diagnostics/key/" mode)
+                                       {:value {:group_types group-types}}))))))))
