@@ -94,7 +94,7 @@ function TestFixtureView({ fixture, tab }: TestFixtureViewProps) {
             {tab === "rows" && <TestFixtureExportMenu fixture={fixture} />}
           </Group>
         }
-        tabs={<TestFixtureTabs fixtureId={fixture.id} />}
+        tabs={<TestFixtureTabs fixture={fixture} />}
       />
       {tab === "rows" ? (
         <TestFixtureRows fixture={fixture} />

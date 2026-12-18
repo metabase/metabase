@@ -123,7 +123,7 @@ describe("EntitySmartLink", () => {
       model: "metric",
       kind: "token",
       name: "ARR",
-      href: "/metric/20",
+      href: "/metric/20-arr",
     },
     {
       entity: "metric outside the Library",
@@ -131,7 +131,7 @@ describe("EntitySmartLink", () => {
       model: "metric",
       kind: "link",
       name: "Churn",
-      href: "/metric/21",
+      href: "/metric/21-churn",
     },
     {
       entity: "model",
@@ -147,7 +147,7 @@ describe("EntitySmartLink", () => {
       model: "measure",
       kind: "token",
       name: "Sum of Total",
-      href: "/data-studio/library/tables/5/measures/40",
+      href: "/data-studio/library/tables/5/measures/40-sum-of-total",
     },
     {
       entity: "segment on a published table",

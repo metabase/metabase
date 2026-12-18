@@ -74,7 +74,7 @@ function setup({
   setupGetTransformEndpoint(transform);
   setupListTableIndexesEndpoint(transform.id, indexes, warehouseError);
 
-  const initialRoute = Urls.transformIndexes(transform.id);
+  const initialRoute = Urls.transformIndexes({ id: transform.id });
   const path = initialRoute.replace(`/${transform.id}/`, "/:transformId/");
 
   renderWithProviders(

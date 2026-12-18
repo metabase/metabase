@@ -1,12 +1,19 @@
 import MetabaseSettings from "metabase/utils/settings";
-import type { Document } from "metabase-types/api";
+import type { DocumentId } from "metabase-types/api";
+
+import { appendNameSlug } from "./utils";
 
 export function newDocument() {
   return `/document/new`;
 }
 
-export function document(document: Pick<Document, "id">) {
-  return `/document/${document.id}`;
+export type DocumentOpts = {
+  id: DocumentId;
+  name?: string;
+};
+
+export function document({ id, name }: DocumentOpts) {
+  return `/document/${appendNameSlug(id, name)}`;
 }
 
 export function publicDocument(uuid: string) {
@@ -14,10 +21,24 @@ export function publicDocument(uuid: string) {
   return `${siteUrl}/public/document/${uuid}`;
 }
 
+export type DocumentWithAnchorOpts = {
+  id: DocumentId;
+  name?: string;
+};
+
 export function documentWithAnchor(
-  document: Pick<Document, "id">,
+  { id, name }: DocumentWithAnchorOpts,
   blockId: string,
 ) {
   const siteUrl = MetabaseSettings.get("site-url");
-  return `${siteUrl}/document/${document.id}#${blockId}`;
+  return `${siteUrl}${document({ id, name })}#${blockId}`;
+}
+
+export type DocumentCommentsOpts = {
+  id: DocumentId;
+  name?: string;
+};
+
+export function documentComments({ id, name }: DocumentCommentsOpts) {
+  return `${document({ id, name })}/comments/all`;
 }

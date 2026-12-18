@@ -23,13 +23,13 @@ export function CardTestHeader({
     <DataTestHeader
       testType="card"
       test={test}
-      testUrl={Urls.dataStudioMetricTest(card.id, test.id)}
-      runsUrl={Urls.dataStudioMetricTestRuns(card.id, test.id)}
+      testUrl={Urls.dataStudioMetricTest(card, test.id)}
+      runsUrl={Urls.dataStudioMetricTestRuns(card, test.id)}
       selectedTab={selectedTab}
       run={run}
       renderBreadcrumbs={(testBreadcrumbs) => (
         <DataStudioMetricBreadcrumbs card={card}>
-          <Link to={Urls.dataStudioMetricTestList(card.id)}>{card.name}</Link>
+          <Link to={Urls.dataStudioMetricTestList(card)}>{card.name}</Link>
           {testBreadcrumbs}
         </DataStudioMetricBreadcrumbs>
       )}

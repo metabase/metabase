@@ -222,7 +222,7 @@ describe("TransformGraphRunListPage", () => {
 
     expect(
       within(sidebar).getByRole("link", { name: "View this transform" }),
-    ).toHaveAttribute("href", "/data-studio/transforms/12");
+    ).toHaveAttribute("href", "/data-studio/transforms/12-customers-deduped");
   });
 
   it("shows a standalone transform run as its own single member (no fetch)", async () => {

@@ -1762,7 +1762,8 @@ describe("scenarios > admin > transforms > jobs", () => {
         .should("be.visible");
       cy.findByRole("link", { name: "View this transform" })
         .should("be.visible")
-        .should("have.attr", "href", "/data-studio/transforms/1");
+        .should("have.attr", "href")
+        .and("match", /^\/data-studio\/transforms\/1(-[^/]+)?$/);
       cy.findByRole("link", { name: "View in dependency graph" })
         .should("be.visible")
         .should(

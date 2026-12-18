@@ -67,7 +67,7 @@ describe(
       cy.url().should(
         "match",
         new RegExp(
-          `${getSegmentsBaseUrl(ORDERS_ID).replace(/\//g, "\\/")}\/\\d+$`,
+          `${getSegmentsBaseUrl(ORDERS_ID).replace(/\//g, "\\/")}\/\\d+(-[^/]+)?$`,
         ),
       );
 
@@ -90,7 +90,7 @@ describe(
 
       cy.log("store a description change and a filter change separately");
       cy.url().then((url) => {
-        const segmentId = Number(url.split("/").pop());
+        const segmentId = Number(url.match(/\/segments\/(\d+)/)![1]);
         cy.request("PUT", `/api/segment/${segmentId}`, {
           description: "Updated description",
           revision_message: "Updated from Data Studio",
@@ -136,7 +136,7 @@ describe(
 
       cy.log("the dependency graph shows the segment");
       SegmentEditor.getDependenciesTab().click();
-      cy.url().should("match", /\/segments\/\d+\/dependencies$/);
+      cy.url().should("match", /\/segments\/\d+(-[^/]+)?\/dependencies$/);
       H.DependencyGraph.graph()
         .findByText("Gadget Orders Updated")
         .should("be.visible");
@@ -217,7 +217,9 @@ describe(
       H.undoToast().should("contain.text", "Segment created");
       cy.url().should(
         "match",
-        new RegExp(`/data-studio/library/tables/${ORDERS_ID}/segments/\\d+$`),
+        new RegExp(
+          `/data-studio/library/tables/${ORDERS_ID}/segments/\\d+(-[^/]+)?$`,
+        ),
       );
 
       cy.log(

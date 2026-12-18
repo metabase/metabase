@@ -61,7 +61,7 @@ describe("scenarios > data studio > library > metrics", () => {
       result: "success",
     });
 
-    cy.url().should("match", /\/data-studio\/library\/metrics\/\d+$/);
+    cy.url().should("match", /\/data-studio\/library\/metrics\/\d+(-[^/]+)?$/);
 
     cy.log("Verify the saved metric after a reload");
     cy.reload();

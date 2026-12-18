@@ -20,9 +20,9 @@ const createLeafItem = (model: CollectionItemModel, id: number): TreeItem => ({
 describe("getTreeRowHref", () => {
   it.each<[CollectionItemModel, string]>([
     ["table", "/data-studio/library/tables/7"],
-    ["metric", "/data-studio/library/metrics/7"],
-    ["snippet", "/data-studio/snippets/7"],
-    ["action", "/data-studio/actions/7"],
+    ["metric", "/data-studio/library/metrics/7-sales"],
+    ["snippet", "/data-studio/snippets/7-sales"],
+    ["action", "/data-studio/actions/7-sales"],
   ])("links a %s row to %s", (model, expectedHref) => {
     expect(getTreeRowHref({ original: createLeafItem(model, 7) })).toBe(
       expectedHref,

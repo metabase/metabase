@@ -130,7 +130,7 @@ function setup({
     {
       withRouter: true,
       withUndos: true,
-      initialRoute: Urls.dataStudioMetricTestList(CARD_ID),
+      initialRoute: Urls.dataStudioMetricTestList({ id: CARD_ID }),
       storeInitialState,
     },
   );
@@ -288,7 +288,7 @@ describe("CardTestListPage", () => {
 
     expect(await screen.findByTestId("card-test-overview")).toBeInTheDocument();
     expect(router?.location.pathname).toBe(
-      Urls.dataStudioMetricTest(CARD_ID, 5),
+      Urls.dataStudioMetricTest({ id: CARD_ID }, 5),
     );
   });
 
@@ -302,7 +302,10 @@ describe("CardTestListPage", () => {
 
     expect(
       await screen.findByRole("menuitem", { name: /View runs/ }),
-    ).toHaveAttribute("href", Urls.dataStudioMetricTestRuns(CARD_ID, 5));
+    ).toHaveAttribute(
+      "href",
+      Urls.dataStudioMetricTestRuns({ id: CARD_ID }, 5),
+    );
   });
 
   it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {

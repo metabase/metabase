@@ -16,11 +16,11 @@ export const getTreeRowHref = (row: { original: TreeItem }): string | null => {
     case "table":
       return Urls.dataStudioTable(data.id);
     case "metric":
-      return Urls.dataStudioMetric(data.id);
+      return Urls.dataStudioMetric({ id: data.id, name: data.name });
     case "snippet":
-      return Urls.dataStudioSnippet(data.id);
+      return Urls.dataStudioSnippet({ id: data.id, name: data.name });
     case "action":
-      return Urls.dataStudioAction(data.id);
+      return Urls.dataStudioAction({ id: data.id, name: data.name });
     default:
       return null;
   }

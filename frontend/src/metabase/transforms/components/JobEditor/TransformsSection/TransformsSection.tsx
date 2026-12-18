@@ -74,7 +74,7 @@ export function TransformTable({
 
   const handleRowActivate = useCallback(
     (row: Row<Transform>) => {
-      navigate(Urls.transform(row.original.id));
+      navigate(Urls.transform(row.original));
     },
     [navigate],
   );

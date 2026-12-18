@@ -17,6 +17,11 @@ export type TableItemKind = "segment" | "measure";
 
 export type TableItemId = SegmentId | MeasureId;
 
+export type TableItemOpts = {
+  id: TableItemId;
+  name?: string;
+};
+
 type DataModelTableParams = {
   readonly databaseId: DatabaseId;
   readonly schemaName: SchemaName;
@@ -33,11 +38,11 @@ type TableItemConfig = {
   readonly getPublishedListUrl: (tableId: TableId) => string;
   readonly getPublishedItemUrl: (
     tableId: TableId,
-    itemId: TableItemId,
+    item: TableItemOpts,
   ) => string;
   readonly getDataModelItemUrl: (
     params: DataModelTableParams,
-    itemId: TableItemId,
+    item: TableItemOpts,
   ) => string;
 };
 
@@ -49,8 +54,12 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
     dataModelTab: "segments",
     getPublishedListUrl: Urls.dataStudioTableSegments,
     getPublishedItemUrl: Urls.dataStudioPublishedTableSegment,
-    getDataModelItemUrl: (params, segmentId) =>
-      Urls.dataStudioDataModelSegment({ ...params, segmentId }),
+    getDataModelItemUrl: (params, { id, name }) =>
+      Urls.dataStudioDataModelSegment({
+        ...params,
+        segmentId: id,
+        segmentName: name,
+      }),
   },
   measure: {
     itemIdParam: "measureId",
@@ -59,22 +68,26 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
     dataModelTab: "measures",
     getPublishedListUrl: Urls.dataStudioTableMeasures,
     getPublishedItemUrl: Urls.dataStudioPublishedTableMeasure,
-    getDataModelItemUrl: (params, measureId) =>
-      Urls.dataStudioDataModelMeasure({ ...params, measureId }),
+    getDataModelItemUrl: (params, { id, name }) =>
+      Urls.dataStudioDataModelMeasure({
+        ...params,
+        measureId: id,
+        measureName: name,
+      }),
   },
 };
 
 type TableItemTestUrlOpts = {
   kind: TableItemKind;
   table: DataTestSubjectTable | null;
-  itemId: TableItemId;
+  item: TableItemOpts;
   testId: DataTestId;
 };
 
 export function getTableItemTestUrlOutsideSubject({
   kind,
   table,
-  itemId,
+  item,
   testId,
 }: TableItemTestUrlOpts): string | undefined {
   if (table === null) {
@@ -82,14 +95,14 @@ export function getTableItemTestUrlOutsideSubject({
   }
   const { getPublishedItemUrl, getDataModelItemUrl } = TABLE_ITEMS[kind];
   const itemUrl = PLUGIN_LIBRARY.isEnabled
-    ? getPublishedItemUrl(table.id, itemId)
+    ? getPublishedItemUrl(table.id, item)
     : getDataModelItemUrl(
         {
           databaseId: table.db_id,
           schemaName: table.schema ?? "",
           tableId: table.id,
         },
-        itemId,
+        item,
       );
   return Urls.dataTest(itemUrl, testId);
 }

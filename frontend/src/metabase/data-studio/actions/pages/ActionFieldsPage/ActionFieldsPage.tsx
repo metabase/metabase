@@ -62,9 +62,7 @@ function QueryActionFieldsPage({
         action={action}
         fieldId={fieldId}
         canChangeFieldType={canEditActionQuery(action, databases)}
-        getFieldsUrl={(fieldId) =>
-          Urls.dataStudioActionFields(action.id, fieldId)
-        }
+        getFieldsUrl={(fieldId) => Urls.dataStudioActionFields(action, fieldId)}
       />
     </PageContainer>
   );
@@ -85,9 +83,7 @@ function ImplicitActionFieldsPage({
       <ImplicitActionFieldsContent
         action={action}
         fieldId={fieldId}
-        getFieldsUrl={(fieldId) =>
-          Urls.dataStudioActionFields(action.id, fieldId)
-        }
+        getFieldsUrl={(fieldId) => Urls.dataStudioActionFields(action, fieldId)}
       />
     </PageContainer>
   );

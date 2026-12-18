@@ -135,22 +135,22 @@ type SnippetTabsProps = {
 };
 
 function SnippetTabs({ snippet }: SnippetTabsProps) {
-  const tabs = getTabs(snippet.id);
+  const tabs = getTabs(snippet);
   return <PillTabNavigation tabs={tabs} />;
 }
 
-function getTabs(snippetId: number): PillTab[] {
+function getTabs(snippet: NativeQuerySnippet): PillTab[] {
   const tabs: PillTab[] = [
     {
       label: t`Definition`,
-      to: Urls.dataStudioSnippet(snippetId),
+      to: Urls.dataStudioSnippet(snippet),
     },
   ];
 
   if (PLUGIN_DEPENDENCIES.isEnabled) {
     tabs.push({
       label: t`Dependencies`,
-      to: Urls.dataStudioSnippetDependencies(snippetId),
+      to: Urls.dataStudioSnippetDependencies(snippet),
     });
   }
 

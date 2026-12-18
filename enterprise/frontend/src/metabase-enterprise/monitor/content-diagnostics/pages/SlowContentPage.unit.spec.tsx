@@ -212,7 +212,7 @@ describe("SlowContentPage", () => {
     expect(within(sidebar).getByText("2.3s")).toBeInTheDocument();
     expect(
       within(sidebar).getByRole("link", { name: "Nightly transform" }),
-    ).toHaveAttribute("href", "/data-studio/transforms/20");
+    ).toHaveAttribute("href", "/data-studio/transforms/20-nightly-transform");
   });
 
   it("sends the minimum duration filter to the server and reflects it in the Filter popover", async () => {

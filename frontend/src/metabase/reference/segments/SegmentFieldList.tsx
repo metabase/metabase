@@ -17,6 +17,7 @@ import { List } from "metabase/reference/components/List";
 import S from "metabase/reference/components/List/List.module.css";
 import * as actions from "metabase/reference/reference";
 import { updateField } from "metabase/reference/update-actions";
+import * as Urls from "metabase/urls";
 import { getIconForField } from "metabase-lib/v1/metadata/utils/fields";
 import type {
   Field as ApiField,
@@ -187,7 +188,15 @@ const SegmentFieldList = (props: SegmentFieldListProps) => {
                           <Field
                             databaseId={table.db_id}
                             field={entity}
-                            url={`/reference/segments/${segment?.id}/fields/${entity.id}`}
+                            url={
+                              segment
+                                ? Urls.referenceSegmentField(
+                                    segment,
+                                    // Unjustified type cast. FIXME
+                                    entity.id as FieldId,
+                                  )
+                                : ""
+                            }
                             // Unjustified type cast. FIXME
                             icon={getIconForField(entity) as IconName}
                             isEditing={isEditing}

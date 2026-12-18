@@ -1,6 +1,7 @@
 import type { CardId, WritebackActionId } from "metabase-types/api";
 
 import { modelDetail } from "./models";
+import { appendNameSlug } from "./utils";
 
 type ParentModelProps = {
   id: CardId;
@@ -12,12 +13,17 @@ export function newAction(parentModel: ParentModelProps) {
   return `${baseUrl}/new`;
 }
 
+export type ActionOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
 export function action(
   parentModel: ParentModelProps,
-  actionId: WritebackActionId,
+  { id, name }: ActionOpts,
 ) {
   const baseUrl = modelDetail(parentModel, "actions");
-  return `${baseUrl}/${actionId}`;
+  return `${baseUrl}/${appendNameSlug(id, name)}`;
 }
 
 export function publicAction(siteUrl: string, uuid: string) {

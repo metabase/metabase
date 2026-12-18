@@ -143,7 +143,7 @@ describe("document block menus", () => {
     );
 
     expect(writeText).toHaveBeenCalledWith(
-      `${SITE_URL}/document/${DOCUMENT_ID}#heading-block-2`,
+      `${SITE_URL}/document/${DOCUMENT_ID}-test-document#heading-block-2`,
     );
     expect(await screen.findByText("Copied!")).toBeInTheDocument();
   });

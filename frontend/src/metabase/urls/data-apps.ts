@@ -1,5 +1,7 @@
 import type { CardId, WritebackActionId } from "metabase-types/api";
 
+import { appendNameSlug } from "./utils";
+
 /**
  * Canonical data-app URLs. `DATA_APP_URL_SEGMENT` is the single source of
  * truth for the `apps` path segment; the page, admin, and iframe-embed URLs
@@ -44,42 +46,70 @@ export function dataStudioDataAppActions(slug: string) {
   return `${dataStudioDataApp(slug)}/actions`;
 }
 
-export function dataStudioDataAppQuestion(slug: string, cardId: CardId) {
-  return `${dataStudioDataAppQuestions(slug)}/${cardId}`;
+export type DataStudioDataAppQuestionOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function dataStudioDataAppQuestion(
+  slug: string,
+  { id, name }: DataStudioDataAppQuestionOpts,
+) {
+  return `${dataStudioDataAppQuestions(slug)}/${appendNameSlug(id, name)}`;
 }
+
+export type DataStudioDataAppQuestionDependenciesOpts = {
+  id: CardId;
+  name?: string;
+};
 
 export function dataStudioDataAppQuestionDependencies(
   slug: string,
-  cardId: CardId,
+  { id, name }: DataStudioDataAppQuestionDependenciesOpts,
 ) {
-  return `${dataStudioDataAppQuestion(slug, cardId)}/dependencies`;
+  return `${dataStudioDataAppQuestion(slug, { id, name })}/dependencies`;
 }
 
 export function dataStudioDataAppPermissions(slug: string) {
   return `${dataStudioDataApp(slug)}/permissions`;
 }
 
+export type DataStudioDataAppActionOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
 export function dataStudioDataAppAction(
   slug: string,
-  actionId: WritebackActionId,
+  { id, name }: DataStudioDataAppActionOpts,
 ) {
-  return `${dataStudioDataAppActions(slug)}/${actionId}`;
+  return `${dataStudioDataAppActions(slug)}/${appendNameSlug(id, name)}`;
 }
+
+export type DataStudioDataAppActionFieldsOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
 
 export function dataStudioDataAppActionFields(
   slug: string,
-  actionId: WritebackActionId,
+  { id, name }: DataStudioDataAppActionFieldsOpts,
   fieldId?: string,
 ) {
-  const fieldsUrl = `${dataStudioDataAppAction(slug, actionId)}/fields`;
+  const fieldsUrl = `${dataStudioDataAppAction(slug, { id, name })}/fields`;
   return fieldId != null
     ? `${fieldsUrl}/${encodeURIComponent(fieldId)}`
     : fieldsUrl;
 }
 
+export type DataStudioDataAppActionDependenciesOpts = {
+  id: WritebackActionId;
+  name?: string;
+};
+
 export function dataStudioDataAppActionDependencies(
   slug: string,
-  actionId: WritebackActionId,
+  { id, name }: DataStudioDataAppActionDependenciesOpts,
 ) {
-  return `${dataStudioDataAppAction(slug, actionId)}/dependencies`;
+  return `${dataStudioDataAppAction(slug, { id, name })}/dependencies`;
 }

@@ -2,6 +2,7 @@ import { mockSettings } from "__support__/settings";
 
 import {
   document,
+  documentComments,
   documentWithAnchor,
   newDocument,
   publicDocument,
@@ -18,6 +19,12 @@ describe("urls > documents", () => {
     it("returns document URL with id", () => {
       expect(document({ id: 123 })).toBe("/document/123");
     });
+
+    it("returns document URL with a slug when the name is given", () => {
+      expect(document({ id: 123, name: "Quarterly Review" })).toBe(
+        "/document/123-quarterly-review",
+      );
+    });
   });
 
   describe("publicDocument", () => {
@@ -26,6 +33,14 @@ describe("urls > documents", () => {
 
       expect(publicDocument("abc-123-uuid")).toBe(
         "https://metabase.example.com/public/document/abc-123-uuid",
+      );
+    });
+  });
+
+  describe("documentComments", () => {
+    it("returns the all-comments URL of the document", () => {
+      expect(documentComments({ id: 7, name: "Notes" })).toBe(
+        "/document/7-notes/comments/all",
       );
     });
   });
@@ -44,6 +59,14 @@ describe("urls > documents", () => {
 
       expect(documentWithAnchor({ id: 1 }, "heading-1")).toBe(
         "http://localhost:3000/document/1#heading-1",
+      );
+    });
+
+    it("includes the slug when the name is given", () => {
+      mockSettings({ "site-url": "https://example.com" });
+
+      expect(documentWithAnchor({ id: 42, name: "Plan" }, "block-1")).toBe(
+        "https://example.com/document/42-plan#block-1",
       );
     });
 

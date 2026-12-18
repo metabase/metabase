@@ -55,7 +55,9 @@ describe("measures in the data model (enterprise)", () => {
     );
 
     await waitFor(() =>
-      expect(getPathname()).toBe(`${DATA_MODEL_ORDERS_URL}/measures/3`),
+      expect(getPathname()).toBe(
+        `${DATA_MODEL_ORDERS_URL}/measures/3-total-revenue`,
+      ),
     );
     expect(
       await screen.findByDisplayValue("Total Revenue"),
@@ -122,7 +124,9 @@ describe("measures in the data model (enterprise)", () => {
 
       expect(await findToast()).toHaveTextContent("Measure created");
       await waitFor(() =>
-        expect(getPathname()).toBe(`${DATA_MODEL_ORDERS_URL}/measures/101`),
+        expect(getPathname()).toBe(
+          `${DATA_MODEL_ORDERS_URL}/measures/101-total-revenue`,
+        ),
       );
       expect(server.creates).toEqual([
         expect.objectContaining({ name: "Total Revenue" }),

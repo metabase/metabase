@@ -53,7 +53,7 @@ function setup({
 
   renderWithProviders(
     <Route
-      path={Urls.transform(transform.id)}
+      path={Urls.transform({ id: transform.id })}
       element={
         <TransformSettingsSection
           transform={
@@ -65,7 +65,7 @@ function setup({
     />,
     {
       withRouter: true,
-      initialRoute: Urls.transform(transform.id),
+      initialRoute: Urls.transform({ id: transform.id }),
     },
   );
 }

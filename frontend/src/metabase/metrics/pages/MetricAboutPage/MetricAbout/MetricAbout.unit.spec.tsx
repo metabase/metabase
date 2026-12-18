@@ -10,6 +10,7 @@ import {
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import type { MetricUrlOpts } from "metabase/common/metrics/types";
 import { Route } from "metabase/router";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -41,13 +42,13 @@ registerVisualizations();
 const SAMPLE_DB = createSampleDatabase();
 
 const mockUrls = {
-  about: (id: number) => `/metric/${id}`,
-  overview: (id: number) => `/metric/${id}/overview`,
-  query: (id: number) => `/metric/${id}/query`,
-  dimensions: (id: number) => `/metric/${id}/dimensions`,
-  dependencies: (id: number) => `/metric/${id}/dependencies`,
-  caching: (id: number) => `/metric/${id}/caching`,
-  history: (id: number) => `/metric/${id}/history`,
+  about: ({ id }: MetricUrlOpts) => `/metric/${id}`,
+  overview: ({ id }: MetricUrlOpts) => `/metric/${id}/overview`,
+  query: ({ id }: MetricUrlOpts) => `/metric/${id}/query`,
+  dimensions: ({ id }: MetricUrlOpts) => `/metric/${id}/dimensions`,
+  dependencies: ({ id }: MetricUrlOpts) => `/metric/${id}/dependencies`,
+  caching: ({ id }: MetricUrlOpts) => `/metric/${id}/caching`,
+  history: ({ id }: MetricUrlOpts) => `/metric/${id}/history`,
 };
 
 function makeMetricCard(resultMetadata: DatasetColumn[]): Card {

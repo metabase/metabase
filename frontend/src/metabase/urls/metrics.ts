@@ -2,6 +2,7 @@ import type { CardId, CollectionId } from "metabase-types/api";
 
 import { card as urlForCard } from "./cards";
 import type { CardOrSearchResult } from "./models";
+import { appendNameSlug } from "./utils";
 
 const METRICS_VIEWER_ROOT = "/explore";
 
@@ -20,28 +21,61 @@ export function exploreMeasure(measureId: number): string {
   return `${METRICS_VIEWER_ROOT}?measureId=${measureId}`;
 }
 
-export function metricAbout(cardId: CardId): string {
-  return `/metric/${cardId}`;
+export type MetricAboutOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function metricAbout({ id, name }: MetricAboutOpts): string {
+  return `/metric/${appendNameSlug(id, name)}`;
 }
 
-export function metricOverview(cardId: CardId): string {
-  return `/metric/${cardId}/overview`;
+export type MetricOverviewOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function metricOverview({ id, name }: MetricOverviewOpts): string {
+  return `/metric/${appendNameSlug(id, name)}/overview`;
 }
 
-export function metricQuery(cardId: CardId): string {
-  return `/metric/${cardId}/query`;
+export type MetricQueryOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function metricQuery({ id, name }: MetricQueryOpts): string {
+  return `/metric/${appendNameSlug(id, name)}/query`;
 }
 
-export function metricDimensions(cardId: CardId): string {
-  return `/metric/${cardId}/dimensions`;
+export type MetricDimensionsOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function metricDimensions({ id, name }: MetricDimensionsOpts): string {
+  return `/metric/${appendNameSlug(id, name)}/dimensions`;
 }
 
-export function metricDependencies(cardId: CardId): string {
-  return `/metric/${cardId}/dependencies`;
+export type MetricDependenciesOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function metricDependencies({
+  id,
+  name,
+}: MetricDependenciesOpts): string {
+  return `/metric/${appendNameSlug(id, name)}/dependencies`;
 }
 
-export function metricHistory(cardId: CardId): string {
-  return `/metric/${cardId}/history`;
+export type MetricHistoryOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function metricHistory({ id, name }: MetricHistoryOpts): string {
+  return `/metric/${appendNameSlug(id, name)}/history`;
 }
 
 export function newMetric(
@@ -59,7 +93,7 @@ export function metric(card: CardOrSearchResult): string {
   const id = card.card_id ?? card.id;
   const numericId = typeof id === "number" ? id : parseInt(String(id), 10);
   if (!isNaN(numericId)) {
-    return metricAbout(numericId);
+    return metricAbout({ id: numericId, name: card.name });
   }
   return urlForCard(card);
 }

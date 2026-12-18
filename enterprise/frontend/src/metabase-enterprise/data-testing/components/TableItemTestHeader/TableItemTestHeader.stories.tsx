@@ -12,7 +12,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import type { TableItemTestUrls } from "../../hooks/use-table-item-test-urls";
-import type { TableItemId } from "../../table-items";
+import type { TableItemOpts } from "../../table-items";
 import { DataTestStoryDecorator } from "../../tests/story-decorator";
 
 import { TableItemTestHeader } from "./TableItemTestHeader";
@@ -46,34 +46,37 @@ const DATA_MODEL_TABLE_PARAMS = {
 function getUrls(
   location: TableItemTestUrls["location"],
   itemListUrl: string,
-  getItemUrl: (itemId: TableItemId) => string,
+  getItemUrl: (item: TableItemOpts) => string,
 ): TableItemTestUrls {
   return {
     location,
     itemListUrl,
     getItemUrl,
-    getTestListUrl: (itemId) => Urls.dataTestList(getItemUrl(itemId)),
-    getTestUrl: (itemId, testId) => Urls.dataTest(getItemUrl(itemId), testId),
-    getTestRunsUrl: (itemId, testId) =>
-      Urls.dataTestRuns(Urls.dataTest(getItemUrl(itemId), testId)),
+    getTestListUrl: (item) => Urls.dataTestList(getItemUrl(item)),
+    getTestUrl: (item, testId) => Urls.dataTest(getItemUrl(item), testId),
+    getTestRunsUrl: (item, testId) =>
+      Urls.dataTestRuns(Urls.dataTest(getItemUrl(item), testId)),
   };
 }
 
 const PUBLISHED_SEGMENT_URLS = getUrls(
   "published-table",
   Urls.dataStudioTableSegments(TABLE.id),
-  (segmentId) => Urls.dataStudioPublishedTableSegment(TABLE.id, segmentId),
+  (segment) => Urls.dataStudioPublishedTableSegment(TABLE.id, segment),
 );
 const PUBLISHED_MEASURE_URLS = getUrls(
   "published-table",
   Urls.dataStudioTableMeasures(TABLE.id),
-  (measureId) => Urls.dataStudioPublishedTableMeasure(TABLE.id, measureId),
+  (measure) => Urls.dataStudioPublishedTableMeasure(TABLE.id, measure),
 );
 const DATA_MODEL_MEASURE_URLS = getUrls(
   "data-model",
   Urls.dataStudioData({ ...DATA_MODEL_TABLE_PARAMS, tab: "measures" }),
-  (measureId) =>
-    Urls.dataStudioDataModelMeasure({ ...DATA_MODEL_TABLE_PARAMS, measureId }),
+  ({ id }) =>
+    Urls.dataStudioDataModelMeasure({
+      ...DATA_MODEL_TABLE_PARAMS,
+      measureId: id,
+    }),
 );
 
 type Story = StoryObj<typeof TableItemTestHeader>;

@@ -50,7 +50,10 @@ export function ArchivedActionTable({
       renderRowLink={(row, props) => {
         const { data } = row.original;
         return data.model === "action" ? (
-          <Link to={Urls.dataStudioAction(Number(data.id))} {...props} />
+          <Link
+            to={Urls.dataStudioAction({ id: Number(data.id), name: data.name })}
+            {...props}
+          />
         ) : (
           props.children
         );

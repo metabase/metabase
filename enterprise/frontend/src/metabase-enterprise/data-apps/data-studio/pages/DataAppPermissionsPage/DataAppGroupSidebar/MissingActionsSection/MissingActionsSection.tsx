@@ -110,7 +110,7 @@ function MissingActionItem({
         </Menu.Item>
         <Menu.Item
           component={ForwardRefLink}
-          to={Urls.dataStudioAction(action.id)}
+          to={Urls.dataStudioAction(action)}
           target="_blank"
           leftSection={<FixedSizeIcon name="external" />}
         >

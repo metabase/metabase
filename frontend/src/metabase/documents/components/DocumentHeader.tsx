@@ -28,6 +28,7 @@ import {
   Transition,
   type TransitionProps,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { waitUntilNextFramePainted } from "metabase/utils/dom";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type { Document } from "metabase-types/api";
@@ -196,7 +197,7 @@ export const DocumentHeader = ({
                 <ActionIcon
                   variant="subtle"
                   component={Link}
-                  to={`/document/${document.id}/comments/all`}
+                  to={Urls.documentComments(document)}
                   size="md"
                   aria-label={t`Show all comments`}
                   data-hide-on-print

@@ -86,11 +86,11 @@ describe("ActionHeader", () => {
 
     it("should link to the tests of a query action", () => {
       PLUGIN_DATA_TESTING.isEnabled = true;
-      setup({ action: createMockQueryAction({ id: 7 }) });
+      setup({ action: createMockQueryAction({ id: 7, name: "Sales action" }) });
 
       expect(screen.getByRole("tab", { name: "Tests" })).toHaveAttribute(
         "href",
-        "/data-studio/actions/7/tests",
+        "/data-studio/actions/7-sales-action/tests",
       );
     });
 
