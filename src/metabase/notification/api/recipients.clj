@@ -94,8 +94,9 @@
             notifications))))
 
 (defn- assoc-caller-recipient-flags
-  "`notifications`, hydrated, each with `:caller_is_recipient`, whether a user recipient of an active handler is the
-  current caller, and `:has_other_recipients`, whether any recipient of an active handler is not."
+  "`notifications`, hydrated, each with `:caller_is_recipient`, whether a user recipient is the current caller, and
+  `:has_other_recipients`, whether any recipient is something else: another user, a group, an email address or a Slack
+  channel, the caller's own address included. Only the recipients of active handlers count."
   [notifications]
   (let [caller? (fn [{:keys [user_id] :as recipient}]
                   (and (= :notification-recipient/user (keyword (:type recipient)))
