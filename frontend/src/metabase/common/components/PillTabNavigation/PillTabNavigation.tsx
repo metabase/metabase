@@ -115,7 +115,11 @@ export function PillTabNavigation({
               {tab.icon !== undefined && <FixedSizeIcon name={tab.icon} />}
               <Ellipsified className={S.label}>{tab.label}</Ellipsified>
               {tab.count !== undefined && (
-                <TabCountBadge id={countId} count={tab.count} />
+                <TabCountBadge
+                  id={countId}
+                  count={tab.count}
+                  selected={selected}
+                />
               )}
               {tab.isGated && <UpsellGem.New size={14} />}
             </>

@@ -243,8 +243,7 @@
                        table-id (conj [:= :table_id (long table-id)]))}))
 
 (mu/defn unarchived-metric-cards
-  "The id, Database id, query, and schema of the unarchived metric Cards."
+  "The id, Database id and query of the unarchived metric Cards."
   []
-  (t2/select [:model/Card :id :database_id :dataset_query :card_schema :type :entity_id :result_metadata :dimensions
-              :dimension_mappings]
+  (t2/select [:model/Card :id :database_id :dataset_query]
              :type "metric" :archived false))

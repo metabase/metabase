@@ -17,7 +17,6 @@ type TransformHeaderProps = {
   actions?: ReactNode;
   hasMenu?: boolean;
   isEditMode?: boolean;
-  readOnly?: boolean;
   transform: Transform;
 } & Omit<StackProps, "title">;
 
@@ -26,7 +25,6 @@ export function TransformHeader({
   actions,
   hasMenu = true,
   isEditMode = false,
-  readOnly,
   ...restProps
 }: TransformHeaderProps) {
   const { path, isLoadingPath } = useCollectionPath({
@@ -36,13 +34,9 @@ export function TransformHeader({
 
   return (
     <PaneHeader
-      title={<TransformNameInput transform={transform} readOnly={readOnly} />}
+      title={<TransformNameInput transform={transform} />}
       icon="transform"
-      menu={
-        hasMenu && (
-          <TransformMoreMenu readOnly={readOnly} transform={transform} />
-        )
-      }
+      menu={hasMenu && <TransformMoreMenu transform={transform} />}
       tabs={!isEditMode && <TransformTabs transform={transform} />}
       actions={actions}
       data-testid="transforms-header"

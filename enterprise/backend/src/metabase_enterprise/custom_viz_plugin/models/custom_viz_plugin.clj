@@ -59,12 +59,6 @@
   (derive :hook/timestamped?)
   (derive :hook/worktree-id))
 
-(def non-blob-columns
-  "Columns to select for normal plugin metadata reads, excluding the raw bundle blob."
-  [:id :identifier :display_name :icon :status :error_message :enabled
-   :manifest :metabase_version :bundle_hash :dev_bundle_url
-   :created_at :updated_at])
-
 (methodical/defmethod t2/simple-hydrate [:model/CustomVizPlugin :can_read]
   [_model k instance]
   (vary-meta instance assoc k (boolean (some? api/*current-user-id*))))

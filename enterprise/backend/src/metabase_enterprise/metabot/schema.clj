@@ -3,6 +3,7 @@
   (:require
    [metabase.metabot.scope :as scope]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -10,31 +11,47 @@
   "The `:max_usage` of a Metabot usage limit: a non-negative integer, or nil for no limit."
   [:maybe [:int {:min 0}]])
 
+(def ^:private metabot-group-limit-properties
+  "The schema of each property of a MetabotGroupLimit."
+  {:group_id  ms/PositiveInt
+   :max_usage ::metabot-limit.max-usage
+   :id        ms/PositiveInt})
+
 (mr/def ::metabot-group-limit
   "A MetabotGroupLimit as selected from the app DB: every column of `:metabot_group_limit`."
-  [:merge
-   ::metabot-group-limit.update
-   [:map {:closed true}
-    [:id        ms/PositiveInt]]])
+  (mu/map-of
+   metabot-group-limit-properties
+   {:required         [:id]
+    :optional         [:group_id]
+    :optional-not-nil [:max_usage]}))
 
 (mr/def ::metabot-group-limit.update
   "What an update (or insert) of a MetabotGroupLimit accepts: every column of `:metabot_group_limit` except `id`, all optional."
-  [:map {:closed true}
-   [:group_id  {:optional true} [:maybe ms/PositiveInt]]
-   [:max_usage {:optional true} ::metabot-limit.max-usage]])
+  (mu/map-of
+   metabot-group-limit-properties
+   {:optional         [:group_id]
+    :optional-not-nil [:max_usage]}))
+
+(def ^:private metabot-instance-limit-properties
+  "The schema of each property of a MetabotInstanceLimit."
+  {:tenant_id ms/PositiveInt
+   :max_usage ::metabot-limit.max-usage
+   :id        ms/PositiveInt})
 
 (mr/def ::metabot-instance-limit
   "A MetabotInstanceLimit as selected from the app DB: every column of `:metabot_instance_limit`."
-  [:merge
-   ::metabot-instance-limit.update
-   [:map {:closed true}
-    [:id        ms/PositiveInt]]])
+  (mu/map-of
+   metabot-instance-limit-properties
+   {:required         [:id]
+    :optional         [:tenant_id]
+    :optional-not-nil [:max_usage]}))
 
 (mr/def ::metabot-instance-limit.update
   "What an update (or insert) of a MetabotInstanceLimit accepts: every column of `:metabot_instance_limit` except `id`, all optional."
-  [:map {:closed true}
-   [:tenant_id {:optional true} [:maybe ms/PositiveInt]]
-   [:max_usage {:optional true} ::metabot-limit.max-usage]])
+  (mu/map-of
+   metabot-instance-limit-properties
+   {:optional         [:tenant_id]
+    :optional-not-nil [:max_usage]}))
 
 (mr/def ::metabot-permissions.perm-type
   "The `:perm_type` of a MetabotPermissions: one of the Metabot permission types."
@@ -57,17 +74,29 @@
                     {:status-code 400})))
   row)
 
+(def ^:private metabot-permissions-properties
+  "The schema of each property of a MetabotPermissions."
+  {:group_id   ms/PositiveInt
+   :perm_type  ::metabot-permissions.perm-type
+   :perm_value ::metabot-permissions.perm-value
+   :id         ms/PositiveInt})
+
 (mr/def ::metabot-permissions
   "A MetabotPermissions as selected from the app DB: every column of `:metabot_permissions`."
   [:merge
-   ::metabot-permissions.update
-   [:map {:closed true}
-    [:id ms/PositiveInt]]])
+   [:map {:closed true, :decode/normalize {:leave check-perm-value-fits-type}}]
+   (mu/map-of
+    metabot-permissions-properties
+    {:required         [:id]
+     :optional         [:group_id]
+     :optional-not-nil [:perm_type :perm_value]})])
 
 (mr/def ::metabot-permissions.update
   "What an update (or insert) of a MetabotPermissions accepts: every column of `:metabot_permissions` except `id`, all
   optional, whose `:perm_value` is one of the values of its `:perm_type`."
-  [:map {:closed true, :decode/normalize {:leave check-perm-value-fits-type}}
-   [:group_id   {:optional true} [:maybe ms/PositiveInt]]
-   [:perm_type  {:optional true} ::metabot-permissions.perm-type]
-   [:perm_value {:optional true} ::metabot-permissions.perm-value]])
+  [:merge
+   [:map {:closed true, :decode/normalize {:leave check-perm-value-fits-type}}]
+   (mu/map-of
+    metabot-permissions-properties
+    {:optional         [:group_id]
+     :optional-not-nil [:perm_type :perm_value]})])
