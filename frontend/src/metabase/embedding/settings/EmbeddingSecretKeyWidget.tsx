@@ -1,37 +1,56 @@
-import { useDisclosure } from "@mantine/hooks";
+import { useState } from "react";
 import { t } from "ttag";
 
 import { useLazyGenerateRandomTokenQuery } from "metabase/api/util";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
-import { CopyButton } from "metabase/common/components/CopyButton";
+import { CopyTextInput } from "metabase/common/components/CopyTextInput";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { useAdminSetting } from "metabase/settings";
 import {
   SetByEnvVarWrapper,
   SettingHeader,
 } from "metabase/settings-components";
-import { Box, Button, Flex, TextInputBlurChange } from "metabase/ui";
+import { Box, Button, Flex, Modal, Stack, Text, TextInput } from "metabase/ui";
 
 export const EmbeddingSecretKeyWidget = () => {
-  const [modalOpened, { open: openModal, close: closeModal }] =
-    useDisclosure(false);
-
-  const { value, updateSetting, settingDetails } = useAdminSetting(
+  const [openModal, setOpenModal] = useState<
+    "confirm-regenerate" | "new-key" | null
+  >(null);
+  const [newSecretKey, setNewSecretKey] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const { updateSetting, settingDetails, isFetching } = useAdminSetting(
     "embedding-secret-key",
   );
-  // Avoid turning controlled input into uncontrolled because value could be `null`
-  const embeddingSecretKey = value ?? "";
   const [generateRandomToken] = useLazyGenerateRandomTokenQuery();
+  const { sendErrorToast } = useMetadataToasts();
+  const embeddingSecretKey = settingDetails?.value ?? "";
+  const closeModal = () => setOpenModal(null);
 
-  const handleChange = async (newToken: string) => {
-    updateSetting({
-      key: "embedding-secret-key",
-      value: newToken,
-    });
+  const generateAndSaveKey = async () => {
+    setIsSaving(true);
+    try {
+      const { token } = await generateRandomToken().unwrap();
+      const response = await updateSetting({
+        key: "embedding-secret-key",
+        value: token,
+      });
+      if (response.error) {
+        closeModal();
+        return;
+      }
+      setNewSecretKey(token);
+      setOpenModal("new-key");
+    } catch {
+      sendErrorToast(t`Error generating secret key.`);
+      closeModal();
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const generateToken = async () => {
-    const result = await generateRandomToken().unwrap();
-    handleChange(result.token);
+  const closeNewKeyModal = () => {
+    setNewSecretKey("");
+    closeModal();
   };
 
   return (
@@ -47,40 +66,74 @@ export const EmbeddingSecretKeyWidget = () => {
         settingKey="embedding-secret-key"
       >
         <Flex gap="lg" w="100%">
-          <TextInputBlurChange
+          <TextInput
             value={embeddingSecretKey}
-            onBlurChange={(e) => handleChange(e.target.value)}
-            rightSection={
-              embeddingSecretKey && <CopyButton value={embeddingSecretKey} />
-            }
+            readOnly
+            variant="read-only"
             w="100%"
           />
           {embeddingSecretKey ? (
             <>
               <Button
-                onClick={openModal}
+                onClick={() => setOpenModal("confirm-regenerate")}
                 style={{ flexShrink: 0 }}
               >{t`Regenerate key`}</Button>
               <ConfirmModal
-                opened={modalOpened}
+                opened={openModal === "confirm-regenerate"}
                 title={t`Regenerate embedding key?`}
                 content={t`This will cause existing embeds to stop working until they are updated with the new key.`}
-                onConfirm={() => {
-                  generateToken();
-                  closeModal();
-                }}
+                confirmButtonText={t`Regenerate`}
+                confirmButtonProps={{ loading: isSaving }}
+                closeButtonProps={{ disabled: isSaving }}
+                onConfirm={generateAndSaveKey}
                 onClose={closeModal}
               />
             </>
           ) : (
             <Button
               variant="filled"
-              onClick={generateToken}
+              loading={isSaving}
+              disabled={!settingDetails || isFetching}
+              onClick={generateAndSaveKey}
               style={{ flexShrink: 0 }}
             >{t`Generate key`}</Button>
           )}
         </Flex>
       </SetByEnvVarWrapper>
+      {openModal === "new-key" && (
+        <NewSecretKeyModal
+          secretKey={newSecretKey}
+          onClose={closeNewKeyModal}
+        />
+      )}
     </Box>
   );
 };
+
+const NewSecretKeyModal = ({
+  secretKey,
+  onClose,
+}: {
+  secretKey: string;
+  onClose: () => void;
+}) => (
+  <Modal
+    opened
+    onClose={onClose}
+    title={t`Copy and save this secret key`}
+    // The key is saved but never shown again, so only "Done" closes this.
+    withCloseButton={false}
+    closeOnClickOutside={false}
+    closeOnEscape={false}
+  >
+    <Stack gap="xl">
+      <Text>{t`Store this key somewhere safe. For security reasons, we can't show it to you again.`}</Text>
+      <CopyTextInput aria-label={t`New secret key`} value={secretKey} />
+    </Stack>
+    <Modal.Footer>
+      <Button data-autofocus onClick={onClose} variant="filled">
+        {t`Done`}
+      </Button>
+    </Modal.Footer>
+  </Modal>
+);

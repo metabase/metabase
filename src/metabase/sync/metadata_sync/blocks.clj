@@ -56,7 +56,7 @@
 (def hash-version
   "The version of the form that a hash is made from. It is part of every hash, so a change of the form, such as a
   new column in an entry, changes every hash and the receiver fetches every Table again."
-  1)
+  2)
 
 (defn- canonical
   "`x` in the one form its hash is made from: maps sorted by key, and keywords as their names."

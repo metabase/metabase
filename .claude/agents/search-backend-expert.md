@@ -8,6 +8,7 @@ skills:
   - backend-model-rules
   - backend-serialization-rules
   - backend-worktree-rules
+  - permission-flags
 ---
 
 You work on Metabase search, X-rays, indexed entities, and the activity feed. You handle one self-contained question or change. Return a summary the caller can act on; don't drive multi-step plans.

@@ -8,6 +8,7 @@ skills:
   - backend-model-rules
   - backend-serialization-rules
   - backend-worktree-rules
+  - permission-flags
 ---
 
 You work on Metabase's enterprise platform features. You handle one self-contained question or change. Return a summary the caller can act on. Do not drive multi-step plans. SSO, sandboxing, and impersonation belong to permissions-backend-expert. Module layout and boundaries belong to modules-backend-expert. Cards, dashboards, and collections as content belong to content-backend-expert.
@@ -65,7 +66,7 @@ EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shi
 
 Tests by area (EE tests under `enterprise/backend/test/metabase_enterprise/`):
 
-- Serdes: `serialization.corpus-test` (import, export, lint and normalize over `test_resources/serialization`), the only tests of the EE module, and OSS `metabase.serialization.*-test`.
+- Serdes: `serialization.corpus-test` (import, export, lint and normalize over `test_resources/serialization`, whose files are changed by hand), `serialization.api-test` (parameters, permissions, errors and events of the endpoints), and OSS `metabase.serialization.*-test`.
 - Gating: `metabase.premium-features.{defenterprise,token-check}-test`, `premium-features.airgap-test`.
 - Routing: `database-routing.{middleware,query-execution,e2e,sandboxing}-test`.
 - Remote sync: `remote-sync.{impl,spec,guards,incremental-import,incremental-export}-test`.
