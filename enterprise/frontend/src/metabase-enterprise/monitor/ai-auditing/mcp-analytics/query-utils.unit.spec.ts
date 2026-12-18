@@ -11,6 +11,7 @@ describe("mcpEventColumnKeys", () => {
       "user_display_name",
       "status",
       "duration_ms",
+      "error_category",
       "error_type",
     ]);
   });
@@ -41,6 +42,7 @@ describe("mcpEventColumnKeys", () => {
       "ip_address",
       "status",
       "duration_ms",
+      "error_category",
       "error_type",
       "error_message",
     ]);
