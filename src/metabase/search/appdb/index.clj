@@ -192,7 +192,9 @@
                  ;; table.
                  (let [{:keys [active pending]} (database-indexes)]
                    (when (or active pending)
-                     (let [{:keys [active pending]} (sync-tracking-atoms!)]
+                     (sync-tracking-atoms!)
+                     ;; the state is fresh now, so the reads that follow need not sync it again
+                     (let [{:keys [active pending]} (swap-tracked! #(assoc % :next-sync-at (+ (now) sync-tracking-period)))]
                        (or active pending))))))))
 
 (defn gen-table-name

@@ -94,6 +94,14 @@
                     (deliver release true)
                     @holder))))))))))
 
+(deftest ^:synchronized finding-an-untracked-index-makes-the-state-fresh-test
+  (testing "when the lock-free read finds an index that was not tracked, the sync leaves a fresh state behind"
+    (search.index/ensure-ready!)
+    (let [handle (search.index/indexes-handle)]
+      (mc/with-bindings {handle {}}
+        (is (true? (search.index/tracks-a-table?)))
+        (is (< (System/nanoTime) (or (get-in @handle [mdb/default-worktree-id :next-sync-at]) 0)))))))
+
 (deftest ^:synchronized one-stale-read-waits-for-the-slot-lock-test
   (testing "when a sync is due while a writer holds the slot lock, one reader waits to sync and the others read on"
     (let [handle   (search.index/indexes-handle)
