@@ -617,7 +617,7 @@
 
 (mr/def ::coverage-test-status
   "The status of a test's newest run, or `never-run` for a test with no run."
-  [:enum :started :passed :failed :error :timeout :never-run])
+  (into [:enum] (concat (mc/children (mr/resolve-schema ::run-status)) [:never-run])))
 
 (mr/def ::coverage-status
   "`uncovered`: no test. `failing`: a test's newest run failed, errored or timed out. `unrun`: otherwise, a test never

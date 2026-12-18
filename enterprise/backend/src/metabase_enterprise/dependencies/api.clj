@@ -706,7 +706,7 @@
    {:keys [id type]} :- [:map {:closed true}
                          [:id   ms/PositiveInt]
                          [:type ::deps.dependency-types/dependency-types]]]
-  (premium-features/assert-has-feature :transforms-testing (tru "Transforms testing"))
+  (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing"))
   (api/check-data-studio-access)
   ;; The node set of `GET /graph`, through its permission walk. The walk can show a node that the user cannot open,
   ;; such as a transform that reads a table a data analyst may not query, so a subject must also pass a read check:

@@ -59,8 +59,8 @@
      :name entity-name}))
 
 (mu/defn readable-subjects :- [:sequential ::data-testing.schema/coverage-subject]
-  "Those of `subjects` that the current user can read, as a saved test's read check reads its subject. One read per
-  test type among `subjects`."
+  "Those of `subjects` that the current user can read, as a saved test's read check reads its subject. Per test type
+  among `subjects`, one read of the subjects, plus what their read check reads."
   [subjects :- [:sequential ::data-testing.schema/coverage-subject]]
   (let [readable (into #{}
                        (mapcat (fn [[test-type of-type]]
@@ -77,14 +77,16 @@
 
 (mu/defn subject-tests :- ::subject-tests
   "The saved tests of `subjects` that the current user can read, each with its newest run, by the test type and id of
-  its subject. One read of tests and one of runs per test type among `subjects`."
+  its subject. Per test type among `subjects`, three reads: the tests, their subjects for the tests' read check, and
+  the newest runs. It checks the tests itself, so it is safe on subjects that [[readable-subjects]] did not filter."
   [subjects :- [:sequential ::data-testing.schema/coverage-subject]]
   (into {}
         (mapcat (fn [[test-type of-type]]
                   (let [model                 (:model (data-testing.test-type/spec test-type))
                         {:keys [subject-key]} (data-testing.models/saved-test-spec model)
-                        saved-tests           (mi/readable
-                                               (data-testing.db/saved-tests-where model subject-key (mapv :id of-type)))]
+                        saved-tests           (mi/readable (data-testing.db/saved-tests-where model
+                                                                                              subject-key
+                                                                                              (mapv :id of-type)))]
                     (group-by (fn [saved-test] [test-type (subject-key saved-test)])
                               (t2/hydrate saved-tests :last_run)))))
         (group-by :type subjects)))
@@ -114,9 +116,10 @@
       (some unrun-statuses statuses)   :unrun
       :else                            :passing)))
 
-;; ponytail: names sort case-insensitively, not by numeric runs as the CLI's report does ("case 10" before "case 9")
 (defn- by-name
-  "A sort key: lower-case name, then id."
+  "A sort key: lower-case name, then id. The CLI's report orders names by an English collation instead, so the two
+  orders can differ: on runs of digits (\"case 9\" before \"case 10\" there), on punctuation (\"a_b\" before \"a1\"), on
+  accents, and on names that differ only in case."
   [{:keys [id], entity-name :name}]
   [(u/lower-case-en entity-name) id])
 

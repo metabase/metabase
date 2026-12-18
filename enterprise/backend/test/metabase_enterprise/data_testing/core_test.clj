@@ -10,7 +10,8 @@
 (set! *warn-on-reflection* true)
 
 (deftest ^:parallel coverage-subject-test
-  (testing "the cards, transforms, segments, measures and query actions of a graph are subjects, in kind then name order"
+  (testing (str "the cards, transforms, segments, measures and query actions of a graph are subjects, in kind then "
+                "name order")
     (let [nodes [[:data-app {:id 3 :name "Project Linter" :slug "project-linter"}]
                  [:table {:id 40 :name "mart_linear_project" :display_name "Mart Linear Project"}]
                  [:snippet {:id 41 :name "a snippet"}]

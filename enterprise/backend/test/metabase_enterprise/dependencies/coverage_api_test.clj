@@ -30,10 +30,15 @@
   on the table, and the table on the transform."
   [f]
   (let [mp (mt/metadata-provider)]
-    (mt/with-temp [:model/Table     {table-id :id}     {:db_id (mt/id) :schema "PUBLIC" :name "coverage_target" :active true}
+    (mt/with-temp [:model/Table     {table-id :id}     {:db_id  (mt/id)
+                                                        :schema "PUBLIC"
+                                                        :name   "coverage_target"
+                                                        :active true}
                    :model/Transform {transform-id :id} {:name   "Paid orders"
                                                         :source {:type :query :query (orders-join-products)}
-                                                        :target {:type "table" :schema "PUBLIC" :name "coverage_target"}}
+                                                        :target {:type   "table"
+                                                                 :schema "PUBLIC"
+                                                                 :name   "coverage_target"}}
                    :model/Card      {card-id :id}      {:name          "Order totals"
                                                         :type          :question
                                                         :dataset_query (lib/query mp (lib.metadata/table mp table-id))}]
@@ -54,10 +59,9 @@
     (mt/with-premium-features features
       (do-with-question-on-transform!
        (fn [{:keys [transform-id card-id]}]
-         (mt/with-temp [:model/Card          {model-id :id}  {:name "Orders model" :type :model
-                                                              :dataset_query (lib/query (mt/metadata-provider)
-                                                                                        (lib.metadata/table (mt/metadata-provider)
-                                                                                                            (mt/id :orders)))}
+         (mt/with-temp [:model/Card          {model-id :id}  {:name          "Orders model"
+                                                              :type          :model
+                                                              :dataset_query (dt.tu/table-query :orders)}
                         :model/Dashboard     {dash-id :id}   {:name "Orders overview"}
                         :model/DashboardCard _               {:dashboard_id dash-id :card_id card-id}
                         :model/DashboardCard _               {:dashboard_id dash-id :card_id model-id}
@@ -68,7 +72,9 @@
                         :model/DataTestRun   {failed-run :id} {:test_type :transform :test_id failed-id :status :failed}
                         :model/CardTest      {card-test-id :id} {:card_id model-id :name "every order" :inputs []
                                                                  :expectations []}
-                        :model/DataTestRun   {started-run :id} {:test_type :card :test_id card-test-id :status :started}]
+                        :model/DataTestRun   {started-run :id} {:test_type :card
+                                                                :test_id   card-test-id
+                                                                :status    :started}]
            (deps.test/synchronously-run-dependency-job!)
            (is (=? {:scope    {:type "dashboard" :id dash-id :name "Orders overview"}
                     :summary  {:entities {:total 3 :covered 2 :uncovered 1 :passing 0 :failing 1 :unrun 1}
@@ -154,7 +160,8 @@
                       (:entities (coverage :crowberto 200 "action" query-action-id))))
               (testing "the implicit action's report lists the model it acts on, and no action"
                 (is (= [["card" "model"]]
-                       (map (juxt :type :kind) (:entities (coverage :crowberto 200 "action" implicit-action-id)))))))))))))
+                       (map (juxt :type :kind)
+                            (:entities (coverage :crowberto 200 "action" implicit-action-id)))))))))))))
 
 (deftest ^:synchronized coverage-data-app-scope-test
   (testing "GET /graph/coverage names a data app by its id, name and slug"
@@ -172,7 +179,7 @@
   (mt/with-temp [:model/Card {card-id :id} {}]
     (testing "without the transforms testing feature, a 402"
       (mt/with-premium-features #{:dependencies}
-        (is (=? {:message #"(?s).*Transforms testing.*"}
+        (is (=? {:message #"(?s).*Transforms Testing.*"}
                 (coverage :crowberto 402 "card" card-id)))))
     (mt/with-premium-features features
       (testing "without Data Studio access, a 403"
