@@ -1,12 +1,12 @@
 import { useEffect } from "react";
 import { t } from "ttag";
 
+import { DataTestSection } from "metabase/common/data-studio/components/DataTestSection";
 import { useLocation } from "metabase/router";
 import type { DataTestData, DataTestExpectation } from "metabase-types/api";
 
 import { getExpectationAnchor } from "../../utils";
 import { DataTestDataCard } from "../DataTestDataCard";
-import { DataTestSection } from "../DataTestSection";
 
 type DataTestOutputSectionProps = {
   label?: string;

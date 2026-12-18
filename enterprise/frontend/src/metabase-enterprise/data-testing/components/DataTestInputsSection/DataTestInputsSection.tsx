@@ -2,6 +2,7 @@ import { c, t } from "ttag";
 
 import { skipToken } from "metabase/api";
 import { Link } from "metabase/common/components/Link";
+import { DataTestSection } from "metabase/common/data-studio/components/DataTestSection";
 import {
   type NumberFormatter,
   useNumberFormatter,
@@ -17,7 +18,6 @@ import type {
 
 import { getTableName } from "../../utils";
 import { DataTestDataCard } from "../DataTestDataCard";
-import { DataTestSection } from "../DataTestSection";
 
 type DataTestInputsSectionProps = {
   description: string;

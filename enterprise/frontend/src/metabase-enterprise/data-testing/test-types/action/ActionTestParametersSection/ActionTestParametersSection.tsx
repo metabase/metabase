@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import { DataTestSection } from "metabase/common/data-studio/components/DataTestSection";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
   Card,
@@ -11,7 +12,6 @@ import {
 } from "metabase/ui";
 import type { ActionTest, WritebackParameter } from "metabase-types/api";
 
-import { DataTestSection } from "../../../components/DataTestSection";
 import { formatValue } from "../../../utils";
 
 type ActionTestParametersSectionProps = {
