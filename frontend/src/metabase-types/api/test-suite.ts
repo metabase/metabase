@@ -40,7 +40,7 @@ export type TestSuite = {
   id: TestSuiteId;
   entity_id: string;
   name: string;
-  description: string | null;
+  description?: string | null;
   creator_id: UserId;
   created_at: string;
   updated_at: string;

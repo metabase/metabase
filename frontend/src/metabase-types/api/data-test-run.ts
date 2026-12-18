@@ -37,8 +37,10 @@ export type DataTestRun = {
 
 export type DataTestRunUser = Pick<
   UserInfo,
-  "id" | "email" | "first_name" | "last_name" | "common_name"
->;
+  "id" | "email" | "first_name" | "last_name"
+> & {
+  common_name?: string | null;
+};
 
 export type DataTestRunWithUser = DataTestRun & {
   initiated_by_user: DataTestRunUser | null;
