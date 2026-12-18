@@ -4471,6 +4471,7 @@
            util.config
            util.graph
            enterprise/data-testing
+           enterprise/http-request
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
@@ -4483,6 +4484,9 @@
                     :model/Field
                     :model/FieldUserSettings
                     :model/FieldValues
+                    :model/HttpRequestSecret
+                    :model/HttpRequestVariable
+                    :model/HttpService
                     :model/Table}}
 
   enterprise/dependencies.replacement
@@ -4538,17 +4542,22 @@
    :codeowners true
    :api #{metabase-enterprise.http-actions.init}
    :uses #{actions
+           events
            premium-features
            util
-           enterprise/http-request}}
+           enterprise/http-request}
+   :model-imports #{:model/HttpService}}
 
   enterprise/http-request
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-request.core
+   :api #{metabase-enterprise.http-request.api
+          metabase-enterprise.http-request.core
           metabase-enterprise.http-request.init
           metabase-enterprise.http-request.schema}
-   :uses #{app-db
+   :uses #{api
+           app-db
+           dependencies
            events
            lib
            lib.schema
@@ -4559,9 +4568,11 @@
            settings
            startup
            system
+           users.schema
            users.tenants
            util
-           enterprise/sso}}
+           enterprise/sso}
+   :model-exports #{:model/HttpRequestSecret :model/HttpRequestVariable :model/HttpService}}
 
   enterprise/library
   {:team "UX West"

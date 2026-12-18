@@ -10,6 +10,7 @@
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.http-request.schema]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
@@ -65,7 +66,10 @@
    :segment-test   [:name :description :created_at :creator :creator_id :last_run :segment_id :segment]
    :measure-test   [:name :description :created_at :creator :creator_id :last_run :measure_id :measure]
    :action-test    [:name :description :created_at :creator :creator_id :last_run :action_id :action]
-   :test-fixture   [:name :created_at :creator :creator_id]})
+   :test-fixture   [:name :created_at :creator :creator_id]
+   :http-action-secret   [:name :created_at]
+   :http-action-variable [:name :created_at]
+   :http-action-service  [:name :created_at]})
 
 (mr/def ::data-value
   :metabase.util.malli/value)
@@ -83,7 +87,7 @@
   [:map-of
    [:enum :table :snippet :transform :dashboard :document :sandbox :segment :question :model :metric :measure :action
     :data-app :transform-test :question-test :model-test :metric-test :segment-test :measure-test :action-test
-    :test-fixture]
+    :test-fixture :http-action-service]
    ::deps.dependency-types/entity-id])
 
 (mr/def ::dependent-error
@@ -212,6 +216,27 @@
 (mr/def ::action-test-entity    "An action test node."   (data-testing-entity :action-test))
 (mr/def ::test-fixture-entity   "A test fixture node."   (data-testing-entity :test-fixture))
 
+(mr/def ::http-action-secret-entity
+  [:merge ::base-entity
+   [:map
+    [:id   ms/PositiveInt]
+    [:type [:= :http-action-secret]]
+    [:data (fields-for :http-action-secret)]]])
+
+(mr/def ::http-action-variable-entity
+  [:merge ::base-entity
+   [:map
+    [:id   ms/PositiveInt]
+    [:type [:= :http-action-variable]]
+    [:data (fields-for :http-action-variable)]]])
+
+(mr/def ::http-action-service-entity
+  [:merge ::base-entity
+   [:map
+    [:id   ms/PositiveInt]
+    [:type [:= :http-action-service]]
+    [:data (fields-for :http-action-service)]]])
+
 (mr/def ::entity
   [:multi {:dispatch :type}
    [:table          [:ref ::table-entity]]
@@ -230,7 +255,10 @@
    [:segment-test   [:ref ::segment-test-entity]]
    [:measure-test   [:ref ::measure-test-entity]]
    [:action-test    [:ref ::action-test-entity]]
-   [:test-fixture   [:ref ::test-fixture-entity]]])
+   [:test-fixture   [:ref ::test-fixture-entity]]
+   [:http-action-secret   [:ref ::http-action-secret-entity]]
+   [:http-action-variable [:ref ::http-action-variable-entity]]
+   [:http-action-service  [:ref ::http-action-service-entity]]])
 
 (mr/def ::entity-data
   "The `:data` of an `::entity` as the helpers that filter and sort entities read it: the keys of `entity-keys`, each
@@ -267,7 +295,9 @@
    ::actions.schema/action
    :metabase.data-apps.schema/data-app
    ::data-testing.schema/saved-test.graph-node
-   ::data-testing.schema/test-fixture.graph-node])
+   ::data-testing.schema/test-fixture.graph-node
+   :metabase-enterprise.http-request.schema/secret
+   :metabase-enterprise.http-request.schema/variable])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -312,7 +342,11 @@
    :segment-test   [:id :name :description :created_at :creator_id :segment_id]
    :measure-test   [:id :name :description :created_at :creator_id :measure_id]
    :action-test    [:id :name :description :created_at :creator_id :action_id]
-   :test-fixture   [:id :name :created_at :creator_id]})
+   :test-fixture   [:id :name :created_at :creator_id]
+   ;; never a secret's value
+   :http-action-secret   [:id :name :created_at]
+   :http-action-variable [:id :name :created_at]
+   :http-action-service  [:id :name :created_at]})
 
 (mr/def ::include-archived-items
   [:enum :exclude :all :only])
@@ -501,7 +535,8 @@
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
-    :test-fixture (t2/hydrate entities :creator)))
+    :test-fixture (t2/hydrate entities :creator)
+    (:http-action-secret :http-action-variable :http-action-service) entities))
 
 (mu/defn- hydrate-entities :- [:sequential Entity]
   "`entities` of the entity type `entity-type`, hydrated with what the dependency graph responses show."
@@ -549,18 +584,27 @@
                          [:to_entity_type ::deps.dependency-types/dependency-types]
                          [:to_entity_id ::deps.dependency-types/entity-id]]]]])
 
+(mu/defn- compute-pending-dependencies! :- :nil
+  "Compute the dependencies awaiting computation on a node whose scheduler is disabled, and, for a service, secret or
+  variable, those of the HTTP actions and services on any node: the lists of them read their users right after a write."
+  [entity-type :- ::deps.dependency-types/dependency-types]
+  (task.dependency/drain-unless-scheduled!)
+  (when (#{:http-action-secret :http-action-variable :http-action-service} entity-type)
+    (task.dependency/compute-pending-http-actions!)))
+
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
   depends on the node type), and a map :dependents_count of the number of its direct dependents per entity type, with
   cards, and card tests, split by card type. Each edge is a :model/Dependency. On a node whose scheduler is disabled,
-  the dependencies awaiting computation are computed first."
+  the dependencies awaiting computation are computed first, and for a service, secret or variable, those of the HTTP
+  actions and services on any node."
   [_route-params
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
                          [:type {:optional true} ::deps.dependency-types/dependency-types]]]
   (api/read-check (dependencies.db/entity type id))
-  (task.dependency/drain-unless-scheduled!)
+  (compute-pending-dependencies! type)
   (let [starting-nodes [[type id]]
         upstream-graph (readable-graph-dependencies {:include-archived-items :all})
         downstream-graph (graph/cached-graph (readable-graph-dependents))
@@ -684,7 +728,8 @@
    - `sort-column`: Column to sort by - name, location, or view-count (default: name)
    - `sort-direction`: Sort direction - asc or desc (default: asc)
 
-   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first."
+   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first, and for a
+   service, secret or variable, those of the HTTP actions and services on any node."
   [_route-params
    {:keys [id type dependent-types dependent-card-types dependent-card-test-types broken
            query include-personal-collections sort-column sort-direction]
@@ -692,7 +737,7 @@
          sort-column :name
          sort-direction :asc}} :- dependents-args]
   (api/read-check (dependencies.db/entity type id))
-  (task.dependency/drain-unless-scheduled!)
+  (compute-pending-dependencies! type)
   (let [dep-types-set (cond
                         (nil? dependent-types) deps.dependency-types/dependency-types
                         (sequential? dependent-types) (set dependent-types)
