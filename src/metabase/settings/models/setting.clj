@@ -780,7 +780,9 @@
                    "Assuming Setting already exists in DB and updating existing value.")
          (update-setting! setting-name new-value))))
 
-(defn- obfuscated-value? [v]
+(defn obfuscated-value?
+  "Whether the client supplied a masked setting value."
+  [v]
   (when (seq v)
     (boolean (re-matches #"^\*{10}.{2}$" v))))
 
