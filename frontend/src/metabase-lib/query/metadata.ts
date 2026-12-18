@@ -295,10 +295,6 @@ export function columnUniqueKey(column: ColumnMetadata): ColumnUniqueKey {
   return ML.column_unique_key(column);
 }
 
-export function isColumnUniqueKey(value: unknown): value is ColumnUniqueKey {
-  return ML.column_unique_key_QMARK_(value);
-}
-
 export function isColumnMetadata(arg: unknown): arg is ColumnMetadata {
   return ML.column_metadata_QMARK_(arg);
 }

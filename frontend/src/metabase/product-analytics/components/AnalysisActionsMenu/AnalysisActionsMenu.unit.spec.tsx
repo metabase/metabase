@@ -59,11 +59,11 @@ import { createMockAnalysisCard } from "../../test-utils";
 
 import { AnalysisActionsMenu } from "./AnalysisActionsMenu";
 
-const BASE_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+const EVENT_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
 
-const BASE_QUERY_WITHOUT_ACCESS = Lib.fromJsQuery(
+const EVENT_QUERY_WITHOUT_ACCESS = Lib.fromJsQuery(
   createMetadataProvider({ metadata: createMockMetadata({}) }),
-  Lib.toJsQuery(BASE_QUERY),
+  Lib.toJsQuery(EVENT_QUERY),
 );
 
 const ROOT_COLLECTION = createMockCollection({
@@ -87,7 +87,7 @@ const createResult = (
           name: "Weekly habit",
           display,
           visualization_settings: {},
-          dataset_query: Lib.toJsQuery(BASE_QUERY),
+          dataset_query: Lib.toJsQuery(EVENT_QUERY),
         },
         data: dataset.data,
       },
@@ -103,7 +103,7 @@ const LoadedCardMenu = ({ id }: { id: CardId }) => {
       savedCard={card}
       rawSeries={null}
       dataset={undefined}
-      baseQuery={BASE_QUERY}
+      eventQuery={EVENT_QUERY}
       canRevert
       onReverted={jest.fn()}
     />
@@ -116,7 +116,7 @@ type SetupOpts = {
   hasResult?: boolean;
   display?: CardDisplayType;
   downloadPerms?: DownloadPermission;
-  baseQuery?: Lib.Query;
+  eventQuery?: Lib.Query;
   isAdmin?: boolean;
   isPublicSharingEnabled?: boolean;
   bookmarks?: Bookmark[];
@@ -129,7 +129,7 @@ const setup = ({
   hasResult = true,
   display,
   downloadPerms,
-  baseQuery = BASE_QUERY,
+  eventQuery = EVENT_QUERY,
   isAdmin = false,
   isPublicSharingEnabled = false,
   bookmarks = [],
@@ -174,7 +174,7 @@ const setup = ({
               savedCard={card}
               rawSeries={result?.rawSeries ?? null}
               dataset={result?.dataset}
-              baseQuery={baseQuery}
+              eventQuery={eventQuery}
               canRevert
               onReverted={jest.fn()}
             />
@@ -337,7 +337,7 @@ describe("AnalysisActionsMenu", () => {
     it("can't be duplicated by a user who can't query the event table", async () => {
       setup({
         card: createMockAnalysisCard(),
-        baseQuery: BASE_QUERY_WITHOUT_ACCESS,
+        eventQuery: EVENT_QUERY_WITHOUT_ACCESS,
       });
       await openMenu();
 

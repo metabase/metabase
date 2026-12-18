@@ -7,8 +7,8 @@ import { Flex } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type { SegmentId } from "metabase-types/api";
 
-import { addSegmentFilter } from "../base-query";
 import { useSegmentDropTarget } from "../segment-drag";
+import { addSegmentFilter } from "../segments";
 
 import { AddFilterButton } from "./AddFilterButton";
 import S from "./FilterPills.module.css";

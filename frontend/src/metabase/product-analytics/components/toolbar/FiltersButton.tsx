@@ -5,8 +5,8 @@ import { Badge, Button, Icon, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { SegmentId } from "metabase-types/api";
 
-import { addSegmentFilter } from "../../base-query";
 import { useSegmentDropTarget } from "../../segment-drag";
+import { addSegmentFilter } from "../../segments";
 import { AddFilterPopover } from "../AddFilterPopover";
 import D from "../SegmentDropTarget.module.css";
 

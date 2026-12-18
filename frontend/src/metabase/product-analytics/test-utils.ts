@@ -1,6 +1,7 @@
 import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
@@ -9,9 +10,9 @@ import type {
   Card,
   DatabaseFeature,
   DatetimeUnit,
-  JsBreakoutClause,
+  JsProductAnalysis,
   RowValue,
-  Table,
+  TableId,
 } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
@@ -28,10 +29,9 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { computeAnalysisSettings } from "./analyses/config";
-import { getAnalysisState } from "./analysis-state";
 import { findReturnedColumn } from "./columns";
 import { getClickedDrill } from "./drills/drill";
+import { createNewAnalysis } from "./new-analysis";
 
 /** The sample database's Orders table, set up as an event table. */
 export const ORDERS_EVENT_TABLE = createOrdersTable({
@@ -40,6 +40,21 @@ export const ORDERS_EVENT_TABLE = createOrdersTable({
     "columns.timestamp": "CREATED_AT",
     "columns.person": "USER_ID",
   },
+});
+
+/** The sample database, with `ORDERS_EVENT_TABLE` as its Orders table. */
+export const EVENTS_PROVIDER = createMetadataProvider({
+  metadata: createMockMetadata({
+    databases: [
+      createSampleDatabase({
+        tables: [
+          ORDERS_EVENT_TABLE,
+          createPeopleTable(),
+          createProductsTable(),
+        ],
+      }),
+    ],
+  }),
 });
 
 /** A segment of the sample database's Orders table. */
@@ -82,8 +97,20 @@ export const SEGMENTS_PROVIDER = createMetadataProvider({
 /** What a database needs to run a Cohorts analysis. The mock databases lack it. */
 export const COHORTS_DATABASE_FEATURES: DatabaseFeature[] = [
   ...COMMON_DATABASE_FEATURES,
-  ...Lib.productAnalyticsRequiredFeatures("cohorts"),
+  ...LibAnalysis.requiredFeatures("cohorts"),
 ];
+
+/** A query on the table with nothing added. Throws when the table isn't in the metadata provider. */
+export const getTableQuery = (
+  metadataProvider: Lib.MetadataProvider,
+  tableId: TableId,
+): Lib.Query => {
+  const tableMetadata = Lib.tableOrCardMetadata(metadataProvider, tableId);
+  if (tableMetadata === null) {
+    throw new Error(`No metadata for table ${tableId}`);
+  }
+  return Lib.queryFromTableOrCardMetadata(metadataProvider, tableMetadata);
+};
 
 /** The unique key of the column `query` returns with this name. */
 export function getColumnUniqueKey(
@@ -94,14 +121,14 @@ export function getColumnUniqueKey(
 }
 
 /**
- * A stored breakout by the column `query` can break out by with this long
- * name, like "Product → Category", in `temporalUnit` if given.
+ * A breakout by the column `query` can break out by with this long name, like
+ * "Product → Category", in `temporalUnit` if given.
  */
-export function getJsBreakout(
+export function getBreakoutClause(
   query: Lib.Query,
   longDisplayName: string,
   temporalUnit?: DatetimeUnit,
-): JsBreakoutClause {
+): Lib.BreakoutClause {
   const column = checkNotNull(
     Lib.breakoutableColumns(query, -1).find(
       (column) =>
@@ -121,29 +148,62 @@ export function getJsBreakout(
     bucket !== undefined ? Lib.withTemporalBucket(column, bucket) : column,
   );
   const [clause] = Lib.breakouts(queryWithBreakout, -1);
-  return Lib.toJsBreakoutClause(checkNotNull(clause));
+  return checkNotNull(clause);
 }
 
-/**
- * The query of a Habit analysis of an event table, with default settings and
- * `breakout`.
- */
-export function getHabitQuery(
-  table: Table,
+/** A new Habit analysis of an event table, with `changes`. */
+export function createHabitAnalysis(
+  tableId: TableId,
   metadataProvider: Lib.MetadataProvider,
-  breakout: JsBreakoutClause | null = null,
-): Lib.Query {
-  const settings = computeAnalysisSettings(
-    "habit",
-    { table, metadataProvider },
-    { breakout },
+  changes: LibAnalysis.AnalysisChanges = {},
+): LibAnalysis.Analysis {
+  return LibAnalysis.updateAnalysis(
+    createNewAnalysis("habit", tableId, metadataProvider),
+    changes,
   );
-  return Lib.buildProductAnalyticsQuery(
-    getAnalysisState({
-      kind: "habit",
-      settings,
-      baseQuery: Lib.fromJsQuery(metadataProvider, settings.base_query),
-    }),
+}
+
+/** The display info of a Habit analysis. Throws for another kind. */
+export function getHabitInfo(
+  analysis: LibAnalysis.Analysis,
+): LibAnalysis.HabitAnalysisDisplayInfo {
+  const info = LibAnalysis.displayInfo(analysis);
+  if (info.kind !== "habit") {
+    throw new Error(`Not a Habit analysis: ${info.kind}`);
+  }
+  return info;
+}
+
+/** The display info of a Cohorts analysis. Throws for another kind. */
+export function getCohortsInfo(
+  analysis: LibAnalysis.Analysis,
+): LibAnalysis.CohortsAnalysisDisplayInfo {
+  const info = LibAnalysis.displayInfo(analysis);
+  if (info.kind !== "cohorts") {
+    throw new Error(`Not a Cohorts analysis: ${info.kind}`);
+  }
+  return info;
+}
+
+/** `createHabitAnalysis` as JSON, as a saved card holds it. */
+export function createJsHabitAnalysis(
+  tableId: TableId,
+  metadataProvider: Lib.MetadataProvider,
+  changes: LibAnalysis.AnalysisChanges = {},
+): JsProductAnalysis {
+  return LibAnalysis.toJsAnalysis(
+    createHabitAnalysis(tableId, metadataProvider, changes),
+  );
+}
+
+/** The query of `createHabitAnalysis`. */
+export function getHabitQuery(
+  tableId: TableId,
+  metadataProvider: Lib.MetadataProvider,
+  changes: LibAnalysis.AnalysisChanges = {},
+): Lib.Query {
+  return LibAnalysis.buildQuery(
+    createHabitAnalysis(tableId, metadataProvider, changes),
   );
 }
 
@@ -155,7 +215,7 @@ export function getHabitDrill(
   habitQuery: Lib.Query,
   periods: RowValue,
   group?: RowValue,
-): Lib.AnalysisDrill {
+): LibAnalysis.AnalysisDrill {
   const dimensions = [
     { column: createMockColumn({ name: "periods" }), value: periods },
   ];

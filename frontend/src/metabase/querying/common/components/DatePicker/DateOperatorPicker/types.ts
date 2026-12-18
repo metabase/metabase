@@ -1,7 +1,7 @@
 import type {
   DatePickerOperator,
   RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 
 export type OptionType =
   | "none"

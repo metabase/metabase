@@ -3,11 +3,11 @@ import {
   type ClickObject,
   isCustomClickAction,
 } from "metabase/visualizations/types";
-import type * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type { AnalysisDrill } from "metabase-lib/analysis";
 import { createMockColumn } from "metabase-types/api/mocks";
 
 import {
+  EVENTS_PROVIDER,
   ORDERS_EVENT_TABLE,
   getHabitDrill,
   getHabitQuery,
@@ -15,7 +15,7 @@ import {
 
 import { getDrillMode } from "./drill-mode";
 
-const QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
+const QUERY = getHabitQuery(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER);
 
 const PEOPLE_COLUMN = createMockColumn({ name: "people" });
 
@@ -28,7 +28,7 @@ const BAR_CLICK: ClickObject = {
 const BAR_DRILL = getHabitDrill(QUERY, 6);
 
 const setup = () => {
-  const onDrill = jest.fn<void, [Lib.AnalysisDrill]>();
+  const onDrill = jest.fn<void, [AnalysisDrill]>();
   const mode = getDrillMode({ query: QUERY, onDrill });
   return { mode, onDrill };
 };

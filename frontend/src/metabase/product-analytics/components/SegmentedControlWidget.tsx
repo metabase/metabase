@@ -1,5 +1,6 @@
 import { SegmentedControl, type SegmentedControlItem } from "metabase/ui";
-import { getChartSettingLabelId } from "metabase/visualizations/components/settings/get-chart-setting-label-id";
+
+import { getSetupSettingLabelId } from "./SetupSetting";
 
 type SegmentedControlWidgetProps<Value extends string> = {
   id: string;
@@ -16,7 +17,7 @@ export const SegmentedControlWidget = <Value extends string>({
   data,
 }: SegmentedControlWidgetProps<Value>) => (
   <SegmentedControl
-    aria-labelledby={getChartSettingLabelId(id)}
+    aria-labelledby={getSetupSettingLabelId(id)}
     value={value}
     data={data}
     fullWidth

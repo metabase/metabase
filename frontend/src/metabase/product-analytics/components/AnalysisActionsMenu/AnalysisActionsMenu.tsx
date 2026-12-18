@@ -20,7 +20,8 @@ type AnalysisActionsMenuProps = {
   savedCard: Card | undefined;
   rawSeries: RawSeries | null;
   dataset: Dataset | undefined;
-  baseQuery: Lib.Query | undefined;
+  /** The event table's query, once it's known. */
+  eventQuery: Lib.Query | undefined;
   canRevert: boolean;
   onReverted: () => void;
 };
@@ -29,7 +30,7 @@ export const AnalysisActionsMenu = ({
   savedCard,
   rawSeries,
   dataset,
-  baseQuery,
+  eventQuery,
   canRevert,
   onReverted,
 }: AnalysisActionsMenuProps) => {
@@ -102,7 +103,7 @@ export const AnalysisActionsMenu = ({
               {activeCard !== undefined && (
                 <ManageMenuItems
                   card={activeCard}
-                  baseQuery={baseQuery}
+                  eventQuery={eventQuery}
                   onOpenModal={setModal}
                 />
               )}

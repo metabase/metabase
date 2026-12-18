@@ -6,7 +6,7 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { checkNotNull } from "metabase/utils/types";
-import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import type {
   DatabaseFeature,
   EventTableSettings,
@@ -81,7 +81,7 @@ function setup({
   eventSettings = null,
   entityType = TABLE.entity_type,
   canWrite = true,
-  databaseFeatures = Lib.productAnalyticsRequiredFeatures("habit"),
+  databaseFeatures = LibAnalysis.requiredFeatures("habit"),
 }: SetupOpts = {}) {
   const table = {
     ...TABLE,
@@ -342,7 +342,7 @@ describe("EventSettings", () => {
   it("offers a kind of analysis that the table's database can run", async () => {
     setup({
       eventSettings: SET_UP_SETTINGS,
-      databaseFeatures: Lib.productAnalyticsRequiredFeatures("cohorts"),
+      databaseFeatures: LibAnalysis.requiredFeatures("cohorts"),
     });
 
     await userEvent.click(screen.getByRole("button", { name: /New analysis/ }));

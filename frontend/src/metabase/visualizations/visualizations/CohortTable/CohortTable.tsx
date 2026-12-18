@@ -66,8 +66,8 @@ const CohortTableComponent = ({
 };
 
 const getCohortSettings = (settings: VisualizationProps["settings"]) =>
-  // The computed settings are typed loosely. The definition gives each of the
-  // cohort keys a default and checks its stored value.
+  // The computed settings are typed loosely, but the definition's type requires
+  // a default and a check of the stored value for every one of these.
   settings as CohortTableSettings;
 
 type CohortGridViewProps = Pick<

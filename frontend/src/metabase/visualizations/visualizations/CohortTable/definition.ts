@@ -3,13 +3,13 @@ import { t } from "ttag";
 
 import { color } from "metabase/ui/colors";
 import {
-  type CompleteSettingDefinitions,
+  type SeriesSettingDefinition,
   type VisualizationDefinition,
   columnSettings,
   getDefaultSize,
   getMinSize,
 } from "metabase/viz-core";
-import type { DatasetColumn, Series } from "metabase-types/api";
+import type { DatasetColumn } from "metabase-types/api";
 import { isOneOf } from "metabase-types/guards";
 
 import {
@@ -44,10 +44,17 @@ const isColor = (value: unknown): value is string => {
   }
 };
 
-const COHORT_TABLE_SETTINGS: CompleteSettingDefinitions<
-  Series,
-  CohortTableSettings
-> = {
+/**
+ * Every setting has to check its stored value and have a default, so that the
+ * computed `CohortTableSettings` always has all of them.
+ */
+type CohortTableSettingDefinitions = Record<
+  keyof CohortTableSettings,
+  SeriesSettingDefinition &
+    Required<Pick<SeriesSettingDefinition, "getDefault" | "isValid">>
+>;
+
+const COHORT_TABLE_SETTINGS: CohortTableSettingDefinitions = {
   "cohort.value_format": {
     getSection: () => t`Display`,
     get title() {

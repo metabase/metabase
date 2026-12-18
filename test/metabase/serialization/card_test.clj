@@ -147,7 +147,8 @@
         column (fn [column-name] (m/find-first (comp #{column-name} :name) (lib/returned-columns base)))]
     {:kind              :habit
      :base-query        base
-     :date-range        "past100years"
+     :date-range        (lib/time-interval (column "CREATED_AT") -100 :year)
+     :counting          :person
      :columns.person    (lib.metadata.column/column-unique-key (column "USER_ID"))
      :columns.timestamp (lib.metadata.column/column-unique-key (column "CREATED_AT"))
      :habit.active      {:name "big" :conditions [(lib/> (column "TOTAL") 100)]}
@@ -187,11 +188,12 @@
             exported (extract-one :model/Card card)]
         (is (=? {:base-query   {:database db-name
                                 :stages   [{:source-table orders}]}
+                 :date-range   [:time-interval {} [:field {} (conj orders "CREATED_AT")] -100 :year]
                  :habit.active {:conditions [[:> {} [:field {} (conj orders "TOTAL")] 100]]}
                  :breakout     [:field {} (conj orders "PRODUCT_ID")]}
                 (:product_analysis exported)))
-        (testing "the only integer in the exported analysis is the literal of its condition"
-          (is (= #{100} (integers (:product_analysis exported)))))
+        (testing "the only integers in the exported analysis are the literals of its date range and condition"
+          (is (= #{-100 100} (integers (:product_analysis exported)))))
         (serialization/load :model/Card [exported])
         (let [loaded (t2/select-one :model/Card :id card-id)]
           (is (= (without-uuids (:product_analysis card))
@@ -211,11 +213,13 @@
                     {:database (constantly 1)
                      :table    (fn [table-ref] (when (= orders table-ref) 2))
                      :field    (fn [field-ref] ({(conj orders "TOTAL")      3
-                                                 (conj orders "PRODUCT_ID") 4} field-ref))})
+                                                 (conj orders "PRODUCT_ID") 4
+                                                 (conj orders "CREATED_AT") 5} field-ref))})
           [imported] ((:import queries.serialization/product-analysis-transform) store nil [exported] {})]
       (is (=? {:kind         :habit
                :base-query   {:database 1
                               :stages   [{:source-table 2}]}
+               :date-range   [:time-interval {:lib/uuid string?} [:field {:lib/uuid string?} 5] -100 :year]
                :habit.active {:conditions [[:> {:lib/uuid string?} [:field {:lib/uuid string?} 3] 100]]}
                :breakout     [:field {:lib/uuid string?} 4]}
               imported)))))
@@ -227,7 +231,8 @@
           column     (fn [column-name] (m/find-first (comp #{column-name} :name) (lib/returned-columns base)))
           analysis   {:kind                :cohorts
                       :base-query          base
-                      :date-range          "past100years"
+                      :date-range          (lib/time-interval (column "CREATED_AT") -100 :year)
+                      :counting            :person
                       :columns.person      (lib.metadata.column/column-unique-key (column "USER_ID"))
                       :columns.timestamp   (lib.metadata.column/column-unique-key (column "CREATED_AT"))
                       :cohorts.start       {:name "big" :conditions [(lib/> (column "TOTAL") 100)]}
@@ -239,12 +244,14 @@
           exported   (export-analysis analysis)
           [imported] ((:import queries.serialization/product-analysis-transform)
                       serialization/app-db-store nil [exported] {})]
-      (is (=? {:cohorts.start  {:conditions [[:> {} [:field {} (conj orders "TOTAL")] 100]]}
+      (is (=? {:date-range     [:time-interval {} [:field {} (conj orders "CREATED_AT")] -100 :year]
+               :cohorts.start  {:conditions [[:> {} [:field {} (conj orders "TOTAL")] 100]]}
                :cohorts.return {:conditions [[:> {} [:field {} (conj orders "QUANTITY")] 2]]}}
               exported))
-      (testing "the only integers in the exported analysis are the literals of its conditions"
-        (is (= #{100 2} (integers exported))))
+      (testing "the only integers in the exported analysis are the literals of its date range and conditions"
+        (is (= #{-100 100 2} (integers exported))))
       (is (=? {:kind                :cohorts
+               :date-range          [:time-interval {} [:field {} (mt/id :orders :created_at)] -100 :year]
                :cohorts.start       {:conditions [[:> {} [:field {} (mt/id :orders :total)] 100]]}
                :cohorts.return      {:conditions [[:> {} [:field {} (mt/id :orders :quantity)] 2]]}
                :cohorts.return-rule :or-later
@@ -273,6 +280,7 @@
 (deftest product-analysis-dependencies-test
   (testing "a Card depends on the Tables and Fields its product analysis reads"
     (is (= #{[:model/Table (mt/id :orders)]
+             [:model/Field (mt/id :orders :created_at)]
              [:model/Field (mt/id :orders :total)]
              [:model/Field (mt/id :orders :product_id)]}
            (->> (queries.serialization/export-dependencies [{:product_analysis (orders-habit-analysis)}])

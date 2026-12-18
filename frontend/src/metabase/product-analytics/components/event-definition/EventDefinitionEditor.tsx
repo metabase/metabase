@@ -5,11 +5,11 @@ import { t } from "ttag";
 import { EditableText } from "metabase/common/components/EditableText";
 import { Box, Button, Stack } from "metabase/ui";
 import * as Lib from "metabase-lib";
+import type { AnalysisEvent } from "metabase-lib/analysis";
 
 import {
-  type EventDefinition,
+  addEventConditions,
   getConditionsName,
-  getEventQuery,
   getQueryEventDefinition,
 } from "../../event-definition";
 import { useClickOutsideFirst } from "../../use-click-outside-first";
@@ -19,11 +19,11 @@ const STAGE_INDEX = -1;
 
 type EventDefinitionEditorProps = {
   /** The event to edit, or `null` to define a new one. */
-  value: EventDefinition | null;
+  value: AnalysisEvent | null;
   /** The event table's query, which the conditions filter. */
-  tableQuery: Lib.Query;
+  eventQuery: Lib.Query;
   onCancel: () => void;
-  onSubmit: (value: EventDefinition) => void;
+  onSubmit: (value: AnalysisEvent) => void;
 };
 
 /**
@@ -34,12 +34,12 @@ type EventDefinitionEditorProps = {
  */
 export const EventDefinitionEditor = ({
   value,
-  tableQuery,
+  eventQuery,
   onCancel,
   onSubmit,
 }: EventDefinitionEditorProps) => {
   const [query, setQuery] = useState(() =>
-    value !== null ? getEventQuery(tableQuery, value) : tableQuery,
+    value !== null ? addEventConditions(eventQuery, value) : eventQuery,
   );
   const [customName, setCustomName] = useState(value?.name ?? null);
   // The name as typed, which EditableText only commits on blur. Enter is

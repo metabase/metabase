@@ -1,7 +1,7 @@
 import { createMockMetadata } from "__support__/metadata";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { ProductAnalysis } from "metabase-types/api";
+import type { JsProductAnalysis } from "metabase-types/api";
 import {
   createMockColumn,
   createMockDatasetData,
@@ -409,7 +409,7 @@ describe("Question", () => {
       });
 
       it("changing the product analysis makes the question dirty", () => {
-        const getQuestion = (analysis: ProductAnalysis) =>
+        const getQuestion = (analysis: JsProductAnalysis) =>
           new Question(
             { ...orders_count_card, product_analysis: analysis },
             metadata,

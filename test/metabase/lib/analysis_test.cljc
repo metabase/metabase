@@ -3,6 +3,7 @@
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [deftest is testing]]
    [clojure.walk :as walk]
+   [malli.error :as me]
    [medley.core :as m]
    [metabase.lib.analysis :as analysis]
    [metabase.lib.core :as lib]
@@ -130,7 +131,7 @@
         (is (=? {:stages [{:expressions [[:= {:lib/expression-name "habit.active"} some? "Widget"]]
                            :filters     [[:expression {} "habit.active"]]}
                           {}]}
-                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis-state state))))))
+                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis state))))))
     (testing "without an active event, every event counts"
       (is (=? {:stages [{:expressions (symbol "nil #_\"key is not present.\"")
                          :filters     (symbol "nil #_\"key is not present.\"")}
@@ -171,7 +172,7 @@
                        ->json
                        (assoc "base_query" base))]
         (is (=? {:stages [{} {:filters [[:= {} [:field {} "periods"] 6]]}]}
-                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis-state state))))))
+                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis state))))))
     (testing "a drill whose column isn't one the actors have"
       ;; "people" only exists in the chart's final stage, not in the actors-query's.
       (let [people-key (column/column-unique-key (result-cols "people"))]
@@ -573,7 +574,7 @@
                        (assoc "base_query" (cohorts-orders-query)
                               "cohorts.return_rule" "or-later"))]
         (is (=? or-later
-                (plan (lib.normalize/normalize ::analysis/analysis-state state))))))
+                (plan (lib.normalize/normalize ::analysis/analysis state))))))
     (testing "an unknown rule"
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"unsupported return rule"
                             (analysis/->mbql (assoc (make-cohorts-analysis) :cohorts.return-rule :never)))))))
@@ -605,7 +606,7 @@
                             (analysis/->mbql (drill [{:column (column/column-unique-key (result-cols "retained"))
                                                       :value  3}])))))))
 
-(deftest ^:parallel date-range-test
+(deftest ^:parallel date-range-filter-test
   (let [created-at (meta/field-metadata :orders :created-at)
         date-range (lib/time-interval created-at -30 :day)
         in-range   [:time-interval {} [:field {} (meta/id :orders :created-at)] -30 :day]]
@@ -680,3 +681,153 @@
       (is (nil? (bounds (lib/< created-at "2024-01-01"))))
       (is (nil? (bounds (lib/exclude-date-filter-clause :!= created-at :day-of-week [6 7]))))
       (is (nil? (bounds (lib/> (meta/field-metadata :orders :total) 100)))))))
+
+(deftest ^:parallel date-range-test
+  (let [{:keys [base-query] :as analysis} (make-analysis)
+        created-at (filterable-column base-query "CREATED_AT")
+        created-at-ref [:field {} (meta/id :orders :created-at)]
+        first-filters  (fn [date-range]
+                         (-> (analysis/->mbql (assoc analysis :date-range date-range)) :stages first :filters))]
+    (testing "the date range keeps the events in it"
+      (is (=? [[:time-interval {} created-at-ref -30 :day]]
+              (first-filters (lib/time-interval created-at -30 :day))))
+      (is (=? [[:between {} created-at-ref "2024-01-01" "2024-01-31"]]
+              (first-filters (lib/between created-at "2024-01-01" "2024-01-31")))))
+    (testing "the date range keeps its options, offsets, temporal unit and values as they are"
+      (is (=? [[:time-interval {:include-current true} created-at-ref :current :month]]
+              (first-filters (lib/update-options (lib/time-interval created-at :current :month)
+                                                 assoc :include-current true))))
+      (is (=? [[:relative-time-interval {} created-at-ref -30 :day -1 :year]]
+              (first-filters (lib/relative-time-interval created-at -30 :day -1 :year))))
+      (is (=? [[:> {} [:field {:temporal-unit :month} (meta/id :orders :created-at)] "2024-01-01"]]
+              (first-filters (lib/> (lib/with-temporal-bucket created-at :month) "2024-01-01"))))
+      (is (=? [[:between {} [:field {:temporal-unit :minute} (meta/id :orders :created-at)]
+                "2024-01-01T10:30:00" "2024-01-31T12:00:00"]]
+              (first-filters (lib/between (lib/with-temporal-bucket created-at :minute)
+                                          "2024-01-01T10:30:00" "2024-01-31T12:00:00")))))
+    (testing "a date range whose field ref has no types, as an API client may write it"
+      (is (=? [[:time-interval {} created-at-ref -30 :day]]
+              (first-filters (lib.normalize/normalize ::lib.schema.expression/boolean
+                                                      ["time-interval" {} ["field" {} (meta/id :orders :created-at)]
+                                                       -30 "day"])))))
+    (testing "the date range is on the event time column, whichever column it names"
+      (let [people  (lib/query habit-metadata-provider (lib.metadata/table habit-metadata-provider (meta/id :people)))
+            columns (m/index-by :name (lib/returned-columns people))]
+        (is (=? {:stages [{:filters [[:time-interval {} [:field {} (meta/id :people :created-at)] -30 :day]]}
+                          {}]}
+                (analysis/->mbql (assoc analysis
+                                        :base-query        people
+                                        :columns.person    (column/column-unique-key (columns "ID"))
+                                        :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+                                        :date-range        (lib/time-interval (columns "BIRTH_DATE") -30 :day)))))
+        (testing "in Cohorts too, which also reads the range's bounds"
+          (let [people  (lib/query cohorts-metadata-provider
+                                   (lib.metadata/table cohorts-metadata-provider (meta/id :people)))
+                columns (m/index-by :name (lib/returned-columns people))]
+            (is (=? {:ctes   [{:query {:stages [{:filters [[:time-interval {}
+                                                            [:field {} (meta/id :people :created-at)] -30 :day]]}
+                                                some?]}}]
+                     :stages [{:joins absent} some? some? some?]}
+                    (analysis/->mbql (assoc (make-cohorts-analysis)
+                                            :base-query        people
+                                            :columns.person    (column/column-unique-key (columns "ID"))
+                                            :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+                                            :date-range        (lib/time-interval (columns "BIRTH_DATE") -30 :day)))))))))))
+
+(defn- validation-error!
+  "The data of the error [[analysis/validate!]] throws for `analysis`, or nil when it's valid."
+  [analysis]
+  (try
+    (analysis/validate! analysis)
+    nil
+    (catch #?(:clj clojure.lang.ExceptionInfo :cljs ExceptionInfo) e
+      (ex-data e))))
+
+(deftest ^:synchronized validate-date-range-test
+  (let [{:keys [base-query] :as analysis} (assoc (make-analysis) :counting :person)
+        created-at (filterable-column base-query "CREATED_AT")
+        error      #(validation-error! (assoc analysis :date-range %))]
+    (testing "a date range that a date picker reads is valid"
+      (doseq [date-range [(lib/time-interval created-at -30 :day)
+                          (lib/time-interval created-at :current :month)
+                          (lib/relative-time-interval created-at -30 :day -1 :year)
+                          (lib/between created-at "2024-01-01" "2024-01-31")
+                          (lib/< created-at "2024-01-01")
+                          (lib.normalize/normalize ::lib.schema.expression/boolean
+                                                   ["time-interval" {} ["field" {} (meta/id :orders :created-at)]
+                                                    -30 "day"])]]
+        (is (nil? (error date-range)))))
+    (testing "any other condition isn't a date range"
+      (doseq [date-range [(lib/exclude-date-filter-clause :!= created-at :day-of-week [1 7])
+                          (lib/= (lib/with-temporal-bucket created-at :day) (lib/relative-datetime :current))
+                          (lib/is-null created-at)
+                          (lib/> (filterable-column base-query "TOTAL") 100)
+                          (lib.normalize/normalize ::lib.schema.expression/boolean
+                                                   ["time-interval" {} ["expression" {"base-type" "type/DateTime"} "nope"]
+                                                    -30 "day"])]]
+        (is (=? {:status-code 400} (error date-range)))))
+    (testing "an analysis without a date range isn't valid"
+      (is (=? {:error {:date-range some?}} (validation-error! (dissoc analysis :date-range)))))))
+
+(deftest ^:parallel role-columns-test
+  (doseq [analysis        [(make-analysis) (make-cohorts-analysis)]
+          [role message] {:columns.timestamp #"Couldn't find the Event time column"
+                          :columns.person    #"Couldn't find the Person column"}
+          :let           [analysis (assoc analysis role "column-unique-key-v1$NOT_A_COLUMN")]]
+    (testing (str "a " (:kind analysis) " analysis whose base query lacks " role)
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) message
+                            (analysis/->mbql analysis)))
+      (is (=? {:status-code 400}
+              (try (analysis/->mbql analysis) nil
+                   (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))
+
+(defn- complete
+  "`analysis` with the settings it lacks, which the planner doesn't need."
+  [analysis]
+  (merge (analysis/defaults (:kind analysis))
+         {:date-range (lib/time-interval (filterable-column (:base-query analysis) "CREATED_AT") -30 :day)}
+         analysis))
+
+(deftest ^:parallel defaults-test
+  (doseq [{:keys [kind] :as analysis} [(complete (make-analysis)) (complete (make-cohorts-analysis))]]
+    (testing (str "the defaults of " kind " only lack what depends on the event table")
+      (is (nil? (mr/explain ::analysis/analysis
+                            (merge (analysis/defaults kind)
+                                   (select-keys analysis [:base-query :date-range
+                                                          :columns.person :columns.timestamp]))))))))
+
+(deftest ^:parallel kind-test
+  (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
+        error     (fn [analysis] (me/humanize (mr/explain ::analysis/analysis (normalize analysis))))
+        habit     (complete (make-analysis))
+        cohorts   (complete (make-cohorts-analysis))]
+    (testing "an analysis is read by its kind, sent as a string or a keyword"
+      (doseq [analysis [habit cohorts]
+              kind     [(:kind analysis) (name (:kind analysis))]]
+        (is (=? {:kind (:kind analysis)} (normalize (assoc analysis :kind kind))))
+        (is (nil? (error (assoc analysis :kind kind))))))
+    (testing "an analysis is read by its kind when its keys are strings, as from JS"
+      (is (=? {:kind :habit, :habit.values :percent, :granularity :week}
+              (normalize {"kind" "habit", "habit.values" "percent", "granularity" "week"})))
+      (is (=? {:kind :cohorts, :cohorts.return-rule :or-later, :granularity :month}
+              (normalize {"kind" "cohorts", "cohorts.return_rule" "or-later", "granularity" "month"}))))
+    (testing "an unknown or a missing kind is not an analysis"
+      (is (= ["Invalid analysis :kind"] (error (assoc habit :kind "determination"))))
+      (is (= ["Invalid analysis :kind"] (error (dissoc habit :kind)))))
+    (testing "a kind requires its own settings"
+      (is (=? {:habit.values ["missing required key"]} (error (dissoc habit :habit.values))))
+      (is (=? {:cohorts.return-rule ["missing required key"]} (error (dissoc cohorts :cohorts.return-rule)))))
+    (testing "a setting that no kind has is not accepted"
+      (is (=? {:funnel.steps ["disallowed key"]} (error (assoc habit :funnel.steps [])))))
+    (testing "a setting of another kind is not accepted"
+      (is (=? {:habit.values ["disallowed key"]} (error (assoc cohorts :habit.values "count"))))
+      (is (=? {:cohorts.return-rule ["disallowed key"]} (error (assoc habit :cohorts.return-rule "exactly"))))
+      (testing "nor a granularity or a breakout that the kind doesn't have"
+        (is (=? {:granularity [some?]} (error (assoc habit :granularity "month"))))
+        (is (=? {:granularity [some?]} (error (assoc cohorts :granularity "year"))))
+        (is (=? {:breakout ["disallowed key"]} (error (assoc cohorts :breakout nil))))))
+    (testing "the settings every kind shares are accepted"
+      (doseq [analysis [habit cohorts]]
+        (is (nil? (error (assoc analysis
+                                :display.settings {:graph.show_values true}
+                                :display.colors   {"series" "#EF8C8C"}))))))))

@@ -5,12 +5,13 @@ import type {
   ClickActionsMode,
 } from "metabase/visualizations/types";
 import type * as Lib from "metabase-lib";
+import type * as LibAnalysis from "metabase-lib/analysis";
 
 import { getClickedDrill } from "./drill";
 
 type DrillModeOptions = {
   query: Lib.Query;
-  onDrill: (drill: Lib.AnalysisDrill) => void;
+  onDrill: (drill: LibAnalysis.AnalysisDrill) => void;
 };
 
 export const getDrillMode = ({

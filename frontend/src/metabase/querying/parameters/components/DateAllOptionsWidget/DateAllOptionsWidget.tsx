@@ -2,17 +2,15 @@ import { useMemo } from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
-import { DatePicker } from "metabase/querying/common/components/DatePicker";
-import type {
-  DatePickerOperator,
-  DatePickerShortcut,
-  DatePickerValue,
-  RelativeIntervalDirection,
-} from "metabase/querying/common/types";
 import {
+  type DatePickerOperator,
+  type DatePickerShortcut,
+  type DatePickerValue,
+  type RelativeIntervalDirection,
   deserializeDateParameterValue,
   serializeDateParameterValue,
-} from "metabase/querying/parameters/utils/parsing";
+} from "metabase/date-filters";
+import { DatePicker } from "metabase/querying/common/components/DatePicker";
 import { Button } from "metabase/ui";
 import type { ParameterValueOrArray } from "metabase-types/api";
 

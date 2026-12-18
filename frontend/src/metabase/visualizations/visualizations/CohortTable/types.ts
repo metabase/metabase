@@ -21,6 +21,10 @@ export const COHORT_DENSITIES = ["loose", "compact"] as const;
 
 type CohortDensity = (typeof COHORT_DENSITIES)[number];
 
+/**
+ * The table's computed settings. None are optional, because the definition
+ * gives each one a default, and uses it in place of an invalid stored value.
+ */
 export type CohortTableSettings = {
   "cohort.value_format": CohortValueFormat;
   "cohort.tooltip_columns": string[];

@@ -1,5 +1,7 @@
-import type { DateFilterValue } from "metabase/querying/common/types";
-import { getDateFilterClause } from "metabase/querying/filters/utils/dates";
+import {
+  type DateFilterValue,
+  getDateFilterClause,
+} from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 
 export function findColumn(
