@@ -67,18 +67,35 @@
       (swap! errors conj (read-error root-dir file e))
       nil)))
 
+(defn- duplicate-errors
+  "A [[read-error]] for each of `files`, the files under `root-dir` that hold the entity with the key `k`, naming them
+  all."
+  [root-dir k files]
+  (let [paths (sort (map #(relative-path root-dir %) files))
+        cause (ex-info (format "The files %s hold the same entity" (str/join ", " paths)) {:key k :files paths})]
+    (log/warn (u/strip-error cause "Error reading file during ingestion"))
+    (for [file (sort-by #(relative-path root-dir %) files)]
+      (read-error root-dir file cause))))
+
 (defn- ingest-all
   "Returns {:entities {key File}, :errors [Exception...]}.
   Dotfiles are silently skipped (editor temp files, see #41567).
-  Non-dotfile YAML parse failures are collected in :errors."
+  Non-dotfile YAML parse failures are collected in :errors, and so is each file of an entity that more than one file
+  holds, which leaves the entity out of :entities."
   [^File root-dir]
-  (let [errors (atom [])]
-    {:entities (into {} (for [^File file (file-seq root-dir)
-                              :when (ingestible-file? root-dir file)
-                              :let  [k (file-key! root-dir file errors)]
-                              :when k]
+  (let [errors   (atom [])
+        files-of (group-by first (for [^File file (file-seq root-dir)
+                                       :when (ingestible-file? root-dir file)
+                                       :let  [k (file-key! root-dir file errors)]
+                                       :when k]
+                                   [k file]))]
+    {:entities (into {} (for [[k [[_ file] & more]] files-of
+                              :when (empty? more)]
                           [k file]))
-     :errors   @errors}))
+     :errors   (into @errors (mapcat (fn [[k key-files]]
+                                       (when (next key-files)
+                                         (duplicate-errors root-dir k (map second key-files)))))
+                     files-of)}))
 
 (defn- populate-cache! [cache errors-atom ingest-fn]
   (when-not @cache

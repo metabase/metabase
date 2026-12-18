@@ -278,6 +278,12 @@
  "collections/main/card_wrong_values_in_stages.yaml"
  [{:detail {"archived: should be a boolean" 1, "archived_directly: should be a boolean" 1, "dataset_query.stages.collection: non-blank string" 1, "dataset_query.stages.collection: should be a string" 1, "dataset_query.stages.template-tags.display-name: missing required key" 1, "dataset_query.stages.template-tags.name: missing required key" 1, "dataset_query.stages.template-tags.type: missing required key" 1, "dataset_query.stages.template-tags.unexpected: disallowed key" 1, "dataset_query.stages.template-tags: invalid type" 1, "dataset_query.stages: Native stages are only allowed as the first stage of a query or join." 1, "dataset_query.stages: input remaining" 1, "dataset_query: :pivot is only allowed on the last stage of a query" 1, "enable_embedding: should be a boolean" 1}, :message "Invalid Card \"malformed_00000000016\"", :rule_id "schema-error"}]
 
+ "collections/main/collection_duplicate_entity.yaml"
+ [{:detail "The files collections/main/collection_duplicate_entity.yaml, collections/main/collection_duplicate_entity_copy.yaml hold the same entity", :message "Failed to read file: collections/main/collection_duplicate_entity.yaml", :rule_id "read-error"}]
+
+ "collections/main/collection_duplicate_entity_copy.yaml"
+ [{:detail "The files collections/main/collection_duplicate_entity.yaml, collections/main/collection_duplicate_entity_copy.yaml hold the same entity", :message "Failed to read file: collections/main/collection_duplicate_entity_copy.yaml", :rule_id "read-error"}]
+
  "collections/main/collection_first_of_cycle.yaml"
  [{:detail nil, :message "Circular dependency that an import cannot break: Card \"cyclecard_00000000001\", Card \"cyclecard_00000000002\", Collection \"cyclecoll_00000000001\", Collection \"cyclecoll_00000000002\", Measure \"cyclemeas_00000000001\", Measure \"cyclemeas_00000000002\", NativeQuerySnippet \"cyclenati_00000000001\", NativeQuerySnippet \"cyclenati_00000000002\", Segment \"cyclesegm_00000000001\", Segment \"cyclesegm_00000000002\"", :rule_id "circular-dependency"}]
 
