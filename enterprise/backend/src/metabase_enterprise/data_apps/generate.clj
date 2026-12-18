@@ -129,19 +129,20 @@
 
 (defn- http-action-definition
   "The `defineHttpAction` definition of `http-action`: its entity ID, the type of each parameter a caller sets, required
-  when a call needs it, with an enum's values, and the type of each field of the result it returns, its own or else its
-  service's from `service-results`, by name."
+  when a call needs it, with an enum's values and a list's items, and the type of each field of the result it returns,
+  its own or else its service's from `service-results`, by name."
   [{:keys [entity_id http_action]} service-results]
   (let [{:keys [parameters response service]} http_action
         ;; as a run merges the action's response over its service's
         result (if (contains? response :result) (:result response) (get service-results service))]
     (cond-> {:entityId   entity_id
              :parameters (into (ordered-map/ordered-map)
-                               (for [{:keys [slug hidden required default values], param-type :type} parameters
+                               (for [{:keys [slug hidden required default values items], param-type :type} parameters
                                      :when (not hidden)]
                                  [slug (cond-> {:type param-type}
                                          (and required (nil? default)) (assoc :required true)
-                                         values                        (assoc :values values))]))}
+                                         values                        (assoc :values values)
+                                         items                         (assoc :items (select-keys items [:type :values])))]))}
       (seq result)
       (assoc :result (into (ordered-map/ordered-map)
                            (for [[field-name field] (sort-by (comp u/qualified-name key) result)]

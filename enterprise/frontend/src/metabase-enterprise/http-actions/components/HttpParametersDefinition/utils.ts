@@ -7,7 +7,15 @@ import type { HttpParameterType } from "../../utils";
 /** The server's cap on a string parameter that sets no maximum length. */
 export const DEFAULT_MAX_STRING_LENGTH = 65536;
 
-export type HttpParameterLimitField = "min" | "max" | "max_length";
+/** The server's cap on a list parameter that sets no maximum number of items. */
+export const DEFAULT_MAX_LIST_ITEMS = 100;
+
+export type HttpParameterLimitField =
+  | "min"
+  | "max"
+  | "max_length"
+  | "min_items"
+  | "max_items";
 
 /** The limits a parameter of each type can have. */
 export const LIMIT_FIELDS: Record<
@@ -21,10 +29,13 @@ export const LIMIT_FIELDS: Record<
   date: [],
   datetime: [],
   enum: [],
+  list: ["min_items", "max_items"],
 };
 
+type ScalarParameterType = Exclude<HttpParameterType, "list">;
+
 const TYPE_LABELS: Record<
-  HttpParameterType | HttpActionResultFieldType,
+  ScalarParameterType | HttpActionResultFieldType,
   () => string
 > = {
   string: () => t`String`,
@@ -37,9 +48,9 @@ const TYPE_LABELS: Record<
   json: () => t`JSON`,
 };
 
-/** The label of the type of a parameter or a result field. */
+/** The label of the type of a parameter that isn't a list, of a list's items, or of a result field. */
 export function getTypeLabel(
-  type: HttpParameterType | HttpActionResultFieldType,
+  type: ScalarParameterType | HttpActionResultFieldType,
 ): string {
   return TYPE_LABELS[type]();
 }

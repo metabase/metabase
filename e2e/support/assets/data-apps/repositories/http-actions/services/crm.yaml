@@ -11,5 +11,8 @@ request:
   headers:
     Authorization: "Bearer {{secrets.crm_api_token}}"
   sign_identity: true
+# its reads keep a result for five minutes; an action that writes turns that off
+response:
+  cache: { ttl_seconds: 300 }
 serdes/meta:
   - model: HttpService
