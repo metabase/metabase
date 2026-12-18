@@ -2309,6 +2309,65 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"(?s)Invalid (input|output).*bogus-type"
                               (t2/select-one :model/Card :id invalid-id)))))))
 
+(deftest select-repairs-stale-stored-legacy-result-metadata-test
+  (testing "a read keeps stored legacy result metadata that normalization repairs: a retired `was_binned` key and Lib
+            keys stored snake_cased"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      ;; Written by table name, as rows that earlier releases stored.
+      (t2/query-one {:update (t2/table-name :model/Card)
+                     :set    {:result_metadata
+                              (json/encode [{:name           "total"
+                                             :display_name   "Total"
+                                             :base_type      "type/Float"
+                                             :effective_type "type/Float"
+                                             :database_type  "float8"
+                                             :semantic_type  nil
+                                             :field_ref      ["field" "total" {"base-type" "type/Float"
+                                                                             "binning"   {"strategy"  "num-bins"
+                                                                                          "num-bins"  8
+                                                                                          "bin-width" 10
+                                                                                          "min-value" 20
+                                                                                          "max-value" 90}}]
+                                             :was_binned     true}
+                                            {:name                     "sum"
+                                             :display_name             "Cumulative sum of Bug Count"
+                                             :base_type                "type/Integer"
+                                             :effective_type           "type/Integer"
+                                             :source                   "aggregation"
+                                             :field_ref                ["aggregation" 0]
+                                             :lib/source               "source/aggregations"
+                                             :lib/source_column_alias  "sum"
+                                             :lib/desired_column_alias "sum"
+                                             :lib/original_name        "sum"
+                                             :lib/deduplicated_name    "sum"
+                                             :lib/hack_original_name   "sum"}])}
+                     :where  [:= :id card-id]})
+      (is (=? [{:name         "total"
+                :display_name "Total"
+                :base_type    :type/Float
+                :was_binned   (symbol "nil #_\"key is not present.\"")}
+               {:name                     "sum"
+                :display_name             "Cumulative sum of Bug Count"
+                :lib/source               :source/aggregations
+                :lib/source-column-alias  "sum"
+                :lib/desired-column-alias "sum"
+                :lib/source_column_alias  (symbol "nil #_\"key is not present.\"")
+                :lib/hack-original-name   (symbol "nil #_\"key is not present.\"")}]
+              (:result_metadata (t2/select-one :model/Card :id card-id)))))))
+
+(deftest select-of-unrepairable-stored-result-metadata-test
+  (testing "a read of stored result metadata that normalization cannot repair drops the metadata, in dev and tests as in
+            production, rather than throwing"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (t2/query-one {:update (t2/table-name :model/Card)
+                     :set    {:result_metadata (json/encode [{:name          "count"
+                                                              :display_name  "Count"
+                                                              :base_type     "type/Integer"
+                                                              :not_a_key_yet true}])}
+                     :where  [:= :id card-id]})
+      (is (=? {:id card-id, :result_metadata nil}
+              (t2/select-one :model/Card :id card-id))))))
+
 ;;; ------------------------------------------- Rules every writer holds --------------------------------------------
 
 (defn- count-query
