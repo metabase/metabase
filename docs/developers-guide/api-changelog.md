@@ -240,6 +240,13 @@ summary: Breaking changes to the Metabase API, listed by release.
     archived}]`, the actions the app lists, by name. `GET /api/ee/apps/:slug/bundle` answers, on a `200` and a `304`,
     with `X-Metabase-Data-App-Runnable-Actions`, a JSON array of the entity ids of the live actions the app lists that
     the user runs through it, and `Cache-Control: private, no-cache`.
+  - The new `POST /api/ee/http-action/:id/cache/invalidate` clears, for superusers only, the result cache of the HTTP
+    action with `id`, its id or entity id, on every node, and answers `{cache_invalidated_at}`: a result stored before
+    that time isn't served again. An action that doesn't cache has nothing to clear and is answered the same way. Any
+    other action, or one that doesn't exist, is a `404`. It works though HTTP actions are read-only. A data app can't
+    call it: it answers `403`. Without the data apps feature it answers `402`, for a non-superuser too. The actions
+    of `GET /api/action` and `GET /api/action/:id` have `cache_invalidated_at`, `null` except on an HTTP action whose
+    cache has been cleared.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it.
   - The new `/api/ee/http-service` endpoints read, for superusers only, the services that HTTP actions call: `GET`
