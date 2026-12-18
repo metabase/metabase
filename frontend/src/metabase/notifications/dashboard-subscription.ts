@@ -194,8 +194,8 @@ export function getListedHandler<T extends DashboardNotificationHandler>(
 }
 
 /**
- * The first handler the sidebar shows when it can edit it: an email or Slack
- * handler of a channel the form input lists, set up or not.
+ * `handler` when the sidebar can edit it (an email or Slack handler of a
+ * channel the form input lists, set up or not), otherwise null.
  */
 export function getEditableHandler<T extends NotificationHandler>(
   handler: T | undefined,
@@ -549,11 +549,11 @@ function getRequestHandler(
 }
 
 /**
- * The handlers a save sends. A handler the sidebar can't send to is left out,
- * except a saved email handler: it may hold recipients only the server sees,
- * so it is sent back by id, last, without the addresses that aren't valid,
- * and the server keeps it and restores its hidden recipients. A saved Slack
- * handler the caller can't edit is sent back unchanged, last.
+ * The handlers a save sends, in order: each handler the sidebar can send to;
+ * each other saved email handler, by id, with its hidden recipients and its
+ * valid shown ones, so the server keeps it and restores its hidden recipients;
+ * and, when the form input has no Slack channel, each saved Slack handler, by
+ * id, with its saved recipients. Other handlers are left out.
  */
 function getSavedHandlers(
   handlers: DashboardNotificationHandler[],
