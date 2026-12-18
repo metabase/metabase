@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { render, screen, waitFor } from "__support__/ui";
+import { act, render, screen } from "__support__/ui";
 
 import {
   TestConnectionButton,
@@ -23,9 +23,10 @@ const setup = ({
       onClick={onClick}
     />
   );
-  const { rerender } = render(renderButton(false));
+  const { rerender, unmount } = render(renderButton(false));
   return {
     onClick,
+    unmount,
     setLoading: (isLoading: boolean) => rerender(renderButton(isLoading)),
   };
 };
@@ -46,16 +47,30 @@ describe("TestConnectionButton", () => {
   });
 
   it("should ignore clicks and delay the loader while loading", async () => {
-    const { onClick, setLoading } = setup();
-    setLoading(true);
+    const { onClick, setLoading, unmount } = setup();
+    jest.useFakeTimers();
+    try {
+      setLoading(true);
+      expect(getButton()).not.toHaveAttribute("data-loading");
+      await userEvent.click(getButton(), {
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      expect(onClick).not.toHaveBeenCalled();
 
-    expect(getButton()).not.toHaveAttribute("data-loading");
-    await userEvent.click(getButton());
-    expect(onClick).not.toHaveBeenCalled();
+      await act(() => jest.advanceTimersByTimeAsync(299));
+      expect(getButton()).not.toHaveAttribute("data-loading");
+      await act(() => jest.advanceTimersByTimeAsync(1));
+      expect(getButton()).toHaveAttribute("data-loading", "true");
 
-    await waitFor(() =>
-      expect(getButton()).toHaveAttribute("data-loading", "true"),
-    );
+      setLoading(false);
+      expect(getButton()).not.toHaveAttribute("data-loading");
+    } finally {
+      try {
+        unmount();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("should show no result icon without a result", () => {

@@ -16,6 +16,7 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import { defer } from "metabase/utils/promise";
 import type {
   DatabaseId,
   ErdEdge,
@@ -547,7 +548,7 @@ type SetupOpts = {
   initialRoute?: string;
   lastDatabase?: LastDatabase;
   savedTableIds?: Record<string, SavedTableIds>;
-  erdDelayMs?: number;
+  erdGate?: Promise<void>;
   erdError?: { status: number; body: string };
 };
 
@@ -555,7 +556,7 @@ function setup({
   initialRoute = `/?database-id=${SAMPLE_DB_ID}&schema=${PUBLIC}`,
   lastDatabase,
   savedTableIds = {},
-  erdDelayMs,
+  erdGate,
   erdError,
 }: SetupOpts = {}) {
   mockCanvasLayout();
@@ -603,13 +604,14 @@ function setup({
         return erdError;
       }
       const params = new URL(call.url).searchParams;
-      return getErdResponse({
+      const response = getErdResponse({
         databaseId: params.get("database-id"),
         schema: params.get("schema"),
         tableIds: params.getAll("table-ids"),
       });
+      return erdGate ? erdGate.then(() => response) : response;
     },
-    { name: "erd", delay: erdDelayMs },
+    { name: "erd" },
   );
 
   const { router } = renderWithProviders(
@@ -840,12 +842,17 @@ describe("SchemaViewerPage", () => {
 
   describe("loading and errors", () => {
     it("shows the loader until the ERD response arrives", async () => {
-      setup({ erdDelayMs: 300 });
+      const erd = defer<void>();
+      try {
+        setup({ erdGate: erd.promise });
 
-      expect(
-        await screen.findByTestId("schema-viewer-loader"),
-      ).toBeInTheDocument();
-      expect(queryTableNode(ORDERS_ID)).not.toBeInTheDocument();
+        expect(
+          await screen.findByTestId("schema-viewer-loader"),
+        ).toBeInTheDocument();
+        expect(queryTableNode(ORDERS_ID)).not.toBeInTheDocument();
+      } finally {
+        erd.resolve();
+      }
 
       await waitFor(() => {
         expect(

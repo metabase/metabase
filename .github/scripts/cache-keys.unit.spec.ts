@@ -15,8 +15,18 @@ const run = (args: string[] = [], env: NodeJS.ProcessEnv = {}, quiet = false) =>
     env: { ...process.env, RUNNER_OS: "Linux", GITHUB_SHA: "abc123", ...env },
   });
 
-const get = (name: string, env: NodeJS.ProcessEnv = {}) =>
-  run([name], env).trimEnd();
+const namedOutputs = new Map<string, string>();
+
+const get = (name: string, runnerOS = "Linux") => {
+  const memoKey = `${runnerOS}:${name}`;
+  const cached = namedOutputs.get(memoKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const value = run([name], { RUNNER_OS: runnerOS }).trimEnd();
+  namedOutputs.set(memoKey, value);
+  return value;
+};
 
 describe("cache-keys.sh", () => {
   it("is deterministic for a given tree", () => {
@@ -50,8 +60,8 @@ describe("cache-keys.sh", () => {
 
   it("scopes every key to the runner OS", () => {
     for (const cache of CACHES) {
-      expect(get(`${cache}-key`, { RUNNER_OS: "Linux" })).not.toEqual(
-        get(`${cache}-key`, { RUNNER_OS: "macOS" }),
+      expect(get(`${cache}-key`, "Linux")).not.toEqual(
+        get(`${cache}-key`, "macOS"),
       );
     }
   });

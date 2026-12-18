@@ -2,7 +2,13 @@ import userEvent from "@testing-library/user-event";
 
 import { findRequests } from "__support__/server-mocks";
 import { setupUpdateAIControlsTenantLimitEndpoint } from "__support__/server-mocks/metabot";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  act,
+  cleanup,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
 import type {
   MetabotLimitPeriod,
   MetabotLimitType,
@@ -11,6 +17,7 @@ import type {
 } from "metabase-types/api";
 
 import { TenantLimitsTab } from "./TenantLimitsTab";
+import { SAVE_DEBOUNCE_MS } from "./utils";
 
 const createMockTenant = (opts?: Partial<Tenant>): Tenant => ({
   id: 1,
@@ -160,29 +167,44 @@ describe("TenantLimitsTab", () => {
   });
 
   it("saves a zero limit for the tenant the user edits", async () => {
-    setup();
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup();
 
-    await userEvent.type(
-      screen.getByLabelText("Max total monthly tokens for Acme Corp"),
-      "0",
-    );
+      await user.type(
+        screen.getByLabelText("Max total monthly tokens for Acme Corp"),
+        "0",
+      );
 
-    await waitFor(async () => {
-      const requests = await findRequests("PUT");
-      expect(
-        requests.map(({ url, body }): { url: string; body: unknown } => ({
-          url,
-          body,
-        })),
-      ).toEqual([
-        {
-          url: expect.stringMatching(
-            new RegExp(`/api/ee/ai-controls/usage/tenant/${tenant1.id}$`),
-          ),
-          body: { max_usage: 0 },
-        },
-      ]);
-    });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+      });
+
+      await waitFor(async () => {
+        const requests = await findRequests("PUT");
+        expect(
+          requests.map(({ url, body }): { url: string; body: unknown } => ({
+            url,
+            body,
+          })),
+        ).toEqual([
+          {
+            url: expect.stringMatching(
+              new RegExp(`/api/ee/ai-controls/usage/tenant/${tenant1.id}$`),
+            ),
+            body: { max_usage: 0 },
+          },
+        ]);
+      });
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("shows error when value exceeds the instance limit", async () => {

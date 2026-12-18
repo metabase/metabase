@@ -54,6 +54,7 @@ function readSource(file) {
 }
 
 function listSourceFiles() {
+  const isIgnored = micromatch.matcher(NO_MODULE_SIDE_EFFECTS_IGNORES);
   return SOURCE_ROOTS.flatMap((root) =>
     fs
       .readdirSync(path.join(REPO_ROOT, root), {
@@ -72,7 +73,7 @@ function listSourceFiles() {
           .replaceAll("\\", "/"),
       ),
   )
-    .filter((file) => !micromatch.isMatch(file, NO_MODULE_SIDE_EFFECTS_IGNORES))
+    .filter((file) => !isIgnored(file))
     .sort();
 }
 

@@ -10,6 +10,8 @@ import {
 } from "__support__/server-mocks";
 import {
   type TestRouter,
+  act,
+  cleanup,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -21,6 +23,7 @@ import { MonitorContent } from "metabase/monitor/components/MonitorLayout/Monito
 import { Route, queryToSearch } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { parseSearchQuery } from "metabase/utils/browser";
+import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import type {
   ContentDiagnosticsImbalancedFinding,
   ContentDiagnosticsImbalancedFindingType,
@@ -475,23 +478,49 @@ describe("ImbalancedContentPage", () => {
   });
 
   it("sends the query parameter to the server when searching", async () => {
-    setup({
-      getResponse: (url) =>
-        createMockListImbalancedFindingsResponse({
-          data: url.includes("query=busy") ? [FINDINGS[1]] : FINDINGS,
-          total: url.includes("query=busy") ? 1 : FINDINGS.length,
-        }),
-    });
-    await waitForListToLoad();
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup({
+        getResponse: (url) =>
+          createMockListImbalancedFindingsResponse({
+            data: url.includes("query=busy") ? [FINDINGS[1]] : FINDINGS,
+            total: url.includes("query=busy") ? 1 : FINDINGS.length,
+          }),
+      });
+      await waitForListToLoad();
 
-    const input = screen.getByLabelText("Search");
-    await userEvent.type(input, "busy");
+      const input = screen.getByLabelText("Search");
+      expect(screen.getByText("Crowded collection")).toBeVisible();
+      expect(screen.getByText("Busy dashboard")).toBeVisible();
+      expect(getLastRequestUrl().searchParams.get("query")).toBeNull();
+      await user.type(input, "busy");
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_DURATION - 1);
+      });
+      expect(getLastRequestUrl().searchParams.get("query")).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+        await fetchMock.callHistory.flush(true);
+      });
+      await waitFor(() => {
+        expect(getLastRequestUrl().searchParams.get("query")).toBe("busy");
+      });
 
-    await waitFor(() => {
-      expect(screen.queryByText("Crowded collection")).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("Busy dashboard")).toBeInTheDocument();
-    expect(getLastRequestUrl().searchParams.get("query")).toBe("busy");
+      await waitFor(() => {
+        expect(
+          screen.queryByText("Crowded collection"),
+        ).not.toBeInTheDocument();
+      });
+      expect(screen.getByText("Busy dashboard")).toBeInTheDocument();
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("shows the error state and doesn't render the table when the request fails", async () => {

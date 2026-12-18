@@ -9,6 +9,7 @@ import {
   useRouteLeaveBlocker,
 } from "metabase/router";
 import { redirect, reload } from "metabase/utils/dom";
+import { defer } from "metabase/utils/promise";
 
 import { CHUNK_WAIT_MS } from "./lazy-page";
 import { isChunkLoadError } from "./lazy-route";
@@ -35,18 +36,39 @@ function chunkLoadTimeout() {
   return Object.assign(error, { type: "timeout" });
 }
 
-/**
- * A request that fails only after the router has given up waiting for it, which
- * is the window `withChunkFallback` opens. It uses a timeout, the one failure
- * the recovery does not retry, so the whole wait is spent inside one request.
- */
-function failsAfterTheWait() {
-  return jest.fn(
-    () =>
-      new Promise<never>((_resolve, reject) =>
-        setTimeout(() => reject(chunkLoadTimeout()), CHUNK_WAIT_MS + 200),
-      ),
-  );
+function deferTimedOutChunk() {
+  const chunk = defer<never>();
+  return {
+    load: () => chunk.promise,
+    async timeout() {
+      await act(async () => {
+        chunk.reject(chunkLoadTimeout());
+      });
+    },
+  };
+}
+
+async function navigatePastChunkWait(path: string, previousPage: string) {
+  // Virtualize only the pending chunk window so recovery runs on real timers.
+  jest.useFakeTimers();
+  try {
+    act(() => {
+      navigate(path);
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(CHUNK_WAIT_MS - 1);
+    });
+    expect(screen.getByTestId(previousPage)).toBeInTheDocument();
+    expect(screen.queryByTestId("loading")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.getByTestId("loading")).toBeInTheDocument();
+    expect(screen.queryByTestId(previousPage)).not.toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
 }
 
 function Fallback({ hasUnsavedChanges }: { hasUnsavedChanges: boolean }) {
@@ -162,21 +184,13 @@ describe("a route whose chunk fails to load", () => {
   // destination from, and none is needed: the URL in the bar is already the
   // destination, so loading the page again lands on it.
   it("loads the committed destination when the failure outlasts the wait", async () => {
-    const load = failsAfterTheWait();
+    const chunk = deferTimedOutChunk();
 
-    renderRoutesWithFallback(homeAndSplit(load), "/");
+    renderRoutesWithFallback(homeAndSplit(chunk.load), "/");
     expect(await screen.findByTestId("home")).toBeInTheDocument();
 
-    act(() => {
-      navigate("/split");
-    });
-
-    // The wait runs out first: the page being left is gone and the loading
-    // fallback stands in its place.
-    expect(
-      await screen.findByTestId("loading", undefined, { timeout: 5000 }),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId("home")).not.toBeInTheDocument();
+    await navigatePastChunkWait("/split", "home");
+    await chunk.timeout();
 
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), {
       timeout: 5000,
@@ -345,14 +359,13 @@ describe("a chunk that fails while the page holds unsaved work", () => {
   // the navigation the recovery answers for can be over before the request
   // fails. The destination and the guards' answer are read before that.
   it("keeps the page mounted when the failure outlasts the wait", async () => {
-    const load = failsAfterTheWait();
+    const chunk = deferTimedOutChunk();
 
-    renderRoutesWithFallback(routes(load), "/doc");
+    renderRoutesWithFallback(routes(chunk.load), "/doc");
     expect(await screen.findByTestId("editor")).toBeInTheDocument();
 
-    act(() => {
-      navigate("/doc/comments");
-    });
+    await navigatePastChunkWait("/doc/comments", "doc");
+    await chunk.timeout();
 
     expect(
       await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
@@ -381,7 +394,7 @@ describe("a chunk that fails while the page holds unsaved work", () => {
       );
     }
 
-    const load = failsAfterTheWait();
+    const chunk = deferTimedOutChunk();
     renderRoutesWithFallback(
       [
         {
@@ -389,7 +402,7 @@ describe("a chunk that fails while the page holds unsaved work", () => {
           element: <WatchfulEditor />,
           children: [
             { index: true, element: <span data-testid="doc">doc</span> },
-            { path: "comments", lazy: load },
+            { path: "comments", lazy: chunk.load },
           ],
         },
       ],
@@ -397,9 +410,8 @@ describe("a chunk that fails while the page holds unsaved work", () => {
     );
     expect(await screen.findByTestId("editor")).toBeInTheDocument();
 
-    act(() => {
-      navigate("/doc/comments");
-    });
+    await navigatePastChunkWait("/doc/comments", "doc");
+    await chunk.timeout();
 
     expect(
       await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),

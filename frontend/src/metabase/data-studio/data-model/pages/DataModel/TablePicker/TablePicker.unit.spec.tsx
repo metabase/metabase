@@ -11,6 +11,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   fireEvent,
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -1014,17 +1015,29 @@ describe("TablePicker", () => {
   });
 
   describe("Analytics", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
     // This test is about keystrokes collapsing into one tracked search, so it
     // needs the real debounce.
     withRealSearchDebounce();
 
     it("tracks a table search request", async () => {
+      jest.useFakeTimers();
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
       const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
       trackSimpleEvent.mockClear();
       setup();
       await waitLoading();
 
-      await userEvent.type(searchInput(), "foo");
+      await user.type(searchInput(), "foo");
+      expect(trackSimpleEvent).not.toHaveBeenCalledWith({
+        event: "data_studio_table_picker_search_performed",
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(searchDebounceDuration);
+      });
 
       await waitFor(() => {
         expect(trackSimpleEvent).toHaveBeenCalledWith({
@@ -1032,7 +1045,10 @@ describe("TablePicker", () => {
         });
       });
 
-      await userEvent.type(searchInput(), "d");
+      await user.type(searchInput(), "d");
+      await act(async () => {
+        jest.advanceTimersByTime(searchDebounceDuration);
+      });
       expect(await screen.findByText("No tables found")).toBeInTheDocument();
       await waitFor(() => {
         const searchEvents = trackSimpleEvent.mock.calls.filter(

@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { act, renderHookWithProviders, waitFor } from "__support__/ui";
 import { Api, useLazyListTasksQuery } from "metabase/api";
 import { listTag } from "metabase/api/tags";
+import { defer } from "metabase/utils/promise";
 import type { ListTasksRequest, ListTasksResponse } from "metabase-types/api";
 import { createMockTask } from "metabase-types/api/mocks";
 
@@ -80,35 +81,40 @@ describe("useAbortableQuery", () => {
   });
 
   it("never surfaces the abort error", async () => {
+    const previous = defer<ListTasksResponse>();
+    const latest = defer<ListTasksResponse>();
     fetchMock.get({
       url: "path:/api/task",
       query: { offset: "0" },
       name: "page-0",
-      response: makeResponse(PAGE_0_TASK_ID),
-      delay: 50,
+      response: () => previous.promise,
     });
     fetchMock.get({
       url: "path:/api/task",
       query: { offset: "50" },
       name: "page-1",
-      response: makeResponse(PAGE_1_TASK_ID),
-      delay: 300,
+      response: () => latest.promise,
     });
 
     const { result, rerender } = setup({ arg: { limit: 50, offset: 0 } });
 
     const getPage0Call = () =>
       getTaskCalls().find((call) => call.url.includes("offset=0"));
-    await waitFor(() => expect(getPage0Call()).toBeDefined());
+    try {
+      await waitFor(() => expect(getPage0Call()).toBeDefined());
 
-    rerender({ arg: { limit: 50, offset: 50 }, skip: false });
+      rerender({ arg: { limit: 50, offset: 50 }, skip: false });
 
-    await waitFor(() =>
-      expect(getPage0Call()?.request?.signal.aborted).toBe(true),
-    );
+      await waitFor(() =>
+        expect(getPage0Call()?.request?.signal.aborted).toBe(true),
+      );
 
-    expect(result.current.error).toBeUndefined();
-    expect(result.current.isFetching).toBe(true);
+      expect(result.current.error).toBeUndefined();
+      expect(result.current.isFetching).toBe(true);
+    } finally {
+      previous.resolve(makeResponse(PAGE_0_TASK_ID));
+      latest.resolve(makeResponse(PAGE_1_TASK_ID));
+    }
 
     await waitFor(() => {
       expect(result.current.data?.data[0].id).toBe(PAGE_1_TASK_ID);
