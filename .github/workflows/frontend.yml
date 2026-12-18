@@ -213,32 +213,30 @@ jobs:
           test-suite: fe-tests-unit
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
 
-  fe-tests-timezones:
+  fe-tests-lightweight:
     needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-timezones'] }}
-    timeout-minutes: 20
+    if: >-
+      ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
+      || contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-lightweight'] }}
+    timeout-minutes: 30
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-      - name: Run frontend timezones tests
-        run: bun run test-timezones
-
-  # No CLJS compile: the CI-script specs don't import app code.
-  fe-tests-ci-scripts:
-    needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-ci-scripts'] }}
-    timeout-minutes: 10
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Prepare front-end environment
+        id: prepare
         uses: ./.github/actions/prepare-frontend
       - name: Run CI script tests
+        if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
         run: bun run test-ci-scripts
       - name: Run create-backport tests
+        if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
         run: ./.github/actions/create-backport/create-backport-test.sh
+      - name: Run frontend timezone tests
+        # Keep timezone coverage independent of CI-script failures.
+        if: >-
+          ${{ !cancelled() && steps.prepare.outcome == 'success'
+          && contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
+        run: ./frontend/test/__runner__/run_timezone_tests
 
   # The custom-viz package is an isolated Bun workspace under
   # enterprise/frontend/src/custom-viz
@@ -272,8 +270,7 @@ jobs:
       - fe-type-check
       - fe-tests-unit
       - fe-tests-unit-jest
-      - fe-tests-timezones
-      - fe-tests-ci-scripts
+      - fe-tests-lightweight
       - fe-custom-viz
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
