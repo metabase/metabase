@@ -107,7 +107,8 @@
         (common/throw-teaching-error
          (if-let [text (common/exception-message e)]
            (message/msg ["\"definition\" could not be resolved: %s %s"] (common/ellipsize text 300) hint)
-           (message/msg ["\"definition\" could not be resolved. %s"] hint)))
+           (message/msg ["\"definition\" could not be resolved. %s"] hint))
+         {::common/error-category :invalid-query})
         (throw e)))))
 
 ;;; ------------------------------------------------ Query handles -------------------------------------------------

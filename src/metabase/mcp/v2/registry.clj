@@ -443,7 +443,8 @@
                     (common/throw-teaching-error
                      (if array?
                        (message/msg ["Invalid arguments: %s must be a JSON object or array encoded as a string."] (name k))
-                       (message/msg ["Invalid arguments: %s must be a JSON object encoded as a string."] (name k)))))
+                       (message/msg ["Invalid arguments: %s must be a JSON object encoded as a string."] (name k)))
+                     {::common/error-category :invalid-arguments}))
                   (assoc args k value))
                 args))
             arguments
@@ -456,22 +457,26 @@
                  tool (mcp.ui-resource/supported-extensions options))]
     (cond
       (nil? tool)
-      {:error {:code    common/error-code-method-not-found
-               :message (if (nil? tool-name)
-                          (message/msg ["The tool call is missing a tool name."])
-                          (message/msg ["Unknown tool: %s"] tool-name))}}
+      {:error {:code     common/error-code-method-not-found
+               :category :unknown-tool
+               :message  (if (nil? tool-name)
+                           (message/msg ["The tool call is missing a tool name."])
+                           (message/msg ["Unknown tool: %s"] tool-name))}}
 
       (not (map? (or arguments {})))
-      {:error {:code    common/error-code-invalid-params
-               :message (message/msg ["Invalid arguments: expected a JSON object."])}}
+      {:error {:code     common/error-code-invalid-params
+               :category :invalid-arguments
+               :message  (message/msg ["Invalid arguments: expected a JSON object."])}}
 
       ;; Before the scope check, so a user their groups deny isn't sent to re-authorize for nothing.
       (not (tool-allowed? (mcp.perms/policy-for-current-user) tool))
-      {:error {:code    common/error-code-invalid-request
-               :message (group-policy-denial-message tool-name)}}
+      {:error {:code     common/error-code-invalid-request
+               :category :permission-denied
+               :message  (group-policy-denial-message tool-name)}}
 
       (not (mcp.scope/matches? token-scopes (:scope tool)))
       {:error {:code               common/error-code-invalid-request
+               :category           :insufficient-scope
                :message            (insufficient-scope-message (message/msg ["call tool: %s"] tool-name)
                                                                (:scope tool) token-scopes)
                :insufficient-scope (insufficient-scope-detail tool-name (:scope tool))}}
@@ -480,8 +485,9 @@
       ;; A UI tool the client can't render is a caller error, not a hidden tool: unlike the
       ;; scope case it stays listed for capable clients, so name what's missing.
       (seq missing)
-      {:error {:code    common/error-code-invalid-params
-               :message (mcp.ui-resource/missing-extensions-error tool-name missing)}}
+      {:error {:code     common/error-code-invalid-params
+               :category :unsupported-client
+               :message  (mcp.ui-resource/missing-extensions-error tool-name missing)}}
 
       :else
       ;; Strict MCP clients (ChatGPT) send every declared property with `null` for the ones they
@@ -490,7 +496,7 @@
       (try
         (let [arguments (decode-object-arguments tool (u/remove-nils (or arguments {})))]
           (if-let [message (validation-error-message (:args tool) arguments)]
-            {:error {:code common/error-code-invalid-params :message message}}
+            {:error {:code common/error-code-invalid-params :category :invalid-arguments :message message}}
             {:result ((:handler tool)
                       arguments
                       {:session-id      session-id
@@ -502,6 +508,7 @@
         (catch Exception e
           (if-let [required-scope (::common/required-scope (ex-data e))]
             {:error {:code               common/error-code-invalid-request
+                     :category           :insufficient-scope
                      :message            (common/exception-message e)
                      :insufficient-scope (insufficient-scope-detail tool-name required-scope)}}
             {:result (common/->mcp-error-content e)}))))))
@@ -516,25 +523,27 @@
    `:insufficient-scope {:required-scope ... :description ...}`.
 
    Every call is recorded to `mcp_tool_call_log` (EE-only, best-effort) with its timing, success/error status, and on
-   error the JSON-RPC `error_code` + `error_message` (the latter gated/truncated by the writer)."
+   error the JSON-RPC `error_code`, the `error_category` ([[common/error-categories]]) and `error_message` (the
+   latter gated/truncated by the writer)."
   ([token-scopes session-id tool-name arguments]
    (call-tool token-scopes session-id tool-name arguments {}))
   ([token-scopes session-id tool-name arguments options]
    (ait/with-tool-call {:ai/tool-name tool-name :ai/tool-args arguments}
      (let [start   (System/nanoTime)
-           record! (fn [status error-code error-message]
+           record! (fn [status error-code error-category error-message]
                      (mcp.usage/record-mcp-tool-call!
-                      {:tool-name     tool-name
-                       :user-id       api/*current-user-id*
-                       :session-id    session-id
-                       :status        status
-                       :duration-ms   (quot (- (System/nanoTime) start) 1000000)
-                       :error-code    error-code
-                       :error-message error-message
-                       :client-info   (:client-info options)
-                       :tenant-id     (some-> api/*current-user* deref :tenant_id)
-                       :user-agent    (get-in options [:request-context :user-agent])
-                       :ip-address    (get-in options [:request-context :ip-address])}))]
+                      {:tool-name      tool-name
+                       :user-id        api/*current-user-id*
+                       :session-id     session-id
+                       :status         status
+                       :duration-ms    (quot (- (System/nanoTime) start) 1000000)
+                       :error-code     error-code
+                       :error-category (some-> error-category common/error-category->db)
+                       :error-message  error-message
+                       :client-info    (:client-info options)
+                       :tenant-id      (some-> api/*current-user* deref :tenant_id)
+                       :user-agent     (get-in options [:request-context :user-agent])
+                       :ip-address     (get-in options [:request-context :ip-address])}))]
        (try
          (let [dispatched (lib-be/with-metadata-provider-cache
                             (dispatch-tool-call token-scopes session-id tool-name arguments options))
@@ -544,26 +553,26 @@
                (cond-> dispatched
                  (and (:classic-copilot-studio? options) (:result dispatched))
                  (update :result common/render-content {:pretty-json? true}))
-               result-error-code
-               (::common/error-code result)]
+               {result-error-code ::common/error-code result-error-category ::common/error-category} result]
            (if error
-             (record! "error" (:code error) (message/render (:message error)))
+             (record! "error" (:code error) (:category error) (message/render (:message error)))
              (if (:isError result)
                (record! "error"
                         (or result-error-code common/error-code-internal)
+                        (or result-error-category :internal-error)
                         (some-> result :content first :text))
-               (record! "success" nil nil)))
-           ;; `::common/error-code` is an internal classification marker — never expose it to the client.
+               (record! "success" nil nil nil)))
+           ;; The error code and category are internal classification markers — never expose them to the client.
            (if (contains? outcome :result)
-             (let [result (dissoc result ::common/error-code)]
+             (let [result (dissoc result ::common/error-code ::common/error-category)]
                ;; Trace the result WITHOUT the private MCP Apps block: it can carry a live UI credential, and a
                ;; trace outlives the credential's five-minute window. The client still gets the full result.
                (ait/record! {:ai/tool-output (common/redact-mcp-apps-meta result)})
                (assoc outcome :result result))
-             outcome))
+             (update outcome :error dissoc :category)))
          (catch Throwable e
            ;; A handler that throws something the dispatch try doesn't convert would otherwise skip instrumentation
            ;; and under-report errors. Record the failure, then rethrow so the transport layer still surfaces it to
            ;; the client.
-           (record! "error" common/error-code-internal (ex-message e))
+           (record! "error" common/error-code-internal :internal-error (ex-message e))
            (throw e)))))))
