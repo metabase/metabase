@@ -452,8 +452,10 @@
 
 (defn- update-worktree-tables!
   "Apply the default worktree's changes to Tables to the indexes of the other remote sync worktrees.
-  Re-derive the documents of `reindexed-ids` that a worktree holds itself, and remove its documents of the
-  others, and of `removed-ids`, since a deleted Table's settings rows are gone with it.
+  `reindexed-ids` are the Tables whose documents the default worktree re-derived, and `removed-ids` the ones it
+  purged, because they were deleted or its view no longer shows them.
+  A worktree re-derives those that it holds itself, purging the ones its own view does not show, and removes its
+  documents of the others. A deleted Table's settings rows are gone with it, so no worktree holds it.
   A worktree reads the documents of every other Table from the default worktree's index.
   A failure in one worktree is logged, and the others still apply."
   [reindexed-ids removed-ids]
@@ -464,21 +466,29 @@
                                                                        (i18n/site-locale-string)))]
       ;; The default worktree's write has already applied, so a failure here does not cost it.
       (first-failure
-       (fn [[worktree-id reindex]]
-         ;; A Table the worktree no longer holds itself, as when the default worktree's settings row goes once it holds
-         ;; no user value, leaves the worktree's document of it, which would hide the default worktree's.
-         (let [purge (sort (into (set removed-ids) (remove (set reindex)) reindexed-ids))]
+       (fn [[worktree-id own]]
+         (let [own         (set own)
+               reindex     (sort (filter own reindexed-ids))
+               ;; A Table that the default worktree's view no longer shows can still show in the worktree's, as when
+               ;; the worktree's own settings row keeps a data layer that the default worktree hides.
+               rederive    (sort (filter own removed-ids))
+               ;; A Table the worktree no longer holds itself, as when the default worktree's settings row goes once it
+               ;; holds no user value, leaves the worktree's document of it, which would hide the default worktree's.
+               purge       (sort (remove own (concat removed-ids reindexed-ids)))]
            (mdb/with-worktree-scope worktree-id
              (when (seq (search.engine/writing-engines))
                (when (seq purge)
                  (update! [] (map (fn [id] ["table" (str id)]) purge)))
-               (when (seq reindex)
-                 ;; `reindex` already holds only the worktree's own Tables, so [[own-updates]] need not read them again.
-                 (reindex! [["table" [:in :this.id reindex]]]))))))
+               (when (or (seq reindex) (seq rederive))
+                 ;; These hold only the worktree's own Tables, so [[own-updates]] need not read them again.
+                 ;; Only a `[:= :this.id id]` message purges its document when it no longer resolves, so each removed
+                 ;; Table gets one of its own.
+                 (reindex! (cond-> (mapv (fn [id] ["table" [:= :this.id id]]) rederive)
+                             (seq reindex) (conj ["table" [:in :this.id reindex]]))))))))
        (fn [[worktree-id] e]
          (log/errorf e "Failed to apply the default worktree's changes to Tables to the search index of worktree %d"
                      worktree-id))
-       (own-table-ids-by-worktree worktree-ids reindexed-ids)))))
+       (own-table-ids-by-worktree worktree-ids (into (set reindexed-ids) removed-ids))))))
 
 (defn- table-ids
   "The ids of the Table documents among the `[search-model id]` pairs `pairs`."

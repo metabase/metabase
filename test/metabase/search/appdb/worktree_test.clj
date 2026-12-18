@@ -267,6 +267,27 @@
                      (search/bulk-update! [table]))
                    (is (= #{} (table-ids)))))))))))))
 
+(deftest ^:synchronized main-hiding-a-table-keeps-a-worktree-that-shows-it-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "worktree_hidden_in_main"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id       table-id
+                                                                      :data_layer     :internal
+                                                                      :data_layer_set true}]
+             (written! :model/TableUserSettings settings-id)
+             (let [wt-index (search.index/active-table)]
+               (mdb/with-default-worktree-scope
+                 (t2/update! :model/Table :id table-id {:data_layer :hidden})
+                 (written! :model/Table table-id)
+                 (testing "main hiding a table leaves the document of a worktree whose own settings still show it"
+                   (is (= {:main     false
+                           :worktree true}
+                          {:main     (contains? (indexed-ids (search.index/active-table) "table") (str table-id))
+                           :worktree (contains? (indexed-ids wt-index "table") (str table-id))}))))))))))))
+
 (deftest ^:synchronized failed-worktree-leaves-other-worktrees-table-changes-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
