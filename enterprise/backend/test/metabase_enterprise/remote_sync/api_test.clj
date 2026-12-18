@@ -1080,7 +1080,7 @@
           (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
           (mt/with-temporary-setting-values [git-sync-type :read-only]
             (testing "read-only instance can't create branches"
-              (is (= "You can only push when using git-backed version control."
+              (is (= "A read-only instance can only pull."
                      (mt/user-http-request :crowberto :post 400 "ee/remote-sync/create-branch" {:name "other"}))))
             (let [worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
                                                          {:branch "feature"}))
@@ -1094,7 +1094,7 @@
                 (mt/user-http-request :crowberto :put 403 (str "card/" (:id (worktree-card worktree-id card))) opts
                                       {:name "Worktree edit"}))
               (testing "worktree cannot push"
-                (is (= "You can only push when using git-backed version control."
+                (is (= "A read-only instance can only pull."
                        (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" opts {})))))))))))
 
 (def ^:private protected-message

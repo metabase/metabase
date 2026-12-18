@@ -35,7 +35,7 @@
   "Throws a 400 on a read-only instance, which only pulls, in every worktree."
   []
   (api/check-400 (= :read-write (remote-sync.settings/git-sync-type))
-                 (tru "You can only push when using git-backed version control.")))
+                 (tru "A read-only instance can only pull.")))
 
 (defn- check-writable
   "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor when its
@@ -51,7 +51,7 @@
   "Throws a 400 unless this instance syncs with a git repository, whose branches worktrees check out."
   []
   (api/check-400 (remote-sync.settings/worktrees-enabled?)
-                 (tru "Worktrees are only available with git-backed version control.")))
+                 (tru "An instance in the folder mode has no branches, so it has no worktrees.")))
 
 (defn- started
   "`task`, throwing a 400 when it is nil because another task is running."
