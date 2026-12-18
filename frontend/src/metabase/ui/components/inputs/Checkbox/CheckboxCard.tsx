@@ -12,16 +12,35 @@ export type CheckboxCardProps = Omit<MantineCheckboxCardProps, "children"> & {
   label?: ReactNode;
   description?: ReactNode;
   withIndicator?: boolean;
+  /** A CSS color for the checked indicator, like the color of a chart series. */
+  indicatorColor?: string;
 };
 
 export const CheckboxCard = forwardRef<HTMLButtonElement, CheckboxCardProps>(
   function CheckboxCard(
-    { label, description, disabled, withIndicator = true, ...props },
+    {
+      label,
+      description,
+      disabled,
+      withIndicator = true,
+      indicatorColor,
+      ...props
+    },
     ref,
   ) {
     return (
       <MantineCheckboxCard disabled={disabled} {...props} ref={ref}>
-        {withIndicator && <MantineCheckboxIndicator disabled={disabled} />}
+        {withIndicator && (
+          <MantineCheckboxIndicator
+            disabled={disabled}
+            mod={{ "with-color": indicatorColor !== undefined }}
+            style={
+              indicatorColor !== undefined
+                ? { "--checkbox-color": indicatorColor }
+                : undefined
+            }
+          />
+        )}
         <Stack component="span" gap={rem(2)} miw={0}>
           {label && (
             <Text
