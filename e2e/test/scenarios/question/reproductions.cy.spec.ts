@@ -396,19 +396,17 @@ describe("issue 46845", () => {
     cy.log("verify filtering on 2 different implicit column groups");
     H.openNotebook();
     H.filter({ mode: "notebook" });
-    H.popover().within(() => {
-      cy.findByText("First Product").click();
-      cy.findByText("Category").click();
-      cy.findByText("Gadget").click();
-      cy.button("Add filter").click();
-    });
-    H.getNotebookStep("filter").icon("add").click();
-    H.popover().within(() => {
-      cy.findByText("Second Product").click();
-      cy.findByText("Category").click();
-      cy.findByText("Widget").click();
-      cy.button("Add filter").click();
-    });
+    H.popover().findAllByText("Category").eq(0).click();
+    H.popover().findByText("is").click();
+    H.popover().findByRole("option", { name: "Gadget" }).click();
+    cy.realPress("Enter");
+    H.blurFilterBar();
+    cy.findByTestId("step-filter-0-0").find(".ProseMirror").focus();
+    H.popover().findAllByText("Category").eq(1).click();
+    H.popover().findByText("is").click();
+    H.popover().findByRole("option", { name: "Widget" }).click();
+    cy.realPress("Enter");
+    H.blurFilterBar();
     H.visualize();
     H.assertQueryBuilderRowCount(1);
   });

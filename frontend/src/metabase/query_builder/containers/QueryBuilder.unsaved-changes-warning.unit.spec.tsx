@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 
+import { getPillTexts, pickColumnAndOperator } from "__support__/filter-bar";
 import {
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
@@ -1039,7 +1040,7 @@ describe("QueryBuilder - unsaved changes warning", () => {
       await removeFilterInNotebookAndVisualize(router, "CategoryisGadget");
     });
 
-    it("does not show the warning after adding a filter with the filter picker", async () => {
+    it("does not show the warning after adding a filter with the filter bar", async () => {
       const { router } = await setupProductsQuestion();
 
       await userEvent.click(
@@ -1047,21 +1048,16 @@ describe("QueryBuilder - unsaved changes warning", () => {
           name: /Filter/,
         }),
       );
-      const popover = await screen.findByRole("dialog");
-      await userEvent.click(await within(popover).findByText("Category"));
-      await userEvent.click(await within(popover).findByText("Gadget"));
-      const runCount = getDatasetRunCount();
+      await pickColumnAndOperator("Category", "is");
       await userEvent.click(
-        within(popover).getByRole("button", { name: "Apply filter" }),
+        await screen.findByRole("option", { name: "Gadget" }),
       );
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Category is Gadget",
-        ),
-      ).toBeInTheDocument();
+      const runCount = getDatasetRunCount();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(getPillTexts()).toEqual(["CategoryisGadget"]));
       await waitForFilteredRun(runCount, "Gadget");
 
-      await removeFilterInNotebookAndVisualize(router, "Category is Gadget");
+      await removeFilterInNotebookAndVisualize(router, "CategoryisGadget");
     });
 
     it("does not show the warning after opening the question filtered by a dashboard click", async () => {

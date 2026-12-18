@@ -118,7 +118,7 @@ describe("scenarios > question > offset", () => {
 
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().icon("filter").click();
-      H.popover().findByText("Custom Expression").click();
+      H.popover().findByText("Custom expression").click();
 
       H.enterCustomColumnDetails({
         formula: `[${OFFSET_SUM_TOTAL_AGGREGATION_NAME}] > 1000`,
@@ -345,12 +345,11 @@ describe("scenarios > question > nested", () => {
     cy.log(
       "Should be able to use integer filter on a nested query based on a saved native question (metabase#15808)",
     );
-    H.filter();
-    H.popover().findByText("RATING").click();
-    H.selectFilterOperator("Equal to");
-    H.popover().within(() => {
-      cy.findByLabelText("Filter value").type("4");
-      cy.button("Apply filter").click();
+    H.focusFilterBar();
+    H.addFilterBarFilter({
+      column: "RATING",
+      operator: "equal to",
+      values: ["4"],
     });
 
     cy.findAllByTestId("cell-data")

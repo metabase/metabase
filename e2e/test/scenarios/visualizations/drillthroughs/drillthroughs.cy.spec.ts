@@ -300,18 +300,10 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     cy.findByTestId("step-summarize-0-0").within(() => {
       cy.icon("filter").click();
     });
-    H.popover().within(() => {
-      cy.contains("Count").click();
-      cy.contains("Between").click();
-    });
-    H.popover()
-      .should("have.length", 2)
-      .last()
-      .contains("Greater than")
-      .click();
-    H.popover().within(() => {
-      cy.findByPlaceholderText("Enter a number").click().type("1");
-      cy.button("Add filter").click();
+    H.addFilterBarFilter({
+      column: "Count",
+      operator: "greater than",
+      values: ["1"],
     });
     H.visualize();
     cy.button("Visualization").click();
@@ -322,7 +314,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     cy.button("Done").click();
     cy.log("Mid-point assertion");
     // at this point, filter is displaying correctly with the name
-    cy.findByTestId("filter-pill").contains("Count is greater than 1");
+    H.filterPill("Count > 1").should("be.visible");
 
     // drill-through
     H.cartesianChartCircle().should("have.length.gte", 10).eq(10).click();

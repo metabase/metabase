@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 
+import { editPill, getPillTexts } from "__support__/filter-bar";
 import { setupLastDownloadFormatEndpoints } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
@@ -150,10 +151,9 @@ describe("QueryBuilder date filters", () => {
     await userEvent.type(dateInput, "November 18, 2027");
     await userEvent.click(screen.getByRole("button", { name: "Add filter" }));
 
-    const filtersPanel = await screen.findByTestId("qb-filters-panel");
-    expect(
-      await within(filtersPanel).findByText("Created At is on Nov 18, 2027"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(getPillTexts()).toEqual(["Created AtonNovember 18, 2027"]),
+    );
     expect(await screen.findByText("Showing 16 rows")).toBeInTheDocument();
     expect(getLastRunFilters()).toEqual([
       ["=", expect.anything(), expect.anything(), "2027-11-18"],
@@ -161,22 +161,18 @@ describe("QueryBuilder date filters", () => {
     expect(isCreatedAtFilter(getLastRunFilters()[0], "2027-11-18")).toBe(true);
 
     // set time to 00:00 and verify the filter and results
-    await userEvent.click(
-      within(filtersPanel).getByText("Created At is on Nov 18, 2027"),
-    );
+    await editPill(0);
     await userEvent.click(
       await screen.findByRole("button", { name: "Add time" }),
     );
     expect(screen.getByLabelText("Time")).toHaveValue("00:00");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Update filter" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-    expect(
-      await within(filtersPanel).findByText(
-        "Created At is Nov 18, 2027, 12:00 AM",
-      ),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(getPillTexts()).toEqual([
+        "Created AtonNovember 18, 2027 12:00 AM",
+      ]),
+    );
     expect(await screen.findByText("Showing 1 row")).toBeInTheDocument();
     expect(getLastRunFilters()).toEqual([
       ["=", expect.anything(), expect.anything(), "2027-11-18T00:00:00"],
@@ -186,18 +182,14 @@ describe("QueryBuilder date filters", () => {
     ).toBe(true);
 
     // remove time and verify the filter and results
-    await userEvent.click(
-      within(filtersPanel).getByText("Created At is Nov 18, 2027, 12:00 AM"),
-    );
+    await editPill(0);
     expect(await screen.findByLabelText("Time")).toHaveValue("00:00");
     await userEvent.click(screen.getByRole("button", { name: "Remove time" }));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Update filter" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-    expect(
-      await within(filtersPanel).findByText("Created At is on Nov 18, 2027"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(getPillTexts()).toEqual(["Created AtonNovember 18, 2027"]),
+    );
     expect(await screen.findByText("Showing 16 rows")).toBeInTheDocument();
     expect(getLastRunFilters()).toEqual([
       ["=", expect.anything(), expect.anything(), "2027-11-18"],

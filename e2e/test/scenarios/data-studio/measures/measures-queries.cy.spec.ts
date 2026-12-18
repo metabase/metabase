@@ -203,10 +203,10 @@ describe("scenarios > data studio > measures > queries", () => {
         breakout("Created At");
 
         H.getNotebookStep("summarize").button("Filter").click();
-        H.popover().within(() => {
-          cy.findByText(MEASURE_NAME).click();
-          cy.findByPlaceholderText("Min").type("100");
-          cy.button("Add filter").click();
+        H.addFilterBarFilter({
+          column: MEASURE_NAME,
+          operator: "greater than or equal to",
+          values: ["100"],
         });
 
         H.getNotebookStep("summarize").button("Custom column").click();
@@ -353,10 +353,10 @@ describe("scenarios > data studio > measures > queries", () => {
     H.openNotebook();
 
     H.filter({ mode: "notebook" });
-    H.popover().within(() => {
-      cy.findByText(MEASURE_NAME).click();
-      cy.findByPlaceholderText("Min").type("100");
-      cy.button("Add filter").click();
+    H.addFilterBarFilter({
+      column: MEASURE_NAME,
+      operator: "greater than or equal to",
+      values: ["100"],
     });
 
     H.summarize({ mode: "notebook" });
@@ -387,10 +387,10 @@ describe("scenarios > data studio > measures > queries", () => {
     H.openQuestionActions("Edit query definition");
 
     H.filter({ mode: "notebook" });
-    H.popover().within(() => {
-      cy.findByText(MEASURE_NAME).click();
-      cy.findByPlaceholderText("Min").type("100");
-      cy.button("Add filter").click();
+    H.addFilterBarFilter({
+      column: MEASURE_NAME,
+      operator: "greater than or equal to",
+      values: ["100"],
     });
 
     H.summarize({ mode: "notebook" });
@@ -448,10 +448,10 @@ describe("scenarios > data studio > measures > queries", () => {
           H.visitQuestion(question.id);
           H.openNotebook();
           H.getNotebookStep("summarize").findByText("Filter").click();
-          H.popover().within(() => {
-            cy.findByText(MEASURE_NAME).click();
-            cy.findByPlaceholderText("Min").type("10");
-            cy.button("Add filter").click();
+          H.addFilterBarFilter({
+            column: MEASURE_NAME,
+            operator: "greater than or equal to",
+            values: ["10"],
           });
 
           cy.findByTestId("qb-header").button("Save").click();
