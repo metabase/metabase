@@ -45,9 +45,20 @@
                                         :worktree-table  (search.index/exists? worktree-table)
                                         :metadata        (metadata-worktree-ids [main-table worktree-table])})))
                              (testing "a thread working in every worktree tracks only main's index"
-                               (is (= main-table
-                                      (mdb/with-all-worktrees-scope
-                                        (:active (#'search.index/sync-tracking-atoms!))))))
+                               ;; A pending index that only the worktree has shows a leak whatever order the rows come
+                               ;; back in, unlike the active index that both have.
+                               (let [{:keys [engine version lang_code]} (mdb/with-default-worktree-scope
+                                                                          (t2/select-one :model/SearchIndexMetadata
+                                                                                         :index_name (name main-table)))]
+                                 (mdb/with-worktree-scope worktree-id
+                                   (t2/insert! :model/SearchIndexMetadata {:engine     engine
+                                                                           :version    version
+                                                                           :lang_code  lang_code
+                                                                           :status     :pending
+                                                                           :index_name "search_index__worktree_only_pending"})))
+                               (is (= {:active main-table}
+                                      (-> (mdb/with-all-worktrees-scope (#'search.index/sync-tracking-atoms!))
+                                          (dissoc :next-sync-at)))))
                              (testing "the missing-index error of a thread working in every worktree shows only main's metadata"
                                (let [index-names (mdb/with-all-worktrees-scope
                                                    (try
