@@ -262,12 +262,13 @@
   (contains? #{"42P01" "3F000"} (.getSQLState e)))
 
 (defn- nil-if-undefined-table
-  "Run `thunk`, returning nil when it fails because a table or schema is missing.
-  A failed statement aborts an open transaction, so on a transaction's connection `thunk` runs inside a
-  savepoint that is rolled back on that error, and released once `thunk` succeeds or the error is handled, so repeated
-  calls in one transaction do not stack savepoints. Any other error propagates as thrown, with the savepoint left
-  for the caller's rollback."
+  "Returns the result of `thunk`, or nil when it fails because a table or schema is missing.
+  On a connection inside a transaction that failure leaves the transaction usable.
+  Any other `SQLException` propagates unchanged."
   [pgvector thunk]
+  ;; A failed statement aborts an open Postgres transaction, so inside one `thunk` runs under a savepoint that is
+  ;; rolled back on a missing table. The savepoint is released either way, so repeated calls in one transaction do
+  ;; not stack savepoints. On any other error it is left for the caller's rollback.
   (let [in-tx?    (and (instance? Connection pgvector) (not (.getAutoCommit ^Connection pgvector)))
         savepoint (when in-tx? (.setSavepoint ^Connection pgvector))
         release!  #(when in-tx? (.releaseSavepoint ^Connection pgvector ^Savepoint savepoint))]
@@ -286,9 +287,6 @@
   "Returns the currently active index configuration, or nil if none active.
   Also nil when the bookkeeping tables do not exist yet.
 
-  Runs one statement: the control/metadata join is attempted directly, and a missing table is read as no
-  active index, rather than probing the catalog for each table first.
-
   Expect a map with:
   - :index
      The indexes parameters, table-name, model etc, that you can use with functions taking `index` in the semantic search package)
@@ -303,6 +301,8 @@
                             :from   [[(keyword control-table-name)  :c]]
                             :join   [[(keyword metadata-table-name) :m] [:= :m.id :c.active_id]]}
                            (sql/format :quoted true))
+        ;; Every search runs this lookup first, so it is one statement: a missing table reads as no active index,
+        ;; rather than probing the catalog for each table beforehand.
         active-row     (nil-if-undefined-table
                         pgvector
                         #(jdbc/execute-one! pgvector active-row-sql {:builder-fn jdbc.rs/as-unqualified-lower-maps}))]
