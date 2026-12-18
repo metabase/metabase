@@ -77,9 +77,9 @@
         entities))
 
 (defn table-import-dependencies
-  "The Database each of the Table `entities` depends on."
+  "The Database, and the required filter Field, if any, each of the Table `entities` depends on."
   [entities]
-  (column-dependencies {:db_id :model/Database} entities))
+  (column-dependencies {:db_id :model/Database, :required_filter_field_id :model/Field} entities))
 
 (defn field-import-dependencies
   "The Table, parent Field and foreign key target each of the Field `entities` depends on."
@@ -105,11 +105,13 @@
   (column-dependencies {:field_id :model/Field, :fk_target_field_id :model/Field} entities))
 
 (defn table-user-settings-import-dependencies
-  "The Table, and the Collection and the default Segment, if any, each of the TableUserSettings `entities` depends on."
+  "The Table, and the Collection, the required filter Field and the default Segment, if any, each of the
+  TableUserSettings `entities` depends on."
   [entities]
-  (column-dependencies {:table_id           :model/Table
-                        :collection_id      :model/Collection
-                        :default_segment_id :model/Segment}
+  (column-dependencies {:table_id                 :model/Table
+                        :collection_id            :model/Collection
+                        :required_filter_field_id :model/Field
+                        :default_segment_id       :model/Segment}
                        entities))
 
 (defn stamp-required-filter-set-at
