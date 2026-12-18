@@ -17,6 +17,7 @@
    [metabase.embedding.jwt :as embed]
    [metabase.embedding.validation :as embedding.validation]
    [metabase.parameters.schema :as parameters.schema]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.public-sharing-rest.api :as api.public]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.schema :as qp.schema]
@@ -318,3 +319,33 @@
      (api.embed.common/tile-parameters-for-dashboard
       dashboard (embed/get-in-unsigned-token-or-throw unsigned-token [:params]) parameters)
      zoom x y latField lonField)))
+
+(defenterprise preview-custom-viz-plugins
+  "The custom visualization plugins used by the question or dashboard named in `unsigned-token`. OSS has none."
+  metabase-enterprise.custom-viz-plugin.api.guest
+  [_unsigned-token _base-path]
+  [])
+
+(defenterprise preview-custom-viz-bundle
+  "The response with the JS bundle of a custom visualization plugin. OSS has none, so this throws a 404."
+  metabase-enterprise.custom-viz-plugin.api.guest
+  [_unsigned-token _id]
+  (api/check-404 nil))
+
+(api.macros/defendpoint :get "/custom-viz-plugin/:token/list"
+  :- [:sequential [:map
+                   [:id         ms/PositiveInt]
+                   [:identifier ms/NonBlankString]
+                   [:bundle_url ms/NonBlankString]]]
+  "List the custom visualization plugins used by the question or dashboard you're considering embedding by passing a JWT
+  `token`."
+  [{:keys [token]} :- [:map {:closed true}
+                       [:token api.embed.common/EncodedToken]]]
+  (preview-custom-viz-plugins (check-and-unsign token) (str "/api/preview_embed/custom-viz-plugin/" token)))
+
+(api.macros/defendpoint :get "/custom-viz-plugin/:token/:id/bundle" :- :any
+  "The JS bundle of a plugin used by the question or dashboard you're considering embedding by passing a JWT `token`."
+  [{:keys [token id]} :- [:map {:closed true}
+                          [:token api.embed.common/EncodedToken]
+                          [:id    ms/PositiveInt]]]
+  (preview-custom-viz-bundle (check-and-unsign token) id))

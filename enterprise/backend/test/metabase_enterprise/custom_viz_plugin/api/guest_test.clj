@@ -5,6 +5,7 @@
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
    [metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin :as custom-viz-plugin]
    [metabase-enterprise.custom-viz-plugin.test-util :as cvp.tu]
+   [metabase.embedding.jwt-test :as jwt-test]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
@@ -238,12 +239,49 @@
            (is (= [] (guest-get 200 token "list")))
            (guest-get 400 token (str plugin-id "/bundle"))))))))
 
-(deftest admin-preview-test
-  (testing "an admin gets the plugins of an embed that is not published, and another signed-in user does not"
-    (do-with-plugins!
-     ["guest-a"]
-     (fn [_]
-       (mt/with-temp [:model/Card {card-id :id} {:display "custom:guest-a" :enable_embedding false}]
-         (let [path (format "ee/custom-viz-plugin/guest/%s/list" (question-token card-id))]
-           (is (= ["guest-a"] (map :identifier (mt/user-http-request :crowberto :get 200 path))))
-           (mt/user-http-request :rasta :get 400 path)))))))
+(deftest guest-endpoints-refuse-previews-test
+  (do-with-plugins!
+   ["guest-a"]
+   (fn [{plugin-id "guest-a"}]
+     (mt/with-temp [:model/Card {published :id} {:display "custom:guest-a" :enable_embedding true}
+                    :model/Card {unpublished :id} {:display "custom:guest-a" :enable_embedding false}]
+       (doseq [path ["list" (str plugin-id "/bundle")]
+               :let [url #(format "ee/custom-viz-plugin/guest/%s/%s" % path)]]
+         (testing path
+           (testing "an unsigned preview token is refused, an admin's included"
+             (let [token (jwt-test/unsecured-token {:resource {:question published} :params {}})]
+               (is (= "JWT `alg` cannot be `none`." (guest-get 400 token path)))
+               (is (= "JWT `alg` cannot be `none`." (mt/user-http-request :crowberto :get 400 (url token))))))
+           (testing "an admin gets no unpublished question"
+             (is (= "Embedding is not enabled for this object."
+                    (mt/user-http-request :crowberto :get 400 (url (question-token unpublished))))))))))))
+
+(deftest preview-test
+  (do-with-plugins!
+   ["guest-a" "guest-b"]
+   (fn [{plugin-a "guest-a" plugin-b "guest-b"}]
+     (mt/with-temp [:model/Card {card-id :id} {:display "custom:guest-a" :enable_embedding false}
+                    :model/Dashboard {dashboard-id :id} {:enable_embedding false}
+                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id}]
+       (doseq [resource [{:question card-id} {:dashboard dashboard-id}]
+               :let [token  (jwt-test/unsecured-token {:resource resource :params {}})
+                     prefix (str "preview_embed/custom-viz-plugin/" token)
+                     bundle (format "%s/%d/bundle" prefix plugin-a)]]
+         (testing resource
+           (testing "an admin gets the plugin of an unpublished item with an unsigned token"
+             (is (=? [{:identifier "guest-a" :bundle_url (str "/api/" bundle)}]
+                     (mt/user-http-request :crowberto :get 200 (str prefix "/list"))))
+             (is (= "console.log('hi')" (mt/user-http-request :crowberto :get 200 bundle))))
+           (testing "a plugin that the item does not use is not served"
+             (mt/user-http-request :crowberto :get 404 (format "%s/%d/bundle" prefix plugin-b)))
+           (doseq [path [(str prefix "/list") bundle]]
+             (testing "anyone but an admin is refused"
+               (is (= "You don't have permissions to do that." (mt/user-http-request :rasta :get 403 path)))
+               (is (= "Unauthenticated" (client/client :get 401 path))))
+             (testing "embedding turned off"
+               (mt/with-temporary-setting-values [enable-embedding-modular false]
+                 (is (= "Embedding is not enabled." (mt/user-http-request :crowberto :get 400 path)))))))
+         (testing "without the feature there are no plugins"
+           (mt/with-premium-features #{}
+             (is (= [] (mt/user-http-request :crowberto :get 200 (str prefix "/list"))))
+             (mt/user-http-request :crowberto :get 404 bundle))))))))

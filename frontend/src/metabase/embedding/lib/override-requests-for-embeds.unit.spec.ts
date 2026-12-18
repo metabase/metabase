@@ -129,8 +129,10 @@ describe("overrideRequests", () => {
     },
   );
 
-  it("leaves the custom visualization endpoints of guest embeds untouched", async () => {
-    const url = "/api/ee/custom-viz-plugin/guest/THE_JWT_TOKEN/list";
+  it.each([
+    "/api/ee/custom-viz-plugin/guest/THE_JWT_TOKEN/list",
+    "/api/preview_embed/custom-viz-plugin/THE_JWT_TOKEN/1/bundle",
+  ])("leaves the custom visualization endpoint %s untouched", async (url) => {
     const result = await overrideRequests({
       embedType: "guest",
       method: "GET",
@@ -222,12 +224,29 @@ describe("rewriteEmbedPreviewUrl", () => {
     expect(result).toEqual({ url: "/api/preview_embed/card/THE_TOKEN/query" });
   });
 
-  it("leaves the url untouched outside an embed preview", async () => {
+  it("rewrites the custom visualization endpoints of guest embeds inside an embed preview", async () => {
+    mockIsEmbedPreview.mockReturnValue(true);
+
+    const result = await rewriteEmbedPreviewUrl({
+      method: "GET",
+      url: "/api/ee/custom-viz-plugin/guest/THE_TOKEN/list",
+      data: {},
+    });
+
+    expect(result).toEqual({
+      url: "/api/preview_embed/custom-viz-plugin/THE_TOKEN/list",
+    });
+  });
+
+  it.each([
+    "/api/embed/card/THE_TOKEN/query",
+    "/api/ee/custom-viz-plugin/guest/THE_TOKEN/list",
+  ])("leaves %s untouched outside an embed preview", async (url) => {
     mockIsEmbedPreview.mockReturnValue(false);
 
     const result = await rewriteEmbedPreviewUrl({
       method: "GET",
-      url: "/api/embed/card/THE_TOKEN/query",
+      url,
       data: {},
     });
 
