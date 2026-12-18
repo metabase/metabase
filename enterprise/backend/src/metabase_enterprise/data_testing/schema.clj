@@ -637,25 +637,36 @@
     [:database_refusal [:maybe ::database-refusal]]
     [:can_run          :boolean]]])
 
+(mr/def ::subject-table
+  "The Table of a segment or measure test's subject, with the Database and schema that a link to it needs."
+  [:map {:closed true}
+   [:id     ms/PositiveInt]
+   [:db_id  ms/PositiveInt]
+   [:schema [:maybe :string]]])
+
 (mr/def ::segment-test.response
-  "A segment test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
-  for a segment what `::card-test.response` says they mean for a card."
+  "A segment test as the read endpoints return it, with the Table of its segment, its newest run and `can_run`: whether the current user has the
+  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs
+  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
+  input that lacks a column the segment reads."
   [:merge
    ::segment-test
    [:map {:closed true}
-    [:last_run         [:maybe ::data-test-run]]
+    [:table    [:maybe ::subject-table]]
+    [:last_run [:maybe ::data-test-run]]
     [:database_refusal [:maybe ::database-refusal]]
-    [:can_run          :boolean]]])
+    [:can_run  :boolean]]])
 
 (mr/def ::measure-test.response
-  "A measure test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
-  for a measure what `::card-test.response` says they mean for a card."
+  "A measure test as the read endpoints return it, with the Table of its measure, its newest run and `can_run`. `can_run` means for a measure
+  what `::segment-test.response` says it means for a segment."
   [:merge
    ::measure-test
    [:map {:closed true}
-    [:last_run         [:maybe ::data-test-run]]
+    [:table    [:maybe ::subject-table]]
+    [:last_run [:maybe ::data-test-run]]
     [:database_refusal [:maybe ::database-refusal]]
-    [:can_run          :boolean]]])
+    [:can_run  :boolean]]])
 
 (def ^:private graph-node-creator
   "The creator that the dependency graph hydrates onto a saved test or a test fixture, as a `:map` entry."
@@ -764,21 +775,31 @@
 
 (mr/def ::test-suite.member.response
   "A test in a suite as the API returns it. `:status` says whether the test exists and the caller can read it; only a
-  `:readable` member has its `:test_id` and `:name`."
-  [:map {:closed true}
-   [:test_type      :keyword]
-   [:test_entity_id ms/NanoIdString]
-   [:position       :int]
-   [:status         [:enum :readable :unreadable :missing]]
-   [:test_id        {:optional true} ms/PositiveInt]
-   [:name           {:optional true} :string]])
+  `:readable` member has its `:test_id`, `:name` and `:subject_id`, the id of the thing the test checks. A readable
+  Segment or Measure test also has the `:table` of its Segment or Measure, or nil."
+  [:multi {:dispatch (comp keyword :status)}
+   [:readable   [:map {:closed true}
+                 [:test_type      :keyword]
+                 [:test_entity_id ms/NanoIdString]
+                 [:position       :int]
+                 [:status         [:= :readable]]
+                 [:test_id        ms/PositiveInt]
+                 [:name           :string]
+                 [:subject_id     ms/PositiveInt]
+                 [:table          {:optional true} [:maybe ::subject-table]]]]
+   [::mc/default [:map {:closed true}
+                  [:test_type      :keyword]
+                  [:test_entity_id ms/NanoIdString]
+                  [:position       :int]
+                  [:status         [:enum :unreadable :missing]]]]])
 
 (mr/def ::test-suite.response
-  "A test suite as the API returns it, with its members in order."
+  "A test suite as the API returns it, with its members in order, and its newest run, or nil when it has never run."
   [:merge
    ::test-suite
    [:map {:closed true}
-    [:members [:sequential ::test-suite.member.response]]]])
+    [:members  [:sequential ::test-suite.member.response]]
+    [:last_run [:maybe ::test-suite.last-run]]]])
 
 (mr/def ::status
   "The outcome of a test run, or of one of its expectations.
@@ -888,18 +909,24 @@
     [:name    {:optional true} :string]
     [:result  {:optional true} ::run-result]]])
 
+(mr/def ::test-suite.last-run
+  "The newest run of a test suite, without its members."
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:status     ::run-status]
+   [:start_time ms/TemporalInstant]
+   [:end_time   [:maybe ms/TemporalInstant]]])
+
 (mr/def ::test-suite-run
   "A run of a test suite. `:members` is nil while the run is started, and stays nil when it ends in `:error`, or in
   `:timeout` because the process running it stopped. `:suite_id` is nil once the suite is deleted."
-  [:map {:closed true}
-   [:id             ms/PositiveInt]
-   [:suite_id       [:maybe ms/PositiveInt]]
-   [:initiated_by   [:maybe ::lib.schema.id/user]]
-   [:status         ::run-status]
-   [:start_time     ms/TemporalInstant]
-   [:end_time       [:maybe ms/TemporalInstant]]
-   [:last_heartbeat ms/TemporalInstant]
-   [:members        [:maybe ::test-suite-run.stored-members]]])
+  [:merge
+   ::test-suite.last-run
+   [:map {:closed true}
+    [:suite_id       [:maybe ms/PositiveInt]]
+    [:initiated_by   [:maybe ::lib.schema.id/user]]
+    [:last_heartbeat ms/TemporalInstant]
+    [:members        [:maybe ::test-suite-run.stored-members]]]])
 
 (mr/def ::test-suite-run.result
   "The outcome of a suite run as the run endpoint returns it. `:status` is `:timeout` when the cluster reaper timed the
@@ -910,13 +937,17 @@
    [:status   [:enum :passed :failed :timeout]]
    [:members  [:sequential ::test-suite-run.member]]])
 
+(mr/def ::test-suite-run.response
+  "A run of a suite as the API returns it, with the user who started it."
+  [:merge
+   ::test-suite-run
+   [:map {:closed true}
+    [:initiated_by_user [:maybe ::user]]]])
+
 (mr/def ::test-suite-runs.response
   "A page of the runs of a suite, each with the user who started it."
   [:map {:closed true}
-   [:data   [:sequential [:merge
-                          ::test-suite-run
-                          [:map {:closed true}
-                           [:initiated_by_user [:maybe ::user]]]]]]
+   [:data   [:sequential ::test-suite-run.response]]
    [:limit  pos-int?]
    [:offset :int]
    [:total  :int]])
