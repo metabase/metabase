@@ -384,3 +384,19 @@
                               (call-count))))]
               (calls [n1])
               (is (= (calls [n1]) (calls [n1 n2 n3]))))))))))
+
+(deftest recipients-of-a-turned-off-handler-are-not-other-recipients-test
+  (doseq [[slack-active? expected] [[false {:caller_is_recipient true :has_other_recipients false}]
+                                    [true  {:caller_is_recipient true :has_other_recipients true}]]]
+    (testing (str "a creator who is the only recipient of the email handler, with the Slack handler "
+                  (if slack-active? "on" "turned off"))
+      (notification.tu/with-dashboard-notification
+        [notification {:notification  {:creator_id (mt/user->id :rasta)}
+                       :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ?"}]
+                       :handlers      [{:channel_type :channel/email
+                                        :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}
+                                       {:channel_type :channel/slack
+                                        :active       slack-active?
+                                        :recipients   [{:type :notification-recipient/raw-value :details {:value "#general"}}]}]}]
+        (doseq [fetched (fetched-by :rasta notification)]
+          (is (= expected (recipient-flags fetched))))))))
