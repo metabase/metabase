@@ -158,13 +158,16 @@ export function useDefinitionVariant(): DefinitionVariant {
   return useSyncExternalStore(subscribe, readVariant);
 }
 
-/** The New metric page's own choice, between the current page and V4. */
+/**
+ * The New metric page's own choice. The `v7…` values are V8 now; they keep
+ * their names so everyone's stored choice still applies.
+ */
 export const NEW_METRIC_VARIANTS = [
-  { value: "v7-step-title", label: "V7 step title", iteration: 7 },
-  { value: "v7-bottom-bar", label: "V7 bottom bar", iteration: 7 },
-  { value: "v7", label: "V7", iteration: 7 },
-  { value: "v7-one-page", label: "V7 one page", iteration: 7 },
-  { value: "v7-tabs", label: "V7 tabs", iteration: 7 },
+  { value: "v7-step-title", label: "V8 step title", iteration: 8 },
+  { value: "v7-bottom-bar", label: "V8 bottom bar", iteration: 8 },
+  { value: "v7", label: "V8", iteration: 8 },
+  { value: "v7-one-page", label: "V8 one page", iteration: 8 },
+  { value: "v7-tabs", label: "V8 tabs", iteration: 8 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
@@ -172,6 +175,10 @@ export const NEW_METRIC_VARIANTS = [
 ] as const;
 
 export type NewMetricVariant = (typeof NEW_METRIC_VARIANTS)[number]["value"];
+
+/** New metric's V8: New measure / segment open in V8 notebook picker's side panel. */
+export const isV8NewMetricVariant = (variant: NewMetricVariant) =>
+  NEW_METRIC_VARIANTS.find(({ value }) => value === variant)?.iteration === 8;
 
 const NEW_METRIC_STORAGE_KEY =
   "metabase.prototypes.new-metric-variant-v7-step-title";

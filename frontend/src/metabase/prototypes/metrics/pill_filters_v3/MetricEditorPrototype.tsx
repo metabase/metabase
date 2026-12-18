@@ -786,6 +786,7 @@ export function FiltersInPillNewMetric({
   collection,
   onCancel,
   onCreated,
+  openedIn,
   renderHeader,
 }: {
   exampleId?: string;
@@ -796,6 +797,8 @@ export function FiltersInPillNewMetric({
   collection: { id: CollectionId | null; name: string };
   onCancel: () => void;
   onCreated: (cardId: CardId) => void;
+  /** The Definition variant the created metric opens in, which keeps its formula. */
+  openedIn: "v7" | "v8";
   renderHeader: RenderEditorHeader;
 }) {
   const sources = useSourceItems();
@@ -841,10 +844,10 @@ export function FiltersInPillNewMetric({
       collection_id: collection.id,
     }).unwrap();
 
-    const savedKey = definitionSessionKey("v7", card.id);
+    const savedKey = definitionSessionKey(openedIn, card.id);
     DRAFTS.set(`${savedKey}:base`, saved);
     DRAFTS.set(`${savedKey}:draft`, saved);
-    chooseNoExample("v7", card.id);
+    chooseNoExample(openedIn, card.id);
     chooseNoExample("v5-dimensions", card.id);
     const mapping = NEW_METRIC_MAPPINGS.get(sessionKey);
     if (mapping) {

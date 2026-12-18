@@ -8,12 +8,14 @@ import {
   MeasureCreateStyleContext,
   NEW_METRIC_VARIANTS,
   type NewMetricVariant,
+  NotebookPickerContext,
   V5Context,
   V6Context,
   V7Context,
   isV5OrLater,
   isV6OrLater,
   isV7OrLater,
+  isV8NewMetricVariant,
   measureCreateStyleOf,
   setDefinitionVariant,
   setNewMetricVariant,
@@ -43,6 +45,8 @@ const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
 
 export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
+  const isV8 = isV8NewMetricVariant(variant);
+  const openedIn = isV8 ? "v8" : "v7";
   const navigate = useNavigate();
   const { search } = useLocation();
   const collectionId = Urls.extractCollectionId(
@@ -77,33 +81,36 @@ export function DataStudioNewMetricPage() {
           <V6Context.Provider value={isV6OrLater(variant)}>
             <V7Context.Provider value={isV7OrLater(variant)}>
               <MeasureCreateStyleContext.Provider
-                value={measureCreateStyleOf(variant)}
+                value={isV8 ? "sidebar" : measureCreateStyleOf(variant)}
               >
-                <FiltersInPillNewMetric
-                  key={`${variant}:${exampleId ?? ""}`}
-                  exampleId={exampleId}
-                  sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
-                  dimensionsLayout={DIMENSIONS_LAYOUTS[variant]}
-                  collection={{
-                    id: collectionId ?? null,
-                    name: collection?.name ?? t`Our analytics`,
-                  }}
-                  onCancel={() => navigate(-1)}
-                  onCreated={(cardId) => {
-                    setDefinitionVariant("v7");
-                    navigate(dataStudioMetricUrls.query(cardId));
-                  }}
-                  renderHeader={(actions, nameInput, tabs) => (
-                    <PaneHeader
-                      showAppSwitcher
-                      icon="metric"
-                      title={nameInput}
-                      breadcrumbs={breadcrumbs}
-                      tabs={tabs}
-                      actions={actions}
-                    />
-                  )}
-                />
+                <NotebookPickerContext.Provider value={isV8}>
+                  <FiltersInPillNewMetric
+                    key={`${variant}:${exampleId ?? ""}`}
+                    exampleId={exampleId}
+                    sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
+                    dimensionsLayout={DIMENSIONS_LAYOUTS[variant]}
+                    collection={{
+                      id: collectionId ?? null,
+                      name: collection?.name ?? t`Our analytics`,
+                    }}
+                    onCancel={() => navigate(-1)}
+                    openedIn={openedIn}
+                    onCreated={(cardId) => {
+                      setDefinitionVariant(openedIn);
+                      navigate(dataStudioMetricUrls.query(cardId));
+                    }}
+                    renderHeader={(actions, nameInput, tabs) => (
+                      <PaneHeader
+                        showAppSwitcher
+                        icon="metric"
+                        title={nameInput}
+                        breadcrumbs={breadcrumbs}
+                        tabs={tabs}
+                        actions={actions}
+                      />
+                    )}
+                  />
+                </NotebookPickerContext.Provider>
               </MeasureCreateStyleContext.Provider>
             </V7Context.Provider>
           </V6Context.Provider>
