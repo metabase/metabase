@@ -193,3 +193,99 @@ export const getClosestDatumIndex = (
     { index: -1, diff: Infinity },
   ).index;
 };
+
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const ZRENDER_ID_PREFIX = "zr";
+const COPY_ID_PREFIX = "mb-";
+const COPIES_ATTRIBUTE = "data-clip-path-copies";
+
+function getCopiesDefs(svg: SVGSVGElement) {
+  const existing = Array.from(svg.children).find((child) =>
+    child.hasAttribute(COPIES_ATTRIBUTE),
+  );
+  if (existing) {
+    return existing;
+  }
+  const defs = document.createElementNS(SVG_NAMESPACE, "defs");
+  defs.setAttribute(COPIES_ATTRIBUTE, "");
+  svg.appendChild(defs);
+  return defs;
+}
+
+function syncAttributes(source: Element, target: Element, skip: string[]) {
+  Array.from(target.attributes).forEach(({ name }) => {
+    if (!skip.includes(name) && !source.hasAttribute(name)) {
+      target.removeAttribute(name);
+    }
+  });
+  Array.from(source.attributes).forEach(({ name, value }) => {
+    if (!skip.includes(name) && target.getAttribute(name) !== value) {
+      target.setAttribute(name, value);
+    }
+  });
+}
+
+function syncCopy(source: Element, copy: Element) {
+  syncAttributes(source, copy, ["id"]);
+  const sourceChildren = Array.from(source.children);
+  const copyChildren = Array.from(copy.children);
+  const hasSameChildTags =
+    sourceChildren.length === copyChildren.length &&
+    sourceChildren.every(
+      (child, index) => child.tagName === copyChildren[index].tagName,
+    );
+  if (hasSameChildTags) {
+    sourceChildren.forEach((child, index) =>
+      syncAttributes(child, copyChildren[index], []),
+    );
+  } else {
+    copy.replaceChildren(
+      ...sourceChildren.map((child) => child.cloneNode(true)),
+    );
+  }
+}
+
+/**
+ * Points every reference to a zrender clip path in `svg` (`clip-path` of
+ * `url(#zr…)`) at a copy of that clip path, and brings the copies up to date
+ * with zrender's clip paths. The copies live in a `defs` element of `svg` that
+ * zrender does not manage. A copy is updated in place, and replaced only when
+ * its source's children change in number or kind; copies of removed clip paths
+ * are deleted. Call it after every render: zrender sets a reference back to
+ * its own clip path when the clip path of an element changes.
+ */
+export function redirectClipPathsToCopies(svg: SVGSVGElement) {
+  const copies = getCopiesDefs(svg);
+  const copiesById = new Map(
+    Array.from(copies.children).map((copy) => [copy.id, copy]),
+  );
+  const sourceIds = new Set<string>();
+  svg.querySelectorAll("clipPath").forEach((source) => {
+    if (copies.contains(source) || !source.id.startsWith(ZRENDER_ID_PREFIX)) {
+      return;
+    }
+    sourceIds.add(source.id);
+    const copyId = COPY_ID_PREFIX + source.id;
+    let copy = copiesById.get(copyId);
+    if (!copy) {
+      copy = document.createElementNS(SVG_NAMESPACE, "clipPath");
+      copy.id = copyId;
+      copies.appendChild(copy);
+    }
+    syncCopy(source, copy);
+  });
+  copiesById.forEach((copy, copyId) => {
+    if (!sourceIds.has(copyId.slice(COPY_ID_PREFIX.length))) {
+      copy.remove();
+    }
+  });
+  svg.querySelectorAll("[clip-path]").forEach((element) => {
+    const reference = element.getAttribute("clip-path");
+    if (reference?.startsWith(`url(#${ZRENDER_ID_PREFIX}`)) {
+      element.setAttribute(
+        "clip-path",
+        `url(#${COPY_ID_PREFIX}${reference.slice("url(#".length, -1)})`,
+      );
+    }
+  });
+}
