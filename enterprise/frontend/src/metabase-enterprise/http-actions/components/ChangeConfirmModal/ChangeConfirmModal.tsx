@@ -13,6 +13,8 @@ type ChangeConfirmModalProps = {
   successMessage: string;
   /** Makes the change. A rejection keeps the confirmation open with its error. */
   onConfirm: () => Promise<unknown>;
+  /** Called after the change is made, before `onClose`. */
+  onSuccess?: () => void;
   onClose: () => void;
 };
 
@@ -24,6 +26,7 @@ export function ChangeConfirmModal({
   confirmButtonText,
   successMessage,
   onConfirm,
+  onSuccess,
   onClose,
 }: ChangeConfirmModalProps) {
   const { sendSuccessToast } = useMetadataToasts();
@@ -33,6 +36,7 @@ export function ChangeConfirmModal({
     try {
       await onConfirm();
       sendSuccessToast(successMessage);
+      onSuccess?.();
       onClose();
     } catch (error) {
       setErrorMessage(getErrorMessage(error));

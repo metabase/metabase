@@ -1,5 +1,14 @@
 export { getNameColumn } from "./columns";
+export { HttpRequestValueDeleteModal } from "./HttpRequestValueDeleteModal";
 export { HttpRequestValueList } from "./HttpRequestValueList";
 export { HttpRequestValueStatusBadge } from "./HttpRequestValueStatusBadge";
-export type { HttpRequestValueRow } from "./utils";
-export { getHttpRequestValueCopy, getSetNames } from "./utils";
+export type {
+  HttpRequestValueKind,
+  HttpRequestValueRow,
+  StoredHttpRequestValue,
+} from "./utils";
+export {
+  getHttpRequestValueCopy,
+  getHttpRequestValueUrls,
+  getSetNames,
+} from "./utils";

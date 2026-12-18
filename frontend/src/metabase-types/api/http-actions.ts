@@ -210,6 +210,8 @@ type StoredHttpRequestItem<TStoredFields> = TStoredFields & {
 /** A name that the service or its actions use and that no stored item has, such as one that differs only in case. */
 type UnstoredHttpRequestItem = { name: string; set: false };
 
+export type HttpRequestSecretId = number;
+
 export type StoredHttpRequestSecret = StoredHttpRequestItem<{
   allowed_hosts: string[];
 }>;
@@ -217,6 +219,21 @@ export type StoredHttpRequestSecret = StoredHttpRequestItem<{
 export type HttpRequestSecret =
   | StoredHttpRequestSecret
   | UnstoredHttpRequestItem;
+
+export type CreateHttpRequestSecretRequest = {
+  serviceId: HttpServiceId;
+  name: string;
+  value: string;
+  allowed_hosts: string[];
+};
+
+/** A PUT that changes `allowed_hosts` must include `value`. */
+export type UpdateHttpRequestSecretRequest = {
+  serviceId: HttpServiceId;
+  id: HttpRequestSecretId;
+} & Partial<Omit<CreateHttpRequestSecretRequest, "serviceId">>;
+
+export type HttpRequestVariableId = number;
 
 /** A variable that isn't set has a null value. */
 export type StoredHttpRequestVariable = StoredHttpRequestItem<{
@@ -226,6 +243,20 @@ export type StoredHttpRequestVariable = StoredHttpRequestItem<{
 export type HttpRequestVariable =
   | StoredHttpRequestVariable
   | UnstoredHttpRequestItem;
+
+export type CreateHttpRequestVariableRequest = {
+  serviceId: HttpServiceId;
+  name: string;
+  value: string;
+};
+
+/** A null `value` unsets the variable, so that the default its service lists applies. */
+export type UpdateHttpRequestVariableRequest = {
+  serviceId: HttpServiceId;
+  id: HttpRequestVariableId;
+  name?: string;
+  value?: string | null;
+};
 
 /** A stored secret or variable of a service, by the service's id and its own. */
 export type HttpRequestItemKey = {
