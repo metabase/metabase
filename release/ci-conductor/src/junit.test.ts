@@ -377,3 +377,70 @@ describe("parseJunit with ignorePassingTests: false", () => {
     ]);
   });
 });
+
+describe("JUnit element boundaries", () => {
+  it("keeps literal markup in CDATA and decodes surrounding text once", () => {
+    const xml = `<testcase name="xml"><failure>before &amp; <![CDATA[</failure> &amp;]]> after &lt;x&gt;</failure></testcase>`;
+    expect(parseJunit(xml)[0].stack).toBe(
+      "before & </failure> &amp; after <x>",
+    );
+  });
+
+  it("does not treat failure or skip examples in output and comments as results", () => {
+    const xml = `<testsuite>
+      <!-- <testcase name="fake"><error>unused</error></testcase> -->
+      <testcase name="logs"><system-out><![CDATA[<failure>unused</failure>]]></system-out></testcase>
+      <testcase name="docs"><system-err><![CDATA[<skipped/>]]></system-err></testcase>
+    </testsuite>`;
+    expect(parseJunit(xml)).toEqual([]);
+    expect(parseJunit(xml, false).map((test) => test.name)).toEqual([
+      "logs",
+      "docs",
+    ]);
+  });
+
+  it("preserves identity and message across quoting styles and character references", () => {
+    const xml = `<testcase data-name="other" name='a -> b &#38; c' classname='suite' file='a&#x2f;b'>
+      <failure message='a > b &amp;#10;'/>
+      <error>line 1&#10;line 2</error>
+    </testcase>`;
+    expect(parseJunit(xml)).toEqual([
+      {
+        name: "a -> b & c",
+        path: "suite",
+        file: "a/b",
+        status: "failure",
+        message: "a > b &#10;",
+        stack: "line 1\nline 2",
+      },
+    ]);
+  });
+
+  it("keeps completed cases but never reports a truncated case as passed", () => {
+    const xml = `<testsuite><testcase name="ok"/><testcase name="cut"><failure><![CDATA[literal </testcase>`;
+    expect(parseJunit(xml, false).map((test) => test.name)).toEqual(["ok"]);
+  });
+
+  it("preserves distinct errors in a mixed testcase and ignores a later skipped case", () => {
+    const xml = `<testcase name="mixed"><error message="first"/><failure>second</failure><error>third</error></testcase>
+    <testcase name="skip"><skipped message="no"/></testcase>`;
+    expect(parseJunit(xml, false)).toMatchObject([
+      {
+        name: "mixed",
+        message: "first",
+        stack: "second\n\nthird",
+        status: "failure",
+      },
+    ]);
+  });
+});
+
+it("only takes results from direct children of the active test", () => {
+  const xml = `<testsuite><testcase name="outer">
+    <system-out><testcase name="other"><failure>example</failure></testcase></system-out>
+    <failure>real failure</failure>
+  </testcase></testsuite>`;
+  expect(parseJunit(xml)).toMatchObject([
+    { name: "outer", stack: "real failure" },
+  ]);
+});
