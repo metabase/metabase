@@ -163,7 +163,8 @@
 (defn- worktree-engine
   "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
   when asked for, else one that serves the worktree from an index of it.
-  Without one, requests the index's build and throws, as a search with no index does in the default worktree."
+  Without one, requests the index's build and throws, as a search with no index does in the default worktree. Requests
+  no build in tests, where it would outlive the test's worktree."
   [engine]
   (cond
     (= :search.engine/in-place engine)
@@ -176,7 +177,8 @@
         ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
         ;; misses what only the worktree has. The gap is short, since a worktree's index is built when the worktree is
         ;; created, and otherwise only after an upgrade or a change of the site locale.
-        (do (search.worktree/request-index-build!)
+        (do (when-not config/is-test?
+              (search.worktree/request-index-build!))
             (throw (search.worktree/index-not-found-exception))))))
 
 (defn- requested-engine
