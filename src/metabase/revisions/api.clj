@@ -173,3 +173,38 @@
   (let [model (entity-model entity)]
     (api/read-check model id)
     (revision/revisions+details model id)))
+
+(def ^:private RevisionVsCurrent
+  "A Revision with the snapshot it recorded, the snapshot of its object now, and the diff between them."
+  [:map {:closed true}
+   [:revision [:map {:closed true}
+               [:id        ms/PositiveInt]
+               [:timestamp ms/TemporalInstant]
+               [:user      [:maybe [:map {:closed true}
+                                    [:id          ms/PositiveInt]
+                                    [:first_name  [:maybe :string]]
+                                    [:last_name   [:maybe :string]]
+                                    [:common_name [:maybe :string]]]]]
+               [:object    :map]]]
+   [:current  :map]
+   [:diff     [:maybe :map]]])
+
+(api.macros/defendpoint :get "/:entity/:id/:revision-id" :- RevisionVsCurrent
+  "Fetch the Revision `revision-id` of an object, with the snapshot it recorded under `:object`, the snapshot of the
+  object now under `:current`, and the `:diff` from the first to the second, in the shape of the diffs that the history
+  of the object lists. 404 when the object has no Revision `revision-id`: it was pruned, or it is a Revision of another
+  object. 403 when the caller may not read the object, or may not read that snapshot, as the history leaves it out."
+  [{:keys [entity id revision-id]} :- [:map {:closed true}
+                                       [:entity      Entity]
+                                       [:id          ms/PositiveInt]
+                                       [:revision-id ms/PositiveInt]]]
+  (let [[model instance]                (model-and-instance entity id)
+        _                               (api/read-check instance)
+        {:keys [object] :as revision}   (api/check-404 (revisions.db/revision (name model) id revision-id))
+        _                               (api/check-403 (first (revision/revisions-readable? model [object])))
+        current                         (revision/snapshot model instance)]
+    {:revision (-> (t2/hydrate revision :user)
+                   (select-keys [:id :timestamp :user :object])
+                   (update :user select-keys [:id :first_name :last_name :common_name]))
+     :current  current
+     :diff     (revision/diff model object current)}))
