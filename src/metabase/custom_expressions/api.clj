@@ -252,7 +252,8 @@
    :metabot/provider-failure             "llm-error"
    :metabot/timeout                      "llm-error"
    :metabot/structured-output-incomplete "llm-error"
-   :metabot/structured-output-invalid    "llm-error"})
+   :metabot/structured-output-invalid    "llm-error"
+   :metabot/unexpected                   "unexpected"})
 
 (def ^:private error-reason-labels
   "The `:reason` labels for the custom expression generation errors metric."
@@ -311,22 +312,23 @@
   [{:keys [database_id prompt] :as request} :- ::request-schema
    audience                                  :- :keyword]
   (check-inputs! request)
-  (metabot/check-ai-feature! feature-id audience)
-  (check-database-access! database_id)
-  (let [{:keys [expression name]} (metabot/call-llm! feature-id
-                                                     {:audience   audience
-                                                      ;; a fresh id makes the usage-limit check skip its cache
-                                                      :request-id (str (random-uuid))
-                                                      :prompt     (llm-prompt request)
-                                                      :response   {:schema     answer-schema
-                                                                   :max-tokens max-formula-tokens}
-                                                      :timeout-ms llm-timeout-ms})
-        expression (clean-expression expression)
-        ;; a usable expression is still worth returning when its name cleans to blank
-        name       (or (clean-name name) (clean-name prompt))]
-    (when-not (and expression name)
-      (throw (ex-info (tru "Nothing in this data matches that.") {:status-code 422 ::error-reason "no-match"})))
-    {:expression expression :name name}))
+  ;; A fresh id makes the usage-limit check skip its cache, and the LLM call reuses the pre-check's answer.
+  (let [request-id (str (random-uuid))]
+    (metabot/check-ai-feature! feature-id audience request-id)
+    (check-database-access! database_id)
+    (let [{:keys [expression name]} (metabot/call-llm! feature-id
+                                                       {:audience   audience
+                                                        :request-id request-id
+                                                        :prompt     (llm-prompt request)
+                                                        :response   {:schema     answer-schema
+                                                                     :max-tokens max-formula-tokens}
+                                                        :timeout-ms llm-timeout-ms})
+          expression (clean-expression expression)
+          ;; a usable expression is still worth returning when its name cleans to blank
+          name       (or (clean-name name) (clean-name prompt))]
+      (when-not (and expression name)
+        (throw (ex-info (tru "Nothing in this data matches that.") {:status-code 422 ::error-reason "no-match"})))
+      {:expression expression :name name})))
 
 (api.macros/defendpoint :post "/generate" :- ::response-schema
   "Draft a custom expression from the natural-language request in `body`, or revise the formula in its `source`."
