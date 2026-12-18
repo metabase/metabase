@@ -1406,9 +1406,13 @@
   [_driver db-id old-table-name new-table-name]
   (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
     (with-open [stmt (.createStatement ^java.sql.Connection (:connection conn))]
-      (let [sql (format "EXEC sp_rename %s, %s;"
-                        (sql.u/quote-literal (name old-table-name) :ansi)
-                        (sql.u/quote-literal (name new-table-name) :ansi))]
+      ;; sp_rename parses the old name as an identifier, and looks in the connection's default schema when the name
+      ;; has no schema. It takes the new name as it is, and the table stays in its schema.
+      (let [old-parts (cond->> [(name old-table-name)]
+                        (namespace old-table-name) (cons (namespace old-table-name)))
+            sql       (format "EXEC sp_rename %s, %s;"
+                              (sql.u/quote-literal (apply sql.u/quote-name :sqlserver :table old-parts) :ansi)
+                              (sql.u/quote-literal (name new-table-name) :ansi))]
         (.execute stmt sql)))))
 
 (defmethod driver/table-name-length-limit :sqlserver
