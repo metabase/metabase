@@ -2146,6 +2146,8 @@
   (testing "SQL Server declares row count estimates"
     (is (true? (driver/database-supports? :sqlserver :metadata/table-row-count-estimates nil)))))
 
+(driver/register! ::sqlserver-child, :parent :sqlserver)
+
 (deftest ^:parallel table-random-sample-feature-test
   (testing "SQL Server declares the better sample"
     (is (true? (driver/database-supports? :sqlserver :table-random-sample nil))))
