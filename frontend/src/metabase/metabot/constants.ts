@@ -60,6 +60,11 @@ export const METABOT_PROFILES = {
       return t`Documents`;
     },
   },
+  doctor: {
+    get label() {
+      return t`Troubleshooting`;
+    },
+  },
 } as const;
 
 export type MetabotProfileId = keyof typeof METABOT_PROFILES;
@@ -80,10 +85,13 @@ export const METABOT_PROFILE_OVERRIDES = {
   DEFAULT: undefined,
   NLQ: "nlq",
   SQL: "sql",
+  DOCTOR: "doctor",
 } as const satisfies Record<string, MetabotProfileId | undefined>;
 
 export const isHistoryEnabledProfile = (profile: string | undefined) =>
-  profile === undefined || profile === "nlq";
+  profile === METABOT_PROFILE_OVERRIDES.DEFAULT ||
+  profile === METABOT_PROFILE_OVERRIDES.NLQ ||
+  profile === METABOT_PROFILE_OVERRIDES.DOCTOR;
 
 export const resolveMetabotProfileId = (
   profile: MetabotProfileId | undefined,
@@ -114,6 +122,10 @@ export type ToolMessage = {
 };
 
 export const TOOL_MESSAGES = {
+  alerts_and_subscriptions: {
+    active: () => t`Reading the alerts and subscriptions`,
+    done: () => t`Read the alerts and subscriptions`,
+  },
   analyze_chart: {
     active: () => t`Inspecting the visualization`,
     done: () => t`Inspected the visualization`,
@@ -122,16 +134,52 @@ export const TOOL_MESSAGES = {
     active: () => t`Analyzing the data`,
     done: () => t`Analyzed the data`,
   },
+  check_database_connection: {
+    active: () => t`Testing the database connection`,
+    done: () => t`Tested the database connection`,
+  },
   construct_notebook_query: {
     active: () => t`Creating a query`,
     done: () => t`Created a query`,
+  },
+  database_overview: {
+    active: () => t`Reading the databases`,
+    done: () => t`Read the databases`,
+  },
+  database_status: {
+    active: () => t`Reading the database status`,
+    done: () => t`Read the database status`,
   },
   get_field_values: {
     active: () => t`Retrieving table metadata`,
     done: () => t`Retrieved table metadata`,
   },
+  instance_status: {
+    active: () => t`Reading the instance status`,
+    done: () => t`Read the instance status`,
+  },
   list_available_fields: { active: () => undefined, done: () => undefined },
   load_skill: { active: () => undefined, done: () => undefined },
+  notification_channels: {
+    active: () => t`Reading the notification setup`,
+    done: () => t`Read the notification setup`,
+  },
+  notification_task_history: {
+    active: () => t`Reading the notification history`,
+    done: () => t`Read the notification history`,
+  },
+  question_status: {
+    active: () => t`Reading the question status`,
+    done: () => t`Read the question status`,
+  },
+  read_doc: {
+    active: () => t`Reading the docs`,
+    done: () => t`Read the docs`,
+  },
+  read_logs: {
+    active: () => t`Reading the logs`,
+    done: () => t`Read the logs`,
+  },
   read_resource: {
     active: (count) =>
       count == null
@@ -150,12 +198,20 @@ export const TOOL_MESSAGES = {
             count,
           ),
   },
+  run_dashboard_card: {
+    active: () => t`Running a dashboard card`,
+    done: () => t`Ran a dashboard card`,
+  },
   run_query: { active: () => t`Running a query`, done: () => t`Ran a query` },
   save_entity: { active: () => t`Saving`, done: () => t`Saved` },
   search: { active: () => t`Searching`, done: () => t`Searched` },
   search_data_sources: {
     active: () => t`Checking available data sources`,
     done: () => t`Checked available data sources`,
+  },
+  search_docs: {
+    active: () => t`Searching the docs`,
+    done: () => t`Searched the docs`,
   },
   search_metabase_documentation: {
     active: () => t`Consulting the docs`,
@@ -164,6 +220,22 @@ export const TOOL_MESSAGES = {
   search_tables: {
     active: () => t`Searching database tables`,
     done: () => t`Searched database tables`,
+  },
+  settings: {
+    active: () => t`Reading the settings`,
+    done: () => t`Read the settings`,
+  },
+  sign_in_status: {
+    active: () => t`Reading the sign-in status`,
+    done: () => t`Read the sign-in status`,
+  },
+  task_history: {
+    active: () => t`Reading the task history`,
+    done: () => t`Read the task history`,
+  },
+  user_status: {
+    active: () => t`Reading the account status`,
+    done: () => t`Read the account status`,
   },
   write_transform_python: {
     active: () => t`Writing Python`,

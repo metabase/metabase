@@ -1,9 +1,16 @@
 (ns metabase-enterprise.data-testing.db-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
-   [metabase.test :as mt]))
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.actions.models :as actions.models]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [methodical.core :as methodical]
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (deftest ^:synchronized reads-over-partitions-test
   (let [later #(t/plus (t/instant) (t/minutes %))]
@@ -34,4 +41,161 @@
         (testing "rows locked in id order over partitions"
           (is (= (sort [suite1 suite2 suite3])
                  (mapv :id (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))
-                 (mapv :id (mt/with-partition-size 2 (data-testing.db/test-suites-for-update [suite3 suite1 suite2]))))))))))
+                 (mapv :id (mt/with-partition-size 2 (data-testing.db/test-suites-for-update [suite3 suite1 suite2])))))))))
+  (mt/with-temp [:model/Collection        {coll :id} {}
+                 :model/Measure           {m1 :id}   (data-testing.test-util/from-google-measure)
+                 :model/Measure           {m2 :id}   (data-testing.test-util/from-google-measure)
+                 :model/Measure           {m3 :id}   (data-testing.test-util/from-google-measure)
+                 :model/MeasureTest       {mt1 :id}  {:measure_id m1}
+                 :model/MeasureTest       {mt2 :id}  {:measure_id m2}
+                 :model/MeasureTest       {mt3 :id}  {:measure_id m3}
+                 :model/MeasureTest       {mt4 :id}  {:measure_id m3}
+                 ;; Remote sync lists the tests of measures on a table published in a collection.
+                 :model/TableUserSettings _          {:table_id (mt/id :people) :is_published true :collection_id coll}]
+    (let [same-over-partitions (fn [f]
+                                 (let [whole       (sort-by :id (f))
+                                       partitioned (sort-by :id (mt/with-partition-size 2 (f)))]
+                                   (testing "premise: the read finds every row"
+                                     (is (= 3 (count (distinct (map :id whole))))))
+                                   (is (= whole partitioned))))]
+      (testing "measures by ids over partitions"
+        (same-over-partitions #(data-testing.db/measures-by-ids [m3 m1 m2])))
+      (testing "the measure tests remote sync lists, with their measures, over partitions"
+        (same-over-partitions #(data-testing.db/synced-measure-test-items [mt4 mt1 mt2])))
+      (testing "the ids of the tests of measures over partitions"
+        (is (= #{mt1 mt2 mt3 mt4}
+               (set (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))
+               (set (mt/with-partition-size 2
+                      (data-testing.db/saved-test-ids-of-subjects :model/MeasureTest :measure_id [m3 m1 m2]))))))
+      (testing "the ids and names of the tests of measures over partitions"
+        (let [names-of-tests #(set (data-testing.db/saved-test-names-of-subjects
+                                    :model/MeasureTest :measure_id [m3 m1 m2]))]
+          (is (= #{mt1 mt2 mt3 mt4} (set (map :id (names-of-tests)))))
+          (is (= (names-of-tests) (mt/with-partition-size 2 (names-of-tests))))))))
+  (mt/with-temp [:model/Database {db-2 :id}      {:engine :h2 :details {}}
+                 :model/Database {db-3 :id}      {:engine :h2 :details {}}
+                 :model/Table    {orders-2 :id}  {:db_id db-2 :schema "PUBLIC" :name "ORDERS" :active true}
+                 :model/Table    _               {:db_id db-3 :schema "PUBLIC" :name "Orders" :active false}
+                 :model/Table    {people-3 :id}  {:db_id db-3 :schema "PUBLIC" :name "people" :active true}]
+    (testing "the active tables of several databases, by name, over partitions"
+      (let [read #(data-testing.db/active-tables-named [(mt/id) db-2 db-3]
+                                                       ["orders" "people" "venues" "no_such_table"])]
+        (is (= #{(mt/id :orders) (mt/id :people) (mt/id :venues) orders-2 people-3}
+               (set (map :id (read)))
+               (set (map :id (mt/with-partition-size 2 (read)))))))))
+  (data-testing.test-util/with-subject-cleanup
+    (let [database! #(t2/insert-returning-pk! :model/Database {:name % :engine :h2 :details {}})
+          db-ids    (mapv #(database! (str "partitioned " %)) (range 3))
+          subjects  (mapv data-testing.test-util/subjects-on! db-ids)
+          unread    (data-testing.test-util/subjects-on! (database! "not read"))
+          card-test! (fn [fixture-id]
+                       (t2/insert-returning-pk! :model/CardTest
+                                                {:card_id      (:card unread)
+                                                 :creator_id   (mt/user->id :crowberto)
+                                                 :name         fixture-id
+                                                 :inputs       [{:table      {:schema "PUBLIC" :name "ORDERS"}
+                                                                 :format     :fixture
+                                                                 :fixture_id fixture-id}]
+                                                 :expectations []}))
+          texts     ["fixture-a" "fixture-b" "fixture-c"]
+          named     (mapv card-test! texts)]
+      (card-test! "fixture-z")
+      (testing "the implicit actions of the models of several databases, over partitions"
+        (let [read #(actions.models/model-implicit-action-ids-of-databases db-ids)]
+          (is (= (set (map :model-action subjects))
+                 (set (read))
+                 (set (mt/with-partition-size 2 (read)))))))
+      (testing "the saved tests whose inputs contain one of several texts, over partitions"
+        (let [read #(data-testing.db/saved-test-ids-with-inputs-containing-any :model/CardTest texts)]
+          (is (= (set named)
+                 (set (read))
+                 (set (mt/with-partition-size 2 (read))))))))))
+
+(defn- run-selects
+  "The SQL of each SELECT on DataTestRun that `thunk` runs."
+  [thunk]
+  (let [selects (atom [])]
+    (methodical/add-aux-method-with-unique-key!
+     #'t2.pipeline/transduce-execute-with-connection
+     :around :default
+     (fn [next-method rf conn query-type model query]
+       (when (and (= :model/DataTestRun model)
+                  (sequential? query)
+                  (str/starts-with? (u/upper-case-en (first query)) "SELECT"))
+         (swap! selects conj (first query)))
+       (next-method rf conn query-type model query))
+     ::run-selects)
+    (try
+      (thunk)
+      (finally
+        (methodical/remove-aux-method-with-unique-key!
+         #'t2.pipeline/transduce-execute-with-connection
+         :around :default
+         ::run-selects)))
+    @selects))
+
+(deftest ^:synchronized run-reads-do-not-select-the-result-test
+  (mt/with-temp [:model/Transform     {transform-id :id} {}
+                 :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                          :created_at   #t "2025-01-01T00:00:00Z"}
+                 :model/DataTestRun   {run-id :id}       {:test_id test-id
+                                                          :status  :error
+                                                          :result  {:message    "The query under test failed to run."
+                                                                    :error-code "transform-test.query-failed"}}]
+    (let [filters {:test-type :transform :test-ids #{test-id}}]
+      (doseq [[description read] {"a page of runs"             #(data-testing.db/test-runs filters 10 0)
+                                  "a page over partitions"     #(mt/with-partition-size 1
+                                                                  (data-testing.db/test-runs
+                                                                   (update filters :test-ids conj Integer/MAX_VALUE)
+                                                                   10 0))
+                                  "the newest run of each test" #(data-testing.db/latest-test-runs :transform #{test-id})
+                                  "one run"                    #(data-testing.db/test-run run-id)
+                                  "detail without the result"  #(data-testing.db/test-run-detail
+                                                                 :transform test-id run-id false)}]
+        (testing description
+          (let [selects (run-selects read)]
+            (is (seq selects))
+            (is (every? #(not (re-find #"(?i)\bresult\b|\*" %)) selects))))))
+    (testing "the read of a run with its result does select it"
+      (is (some #(re-find #"(?i)\bresult\b" %)
+                (run-selects #(data-testing.db/test-run-detail :transform test-id run-id true)))))))
+
+(defn- selected-columns
+  "The select list of the outermost SELECT of `sql`."
+  [sql]
+  (second (re-find #"(?is)^\s*select\s+(.*?)\s+from\b" sql)))
+
+(deftest ^:synchronized prune-reads-do-not-select-the-result-test
+  (mt/with-temp [:model/DataTestRun _ {:test_id    nil
+                                       :status     :error
+                                       :start_time #t "2025-01-01T00:00:00Z"
+                                       :result     {:message    "The query under test failed to run."
+                                                    :error-code "transform-test.query-failed"}}]
+    (let [cutoff (t/offset-date-time)]
+      (doseq [[description read] {"the runs with a result to clear" #(data-testing.db/test-run-ids-with-result-before
+                                                                      cutoff 10)
+                                  "the runs to delete"              #(data-testing.db/expired-test-run-ids cutoff 10)}]
+        (testing description
+          (is (seq (read)))
+          (let [selects (run-selects read)]
+            (is (seq selects))
+            (is (= [] (filterv #(re-find #"(?i)\bresult\b|\*" (selected-columns %)) selects)))))))))
+
+(deftest ^:synchronized active-table-ids-and-card-test-types-over-partitions-test
+  (mt/with-temp [:model/Table    {active1 :id}   {:active true}
+                 :model/Table    {active2 :id}   {:active true}
+                 :model/Table    {inactive :id}  {:active false}
+                 :model/Card     {question :id}  {:type :question}
+                 :model/Card     {model :id}     {:type :model}
+                 :model/CardTest {test1 :id}     {:card_id question}
+                 :model/CardTest {test2 :id}     {:card_id model}
+                 :model/CardTest {test3 :id}     {:card_id model}]
+    (testing "the active tables among the ids, over partitions"
+      (let [table-ids [active1 inactive active2 Integer/MAX_VALUE]]
+        (is (= #{active1 active2}
+               (data-testing.db/active-table-ids table-ids)
+               (mt/with-partition-size 2 (data-testing.db/active-table-ids table-ids))))))
+    (testing "the card type of each card test, over partitions"
+      (is (= {test1 :question test2 :model test3 :model}
+             (data-testing.db/card-types-of-card-tests [test1 test2 test3])
+             (mt/with-partition-size 2 (data-testing.db/card-types-of-card-tests [test1 test2 test3])))))))

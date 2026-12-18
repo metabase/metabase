@@ -1,10 +1,12 @@
-(ns metabase.search.db
+(ns ^{:instrument/args true} metabase.search.db
   "Application database queries for the search module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (connection and transaction handling still use `toucan2.core`)."
   (:require
    [honey.sql.helpers :as sql.helpers]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
+   [metabase.collections.schema :as collections.schema]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -118,14 +120,27 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "The scored, filtered rows of the search index for the query, best first.
+  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the
+  row is curated when, of the official signals, only those in `counted` count.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
-   scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
-  (t2/query (search.scoring/with-scores search-ctx scorers
-              (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))))
+   scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]
+   counted       :- ::collections.schema/official-signals]
+  ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
+  ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
+  ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
+  (when (pos? search.config/*db-max-results*)
+    (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
+                         (appdb.query/base-filtered-query index-table search-ctx search-string
+                                                          [:legacy_input
+                                                           [(collections.curation/curated-index-honeysql
+                                                             #(keyword (str "search_index." (name %)))
+                                                             counted)
+                                                            :is_curated]]))
+                 (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
+               :max-rows search.config/*db-max-results*)))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
@@ -285,12 +300,14 @@
   [table :- [:or :keyword :string]]
   (t2/delete! table))
 
-(mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`."
-  [table      :- [:or :keyword :string]
-   model      :- [:or :keyword :string]
-   model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! table :model model :model_id [:in %]) model-ids))
+(mu/defn delete-index-batch! :- nat-int?
+  "Delete one batch of search index rows and return the number deleted."
+  [target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]]
+  ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
+  (t2/query-one {:delete-from target
+                 :where       [:and [:= :model model] [:in :model_id ids]]}))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
@@ -517,12 +534,8 @@
 (mu/defn card-result-metadata
   "A map of Card id to result metadata for the Cards with `card-ids`.
 
-  SELECTs `report_card` directly instead of `:model/Card`, so the `:card_schema` read-time upgrade stays out of it.
-  Naming a schema-governed column on the model arms the whole upgrade chain, and the upgrade to 24 recomputes a
-  legacy metric's entire dimension set from its query — several app-db round trips per row, to produce columns
-  search never looks at. What search wants is the stored result metadata, so all that is needed from the model is
-  its `:out` transform, applied here. (The upgrade to 22 also strips `:ident` keys left by an abandoned experiment;
-  a stale one reaching a search payload is harmless.)"
+  SELECTs `report_card` directly instead of `:model/Card`, so the model's after-select stays out of it. What search
+  wants is the stored result metadata, so all that is needed from the model is its `:out` transform, applied here."
   [card-ids :- [:set ::lib.schema.id/card]]
   (let [result-metadata-out (:out mi/transform-result-metadata)]
     (into {}

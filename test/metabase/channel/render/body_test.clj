@@ -14,6 +14,7 @@
    [metabase.channel.render.style :as style]
    [metabase.config.core :as config]
    [metabase.formatter.core :as formatter]
+   [metabase.lib.core :as lib]
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.pulse.render.test-util :as render.tu]
    [metabase.query-processor.test :as qp]
@@ -647,11 +648,11 @@
                              :display_name "DIMENSION"}],
                            :columnValuesMapping
                            {:COLUMN_1
-                            [{:sourceId "card:abc", :originalName "count", :name "COLUMN_1"}
-                             {:sourceId "card:def", :originalName "count", :name "COLUMN_2"}
-                             {:sourceId "card:ghi", :originalName "count", :name "COLUMN_3"}],
+                            [{:sourceId "card:192", :originalName "count", :name "COLUMN_1"}
+                             {:sourceId "card:191", :originalName "count", :name "COLUMN_2"}
+                             {:sourceId "card:190", :originalName "count", :name "COLUMN_3"}],
                             :DIMENSION
-                            ["$_card:abc_name" "$_card:def_name" "$_card:ghi_name"]},
+                            ["$_card:192_name" "$_card:191_name" "$_card:190_name"]},
                            :settings
                            {:card.title "My new visualization",
                             :funnel.metric "COLUMN_1",
@@ -800,6 +801,102 @@
                                     (filter row-names))]
             (is (= (map :key (get-in funnel-card [:visualization_settings :funnel.rows]))
                    section-labels))))))))
+
+(deftest render-funnel-with-null-step-test
+  (testing "Static-viz Funnel Chart shows a null step as (empty) with its value, like the interactive funnel (#45261)"
+    (let [query (lib/native-query (mt/metadata-provider)
+                                  (str "select 'foo' as step, 10 as v"
+                                       " union all select 'baz', 8"
+                                       " union all select null, 6"
+                                       " union all select 'bar', 4"))
+          steps #{"foo" "baz" "(empty)" "bar"}]
+      (doseq [[desc viz-settings expected-steps]
+              [["in the order of the query's rows"
+                {}
+                ["foo" "baz" "(empty)" "bar"]]
+               ["in the order of saved funnel.rows"
+                {:funnel.rows [{:key "foo" :name "foo" :enabled true}
+                               {:key "(empty)" :name "(empty)" :enabled true}
+                               {:key "baz" :name "baz" :enabled true}
+                               {:key "bar" :name "bar" :enabled true}]}
+                ["foo" "(empty)" "baz" "bar"]]
+               ["after the steps of saved funnel.rows that lack it"
+                {:funnel.rows [{:key "foo" :name "foo" :enabled true}
+                               {:key "baz" :name "baz" :enabled true}
+                               {:key "bar" :name "bar" :enabled true}]}
+                ["foo" "baz" "bar" "(empty)"]]]]
+        (testing desc
+          (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                    :dataset_query          query
+                                                    :visualization_settings viz-settings}]
+            (let [texts (->> (render.tu/render-card-as-hickory! card-id)
+                             (hik.s/select (hik.s/tag :tspan))
+                             (mapv (comp first :content)))]
+              (is (= expected-steps (filter steps texts)))
+              (is (some #{"60.00 %"} texts)))))))))
+
+(deftest render-funnel-with-numeric-steps-in-saved-order-test
+  (testing "Static-viz Funnel Chart matches steps to the keys of saved funnel.rows by value and type, like the interactive funnel"
+    (doseq [[desc sql saved-steps expected-texts]
+            [["in a saved order that differs from the query's rows"
+              "select 1 as step, 10 as v union all select 2, 8 union all select 3, 4"
+              [[3 true] [1 true] [2 true]]
+              ["3" "4" "STEP" "1" "250.00 %" "10" "2" "200.00 %" "8"]]
+             ["leaving out a hidden step"
+              "select 1 as step, 10 as v union all select 2, 8 union all select 3, 4"
+              [[1 true] [2 false] [3 true]]
+              ["1" "10" "STEP" "3" "40.00 %" "4"]]
+             ["with a step that saved funnel.rows lack last"
+              "select 1 as step, 10 as v union all select 2, 8 union all select 3, 4"
+              [[2 true] [1 true]]
+              ["2" "8" "STEP" "1" "125.00 %" "10" "3" "50.00 %" "4"]]
+             ["with a null step saved as (empty)"
+              "select 1 as step, 10 as v union all select 2, 8 union all select null, 6 union all select 3, 4"
+              [["(empty)" true] [3 true] [1 true] [2 true]]
+              ["(empty)" "6" "STEP" "3" "66.67 %" "4" "1" "166.67 %" "10" "2" "133.33 %" "8"]]
+             ["with boolean steps and a null step"
+              "select false as step, 6 as v union all select true, 10 union all select null, 3"
+              [[false true] [true true] ["(empty)" true]]
+              ["false" "6" "STEP" "true" "166.67 %" "10" "(empty)" "50.00 %" "3"]]
+             ["with boolean steps in a saved order that differs from the query's rows"
+              "select true as step, 10 as v union all select false, 6"
+              [[false true] [true true]]
+              ["false" "6" "STEP" "true" "166.67 %" "10"]]
+             ["keeping the query's order for text steps whose saved keys are numbers"
+              "select '1' as step, 10 as v union all select '2', 8 union all select '3', 4"
+              [[3 true] [1 true] [2 true]]
+              ["1" "10" "STEP" "2" "80.00 %" "8" "3" "40.00 %" "4"]]
+             ["keeping the query's order for boolean steps whose saved keys are their text"
+              "select true as step, 10 as v union all select false, 6"
+              [["false" true] ["true" true]]
+              ["true" "10" "STEP" "false" "60.00 %" "6"]]
+             ["keeping the query's order for boolean steps after a null step, whose saved keys are their text"
+              "select null as step, 3 as v union all select true, 10 union all select false, 6"
+              [["false" true] ["null" true] ["true" true]]
+              ["(empty)" "3" "STEP" "true" "333.33 %" "10" "false" "200.00 %" "6"]]]]
+      (testing desc
+        (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                  :dataset_query          (lib/native-query (mt/metadata-provider) sql)
+                                                  :visualization_settings
+                                                  {:funnel.rows (for [[k enabled?] saved-steps]
+                                                                  {:key k :name k :enabled enabled?})}}]
+          (is (= expected-texts
+                 (->> (render.tu/render-card-as-hickory! card-id)
+                      (hik.s/select (hik.s/tag :tspan))
+                      (mapv (comp first :content))))))))))
+
+(deftest render-funnel-leaves-out-false-values-test
+  (testing "Static-viz Funnel Chart leaves out a step whose value is false"
+    (mt/with-temp [:model/Card {card-id :id} {:display       :funnel
+                                              :dataset_query (lib/native-query
+                                                              (mt/metadata-provider)
+                                                              (str "select 'a' as step, true as v"
+                                                                   " union all select 'b', false"
+                                                                   " union all select 'c', true"))}]
+      (is (= ["a" "1" "STEP" "c" "100 %" "1"]
+             (->> (render.tu/render-card-as-hickory! card-id)
+                  (hik.s/select (hik.s/tag :tspan))
+                  (mapv (comp first :content))))))))
 
 ;; Test data with numeric first column and text second column
 ;; This matches the bug scenario: SELECT 100 as val, 'step 1' as step
@@ -1647,6 +1744,45 @@
                            "background-color")))
       (testing "no conditional formatting means no cell background colors"
         (is (not (str/includes? (render-with nil) "background-color")))))))
+
+(deftest render-pivot-empty-cell-conditional-formatting-test
+  (testing "is-null rule colors pivot cells without data (#41708)"
+    (let [settings {:pivot_table.column_split pivot-test-split
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     (update pivot-test-data :rows pop)
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
+
+(deftest render-pivot-null-column-header-conditional-formatting-test
+  (testing "is-null rule leaves null numeric column headers uncolored (#41708)"
+    (let [settings {:pivot_table.column_split {:rows ["R"] :columns ["C1" "C2"] :values ["m"]}
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     {:cols                 [{:name "R" :display_name "R" :base_type :type/Text}
+                                           {:name "C1" :display_name "C1" :base_type :type/Integer}
+                                           {:name "C2" :display_name "C2" :base_type :type/Integer}
+                                           {:name "pivot-grouping" :display_name "pivot-grouping" :base_type :type/Integer}
+                                           {:name "m" :display_name "m" :base_type :type/Integer}]
+                    :rows                 [["a" 1 nil 0 10] ["a" 1 5 0 20] ["b" 1 5 0 30]]
+                    :format-rows?         true
+                    :pivot-export-options {:pivot-rows [0] :pivot-cols [1 2] :pivot-measures [3]}}
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
 
 (deftest render-pivot-multi-measure-conditional-formatting-test
   (testing "with multiple measures, conditional formatting maps to the correct measure column"

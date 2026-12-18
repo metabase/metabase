@@ -326,8 +326,8 @@
         (with-pg-workspace-transform! "ws_post_success_iso" "ws_post_success"
           (fn [transform]
             (let [real-complete (mt/original-fn #'transforms-base.u/complete-execution!)]
-              (mt/with-dynamic-fn-redefs [transforms-base.u/complete-execution! (fn [& args]
-                                                                                  (apply real-complete args)
+              (mt/with-dynamic-fn-redefs [transforms-base.u/complete-execution! (fn [transform opts]
+                                                                                  (real-complete transform opts)
                                                                                   (throw (ex-info "post-run step failed" {})))]
                 (is (thrown-with-msg? clojure.lang.ExceptionInfo #"post-run step failed"
                                       (transforms.execute/execute! transform {:run-method :manual})))))
@@ -892,3 +892,14 @@
                     (t2/delete! :model/Transform :id transform-id))
                   (t2/delete! :model/Table :db_id (mt/id) :name [:in ["WS_SYNC_RACE" copy-name]])
                   (ws.table-remapping/clear-mappings-for-db! (mt/id)))))))))))
+
+(deftest rewrite-native-sql-for-workspace-names-without-a-schema-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :default_schema "public"}]
+    (ws.table-remapping/add-mapping! db-id {:schema "public" :table "orders"} {:schema "ws" :table "public__orders"})
+    (ws.table-remapping/add-mapping! db-id {:schema "sales" :table "people"} {:schema "ws" :table "sales__people"})
+    (let [rewritten #(ws.transform-hooks/rewrite-native-sql-for-workspace :postgres db-id %)]
+      (testing "a table of the default schema is its copy"
+        (is (= "SELECT id FROM \"ws\".\"public__orders\"" (rewritten "SELECT id FROM orders"))))
+      (testing "a name that may be a copied table of another schema is refused"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"people without its schema"
+                              (rewritten "SELECT id FROM people")))))))

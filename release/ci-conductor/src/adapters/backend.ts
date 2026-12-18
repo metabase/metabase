@@ -16,10 +16,11 @@ const JUNIT_DIR = process.env.JUNIT_DIR || "target/junit";
 
 // hawk names its per-namespace JUnit files after the namespace, whatever its
 // name (`metabase.app_db.general_schema_tests.xml`, not only `*_test.xml`),
-// plus one fixed-name file (`mb_hawk_var_less_errors.xml`) for errors it can't
-// tie to a test var (a fixture-init throw or a namespace load/compile error).
-// That var-less file carries a `<testcase>` with a `name` but no `classname`,
-// so it parses to a namespace-less failure — which is exactly what makes the
+// plus `mb_hawk_fixture_errors.<namespace>.xml` and `mb_hawk_errors_outside_tests.xml`
+// for errors it can't tie to a test var (a fixture that throws, or an error
+// outside any namespace).
+// Those var-less files carry a `<testcase>` with a `name` but no `classname`,
+// so each parses to a namespace-less failure — which is exactly what makes the
 // granular-rerun collector fall back to a full rerun instead of a misleadingly
 // narrow one. hawk clears `target/junit` at the start of a run and is its only
 // writer, so every `.xml` file there is hawk's. Miss one and its failures

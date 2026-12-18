@@ -120,7 +120,7 @@ export function useQueryControls(
   };
 }
 
-function locationToPosition(text: string, location: Location): number {
+export function locationToPosition(text: string, location: Location): number {
   const lines = text.split("\n");
   return lines.reduce((acc, line, index) => {
     if (index < location.row) {

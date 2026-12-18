@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.channel.core :as channel]
+   [metabase.channel.render.core :as channel.render]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
@@ -107,6 +108,43 @@
                                                        :raw_data      {:cols ["MESSAGE"], :rows [["Hello world!!!"]]}}
                                   :sent_at            (mt/malli=? :any)}}
                           req)))}))))))))
+
+(deftest alert-table-follows-table-columns-test
+  (testing "an alert's table shows the question's column order and hides its hidden column in Slack, email and CSV (#63392)"
+    (let [mp       (mt/metadata-provider)
+          query    (lib/limit (lib/query mp (lib.metadata/table mp (mt/id :people))) 2)
+          cols     (vec (reverse (lib/returned-columns query)))
+          hidden   (second cols)
+          expected (mapv :display-name (remove #{hidden} cols))
+          rendered (atom [])]
+      (notification.tu/with-card-notification
+        [notification {:card     {:dataset_query          query
+                                  :visualization_settings {:table.columns (for [col cols]
+                                                                            {:name    (:name col)
+                                                                             :enabled (not= col hidden)})}}
+                       :handlers [@notification.tu/default-email-handler
+                                  notification.tu/default-slack-handler]}]
+        (mt/with-dynamic-fn-redefs [channel.render/png-from-render-info (fn [rendered-info _width]
+                                                                          (swap! rendered conj rendered-info)
+                                                                          (byte-array 1))]
+          (notification.tu/test-send-notification!
+           notification
+           {:channel/slack
+            (fn [_]
+              (is (= [expected]
+                     (for [{:keys [content]} @rendered]
+                       (->> (tree-seq coll? seq content)
+                            (filter #(and (vector? %) (= :th (first %))))
+                            (map (comp :title second)))))))
+            :channel/email
+            (fn [[email]]
+              (let [html (:content (first (:message email)))
+                    csv  (m/find-first #(= "text/csv" (:content-type %)) (:message email))]
+                (is (= expected (map second (re-seq #"<th[^>]*title=\"([^\"]*)\"" html))))
+                (is (= expected (with-open [rdr (io/reader (:content csv))]
+                                  (-> (first (line-seq rdr))
+                                      (str/replace #"^\uFEFF" "")
+                                      (str/split #",")))))))}))))))
 
 (deftest basic-line-graph-test
   (testing "card notification of a simple line graph"
@@ -634,21 +672,17 @@
 
 (deftest send-once-archive-on-first-successful-send
   (notification.tu/with-card-notification
-    [notification {:notification-card {:send_once true}}]
+    [notification {:notification-card {:send_once true}
+                   :handlers          [@notification.tu/default-email-handler]}]
     (let [notification (t2/select-one :model/Notification :id (:id notification))]
       (testing "do not archive if the send fail for any reason"
         (mt/with-dynamic-fn-redefs [notification.payload/notification-payload (fn [& _args] (throw (ex-info "error" {})))]
           (u/ignore-exceptions (notification/send-notification! notification))
           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification))))))
       (testing "archive if the send is successful"
-        (notification/send-notification! notification)
-        (is (false? (t2/select-one-fn :active :model/Notification :id (:id notification))))
-        (testing "once archived, notifications will be skipped if trying to send"
-          (notification.tu/test-send-notification!
-           notification
-           {:channel/email
-            (fn [emails]
-              (is (empty? emails)))}))))))
+        (notification.tu/with-captured-channel-send!
+          (notification/send-notification! notification))
+        (is (false? (t2/select-one-fn :active :model/Notification :id (:id notification))))))))
 
 (deftest send-once-with-goal-test
   (notification.tu/with-card-notification
@@ -750,6 +784,36 @@
                                                      (notification/send-notification! notification))))]
                 (is (pos-int? (count (:channel/email messages))))
                 (is (nil? (:channel/slack messages)))))))))))
+
+(defn- task-history-rows
+  "The rows of `task` that the send of the notification `notification-id` wrote. A failed row keeps the details that
+  the send gave it under `:original-info`."
+  [task notification-id]
+  (filter #(= notification-id (or (-> % :task_details :notification_id)
+                                  (-> % :task_details :original-info :notification_id)))
+          (t2/select :model/TaskHistory :task task)))
+
+(deftest slack-send-with-no-slack-token-test
+  (mt/with-temporary-setting-values [slack-app-token nil]
+    (notification.tu/with-channel-fixtures [:channel/email]
+      (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+        (testing "a chart for Slack fails the Slack handler with the reason, and the email of the alert still goes out"
+          (notification.tu/with-card-notification
+            [{id :id :as notification} {:card     {:dataset_query (mt/mbql-query orders {:aggregation [["count"]]
+                                                                                         :breakout    [!month.created_at]})
+                                                   :display       :line}
+                                        :handlers [notification.tu/default-slack-handler
+                                                   @notification.tu/default-email-handler]}]
+            (let [emails (notification.tu/with-mock-inbox-email!
+                           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver to channel/slack$"
+                                                 (notification/send-notification! notification))))]
+              (is (= 1 (count emails))))
+            (is (=? [{:status       :failed
+                      :task_details {:ex-data {:failed-handlers [{:channel_type "channel/slack"
+                                                                  :error_type   "slack/not-configured"
+                                                                  :message      (str "Slack is not connected: no Slack "
+                                                                                     "app token is set")}]}}}]
+                    (task-history-rows "notification-send" id)))))))))
 
 (deftest skip-for-archived-cards-test
   (testing "should not send for archived cards"
@@ -854,6 +918,11 @@
             (fn [emails]
               (is (= 11 (email->attachment-line-count (first emails)))))}))))))
 
+(defn- latest-run-id
+  [notification-id]
+  (or (t2/select-one-pk :model/TaskRun :notification_id notification-id {:order-by [[:id :desc]]})
+      (throw (ex-info "No task run found" {:notification-id notification-id}))))
+
 (deftest audit-alert-send-event-test
   (testing "When we send an alert, we also log the event:"
     (mt/when-ee-evailable
@@ -870,8 +939,113 @@
                   :model_id (:id notification)
                   :details  {:recipients [{:id (mt/user->id :rasta)}
                                           "ngoc@metabase.com"]
-                             :filters    nil}}
+                             :filters    nil
+                             :status     "delivered"
+                             :run_id     (latest-run-id (:id notification))}}
                  (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
+
+(deftest audit-alert-send-event-failed-test
+  (testing "When no message of an alert went out, the alert-send event is logged with status failed"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:audit-app}
+       (notification.tu/with-card-notification
+         [notification {:handlers [{:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :rasta)}]}]}]
+         (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [_ _ _ _]
+                                                                                {:message "SMTP is down"})]
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                 (notification/send-notification! notification :notification/sync? true))))
+         (let [entry (mt/latest-audit-log-entry :alert-send (:id notification))]
+           (is (=? {:topic   :alert-send
+                    :details {:recipients [{:id (mt/user->id :rasta)}]
+                              :status     "failed"
+                              :run_id     (latest-run-id (:id notification))}}
+                   entry))
+           (testing "the delivery errors stay out of the event"
+             (is (= #{:recipients :filters :status :run_id}
+                    (set (keys (:details entry))))))))))))
+
+(deftest audit-alert-send-event-partial-test
+  (testing "When one handler of an alert delivers and another fails, the alert-send event has status partial"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:audit-app}
+       (notification.tu/with-card-notification
+         [notification {:handlers [{:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :rasta)}]}
+                                   {:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :lucky)}]}]}]
+         (let [rasta?   (fn [handler] (some #(= (mt/user->id :rasta) (:user_id %)) (:recipients handler)))
+               refusal  (fn [_ _ handler _] (when (rasta? handler) {:message "SMTP is down"}))]
+           (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! refusal]
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                   (notification/send-notification! notification :notification/sync? true)))))
+         (is (=? {:topic   :alert-send
+                  :details {:recipients [{:id (mt/user->id :rasta)} {:id (mt/user->id :lucky)}]
+                            :status     "partial"
+                            :run_id     (latest-run-id (:id notification))}}
+                 (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
+
+(deftest no-recipients-skips-the-send-test
+  (testing "When an alert builds no message and nothing fails, the send is skipped with the reason No recipients"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:audit-app}
+       (notification.tu/with-card-notification
+         [notification {:notification-card {:send_once true}
+                        :handlers          [{:channel_type :channel/email
+                                             :recipients   []}]}]
+         (let [calls (atom 0)]
+           (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [& _] (swap! calls inc) nil)]
+             (is (= {:status :skipped :skip_reason "No recipients"}
+                    (notification/send-notification! notification :notification/sync? true))))
+           (testing "premise: no message was sent"
+             (is (zero? @calls))))
+         (testing "no alert-send event is logged"
+           (is (nil? (mt/latest-audit-log-entry :alert-send (:id notification)))))
+         (testing "a send-once alert stays active"
+           (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification))))))))))
+
+(deftest one-handler-without-recipients-test
+  (testing "When one handler builds no message and another delivers, the send counts as delivered"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:audit-app}
+       (notification.tu/with-card-notification
+         [notification {:handlers [{:channel_type :channel/email
+                                    :recipients   []}
+                                   {:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :rasta)}]}]}]
+         (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (constantly nil)]
+           (is (= {:status :sent}
+                  (notification/send-notification! notification :notification/sync? true))))
+         (is (=? {:topic   :alert-send
+                  :details {:recipients [{:id (mt/user->id :rasta)}]
+                            :status     "delivered"
+                            :run_id     (latest-run-id (:id notification))}}
+                 (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
+
+(deftest audit-alert-send-event-async-test
+  (testing "An alert that is sent asynchronously logs the alert-send event with the run of its send"
+    (mt/when-ee-evailable
+     ;; the notification worker thread sees neither thread-local temp rows nor thread-local premium features
+     (mt/test-helpers-set-global-values!
+       (mt/with-premium-features #{:audit-app}
+         (notification.tu/with-card-notification
+           [notification {:handlers [{:channel_type :channel/email
+                                      :recipients   [{:type    :notification-recipient/user
+                                                      :user_id (mt/user->id :rasta)}]}]}]
+           (notification/send-notification! notification :notification/sync? false)
+           (let [entry (u/poll {:thunk       #(mt/latest-audit-log-entry :alert-send (:id notification))
+                                :done?       some?
+                                :timeout-ms  10000
+                                :interval-ms 100})]
+             (testing "premise: the worker thread logged the event"
+               (is (some? entry)))
+             (is (=? {:details {:status "delivered"
+                                :run_id (latest-run-id (:id notification))}}
+                     entry)))))))))
 
 (deftest ^:parallel progress-value-column-test
   (testing "Progress charts should use progress.value column instead of first column"

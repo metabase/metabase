@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-apps.checks
   "The checks on the requests through which a data app runs queries and actions. A dev preview, which has no app on the
-  instance, builds on no card and runs ad-hoc implicit actions; an app builds only on the cards and runs only the
-  actions in its collection."
+  instance, builds on no card and runs ad-hoc implicit actions; an app builds only on the cards in
+  its collection, and runs only the actions in it and those it opts in to."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -33,14 +33,14 @@
 
 (defenterprise request-data-app
   "What a data-app `request` is checked as: the app its slug names by [[data-apps/data-app-slug]], checked by
-  [[live-app-by-slug]], so a missing or disabled app is a 404 and an unreadable one a 403, or, for a dev preview's
-  request, a preview of the app its slug names, whether the app exists or not; nil for a request that is not a data
-  app's."
+  [[live-app-by-slug]], so a missing or disabled app is a 404 and an unreadable one a 403, or, for a superuser's dev
+  preview request, a preview of the app its slug names, whether the app exists or not; nil for a request that is not
+  a data app's."
   :feature :data-apps
   [request]
   (when (data-apps/data-app-request? request)
     (let [slug (data-apps/data-app-slug request)]
-      (if (data-apps/data-app-dev-request? request)
+      (if (and api/*is-superuser?* (data-apps/data-app-dev-request? request))
         {:slug (api/check-404 slug)}
         (live-app-by-slug slug)))))
 
@@ -143,15 +143,16 @@
                        measures)))))
 
 (defenterprise-schema check-action :- :nil
-  "Throws a 400 unless `data-app` is an app and the action with `action-id` is in its collection, after a read check of
-  the action; a dev preview runs ad-hoc actions alone."
+  "Throws a 400 unless `data-app` is an app and the action with `action-id` is in its collection or one the app opts in
+  to, after a read check of the action; a dev preview runs ad-hoc actions alone."
   :feature :data-apps
   [data-app  :- ::data-apps.schema/data-app-info
    action-id :- ::lib.schema.id/action]
   (when (preview? data-app)
     (throw (data-app-error (tru "A data app''s dev preview can run only ad-hoc actions, not the action {0}." (str action-id)))))
-  (when-not (in-app-collection? data-app (api/read-check :model/Action action-id))
-    (throw (data-app-error (tru "A data app can run only the actions in its own collection, not the action {0}."
+  (when-not (or (in-app-collection? data-app (api/read-check :model/Action action-id))
+                (data-apps.db/opted-in-action? (:id data-app) action-id))
+    (throw (data-app-error (tru "A data app can run only the actions in its own collection or listed in its data_app.yaml, not the action {0}."
                                 (str action-id)))))
   nil)
 

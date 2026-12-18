@@ -13,6 +13,7 @@
    [metabase.driver.sql-jdbc.sync.describe-table :as sql-jdbc.describe-table]
    [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -42,7 +43,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :redshift
     (testing "default"
       (is (= "public"
@@ -114,7 +115,7 @@
                        (-> line
                            (str/replace #"\Q{{site-uuid}}\E" (system/site-uuid))
                            (str/replace #"\Q{{database-id}}\E" (str (mt/id)))
-                           (str/replace #"\Q{{schema}}\E" (redshift.tx/unique-session-schema))))]
+                           (str/replace #"\Q{{schema}}\E" (redshift.tx/dataset-schema "test-data"))))]
         (is (= expected
                (sql->lines
                 (query->native!
@@ -197,7 +198,7 @@
                                                   :filter   [:= [:field (mt/id :extsales :buyerid) nil] 11498]}))
                              [:data :cols]))))))))
 
-(deftest parameters-test
+(deftest ^:parallel parameters-test
   (mt/test-driver :redshift
     (testing "Native query parameters should work with filters. (#12984)"
       (is (= [[693 "2015-12-29T00:00:00Z" 10 90]]
@@ -206,7 +207,7 @@
                {:database   (mt/id)
                 :type       :native
                 :native     {:query         (str "select * "
-                                                 (format "from \"%s\".test_data_checkins " (redshift.tx/unique-session-schema))
+                                                 (format "from \"%s\".test_data_checkins " (redshift.tx/dataset-schema "test-data"))
                                                  "where {{date}} "
                                                  "order by date desc "
                                                  "limit 1;")
@@ -337,11 +338,10 @@
     (testing "metabase_cache tables should be excluded from the describe-database results"
       (mt/dataset avian-singles
         (mt/with-persistence-enabled! [persist-models!]
-          (let [details (assoc (:details (mt/db))
-                               :schema-filters-type "inclusion"
-                               ;; temp_* matches test session schemas, which [[unique-prefix]] names
-                               ;; `temp_<utc-date>_<hour>_<site-uuid>_schema`
-                               :schema-filters-patterns "metabase_cache*,temp_*,pg_*")]
+          (let [dataset-schema (redshift.tx/dataset-schema "avian-singles")
+                details        (assoc (:details (mt/db))
+                                      :schema-filters-type "inclusion"
+                                      :schema-filters-patterns (str "metabase_cache*," dataset-schema ",pg_*"))]
             (mt/with-temp [:model/Card _      {:name          "model"
                                                :type          :model
                                                :dataset_query (mt/mbql-query users)
@@ -351,10 +351,9 @@
                 (persist-models!)
                 (let [synced-schemas (into #{} (map :schema) (:tables (driver/describe-database :redshift (driver.u/ensure-lib-database db))))]
                   (testing "sense check: there are results matching some schemas in the schema-filters-patterns"
-                    ;; the schema this run just loaded `avian-singles` into, rather than anything shaped like a
-                    ;; session schema: it ties the assertion to the name [[unique-prefix]] actually produces, so
+                    ;; the schema that holds `avian-singles`, by the name the test extensions give it, so that
                     ;; renaming those schemas fails here instead of silently emptying the result
-                    (is (contains? synced-schemas (redshift.tx/unique-session-schema))))
+                    (is (contains? synced-schemas dataset-schema)))
                   (let [all-schemas (map :table_schema (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
                                                                    "select distinct table_schema from information_schema.tables;"))]
                     (testing "metabase_cache_ tables are excluded from results"
@@ -394,7 +393,7 @@
     [{:field-name "timestamp", :base-type {:native "numeric"}, :effective-type :type/Decimal}]
     [[1642704550656]]]])
 
-(deftest unix-timestamp-test
+(deftest ^:parallel unix-timestamp-test
   (mt/test-driver :redshift
     (testing "NUMERIC columns should work with UNIX timestamp conversion (#7487)"
       (mt/dataset unix-timestamps
@@ -418,7 +417,7 @@
                                         (qp.store/with-metadata-provider mp
                                           (qp/process-query query))))))))))))
 
-(deftest interval-test
+(deftest ^:parallel interval-test
   (mt/test-drivers #{:postgres :redshift}
     (testing "Redshift Interval values should behave the same as postgres (#19501)"
       (is (= ["0 years 0 mons 5 days 0 hours 0 mins 0.0 secs"]
@@ -556,7 +555,7 @@
                   mt/rows
                   count))))))
 
-(deftest database-type->base-type-external-table-types-test
+(deftest ^:parallel database-type->base-type-external-table-types-test
   (doseq [[database-type exp-base-type] [["tinyint" :type/Integer]
                                          ["smallint" :type/Integer]
                                          ["mediumint" :type/Integer]
@@ -888,7 +887,7 @@
       (is (str/includes? sql "as selectable"))
       (is (not-any? #(re-find #"has_(table|any_column)_privilege" %) predicate-lines)))))
 
-(deftest describe-database-tables-drops-unselectable-test
+(deftest ^:parallel describe-database-tables-drops-unselectable-test
   (testing "the query no longer filters on privilege, so the caller must, and only a boolean true passes"
     ;; The other half of the guard above: moving the privilege calls into the select list means an unreadable
     ;; relation now reaches Clojure, and this is the one place that drops it.
@@ -1330,6 +1329,40 @@
         (finally
           (try-execute! admin-spec (format "DROP SCHEMA IF EXISTS \"%s\" CASCADE" schema)))))))
 
+(deftest ^:parallel discrete-percentile-test
+  (testing "Redshift's only discrete percentile aggregate is APPROXIMATE PERCENTILE_DISC"
+    (sql.qp-test-util/test-percentile-sql
+     {:engine :redshift}
+     (-> sql.qp-test-util/standard-percentile-sql
+         (update :discrete-percentile #(str "APPROXIMATE " %))
+         (update :discrete-median #(str "APPROXIMATE " %))))))
+
+(deftest percentile-disc-group-limit-error-test
+  (let [group-limit-error "ERROR: GROUP BY limit for approximate percentile_disc exceeded."
+        other-error       "ERROR: relation \"venues\" does not exist"
+        prepared          (fn [message]
+                            (reify java.sql.PreparedStatement
+                              (executeQuery [_]
+                                (throw (java.sql.SQLException. ^String message)))))
+        statement         (fn [message]
+                            (reify java.sql.Statement
+                              (execute [_ _sql]
+                                (throw (java.sql.SQLException. ^String message)))))]
+    (testing "the error for a discrete percentile with too many groups says what to change"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"Redshift limits the number of groups a discrete median or percentile can have"
+                            (sql-jdbc.execute/execute-prepared-statement! :redshift (prepared group-limit-error))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"Redshift limits the number of groups a discrete median or percentile can have"
+                            (sql-jdbc.execute/execute-statement! :redshift (statement group-limit-error) "SELECT 1"))))
+    (testing "other errors are thrown as they are"
+      (is (thrown-with-msg? java.sql.SQLException
+                            #"relation \"venues\" does not exist"
+                            (sql-jdbc.execute/execute-prepared-statement! :redshift (prepared other-error))))
+      (is (thrown-with-msg? java.sql.SQLException
+                            #"relation \"venues\" does not exist"
+                            (sql-jdbc.execute/execute-statement! :redshift (statement other-error) "SELECT 1"))))))
+
 ;;; ------------------------------ Workspace provisioning: generated SQL, no Redshift ------------------------------
 
 (defn- run-with-fake-jdbc
@@ -1533,7 +1566,7 @@
                               (run-with-fake-jdbc answer init!))]
         (is (nil? error))))))
 
-(deftest workspace-public-create-error-test
+(deftest ^:parallel workspace-public-create-error-test
   (testing "no finding, no error"
     (is (nil? (#'redshift/public-create-error [] [] []))))
   (testing "every finding is named, with the statement that fixes it"

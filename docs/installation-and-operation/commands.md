@@ -1,6 +1,7 @@
 ---
 title: Metabase JAR commands
 description: Commands built into the Metabase JAR for managing your instance, including database migrations, serialization, and administrative tasks.
+generated: true
 ---
 
 # Metabase JAR commands
@@ -76,9 +77,9 @@ Options:
 - `-e, --continue-on-error` - Do not break execution on errors.
 - `--full-stacktrace` - Output full stacktraces on errors.
 
-## `generate-openapi-spec`
+## `generate-openapi-spec | generate-openapi-spec output-path`
 
-Generate OpenAPI specification file from Malli schema definitions. This is written to `resources/openapi/openapi.json`.
+Generate OpenAPI specification file from Malli schema definitions. Pass an output path or use the default `resources/openapi/openapi.json`.
 
 ## `help command-name | help`
 

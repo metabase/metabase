@@ -3,6 +3,7 @@
   authentication identities for users."
   (:refer-clojure :exclude [descendants isa?])
   (:require
+   [metabase.auth-identity.db :as auth-identity.db]
    [metabase.auth-identity.hierarchy :as auth-identity.hierarchy]
    [metabase.auth-identity.models.auth-identity :as auth-identity]
    [metabase.auth-identity.provider :as provider]
@@ -13,7 +14,11 @@
 
 ;; Import model query functions
 (p/import-vars
+ [auth-identity.db
+  auth-identity-times-of-users]
  [auth-identity
+  current-password?
+  force-password-resets!
   hash-password-credentials
   set-password!
   reset-token-hash])
@@ -56,9 +61,11 @@
   underive!]
  [provider
   authenticate
+  password-reset-required?
   login!
   provider-string->keyword
-  provider-keyword->string]
+  provider-keyword->string
+  user-ids-with-password-reset-required]
  [validation
   validate])
 

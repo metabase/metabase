@@ -65,6 +65,8 @@ import { SummarySidebar } from "../SummarySidebar";
 import type { SummaryPivotChange, SummaryWellId } from "../types";
 import { getDimensionItems, getValueItems } from "../utils";
 
+import * as summaryFormulaUtils from "./utils";
+
 jest.unmock("@uiw/react-codemirror");
 
 const FORMULA_QUERY_SPEC: TestQuerySpec = {
@@ -313,7 +315,7 @@ function setupFormulaQuery() {
 }
 
 function getFormulaChip(label: string) {
-  return screen.getByRole("button", { name: `Edit the formula of ${label}` });
+  return screen.getByRole("group", { name: label });
 }
 
 async function expectFormula(source: string) {
@@ -1149,6 +1151,80 @@ describe("editing a formula chip", () => {
     jest.restoreAllMocks();
   });
 
+  it.each([
+    {
+      label: "Order date:",
+      name: "Order date",
+      action: "Clear all",
+      columns: [],
+    },
+    { label: "Sum total", name: "Sum total", action: "Clear all", columns: [] },
+    {
+      label: "Order date:",
+      name: "Order date",
+      action: "Remove Sum total",
+      columns: ["Order date: Year"],
+    },
+  ])(
+    "preserves $action when a pending rename of $name finishes",
+    async ({ label, name, action, columns }) => {
+      const { onQueryChange } = await setupFormulaQuery();
+      await userEvent.dblClick(screen.getByText(label));
+      const input = screen.getByRole("textbox", { name: `Rename ${name}` });
+      await userEvent.clear(input);
+      await userEvent.type(input, "Renamed formula");
+      const loading = defer<string>();
+      const formatSpy = jest
+        .spyOn(formatter, "format")
+        .mockReturnValueOnce(loading.promise);
+
+      await userEvent.keyboard("{Enter}");
+      expect(formatSpy).toHaveBeenCalled();
+      expect(onQueryChange).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole("button", { name: action }));
+      expect(onQueryChange).toHaveBeenCalledTimes(1);
+      expect(getChipLabels("values")).toEqual([]);
+      expect(getChipLabels("columns")).toEqual(columns);
+
+      await act(async () => loading.resolve("[Created At]"));
+
+      expect(onQueryChange).toHaveBeenCalledTimes(1);
+      expect(getChipLabels("values")).toEqual([]);
+      expect(getChipLabels("columns")).toEqual(columns);
+    },
+  );
+
+  it("keeps the summary cleared when a pending formula edit finishes", async () => {
+    const { onQueryChange } = await setup();
+    await addFormula("columns", "[Total] * 2");
+    await openFormula("Total * 2");
+    await changeFormula("[Total] * 3");
+    onQueryChange.mockClear();
+    const loading = defer<void>();
+    const editSummaryFormula = summaryFormulaUtils.editSummaryFormula;
+    const editSpy = jest
+      .spyOn(summaryFormulaUtils, "editSummaryFormula")
+      .mockImplementation(async (...args) => {
+        const result = await editSummaryFormula(...args);
+        await loading.promise;
+        return result;
+      });
+
+    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+    await expectClosed();
+    expect(editSpy).toHaveBeenCalledTimes(1);
+    expect(onQueryChange).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(onQueryChange).toHaveBeenCalledTimes(1);
+
+    await act(async () => loading.resolve());
+
+    expect(onQueryChange).toHaveBeenCalledTimes(1);
+    expect(getChipLabels("values")).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
+  });
+
   it("keeps the saved formula when it fails to load into the bar", async () => {
     const { onQueryChange } = await setupFormulaQuery();
     const loading = defer<string>();
@@ -1208,7 +1284,7 @@ describe("editing a formula chip", () => {
 
     await expectFormula('datetimeAdd([Created At], 1, "day")');
     expect(getFormulaChip("Order date: Year")).toHaveAttribute(
-      "aria-expanded",
+      "aria-current",
       "true",
     );
 
@@ -1289,8 +1365,8 @@ describe("editing a formula chip", () => {
         ],
       }),
     });
-    const [firstChip] = screen.getAllByRole("button", {
-      name: "Edit the formula of Formula",
+    const [firstChip] = screen.getAllByRole("group", {
+      name: "Formula",
     });
     await userEvent.click(firstChip);
     await expectFormula("Sum([Total])");
@@ -1322,12 +1398,12 @@ describe("editing a formula chip", () => {
         ],
       }),
     });
-    const [firstChip, secondChip] = screen.getAllByRole("button", {
-      name: "Edit the formula of Formula",
+    const [firstChip, secondChip] = screen.getAllByRole("group", {
+      name: "Formula",
     });
     await userEvent.click(firstChip);
     await expectFormula("Sum([Total])");
-    expect(secondChip).toHaveAttribute("aria-expanded", "false");
+    expect(secondChip).not.toHaveAttribute("aria-current");
 
     const [removeFirst] = screen.getAllByRole("button", {
       name: "Remove Formula",
@@ -1335,9 +1411,9 @@ describe("editing a formula chip", () => {
     await userEvent.click(removeFirst);
     await expectClosed();
     expect(onQueryChange).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByRole("button", { name: "Edit the formula of Formula" }),
-    ).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("group", { name: "Formula" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 
   it("applies the default bucket when the edited formula drops the old one", async () => {
@@ -1589,42 +1665,63 @@ describe("editing a formula chip", () => {
     await expectFormula("Sum([Total])");
   });
 
-  it("opens the bar at once from the keyboard", async () => {
+  it.each([
+    { keyName: "Enter", key: "{Enter}" },
+    { keyName: "Space", key: " " },
+  ])("opens the bar at once with $keyName", async ({ key }) => {
     await setupFormulaQuery();
     getFormulaChip("Sum total").focus();
-    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(key);
 
     expect(screen.getByTestId("formula-editor")).toBeInTheDocument();
     await expectFormula("Sum([Total])");
   });
 
-  it("closes the bar it opened when a slow double-click renames the chip", async () => {
-    const { onQueryChange } = await setupFormulaQuery();
-    const label = getFormulaChip("Sum total");
-    fireEvent.click(label, { detail: 1 });
+  it("keeps the bar closed when a unit is picked in the menu of a formula chip", async () => {
+    await setupFormulaQuery();
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Change how Order date: Year is grouped",
+      }),
+    );
+
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Month" }));
+
+    expect(getFormulaChip("Order date: Month")).toBeInTheDocument();
+    await expectClosed();
+  });
+
+  it("closes the bar and renames when the second click comes after the bar opened", async () => {
+    jest.useFakeTimers();
+    await setupFormulaQuery();
+    const chip = getFormulaChip("Sum total");
+    fireEvent.click(chip, { detail: 1 });
+    act(() => jest.advanceTimersByTime(300));
     await expectFormula("Sum([Total])");
 
-    fireEvent.click(label, { detail: 2 });
-    fireEvent.dblClick(label);
-    await expectClosed();
+    fireEvent.click(chip, { detail: 2 });
+    fireEvent.dblClick(chip);
+    act(() => jest.advanceTimersByTime(500));
+
+    expect(screen.queryByTestId("formula-editor")).not.toBeInTheDocument();
     expect(
       screen.getByRole("textbox", { name: "Rename Sum total" }),
     ).toHaveFocus();
-    expect(onQueryChange).not.toHaveBeenCalled();
   });
 
-  it("offers no rename for the chip whose formula is open, and keeps it for the others", async () => {
+  it("offers no rename for the chip whose open formula has changes, and keeps it for the others", async () => {
     // A rename replaces the formula's clause with a new one, and the bar follows the clause it opened,
     // so a rename while the bar is open would close the bar and lose the edit in progress.
     await setupFormulaQuery();
     await openFormula("Sum total");
+    await changeFormula("Sum([Total]) + 1");
 
     fireEvent.keyDown(getFormulaChip("Sum total"), { key: "F2" });
     fireEvent.dblClick(getFormulaChip("Sum total"));
     expect(
       screen.queryByRole("textbox", { name: /^Rename/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getByTestId("formula-editor")).toBeInTheDocument();
+    expect(getEditor()?.state.doc.toString()).toBe("Sum([Total]) + 1");
 
     fireEvent.keyDown(getFormulaChip("Order date: Year"), { key: "F2" });
     expect(
@@ -1632,26 +1729,23 @@ describe("editing a formula chip", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows every grouping of the open custom column as open, and offers none of them a rename", async () => {
-    // Renaming any of these groupings replaces the custom column they share, which the bar follows,
-    // so it would close the bar.
+  it("shows every grouping of the open custom column as open, and renames it from any of them", async () => {
     await setup({ query: TWICE_GROUPED_FORMULA_QUERY });
     await openFormula("Order date: Year");
     expect(getFormulaChip("Order date: Year")).toHaveAttribute(
-      "aria-expanded",
+      "aria-current",
       "true",
     );
     expect(getFormulaChip("Order date: Month")).toHaveAttribute(
-      "aria-expanded",
+      "aria-current",
       "true",
     );
 
     fireEvent.keyDown(getFormulaChip("Order date: Month"), { key: "F2" });
-    fireEvent.dblClick(getFormulaChip("Order date: Month"));
     expect(
-      screen.queryByRole("textbox", { name: /^Rename/ }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByTestId("formula-editor")).toBeInTheDocument();
+      screen.getByRole("textbox", { name: "Rename Order date" }),
+    ).toHaveFocus();
+    await expectClosed();
   });
 
   it.each([
@@ -1693,18 +1787,18 @@ describe("editing a formula chip", () => {
     expect(screen.queryByTestId("formula-editor")).not.toBeInTheDocument();
   });
 
-  it("marks a formula chip as expanded while its formula is open in the bar", async () => {
+  it("marks a formula chip as current while its formula is open in the bar", async () => {
     await setupFormulaQuery();
     const chip = getFormulaChip("Sum total");
-    expect(chip).toHaveAttribute("aria-expanded", "false");
+    expect(chip).not.toHaveAttribute("aria-current");
 
     await userEvent.click(chip);
     await expectFormula("Sum([Total])");
-    expect(chip).toHaveAttribute("aria-expanded", "true");
+    expect(chip).toHaveAttribute("aria-current", "true");
 
     await userEvent.keyboard("{Escape}");
     await expectClosed();
-    expect(chip).toHaveAttribute("aria-expanded", "false");
+    expect(chip).not.toHaveAttribute("aria-current");
   });
 
   it("renames on a double-click without opening the bar", async () => {

@@ -2,6 +2,7 @@ import type { MetabotProfileId } from "metabase/metabot/constants";
 import type { ParentedMessage } from "metabase/metabot/utils/message-tree";
 import type {
   DatasetQuery,
+  LlmProviderTypeName,
   MetabotFeedback,
   VisualizationDisplay,
 } from "metabase-types/api";
@@ -90,6 +91,55 @@ export type ConversationFeedback = MetabotFeedback & {
   external_id: string | null;
 };
 
+export type LlmCallTiming = {
+  id: number;
+  iteration: number | null;
+  attempt: number;
+  /** The type of the provider connection that served the call; `metabase` for the managed connection. */
+  provider: LlmProviderTypeName | null;
+  model: string | null;
+  status: "running" | "ok" | "error" | "aborted";
+  started_at: string;
+  duration_ms: number | null;
+  error_class: string | null;
+  retry_delay_ms: number | null;
+  trace_id: string | null;
+  /** Input and output tokens not served from the provider cache; null with no usage record. */
+  tokens: number | null;
+  /** Cache read tokens; null with no usage record. */
+  cached_tokens: number | null;
+};
+
+export type ToolCallTiming = {
+  call_id: string;
+  /** The id of the LLM call attempt that asked for the tool call. */
+  llm_call_id: number | null;
+  tool_name: string;
+  status: "running" | "ok" | "error" | "skipped" | "aborted";
+  created_at: string;
+  wait_ms: number | null;
+  duration_ms: number | null;
+  error_class: string | null;
+  trace_id: string | null;
+};
+
+export type MessageTiming = {
+  message_id: string;
+  started_at: string;
+  finished_at: string | null;
+  duration_ms: number | null;
+  llm_calls: LlmCallTiming[];
+  tool_calls: ToolCallTiming[];
+};
+
+/**
+ * A message of the conversation tree, with the time the server stored it. A
+ * message that a fork copied has no time.
+ */
+export type ConversationMessage = ParentedMessage & {
+  created_at: string | null;
+};
+
 export type ConversationDetail = {
   conversation_id: string;
   created_at: string;
@@ -101,7 +151,7 @@ export type ConversationDetail = {
   cache_read_tokens: number;
   profile_id: MetabotProfileId | null;
   slack_permalink: string | null;
-  messages: ParentedMessage[];
+  messages: ConversationMessage[];
   queries: GeneratedQuery[];
   search_count: number;
   query_count: number;
@@ -113,6 +163,8 @@ export type ConversationDetail = {
   forked_from_conversation_id: string | null;
   fork_boundary_message_id: string | null;
   feedback: ConversationFeedback[];
+  duration_ms: number | null;
+  timings: MessageTiming[];
 };
 
 export const DATA_COMPLEXITY_CATALOG_IDS = [

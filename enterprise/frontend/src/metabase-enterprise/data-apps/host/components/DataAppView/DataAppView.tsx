@@ -110,13 +110,21 @@ type DataAppViewProps = {
   enableDrafts?: boolean;
 };
 
-export function DataAppView({
-  slug: slugProp,
+export function DataAppView(props: DataAppViewProps = {}) {
+  const { slug: slugParam = "" } = useParams<{ slug: string }>();
+  const slug = props.slug ?? slugParam;
+
+  // The iframe `src` is read once and the broker stamps this slug on its requests, so
+  // a new slug must remount: otherwise the old app's code would run under the new
+  // app's identity.
+  return <DataAppFrame key={slug} {...props} slug={slug} />;
+}
+
+function DataAppFrame({
+  slug,
   enableUrlMirroring = false,
   enableDrafts = false,
-}: DataAppViewProps = {}) {
-  const { slug: slugParam = "" } = useParams<{ slug: string }>();
-  const slug = slugProp ?? slugParam;
+}: DataAppViewProps & { slug: string }) {
   const validSlug = slug.length > 0;
 
   const { isolatedOrigin, frameOrigin, originMismatch } =
@@ -141,15 +149,6 @@ export function DataAppView({
   // iframe fails to load (blocked / unreachable / hung), which drives the error UI.
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Reset whenever we navigate to a different app so a stale error/ready state
-  // doesn't stick (the next app must re-earn the overlay being dropped).
-  // Note: this currently is not possible, but may happen if we show apps in the left nav menu
-  useEffect(() => {
-    setBundleError(null);
-    setAppReady(false);
-    setLoadError(null);
-  }, [slug]);
-
   // Read parent path → iframe src ONCE; never re-derive on later renders.
   const [src] = useState(() =>
     validSlug ? deriveIframeSrc(slug, isolatedOrigin) : "",
@@ -165,8 +164,8 @@ export function DataAppView({
     if (!iframeEl || !isCrossOrigin) {
       return undefined;
     }
-    return installHostBroker(iframeEl, frameOrigin);
-  }, [iframeEl, isCrossOrigin, frameOrigin]);
+    return installHostBroker(iframeEl, frameOrigin, slug);
+  }, [iframeEl, isCrossOrigin, frameOrigin, slug]);
 
   useEffect(() => {
     // This mirror reaches into the iframe's `history`, which works only same-origin.

@@ -189,20 +189,25 @@ describe("scenarios > data studio > data model > measures", () => {
     verifyMeasureInQueryBuilder("Average Product Price");
   });
 
-  it("should show measures read-only to a data analyst", () => {
-    createTestMeasure({ name: "Readonly Test Measure" });
+  it("should let a data analyst edit a measure", () => {
+    createTestMeasure({ name: "Analyst Test Measure" });
 
     H.setUserAsAnalyst(NODATA_USER_ID);
     cy.signIn("nodata");
 
     cy.log("verify measure is visible in list");
     visitDataStudioMeasures(ORDERS_ID);
-    MeasureList.getMeasure("Readonly Test Measure").scrollIntoView().click();
+    MeasureList.getMeasure("Analyst Test Measure").scrollIntoView().click();
 
-    cy.log("verify measure name input is disabled");
+    cy.log("update measure name as a data analyst");
     MeasureEditor.get()
-      .findByDisplayValue("Readonly Test Measure")
-      .should("be.disabled");
+      .findByDisplayValue("Analyst Test Measure")
+      .click()
+      .type(" Updated{enter}");
+    cy.wait("@updateMeasure");
+    MeasureEditor.get()
+      .findByDisplayValue("Analyst Test Measure Updated")
+      .should("be.visible");
 
     cy.log("verify revision history is accessible");
     MeasureEditor.getRevisionHistoryTab().click();

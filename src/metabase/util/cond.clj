@@ -13,7 +13,9 @@
   [& clauses]
   (when-let [[test expr & more-clauses] (seq clauses)]
     (if (next clauses)
-      (if (= :let test)
-        `(let ~expr (cond ~@more-clauses))
+      (case test
+        :let  `(let ~expr (cond ~@more-clauses))
+        ;; Not `(if :else ...)`, which linters flag as a constant test. Clauses after it could never run anyway.
+        :else expr
         `(if ~test ~expr (cond ~@more-clauses)))
       test)))

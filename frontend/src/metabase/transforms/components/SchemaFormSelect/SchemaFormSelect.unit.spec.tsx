@@ -31,7 +31,7 @@ describe("SchemaFormSelect", () => {
       schemas: ["foo", "bar"],
     });
 
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("combobox");
     act(() => input.focus());
 
     expect(screen.getByText("foo")).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe("SchemaFormSelect", () => {
       schemas: ["foo", "bar"],
     });
 
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("combobox");
     act(() => input.focus());
 
     await userEvent.type(input, "fo");
@@ -80,7 +80,7 @@ describe("SchemaFormSelect", () => {
       schemas: ["foo", "bar"],
     });
 
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("combobox");
     expect(input).toHaveValue("foo");
     expect(
       screen.queryByText(
@@ -95,7 +95,7 @@ describe("SchemaFormSelect", () => {
       schemas: ["foo", "bar"],
     });
 
-    const input = screen.getByRole("textbox");
+    const input = screen.getByRole("combobox");
     expect(input).toHaveValue("quu");
     expect(
       screen.getByText(

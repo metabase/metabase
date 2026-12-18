@@ -102,24 +102,20 @@
 
 (def ^:private entity-spec
   "Per-entity-type column lists the serve/scan multimethods read, so column choices stay out of `defmethod`
-  bodies. Per type: `:context` = extra display cols beyond `[:id :collection_id]`; `:peer` / `:candidate` =
-  extra cols the duplicate-entity hydrate / duplicated checker select beyond `[:id :name]`. Only card carries
-  the `:card_schema` its after-select hook requires; transform has only `:context` (its peer/candidate reads
-  are explicit methods). `collection` is absent - it is not
+  bodies. Per type: `:context` = extra display cols beyond `[:id :collection_id]`; `:peer` = extra cols the
+  duplicate-entity hydrate selects beyond `[:id :name]`. Transform has only `:context` (its peer read is an
+  explicit method). `collection` is absent - it is not
   column-resident (its breadcrumb anchor is parsed from `location`), so it carries its own `entity-context`
-  method rather than going through the shared column path; its peer/candidate reads are explicit methods too."
+  method rather than going through the shared column path; its peer read is an explicit method too."
   ;; card :context has no :type - the finding's own card_type is served from the finding row;
-  ;; :peer keeps :type (+ the :card_schema it forces) for live peer hydration.
-  {:card      {:context   [:description :view_count :display]
-               :peer      [:view_count :type :display :card_schema]
-               :candidate [:card_schema]}
-   :dashboard {:context   [:description :view_count]
-               :peer      [:view_count]
-               :candidate []}
-   :document  {:context   [:view_count]
-               :peer      [:view_count]
-               :candidate []}
-   :transform {:context   [:description :owner_user_id :owner_email]}})
+  ;; :peer keeps :type for live peer hydration.
+  {:card      {:context [:description :view_count :display]
+               :peer    [:view_count :type :display]}
+   :dashboard {:context [:description :view_count]
+               :peer    [:view_count]}
+   :document  {:context [:view_count]
+               :peer    [:view_count]}
+   :transform {:context [:description :owner_user_id :owner_email]}})
 
 (defn context-cols
   "Extra display cols `entity-context` selects for `entity-type` beyond `[:id :collection_id]` (see
@@ -132,11 +128,6 @@
   `entity-spec`)."
   [entity-type]
   (get-in entity-spec [entity-type :peer]))
-
-(defn candidate-cols
-  "Extra cols the duplicated checker selects for `entity-type` beyond `[:id :name]` (see `entity-spec`)."
-  [entity-type]
-  (get-in entity-spec [entity-type :candidate]))
 
 (defn entity-root-namespace
   "The namespace of the root a root-resident subject sits under (`collection-namespace` applies only to
@@ -165,7 +156,7 @@
   []
   ;; the whole owned set rather than the ids a finding mentions, so the filter stays stateless and
   ;; composable; `idx_repord_card_document_id` serves the predicate. The card after-select still runs per
-  ;; row, but an :id-only projection short-circuits its schema-upgrade and metric-description branches
+  ;; row, but an :id-only projection short-circuits its normalization and metric-description branches
   (let [document-owned (cd.db/document-owned-card-ids)]
     (remove #(and (= (:entity-type %) :card) (contains? document-owned (:entity-id %))))))
 
@@ -185,9 +176,7 @@
                                      :when model
                                      :let  [cols      (cond-> [:id :name :created_at]
                                                         (not= entity-type :collection) (conj :creator_id)
-                                                        ;; :type makes the select "plausible" to the Card
-                                                        ;; after-select hook, which then requires :card_schema
-                                                        (= entity-type :card)          (conj :type :card_schema))
+                                                        (= entity-type :card)          (conj :type))
                                             id->attrs (cd.db/entity-attrs-by-id
                                                        model cols
                                                        (into #{} (map :entity-id) findings-for-type))]

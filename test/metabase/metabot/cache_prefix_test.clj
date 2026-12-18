@@ -11,16 +11,16 @@
   - text blocks that follow each other
   - a turn with one successful tool call
   - a tool call that fails with a failure the runtime declares
+  - a tool call that fails with a failure that no tool declared
   - text written after a tool call
   - tool calls that run in parallel
   - a turn that ends at its step limit
   - the SQL dialect preload when the user opens, keeps or closes the SQL editor
 
-  The history does not replay some other parts of a turn as they were sent: thinking and the text of a failure that
-  no tool declared. No conversation here has those parts, except DeepSeek's thinking directive, which the tests with
-  tool calls leave out: after a tool call with no signed thinking, it differs between the two turns. One test has a
-  failed call that ends its turn. It does not check the prefix: it checks where the history replays the message that
-  ends the turn."
+  The history does not replay thinking as it was sent. No conversation here has thinking, except DeepSeek's thinking
+  directive. The tests with tool calls of the model leave it out: after a tool call with no signed thinking, it
+  differs between the two turns. One test has a failed call that ends its turn. It does not check the prefix: it
+  checks where the history replays the message that ends the turn."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -31,6 +31,7 @@
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.conversation-title :as conversation-title]
+   [metabase.metabot.self.bedrock :as bedrock]
    [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.deepseek :as deepseek]
    [metabase.metabot.self.google.stream-generate-content :as gemini]
@@ -268,10 +269,15 @@
 
 (def ^:private adapters
   "One entry per request-body builder, with the key that holds the conversation history. The builders other than
-  Claude's render with their own default model. Bedrock, Azure and Vertex reuse the Claude and OpenAI builders.
+  Claude's render with their own default model. Azure and Vertex reuse the Claude and OpenAI builders. Bedrock
+  reuses the Claude builder, then moves the cache marker onto a block of the last message, so it has two entries.
   Ollama is not here: its builder can ask the Ollama server about the model."
   (let [own-model #(comp % (fn [opts] (dissoc opts :model)))]
     [{:adapter "anthropic"  :history :messages :render claude/claude-request-body}
+     {:adapter "bedrock-mantle" :history :messages
+      :render  (comp bedrock/->mantle-anthropic-body claude/claude-request-body)}
+     {:adapter "bedrock-runtime" :history :messages
+      :render  (comp #'bedrock/->runtime-anthropic-body claude/claude-request-body)}
      {:adapter "deepseek"   :history :messages :render (own-model deepseek/deepseek-request-body)}
      {:adapter "openai"     :history :input    :render (own-model openai/openai-request-body)}
      {:adapter "openrouter" :history :messages :render (own-model openrouter/openrouter-request-body)}
@@ -596,6 +602,39 @@
              (get-in (tool-output turn-2) [:result :output]))))
     (testing "turn 2 replays the result as a failure"
       (is (get-in (tool-output turn-2) [:result :error])))
+    (testing "turn 2 replays the class and the code of the failure in turn 1"
+      (is (= (select-keys (get-in (tool-output last-of-turn-1) [:result :error]) [:class :code])
+             (get-in (tool-output turn-2) [:result :error]))))
+    ;; DeepSeek's thinking directive is left out, for the reason in [[streamed-text-replays-as-one-part-test]].
+    (check-turn-edge last-of-turn-1 turn-2 {"deepseek" [:thinking]})))
+
+(def ^:private undeclared-failure-turns
+  "Two turns. The first LLM call of the first turn calls `load_skill`. The test makes the skill lookup throw an
+  exception that no tool declares, so the call fails with the code `:internal`, and the turn goes on."
+  [{:message   "How many orders do we have?"
+    :context   {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
+    :responses [(mut/mock-llm-response [{:type :start :id "msg-1"}
+                                        {:type :tool-input :id "msg-1-call" :function "load_skill"
+                                         :arguments {:ids ["read-resource"]}}])
+                (answer "msg-2" "There are 18,760 orders.")]}
+   {:message  "And last month?"
+    :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
+    :response (answer "msg-3" "Last month there were 1,412.")}])
+
+(deftest undeclared-failure-replays-as-sent-test
+  (let [requests                  (mt/with-dynamic-fn-redefs [skills/get-skill-by-id-string
+                                                              (fn [_] (throw (ex-info "boom" {})))]
+                                    (run-turns! undeclared-failure-turns))
+        [_ last-of-turn-1 turn-2] requests
+        tool-output               (fn [opts] (some #(when (= :tool-output (:type %)) %) (:input opts)))]
+    (testing "turn 1 makes two LLM calls, turn 2 makes one"
+      (is (= 3 (count requests))))
+    (testing "the call fails in turn 1 with no declared failure, and turn 2 replays the text that turn 1 sent"
+      (is (= :internal (get-in (tool-output last-of-turn-1) [:result :error :code])))
+      (is (= (get-in (tool-output last-of-turn-1) [:result :output])
+             (get-in (tool-output turn-2) [:result :output]))))
+    (testing "turn 2 replays the result as a failure"
+      (is (some? (get-in (tool-output turn-2) [:result :error]))))
     ;; DeepSeek's thinking directive is left out, for the reason in [[streamed-text-replays-as-one-part-test]].
     (check-turn-edge last-of-turn-1 turn-2 {"deepseek" [:thinking]})))
 
@@ -676,19 +715,13 @@
               (mapcat #(get-in % [:arguments :ids])))
         (:input opts)))
 
-(def ^:private ignore-deepseek-thinking
-  "DeepSeek turns thinking off while the open turn holds a tool call with no signed thinking, as the preload call is.
-  On each edge here, the preload is in the open turn of one request and not of the other, so the directive differs.
-  It is part of the thinking, which the history does not replay as sent."
-  {"deepseek" [:thinking]})
-
 (deftest opening-the-sql-editor-keeps-the-system-prompt-test
   (let [[turn-1 turn-2] (run-turns! [(sql-turn 1 nil) (sql-turn 2 "postgres")])]
     (testing "the turn that opens the editor sends the dialect instructions after its own user message"
       (is (= [] (preload-calls turn-1)))
       (is (= ["sql-dialect-postgresql"] (preload-calls turn-2)))
       (is (= [:user :text :user :tool-input :tool-output] (input-kinds turn-2))))
-    (check-turn-edge turn-1 turn-2 ignore-deepseek-thinking)))
+    (check-turn-edge turn-1 turn-2)))
 
 (deftest editor-open-in-two-turns-replays-the-dialect-preload-test
   (let [[turn-1 turn-2] (run-turns! [(sql-turn 1 "postgres") (sql-turn 2 "postgres")])]
@@ -696,7 +729,7 @@
       (is (= ["sql-dialect-postgresql"] (preload-calls turn-1)))
       (is (= ["sql-dialect-postgresql"] (preload-calls turn-2)))
       (is (= [:user :tool-input :tool-output :text :user] (input-kinds turn-2))))
-    (check-turn-edge turn-1 turn-2 ignore-deepseek-thinking)))
+    (check-turn-edge turn-1 turn-2)))
 
 (deftest failed-first-editor-turn-sends-the-preload-again-test
   (let [failed (assoc (sql-turn 1 "postgres")
@@ -718,12 +751,31 @@
       (is (= [:user :tool-input :tool-output :text :user :tool-input :tool-output] (input-kinds turn-2))))
     (testing "a turn on an engine that the history already holds sends no new preload"
       (is (= ["sql-dialect-postgresql" "sql-dialect-mysql"] (preload-calls turn-3))))
-    (check-turn-edge turn-1 turn-2 ignore-deepseek-thinking)
-    (check-turn-edge turn-2 turn-3 ignore-deepseek-thinking)))
+    (check-turn-edge turn-1 turn-2)
+    (check-turn-edge turn-2 turn-3)))
 
 (deftest closing-the-editor-keeps-the-prefix-test
   (let [[turn-1 turn-2] (run-turns! [(sql-turn 1 "postgres") (sql-turn 2 nil)])]
     (testing "the turn after the editor closes replays the preload and sends no new one"
       (is (= ["sql-dialect-postgresql"] (preload-calls turn-2)))
       (is (= [:user :tool-input :tool-output :text :user] (input-kinds turn-2))))
-    (check-turn-edge turn-1 turn-2 ignore-deepseek-thinking)))
+    (check-turn-edge turn-1 turn-2)))
+
+(deftest sql-editor-tool-step-replays-after-the-preload-test
+  (let [sql-profile-turn          (fn [n] (assoc (sql-turn n "postgres") :profile-id "sql"))
+        turn-with-a-tool-step     (assoc (dissoc (sql-profile-turn 1) :response)
+                                         :responses [(mut/mock-llm-response
+                                                      [{:type :start :id "msg-1-call"}
+                                                       {:type :tool-input :id "msg-1-call-1" :function "list_snippets"
+                                                        :arguments {}}])
+                                                     (answer "msg-1" "An answer.")])
+        requests                  (run-turns! [turn-with-a-tool-step (sql-profile-turn 2)])
+        [_ last-of-turn-1 turn-2] requests]
+    (testing "turn 1 makes the tool call and the answer call, turn 2 makes one"
+      (is (= 3 (count requests))))
+    (testing "turn 2 replays the preload, then the tool step, then the answer, and sends no new preload"
+      (is (= ["sql-dialect-postgresql"] (preload-calls turn-2)))
+      (is (= [:user :tool-input :tool-output :tool-input :tool-output :text :user] (input-kinds turn-2))))
+    ;; DeepSeek's thinking directive is left out, for the reason in [[streamed-text-replays-as-one-part-test]]:
+    ;; the mocked `list_snippets` call has no signed thinking.
+    (check-turn-edge last-of-turn-1 turn-2 {"deepseek" [:thinking]})))

@@ -208,10 +208,6 @@ class Question {
     });
   }
 
-  setArchived(archived: boolean) {
-    return this.setCard({ ...this.card(), archived });
-  }
-
   // locking the display prevents auto-selection
   lockDisplay(): Question {
     return this.setDisplayIsLocked(true);
@@ -360,7 +356,12 @@ class Question {
     return this.setQuery(query);
   }
 
-  composeQuestionAdhoc(options: { display?: CardDisplayType } = {}): Question {
+  composeQuestionAdhoc(
+    options: {
+      display?: CardDisplayType;
+      visualization_settings?: VisualizationSettings;
+    } = {},
+  ): Question {
     if (!this.isSaved()) {
       return this;
     }

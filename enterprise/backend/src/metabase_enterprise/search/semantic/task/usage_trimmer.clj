@@ -28,7 +28,8 @@
 (task/defjob SemanticSearchUsageTrimmer
   "Clean up inactive semantic search index tables"
   {:saved-class "metabase_enterprise.semantic_search.task.usage_trimmer.SemanticSearchUsageTrimmer"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (trim-old-token-data!))
 

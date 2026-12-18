@@ -26,11 +26,13 @@
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.realize :as t2.realize]))
 
 (set! *warn-on-reflection* true)
 
@@ -118,6 +120,7 @@
 
 (t2/define-before-insert :model/Notification
   [instance]
+  (mdb/check-default-worktree (tru "Notifications can only be created in the default worktree."))
   (validate-notification instance)
   instance)
 
@@ -346,29 +349,14 @@
 (t2/deftransforms :model/NotificationHandler
   {:channel_type (mi/transform-validator mi/transform-keyword (partial mi/assert-namespaced "channel"))})
 
-(defn- notification-handler-schema
-  [{:keys [with-id?]}]
-  (into [:map {:closed true}]
-        (cond->> [;; optional during insertion
-                  [:notification_id {:optional true}       ms/PositiveInt]
-                  [:channel_type    {:decode/json keyword} [:fn {:json-schema {:type "string"}} #(= "channel" (-> % keyword namespace))]]
-                  [:channel_id      {:optional true}       [:maybe ms/PositiveInt]]
-                  [:template_id     {:optional true}       [:maybe ms/PositiveInt]]
-                  [:active          {:optional true}       [:maybe :boolean]]
-                  [:created_at      {:optional true}       RowTimestamp]
-                  [:updated_at      {:optional true}       RowTimestamp]]
-          with-id? (into [[:id {:optional true} ms/PositiveInt]]))))
-
-(mr/def ::NotificationHandler
-  (notification-handler-schema {:with-id? true}))
-
 (mr/def ::CreateNotificationHandlerParams
   "Schema for :model/NotificationHandler on a create request."
-  (notification-handler-schema {:with-id? false}))
+  [:select-keys ::notification.schema/notification-handler
+   [:notification_id :channel_type :channel_id :template_id :active :created_at :updated_at]])
 
 (defn- validate-notification-handler
   [notification-handler]
-  (mu/validate-throw ::NotificationHandler notification-handler))
+  (mu/validate-throw ::notification.schema/notification-handler notification-handler))
 
 (t2/define-before-insert :model/NotificationHandler
   [instance]
@@ -504,6 +492,12 @@
   [_email-addresses]
   nil)
 
+(defenterprise subscription-allowed-domains-set
+  "The domains allowed for external notification recipients, or nil when the allow-list is unset, empty, or unavailable."
+  metabase-enterprise.advanced-config.models.notification
+  []
+  nil)
+
 (defn- validate-raw-value-email-domain!
   "Enforce the `subscription-allowed-domains` allow-list on any write of a raw-value email recipient. Must run on both
   insert and update so no write path (e.g. the unauthenticated unsubscribe-undo endpoint) can skip it."
@@ -631,6 +625,25 @@
            (filter #(= :notification-recipient/raw-value (:type %)))
            (map #(get-in % [:details :value]))
            validate-email-domains!))
+
+(mu/defn remove-disallowed-email-recipients :- [:sequential ::notification.schema/notification-handler.hydrated]
+  "Removes the external recipients of email handlers whose addresses [[subscription-allowed-domains]] does not allow."
+  [handlers :- [:maybe [:sequential ::notification.schema/notification-handler.hydrated]]]
+  (if-let [allowed-domains (subscription-allowed-domains-set)]
+    (mapv (fn [handler]
+            (cond-> handler
+              (= :channel/email (:channel_type handler))
+              (update :recipients
+                      (fn [recipients]
+                        (let [allowed (filterv #(or (not= :notification-recipient/raw-value (:type %))
+                                                    (contains? allowed-domains (u/email->domain (get-in % [:details :value]))))
+                                               recipients)
+                              skipped (- (count recipients) (count allowed))]
+                          (when (pos? skipped)
+                            (log/warnf "Skipping %d email recipients not allowed by subscription-allowed-domains" skipped))
+                          allowed)))))
+          handlers)
+    (vec handlers)))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         Public APIs                                             ;;
@@ -813,15 +826,7 @@
 
 (mr/def ::FullyHydratedNotification
   "Fully hydrated notification."
-  (hydrated-notification-schema
-   [:merge
-    ::NotificationHandler
-    [:map
-     [:template        {:optional true} [:maybe ::models.channel/ChannelTemplate]]
-     [:channel         {:optional true} [:maybe ::models.channel/Channel]]
-     [:recipients      {:optional true} [:sequential ::NotificationRecipient]]
-     [:attachment_only {:optional true} [:maybe :boolean]]
-     [:include_pdf     {:optional true} [:maybe :boolean]]]]))
+  (hydrated-notification-schema ::notification.schema/notification-handler.hydrated))
 
 (def ^:private NotificationWithInlinePayload
   "A Notification row as `send-notification!` is handed it before hydration: with the system event `:payload`
@@ -852,6 +857,15 @@
                                      [:sequential ::notification.schema/notification]]]
   (t2/hydrate notification-or-notifications :creator :payload :subscriptions [:handlers :channel :template [:recipients :recipients-detail]]))
 
+(mu/defn readable-notifications :- [:sequential ::FullyHydratedNotification]
+  "The Notifications that match `filters`, as [[notification.db/notifications-matching]] takes them, and that the
+  current user can read, fully hydrated."
+  [filters :- :map]
+  (->> (notification.db/notifications-matching filters)
+       (into [] (map t2.realize/realize))
+       mi/readable
+       hydrate-notification))
+
 (mu/defn notifications-for-cards :- [:map-of ::lib.schema.id/card [:sequential ::FullyHydratedNotification]]
   "The active card notifications of the Cards with `card-ids`, fully hydrated, by the id of their Card."
   [card-ids :- [:sequential ::lib.schema.id/card]]
@@ -865,6 +879,51 @@
   "Find all active notifications for a given event."
   [event-name]
   (notification.db/active-system-event-notifications (u/qualified-name event-name)))
+
+(defn- notification-ids-without-delivery
+  "Returns the ids of the Notifications in `notification-ids` that have no handler left after the Channels in
+  `removed-channel-ids` are removed.
+
+  Removing a Channel deletes its NotificationHandlers. This can leave a Notification with no handler, so it can no
+  longer send, and the caller deactivates it. A handler on an inactive Channel counts as no handler, because it sends
+  nothing."
+  [notification-ids removed-channel-ids]
+  (let [handlers          (notification.db/handlers-for-notifications notification-ids)
+        other-channel-ids (into [] (comp (keep :channel_id) (remove removed-channel-ids) (distinct)) handlers)
+        id->active        (if (seq other-channel-ids) (notification.db/active-channels-by-id other-channel-ids) {})
+        can-send?         (fn [{:keys [channel_id]}]
+                            (or (nil? channel_id) (contains? id->active channel_id)))
+        sending           (into #{} (comp (filter can-send?) (map :notification_id)) handlers)]
+    (into [] (remove sending) notification-ids)))
+
+(defn- channel-removal
+  "What deactivating the Channels with `channel-ids` does to Notifications: `:handlers`, the NotificationHandlers that
+  send to them; `:notification-ids`, the active Notifications of those handlers; `:stopping-ids`, the ones among them
+  left with no NotificationHandler that can deliver."
+  [channel-ids]
+  (let [handlers         (notification.db/handlers-for-channels channel-ids)
+        notification-ids (when (seq handlers)
+                           (into [] (comp (filter :active) (map :id))
+                                 (notification.db/notifications-by-id
+                                  (into [] (comp (map :notification_id) (distinct)) handlers))))]
+    {:handlers         handlers
+     :notification-ids notification-ids
+     :stopping-ids     (when (seq notification-ids)
+                         (notification-ids-without-delivery notification-ids (set channel-ids)))}))
+
+(mr/def ::channel-usage
+  "The counts of the active Notifications that send to a Channel."
+  [:map {:closed true}
+   [:notifications                           ms/IntGreaterThanOrEqualToZero]
+   [:notifications_with_no_other_destination ms/IntGreaterThanOrEqualToZero]])
+
+(mu/defn channel-usage :- ::channel-usage
+  "How many active Notifications send to the Channel with `channel-id`, and for how many of them it is the only
+  destination that can deliver, so that deactivating the Channel deactivates them."
+  [channel-id :- ms/PositiveInt]
+  (let [{:keys [notification-ids stopping-ids]} (channel-removal [channel-id])]
+    {:notifications                           (count notification-ids)
+     :notifications_with_no_other_destination (count stopping-ids)}))
 
 ;;; ---------------------------------------------- Writes ----------------------------------------------
 
@@ -1016,8 +1075,6 @@
   templates) it has, in batches with one insert for each kind of row across a batch, in one transaction, publishing one
   create event for all, and return them in order."
   [rows :- [:sequential ::notification-with-parts.create]]
-  (when (some #(= :notification/system-event (keyword (:payload_type %))) rows)
-    (mdb/check-default-worktree (tru "System event notifications can only be created in the default worktree.")))
   (doseq [{:keys [handlers]} rows]
     (validate-email-handlers! handlers)
     (check-template-maps handlers))
@@ -1283,6 +1340,24 @@
   (when (seq user-ids)
     (delete-notification-recipients! (mapv :id (notification.db/recipients-for-users user-ids))))
   nil)
+
+(mu/defn remove-notification-handlers-for-channels! :- :nil
+  "Delete the NotificationHandlers that send to the Channels with `channel-ids`, in one transaction, and deactivate
+  each Notification left with no handler that can deliver, publishing its update event."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (t2/with-transaction [_conn]
+    ;; which Notifications stop is read before the delete, while their handlers still exist
+    (let [{:keys [handlers stopping-ids]} (channel-removal channel-ids)]
+      (when (seq handlers)
+        (notification.db/delete-handlers! (mapv :id handlers)))
+      ;; deactivating a Notification removes its trigger, so it no longer runs its query
+      (when (seq stopping-ids)
+        (update-notifications! (mapv #(hash-map :id % :active false) stopping-ids)))))
+  nil)
+
+(defmethod models.channel/delete-for-channels! :model/NotificationHandler
+  [_model channel-ids _opts]
+  (remove-notification-handlers-for-channels! channel-ids))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification by deleting its NotificationRecipients, as [[delete-notification-recipients!]]

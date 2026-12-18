@@ -30,7 +30,8 @@
 (task/defjob ImpersonationQueryCacheCleanup
   "Delete outdated impersonation query cache rows"
   {:saved-class "metabase_enterprise.impersonation.task.query_cache_cleanup.ImpersonationQueryCacheCleanup"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (cleanup-query-cache!))
 

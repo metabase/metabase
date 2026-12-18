@@ -807,3 +807,24 @@
                                            :name "definitions-test redaction" :definition definition}))]
           (is (= "Internal error" msg))
           (is (not (str/includes? msg "secret_accounts"))))))))
+
+(deftest definition-json-text-roundtrip-test
+  (mt/with-model-cleanup [:model/Segment :model/Measure :model/Revision]
+    (doseq [[tool model clause-key definition]
+            [["segment_write" :model/Segment :filters (venues-filter-definition)]
+             ["measure_write" :model/Measure :aggregation (venues-count-definition)]]
+            :let [clauses (get-in definition [:stages 0 clause-key])]
+            [shape value] [["query object" definition] ["clause array" clauses]]]
+      (testing (str tool " with a JSON-encoded " shape)
+        (let [response (call-tool! :crowberto v2.tu/all-scopes tool
+                                   {:method     "create"
+                                    :table_id   (mt/id :venues)
+                                    :name       (str "JSON definition " shape)
+                                    :definition (json/encode value)})]
+          (is (not (:isError response)) (pr-str response))
+          (when-not (:isError response)
+            (let [created (tool-result response)
+                  stored  (wire (t2/select-one-fn :definition model :id (:id created)))]
+              (is (= (mt/id :venues) (:table_id created)))
+              (is (= (without-uuids clauses)
+                     (without-uuids (get-in stored [:stages 0 clause-key])))))))))))
