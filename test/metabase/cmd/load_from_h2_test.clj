@@ -19,6 +19,7 @@
    [metabase.search.core :as search]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util.log :as log]
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2])
@@ -42,6 +43,7 @@
       (tx/destroy-db! target-db-type db-def)
       (tx/create-db! target-db-type db-def)
       (mdb.connection/with-application-db (mdb.connection/application-db target-db-type target-data-source)
+        (initialize.db/load-snapshot-if-empty!)
         (load-from-h2/load-from-h2! h2-filename)
         (is (= 4
                (t2/count :model/Table)))
@@ -73,6 +75,7 @@
   [db-type db-def data-source]
   (tx/destroy-db! db-type db-def)
   (tx/create-db! db-type db-def)
+  (initialize.db/load-snapshot-if-empty! db-type data-source)
   (mdb.setup/setup-db! db-type data-source)
   (search/reset-tracking!))
 
@@ -136,8 +139,9 @@
                 ;; covered in metabase.app-db.liquibase-test.
                 (rollback/rollback-major-version! conn liquibase true version))))
           (log/info "creating dump" filename)
+          (cmd.test-util/seed-h2-dump-file! filename)
           ;; this migrates the DB back to the newest and creates a dump
-          (dump-to-h2/dump-to-h2! filename)
+          (dump-to-h2/dump-to-h2! filename {:keep-existing? true})
           ;; check if after a down and up migration we can still run a query
           (is (= 18 (ffirst (mt/formatted-rows
                              [int]

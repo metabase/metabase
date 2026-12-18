@@ -49,8 +49,9 @@
 (deftest enable-encryption!-test
   (testing "enabling encryption on an existing, unencrypted instance"
     (encryption-test/with-secret-key nil
-      (mt/with-temp-empty-app-db [_conn :h2]
-        (mdb/setup-db! :create-sample-content? true)
+      (mt/with-sample-h2-app-db!
+        ;; Clear the "unencrypted" sentinel written by the cached H2 dump so initial state matches a fresh setup.
+        (t2/delete! (t2/table-name :model/Setting) :key "encryption-check")
         (t2/insert! :model/Setting {:key "enable-encryption-test-setting", :value "plain value"})
         (is (nil? (raw-value "encryption-check")))
         (encryption-test/with-secret-key "key1"
@@ -78,8 +79,8 @@
   (testing (str "an unencrypted database whose `core_user.settings` still holds ciphertext under some other key "
                 "(left by an older `dump-to-h2`) can be encrypted")
     (encryption-test/with-secret-key nil
-      (mt/with-temp-empty-app-db [_conn :h2]
-        (mdb/setup-db! :create-sample-content? false)
+      (mt/with-empty-h2-app-db!
+        (t2/delete! (t2/table-name :model/Setting) :key "encryption-check")
         (t2/query {:insert-into (t2/table-name :model/User)
                    :values      [{:entity_id     "legacy-user-entity-id"
                                   :email         "legacy@example.com"
@@ -115,8 +116,8 @@
 (deftest enable-encryption!-does-not-trip-the-read-only-mode-guard-test
   (testing "enabling encryption on an instance set up without a key survives the cloud-migration guard reading `read-only-mode` through an empty settings cache"
     (encryption-test/with-secret-key nil
-      (mt/with-temp-empty-app-db [_conn :h2]
-        (mdb/setup-db! :create-sample-content? true)
+      (mt/with-sample-h2-app-db!
+        (t2/delete! (t2/table-name :model/Setting) :key "encryption-check")
         (setting/set! :admin-email "admin@example.com")
         (is (= "admin@example.com" (raw-value "admin-email")))
         (encryption-test/with-secret-key "key1"
