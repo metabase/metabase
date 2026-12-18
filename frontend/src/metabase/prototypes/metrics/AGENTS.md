@@ -46,11 +46,12 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   asked for through `CreatePanelContext`. The page has one side panel (`useSidePanel`): opening a measure,
   metric, New measure or New segment replaces it. That, closing it and leaving the page ask first if what's open is filled in (`DiscardPanelModal`, `LeaveRouteConfirmModal`). The name is the panel's editable title, suggested
   from the definition; before a table is picked, the Summarize block shows disabled, and picking one opens its function picker (`useFormulaFocus`). A segment's conditions are the filters' display
-  names. Any side panel hides About's panel; About's panel has its About title (`withAboutTitle`).
+  names, and `explorer_v3/realFilters.ts` keeps the filter behind each for the chart. Any side panel hides About's panel; About's panel has its About title (`withAboutTitle`).
 - V8 notebook picker (`v8-notebook-picker`, iteration 8) is V8, but New measure's table is picked as in a
   question's Data step (`NotebookPickerContext` → `pill_filters_v3/NotebookTablePicker.tsx`, the real
   `NotebookDataPicker`), limited to the Sample Database's tables. Its sections are named Table and Formula, in
-  their blocks' colours, Formula with a question's play button and preview (`pill_filters_v3/NotebookSection.tsx`), then a Description.
+  their blocks' colours, Formula with a question's play button and preview (`pill_filters_v3/NotebookSection.tsx`), then a Description. New segment
+  has the same blocks: the pill's Table (fixed), Filter and Description.
 - V8 beside chart (`v8-beside-chart`, iteration 8) is V8 notebook picker, but New measure and New segment open in
   About's place, right of the chart and as tall as it, in a column that widens from 360px to 480px
   (`CreateBesideChartContext`, `BesideChartColumn` in `MetricEditorPrototype.tsx`). View details still opens the side panel.
@@ -176,7 +177,7 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 - Bar below finds an existing measure for a column by its table (`MEASURE_TABLES`) and its
   `definition_description` ("Sum of Total"), so a renamed copy is still caught. Only measures made in
   this editor mount get the function menu on their pill.
-- In the expression bar, a measure's table comes from `MEASURE_TABLES` by measure name, though the list
-  endpoint returns `table_id` and `dimensions`. Measures created in the prototype are added to that map in memory, so only until the next
-  reload. A measure created elsewhere (the real UI, the `mb` CLI) is listed under "Measures" in the
-  suggestions and has no table, so no columns or segments, until its name is added to `catalog.ts`.
+- In the expression bar, a pill's table is its real one (`Pill.table`, from `table_id`), but the heading it's
+  listed under in the suggestions, and its source table in About, come from `MEASURE_TABLES` by measure name. Measures created in the
+  prototype are added to that map in memory, so only until the next reload. A measure created elsewhere (the real UI, the `mb` CLI)
+  is listed under "Measures" until its name is added to `catalog.ts`.

@@ -21,6 +21,10 @@ import {
 import { useMetadataProvider } from "metabase/metadata-store";
 import { MeasureAggregationPicker } from "metabase/querying/measures";
 import { ClauseStep } from "metabase/querying/notebook/components/ClauseStep";
+import {
+  NotebookCell,
+  NotebookCellItem,
+} from "metabase/querying/notebook/components/NotebookCell";
 import { SegmentFilterEditor } from "metabase/segments";
 import {
   ActionIcon,
@@ -41,6 +45,7 @@ import type { IconName } from "metabase-types/api/icon";
 
 import { MEASURE_TABLES } from "../explorer_v3/catalog";
 import { newKey } from "../explorer_v3/formula";
+import { rememberFilter } from "../explorer_v3/realFilters";
 import type { Segment } from "../explorer_v3/segments";
 
 import S from "./CreateSidebars.module.css";
@@ -56,7 +61,14 @@ export type CreatePanel =
       name: string;
       insert: (measureId: string) => void;
     }
-  | { kind: "segment"; termKey: string; table: string; name: string };
+  | {
+      kind: "segment";
+      termKey: string;
+      table: string;
+      /** The pill's real table, when it reads just one. */
+      tableId?: TableId;
+      name: string;
+    };
 
 /** V7: the one side panel: an opened measure or metric (`measure:1`), or V8's New measure / segment. */
 export type SidePanel = { kind: "entity"; id: string } | CreatePanel;
@@ -126,8 +138,11 @@ const STAGE_INDEX = -1;
 /** As on Data Studio's own New measure page. */
 const NAME_MAX_LENGTH = 254;
 
-/** The Sample Database's tables, and a query on the picked one. */
-function useTableQuery(initialTable: string) {
+/**
+ * The Sample Database's tables, and a query on the picked one. It starts on
+ * `initialTableId`, from any database, or else on the table with that name.
+ */
+function useTableQuery(initialTable: string, initialTableId?: TableId) {
   const hasNotebookPicker = useHasNotebookPicker();
   const { data: databases } = useListDatabasesQuery();
   const sample = databases?.data.find((database) => database.is_sample);
@@ -135,14 +150,18 @@ function useTableQuery(initialTable: string) {
     sample ? { dbId: sample.id } : skipToken,
   );
   const tables = allTables.filter((table) => table.db_id === sample?.id);
+  const { data: initial } = useGetTableQueryMetadataQuery(
+    initialTableId != null ? { id: initialTableId } : skipToken,
+  );
   const [pickedId, setPickedId] = useState<string | null>(null);
   const table =
     tables.find((candidate) => String(candidate.id) === pickedId) ??
     (pickedId == null
-      ? tables.find((candidate) => candidate.display_name === initialTable)
+      ? (initial ??
+        tables.find((candidate) => candidate.display_name === initialTable))
       : undefined);
   useGetTableQueryMetadataQuery(table ? { id: table.id } : skipToken);
-  const provider = useMetadataProvider(sample?.id ?? null);
+  const provider = useMetadataProvider(table?.db_id ?? sample?.id ?? null);
   const baseQuery = useMemo(() => {
     const metadata = table ? Lib.tableOrCardMetadata(provider, table.id) : null;
     return metadata
@@ -150,7 +169,7 @@ function useTableQuery(initialTable: string) {
       : null;
   }, [provider, table]);
   const [edited, setEdited] = useState<{
-    tableId: number;
+    tableId: TableId;
     query: Lib.Query;
   } | null>(null);
   const query =
@@ -423,6 +442,7 @@ export function NewMeasureSidebar({
           <NotebookSection
             label="Table"
             color="background_surface-brand-strong"
+            mr={PLAY_BUTTON_SPACE}
           >
             {tableSelect}
           </NotebookSection>
@@ -465,18 +485,23 @@ export function NewMeasureSidebar({
 /** V8: New segment in the side panel, with the notebook's Filter block. */
 export function NewSegmentSidebar({
   table: initialTable,
+  tableId,
   initialName,
   onDirtyChange,
   onClose,
   onSave,
 }: {
   table: string;
+  tableId?: TableId;
   initialName: string;
   onDirtyChange: (isDirty: boolean) => void;
   onClose: () => void;
   onSave: (segment: Segment) => void;
 }) {
-  const { table, query, setQuery } = useTableQuery(initialTable);
+  const { table, query, setQuery } = useTableQuery(initialTable, tableId);
+  const hasNotebookPicker = useHasNotebookPicker();
+  const tableName = table?.display_name ?? initialTable;
+  const [description, setDescription] = useState("");
   const [typedName, setTypedName] = useState<string | null>(
     initialName === "" ? null : initialName,
   );
@@ -487,8 +512,42 @@ export function NewSegmentSidebar({
     : [];
   const name = typedName ?? conditions.join(" and ");
   const canSave = conditions.length > 0 && name.trim() !== "";
-  const isDirty = conditions.length > 0 || (typedName ?? "") !== initialName;
+  const isDirty =
+    conditions.length > 0 ||
+    description !== "" ||
+    (typedName ?? "") !== initialName;
   useEffect(() => onDirtyChange(isDirty), [isDirty, onDirtyChange]);
+
+  const handleSave = () => {
+    if (!query || !canSave) {
+      return;
+    }
+    onSave({
+      id: `segment:new-${newKey()}`,
+      name: name.trim(),
+      table: tableName,
+      conditions: Lib.filters(query, STAGE_INDEX).map((filter) =>
+        rememberFilter(query, STAGE_INDEX, filter),
+      ),
+      description: description.trim() || undefined,
+    });
+  };
+
+  const filterEditor = query ? (
+    <SegmentFilterEditor query={query} onChange={setQuery} />
+  ) : (
+    <ClauseStep
+      items={[]}
+      color="core-filter"
+      initialAddText="Add filters to narrow your answer"
+      hasAddButton
+      isAddButtonDisabled
+      renderName={() => ""}
+      renderPopover={() => null}
+      onRemove={() => undefined}
+      onReorder={() => undefined}
+    />
+  );
 
   return (
     <CreateSidebar
@@ -501,35 +560,57 @@ export function NewSegmentSidebar({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button
-            variant="filled"
-            disabled={!canSave}
-            onClick={() =>
-              onSave({
-                id: `segment:new-${newKey()}`,
-                name: name.trim(),
-                table: table?.display_name ?? initialTable,
-                conditions,
-              })
-            }
-          >
+          <Button variant="filled" disabled={!canSave} onClick={handleSave}>
             Save and apply
           </Button>
         </>
       }
     >
-      <SidebarSection label="Table">
-        <TextInput
-          leftSection={<Icon name="table" />}
-          value={table?.display_name ?? initialTable}
-          disabled
-          readOnly
-        />
-      </SidebarSection>
-      {query && (
-        <SidebarSection label="Filtered by">
-          <SegmentFilterEditor query={query} onChange={setQuery} />
-        </SidebarSection>
+      {hasNotebookPicker ? (
+        <>
+          <NotebookSection
+            label="Table"
+            color="background_surface-brand-strong"
+          >
+            {/* The pill's own table, so there's nothing to pick. */}
+            <NotebookCell color="background_surface-brand-strong">
+              <NotebookCellItem
+                color="background_surface-brand-strong"
+                readOnly
+              >
+                <Group gap="xxs" wrap="nowrap">
+                  <Icon name="table" />
+                  {tableName}
+                </Group>
+              </NotebookCellItem>
+            </NotebookCell>
+          </NotebookSection>
+          <NotebookSection label="Filter" color="core-filter">
+            {filterEditor}
+          </NotebookSection>
+          <SidebarSection label="Description">
+            <Textarea
+              aria-label="Description"
+              placeholder="This is optional, but helpful"
+              minRows={3}
+              autosize
+              value={description}
+              onChange={(event) => setDescription(event.currentTarget.value)}
+            />
+          </SidebarSection>
+        </>
+      ) : (
+        <>
+          <SidebarSection label="Table">
+            <TextInput
+              leftSection={<Icon name="table" />}
+              value={tableName}
+              disabled
+              readOnly
+            />
+          </SidebarSection>
+          <SidebarSection label="Filtered by">{filterEditor}</SidebarSection>
+        </>
       )}
     </CreateSidebar>
   );

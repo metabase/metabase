@@ -16,6 +16,7 @@ import {
   useCreateCardMutation,
   useGetCardQuery,
   useListMeasuresQuery,
+  useListTablesQuery,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
@@ -241,6 +242,8 @@ function useSourceItems() {
   const { metrics, isLoading: isLoadingMetrics } = useMetrics();
   const { data: measures = [], isLoading: isLoadingMeasures } =
     useListMeasuresQuery();
+  const { data: tables = [], isLoading: isLoadingTables } =
+    useListTablesQuery();
 
   const items = useMemo((): BarItem[] => {
     const measureItems = measures
@@ -312,22 +315,13 @@ function useSourceItems() {
         exampleDraft(example, idOf),
       ]),
     );
-    const tableOfMeasure = (measure?: { name: string }) =>
-      measure ? MEASURE_TABLES[measure.name] : undefined;
     const tableOf = (id: string) => {
       const [type, rawId] = id.split(":");
-      if (type === "measure") {
-        return tableOfMeasure(measures.find((m) => String(m.id) === rawId));
-      }
-      const metric = metrics.find((card) => String(card.id) === rawId);
-      return tableOfMeasure(
-        measures.find(
-          (m) =>
-            metric != null &&
-            m.table_id === metric.table_id &&
-            m.name in MEASURE_TABLES,
-        ),
+      const source = (type === "measure" ? measures : metrics).find(
+        (candidate) => String(candidate.id) === rawId,
       );
+      const table = tables.find(({ id }) => id === source?.table_id);
+      return table && { id: table.id, name: table.display_name };
     };
     return {
       inner: (id) => inner.get(id) ?? null,
@@ -338,7 +332,8 @@ function useSourceItems() {
           ? {
               id,
               name: item.label,
-              dimensions: table ? tableDimensions(table) : [],
+              dimensions: table ? tableDimensions(table.name) : [],
+              table,
               date: id.startsWith("metric:")
                 ? baseMetricOf(item.label)?.time
                 : undefined,
@@ -346,7 +341,7 @@ function useSourceItems() {
           : null;
       },
     };
-  }, [items, measures, metrics, idOf]);
+  }, [items, measures, metrics, tables, idOf]);
 
   /** The measure's real dimensions; a one-table metric's are its table's. */
   const dimensionsOf = (id: string) => {
@@ -377,7 +372,7 @@ function useSourceItems() {
     resolver,
     idOf,
     missingFor,
-    isLoading: isLoadingMetrics || isLoadingMeasures,
+    isLoading: isLoadingMetrics || isLoadingMeasures || isLoadingTables,
   };
 }
 
@@ -1485,6 +1480,7 @@ function CreatePanelContent({
           key={sidePanel.key}
           initialName={panel.name}
           table={panel.table}
+          tableId={panel.tableId}
           onDirtyChange={sidePanel.setDirty}
           onClose={sidePanel.requestClose}
           onSave={(segment) => {
@@ -1956,7 +1952,9 @@ function EmbeddedExplorer({
 
   /** Segments of the pill's table; for a metric over tables, the ones its dimensions fit. */
   const tableOfTerm = (id: string): string | undefined =>
-    MEASURE_TABLES[nameOf(id)] ?? EXTENDED_TABLES[nameOf(id)];
+    resolver.leaf(id)?.table?.name ??
+    MEASURE_TABLES[nameOf(id)] ??
+    EXTENDED_TABLES[nameOf(id)];
   const availableSegments = (id: string) => {
     const table = tableOfTerm(id);
     if (table) {
@@ -2054,7 +2052,14 @@ function EmbeddedExplorer({
       onNewSegment={(termKey, payload) => {
         const [table, name = ""] = payload.split(NEW_SEGMENT_SEP);
         if (openCreatePanel) {
-          openCreatePanel({ kind: "segment", termKey, table, name });
+          // Until it's edited, the draft gets new keys with every render, and the panel would lose its pill.
+          onChange(draft);
+          const term = draft.formula.find(({ key }) => key === termKey);
+          const tableId =
+            term?.kind === "term"
+              ? resolver.leaf(term.measureId)?.table?.id
+              : undefined;
+          openCreatePanel({ kind: "segment", termKey, table, tableId, name });
           return;
         }
         setNewSegment({ termKey, table, name });

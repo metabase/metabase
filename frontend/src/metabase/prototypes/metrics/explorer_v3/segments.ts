@@ -7,8 +7,9 @@ export type Segment = {
   id: string;
   name: string;
   table: string;
-  /** Filters in the bar's own syntax, like "Quantity ≥ 5". */
+  /** Filters in the bar's own syntax, like "Quantity ≥ 5", or a real filter's text (`realFilters.ts`). */
   conditions: string[];
+  description?: string;
 };
 
 export const SEGMENT_PREFIX = "segment:";
@@ -170,7 +171,7 @@ export function segmentItems(
         id: segment.id,
         label: segment.name,
         icon: "segment",
-        description: segment.conditions.join(", "),
+        description: segment.description ?? segment.conditions.join(", "),
         section: `Segments of ${segment.table}`,
         sectionIcon: "table",
       }),

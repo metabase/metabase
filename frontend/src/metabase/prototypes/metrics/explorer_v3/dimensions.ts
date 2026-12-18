@@ -1,5 +1,8 @@
+import type { TableId } from "metabase-types/api";
+
 import { COLUMNS, type ColumnSpec, type Kind } from "./catalog";
 import type { FormulaProblem, FormulaToken, MetricDraft } from "./formula";
+import { isRealFilter } from "./realFilters";
 
 /** Why the columns of a dimension belong together, strongest first. */
 export type Tier = "field" | "name" | "semantic";
@@ -24,6 +27,8 @@ export type Pill = {
   id: string;
   name: string;
   dimensions: Dimension[];
+  /** The real table a measure or a one-table metric reads. */
+  table?: { id: TableId; name: string };
   /** The date column a saved metric counts by, like "Canceled At". */
   date?: string;
 };
@@ -313,12 +318,15 @@ export function findFilterProblem(
       continue;
     }
     const labels = labelsOf(pill.dimensions.filter(isFilterable));
+    const isMath = resolver.inner(token.measureId) != null;
     const filter = token.filters.find(
-      (candidate) => !leadingLabel(candidate, labels),
+      (candidate) =>
+        !leadingLabel(candidate, labels) &&
+        (isMath || !isRealFilter(candidate)),
     );
     if (filter != null) {
       const label = dimensionLabelOf(filter) ?? filter;
-      const reason = resolver.inner(token.measureId)
+      const reason = isMath
         ? " It only has the dimensions its measures share."
         : "";
       return {

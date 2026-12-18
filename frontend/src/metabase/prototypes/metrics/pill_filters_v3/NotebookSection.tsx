@@ -5,7 +5,7 @@ import { type ReactNode, useMemo } from "react";
 import { NotebookActionButton } from "metabase/querying/notebook/components/NotebookStep/NotebookActionButton";
 import StepS from "metabase/querying/notebook/components/NotebookStep/NotebookStep.module.css";
 import { NotebookStepPreview } from "metabase/querying/notebook/components/NotebookStep/NotebookStepPreview";
-import { Box, Flex, rem } from "metabase/ui";
+import { Box, Flex, type FlexProps, rem } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import * as Lib from "metabase-lib";
 
@@ -24,6 +24,7 @@ export function NotebookSection({
   label,
   color,
   preview,
+  mr,
   children,
 }: {
   label: string;
@@ -34,6 +35,8 @@ export function NotebookSection({
     /** The last part of the query the preview includes. */
     upTo: Lib.ClauseType;
   };
+  /** `PLAY_BUTTON_SPACE` lines a section without a preview up with one that has it. */
+  mr?: FlexProps["mr"];
   children: ReactNode;
 }) {
   const query = preview?.query ?? null;
@@ -54,7 +57,7 @@ export function NotebookSection({
 
   return (
     <SidebarSection label={label} labelColor={color}>
-      <Flex align="center" mr={preview ? 0 : PLAY_BUTTON_SPACE}>
+      <Flex align="center" mr={mr}>
         <Box flex={1} miw={0}>
           {children}
         </Box>

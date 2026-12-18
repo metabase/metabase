@@ -15,6 +15,7 @@ import {
   type Op,
   newKey,
 } from "./formula";
+import { applyRealFilter, isRealFilter } from "./realFilters";
 
 export { MEASURE_TABLES };
 
@@ -348,6 +349,9 @@ export function applyFilters(
   labels: string[],
 ): LibMetric.MetricDefinition {
   return labels.reduce((current, label) => {
+    if (isRealFilter(label)) {
+      return applyRealFilter(current, label);
+    }
     const dimensions = LibMetric.filterableDimensions(current);
     const columns = FILTER_COLUMNS.filter((column) =>
       dimensions.some((d) => isSpecDimension(current, d, column)),
