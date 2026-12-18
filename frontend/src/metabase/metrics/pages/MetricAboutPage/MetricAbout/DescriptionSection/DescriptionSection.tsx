@@ -63,6 +63,7 @@ export function DescriptionSection({
 
   const dependenciesUrl = urls.dependencies(card.id);
   const showDescription = !isNonAdmin || Boolean(card.description);
+  const descriptionGap = withAboutTitle ? "xl" : "xxl";
 
   return (
     <AboutSidebar
@@ -71,11 +72,14 @@ export function DescriptionSection({
     >
       {!isCompact && <AboutHeader updatedAt={card.updated_at} />}
       {isCompact && withAboutTitle && (
-        <Text fz="lg" fw={700} mb="lg">{t`About`}</Text>
+        <Text fz="lg" fw={700} mb={showDescription ? 0 : "lg"}>{t`About`}</Text>
       )}
       {showDescription && <CardDescription card={card} />}
       {definition && (
-        <AboutSubSection title={t`Definition`} mt={showDescription ? "xxl" : 0}>
+        <AboutSubSection
+          title={t`Definition`}
+          mt={showDescription ? descriptionGap : 0}
+        >
           {definition}
         </AboutSubSection>
       )}
@@ -83,7 +87,7 @@ export function DescriptionSection({
         card={card}
         urls={urls}
         tableNames={sourceTables}
-        mt={showDescription || definition ? "xxl" : 0}
+        mt={showDescription || definition ? descriptionGap : 0}
       />
 
       {canSeeRelationships && (
