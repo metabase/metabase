@@ -68,3 +68,16 @@
                {:metadata       (metadata-worktree-ids [main-table worktree-table])
                 :main-table     (search.index/exists? main-table)
                 :worktree-table (boolean (search.index/exists? worktree-table))}))))))
+
+(deftest ^:synchronized late-initialization-runs-in-the-default-worktree-test
+  (testing "a late initialization from a thread working in every worktree builds main's index, and the call still throws"
+    (let [init-scope (promise)]
+      (with-redefs [config/is-prod?    true
+                    search.engine/init! (fn [_engine _opts] (deliver init-scope (mdb/worktree-scope)))]
+        (is (=? {:search/index-not-found? true}
+                (mdb/with-all-worktrees-scope
+                  (try
+                    (#'search.index/index-not-found! nil nil)
+                    (catch clojure.lang.ExceptionInfo e
+                      (ex-data e))))))
+        (is (= mdb/default-worktree-scope (deref init-scope 10000 ::timed-out)))))))
