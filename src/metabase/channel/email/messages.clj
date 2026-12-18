@@ -496,12 +496,13 @@
                true))
 
 (defn send-broken-subscription-notification!
-  "Email dashboard and subscription creators information about a broken subscription due to bad parameters"
-  [{:keys [dashboard-id dashboard-name pulse-creator dashboard-creator affected-users bad-parameters disable_links]}]
+  "Email `recipient`, a creator of the dashboard or of the subscription, about a subscription broken by bad parameters.
+  `affected-users` are the subscribers `recipient` may see."
+  [{:keys [recipient dashboard-id dashboard-name pulse-creator dashboard-creator affected-users bad-parameters disable_links]}]
   (let [{:keys [siteUrl] :as context} (common-context)]
     (email/send-message!
      :subject (trs "Subscription to {0} removed" dashboard-name)
-     :recipients (distinct (map :email [pulse-creator dashboard-creator]))
+     :recipients [(:email recipient)]
      :message-type :html
      :message (channel.template/render
                "broken_subscription_notification"
