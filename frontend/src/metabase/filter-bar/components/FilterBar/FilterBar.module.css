@@ -35,6 +35,11 @@
     pointer-events: none;
   }
 
+  /* align prompt, caret, and new query */
+  & :global(.ProseMirror > .react-renderer):has([data-text]) {
+    padding-left: 0;
+  }
+
   & :global(.react-renderer) > [data-node-view-wrapper] {
     display: inline-flex;
     user-select: none;
