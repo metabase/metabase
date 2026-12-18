@@ -6,6 +6,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.serialization.mbql :as mbql]
    [metabase.serialization.protocol.stub :as protocol.stub]
+   [metabase.serialization.resolve :as resolve]
    [metabase.util.malli.registry :as mr]))
 
 (defn- fake-uuid
@@ -27,32 +28,57 @@
    :table    (constantly ["DATABASE" "SCHEMA" "TABLE"])
    :field    (constantly ["DATABASE" "SCHEMA" "TABLE" "FIELD"])})
 
-(defn- export-with-field-stub
-  "`x` exported by [[mbql/walk-export]] with every Field id replaced by `::field-id`."
-  [x]
-  (mbql/walk-export (fn [model x] (if (= model :model/Field) ::field-id x)) x))
+(defn- field-visitor
+  "Visits every Field id as `::field-id`."
+  [model x]
+  (if (= model :model/Field) ::field-id x))
+
+(defn- export-clause-with-field-stub
+  [clause]
+  (mbql/walk-export-clause field-visitor clause))
+
+(defn- export-fields-with-field-stub
+  "The `:fields` and `:order-by` clauses of a query exported by [[mbql/walk-export]]."
+  [stage]
+  (-> (mbql/walk-export field-visitor {:lib/type :mbql/query
+                                       :database 1
+                                       :stages   [(merge {:lib/type :mbql.stage/mbql, :source-table 1} stage)]})
+      (get-in [:stages 0])
+      (select-keys (keys stage))))
+
+(defn- clause-in-bulk
+  "`clause` walked by `walk` with the references of `stubs`."
+  [in-bulk walk stubs clause]
+  (first (in-bulk (protocol.stub/stub-store stubs) [clause] walk)))
+
+(def ^:private export-clause
+  (partial clause-in-bulk resolve/export-in-bulk mbql/walk-export-clause))
+
+(def ^:private import-clause
+  (partial clause-in-bulk #(resolve/import-in-bulk %1 %2 {} %3) mbql/walk-import-clause))
 
 (deftest ^:parallel drop-mbql-5-uuids-on-export-test
   (is (= [:field {} ::field-id]
-         (export-with-field-stub [:field {:lib/uuid (fake-uuid 1)} 1])))
+         (export-clause-with-field-stub [:field {:lib/uuid (fake-uuid 1)} 1])))
   (testing "uuids that aggregation refs point at are kept"
-    (is (= [[:field {:lib/uuid (fake-uuid 1)} ::field-id]
-            [:field {} ::field-id]
-            [:aggregation {} (fake-uuid 1)]]
-           (export-with-field-stub [[:field {:lib/uuid (fake-uuid 1)} 1]
-                                    [:field {:lib/uuid (fake-uuid 2)} 1]
-                                    [:aggregation {} (fake-uuid 1)]]))))
+    (is (= {:aggregation [[:sum {:lib/uuid (fake-uuid 1)} [:field {} ::field-id]]
+                          [:count {}]]
+            :order-by    [[:asc {} [:aggregation {} (fake-uuid 1)]]]}
+           (export-fields-with-field-stub
+            {:aggregation [[:sum {:lib/uuid (fake-uuid 1)} [:field {:lib/uuid (fake-uuid 2)} 1]]
+                           [:count {:lib/uuid (fake-uuid 3)}]]
+             :order-by    [[:asc {:lib/uuid (fake-uuid 4)} [:aggregation {:lib/uuid (fake-uuid 5)} (fake-uuid 1)]]]}))))
   (testing "field refs with string column names still have lib/uuid stripped, other opts kept"
     (is (= [:field {:base-type :type/Integer} "count"]
-           (export-with-field-stub [:field {:lib/uuid (fake-uuid 1) :base-type :type/Integer} "count"]))))
+           (export-clause-with-field-stub [:field {:lib/uuid (fake-uuid 1) :base-type :type/Integer} "count"]))))
   (testing "metric refs with non-integer ids still strip lib/uuid"
     (is (= [:metric {} "already-exported-eid"]
-           (export-with-field-stub [:metric {:lib/uuid (fake-uuid 1)} "already-exported-eid"])))))
+           (export-clause-with-field-stub [:metric {:lib/uuid (fake-uuid 1)} "already-exported-eid"])))))
 
 (deftest ^:parallel export-filtered-aggregation-test
   (testing "The ids in both arguments of a :filtered clause are exported"
-    (let [export (fn [x]
-                   (mbql/walk-export (fn [model id] [model id]) x))]
+    (let [export (fn [clause]
+                   (mbql/walk-export-clause (fn [model id] [model id]) clause))]
       (is (= [:filtered {}
               [:sum {} [:field {} [:model/Field 1]]]
               [:= {} [:field {} [:model/Field 2]] "EU"]]
@@ -199,7 +225,7 @@
               (import-query {:database "DB", :type "native", :native {:query "SELECT 1"}}))))))
 
 (deftest ^:parallel hydrate-mbql-5-uuids-on-import-test-2
-  (let [import-query (partial import-one {:field (constantly 3)})]
+  (let [import-query (partial import-clause {:field (constantly 3)})]
     (are [x expected] (=? expected
                           (import-query x))
       ["field" {} ["DB" "SCHEMA" "TABLE" "FIELD"]]
@@ -210,7 +236,7 @@
 
 (deftest ^:parallel export-mbql-3-field-id-ref-in-viz-settings-test
   (testing "Allegedly viz settings can still contain MBQL 3 `:field-id` refs, make sure we export them properly"
-    (let [export (partial export-one {:field (constantly ["A" "B" "C" "D"])})]
+    (let [export (partial export-clause {:field (constantly ["A" "B" "C" "D"])})]
       (are [clause expected] (= expected
                                 (export clause))
 
@@ -233,7 +259,7 @@
                                   :display-name "Table"
                                   :type         :table
                                   :table-id     42}}
-          exported      (export-one {:table (constantly ["DB" "SCHEMA" "TABLE"])} template-tags)]
+          exported      (mbql/walk-export-template-tags (constantly ["DB" "SCHEMA" "TABLE"]) template-tags)]
       (is (= {"table" {:id           "abc"
                        :name         "table"
                        :display-name "Table"
@@ -241,7 +267,7 @@
                        :table-id     ["DB" "SCHEMA" "TABLE"]}}
              exported))
       (is (= 42
-             (get-in (import-one {:table (constantly 42)} exported) ["table" :table-id]))))))
+             (get-in (mbql/walk-import-template-tags (constantly 42) exported) ["table" :table-id]))))))
 
 (def ^:private native-query-with-template-tag
   "A native query with one variable, already past FK resolution (numeric `:database`), as [[mbql/walk-import]]
@@ -330,11 +356,40 @@
 (deftest ^:parallel drop-mbql-5-uuids-from-string-id-refs-test
   (testing "segment and measure refs with non-integer ids still strip lib/uuid"
     (is (= [:segment {} "already-exported-eid"]
-           (export-with-field-stub [:segment {:lib/uuid (fake-uuid 1)} "already-exported-eid"])))
+           (export-clause-with-field-stub [:segment {:lib/uuid (fake-uuid 1)} "already-exported-eid"])))
     (is (= [:measure {} "already-exported-eid"]
-           (export-with-field-stub [:measure {:lib/uuid (fake-uuid 1)} "already-exported-eid"]))))
-  (testing "required lib/uuids are kept even on string-id refs"
-    (is (= [[:field {:lib/uuid (fake-uuid 1)} "name"]
-            [:aggregation {} (fake-uuid 1)]]
-           (export-with-field-stub [[:field {:lib/uuid (fake-uuid 1)} "name"]
-                                    [:aggregation {} (fake-uuid 1)]])))))
+           (export-clause-with-field-stub [:measure {:lib/uuid (fake-uuid 1)} "already-exported-eid"])))))
+
+(deftest ^:parallel pivot-keeps-breakout-uuids-test
+  (testing "the breakouts a pivot points at keep their uuids"
+    (is (= {:breakout [[:field {:lib/uuid (fake-uuid 1)} ::field-id] [:field {:temporal-unit :month} ::field-id]]
+            :pivot    {:rows [(fake-uuid 1)], :columns []}}
+           (export-fields-with-field-stub
+            {:breakout [[:field {:lib/uuid (fake-uuid 1)} 1] [:field {:lib/uuid (fake-uuid 2), :temporal-unit :month} 1]]
+             :pivot    {:rows [(fake-uuid 1)], :columns []}})))))
+
+(deftest ^:parallel literals-that-look-like-references-test
+  (testing "only the places of a query that hold references are walked"
+    (let [eid   "AAAAAAAAAAAAAAAAAAAAA"
+          query {:lib/type :mbql/query
+                 :database 1
+                 :stages   [{:lib/type      :mbql.stage/native
+                             :native        {:card-id 5, :pipeline [["field" 6 nil]]}
+                             :params        ["field" 7]
+                             :template-tags [{:type :text, :name "segment", :display-name "S", :id "a"
+                                              :default ["segment" eid]}]}]}]
+      (is (= (assoc query :database "DB")
+             (mbql/walk-export-query-refs (constantly "DB") query)))
+      (is (= query
+             (mbql/walk-import-query-refs (constantly 1) (assoc query :database "DB"))))))
+  (testing "only a reference to a Field is a reference to a column"
+    (doseq [column ["field" "date" ["segment" 5] ["name" "field"]]]
+      (is (= column (mbql/walk-export-column-ref (constantly ::ref) column))))
+    (is (= [:field ::ref nil] (mbql/walk-export-column-ref (constantly ::ref) ["field" 5 nil])))))
+
+(deftest ^:parallel legacy-expression-ref-options-test
+  (testing "the options of a legacy :expression ref, which are its last argument, can refer to Fields"
+    (is (= [:dimension [:expression "X" {:source-field ::field-id}] {:stage-number 0}]
+           (export-clause-with-field-stub [:dimension [:expression "X" {:source-field 5}] {:stage-number 0}])
+           (mbql/walk-import-clause field-visitor
+                                    [:dimension [:expression "X" {:source-field ["DB" nil "T" "F"]}] {:stage-number 0}])))))

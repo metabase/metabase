@@ -83,16 +83,34 @@
   "Words in a lowercased `clientInfo.name` that mark a client known to read the standard MCP input schemas."
   ;; VS Code's Copilot is left out: it coerces a `null` argument to `false`, `0` or `""` before sending the call, while
   ;; the strict schemas type that argument with `null`, which it leaves alone.
-  #{"claude" "codex" "cursor" "zed"})
+  #{"claude"
+    "codex"
+    "cursor"
+    "zed"})
+
+(def ^:private copilot-studio-client-names
+  "Lowercased `clientInfo.name`s observed from Copilot Studio's classic and newer builders."
+  ;; Matched whole, since they are not distinctive enough to match as words of a longer name.
+  ;; Keep optional arguments optional across Copilot Studio's builders.
+  #{"agenticloop" "mcptoolslistclient" "mcs"})
+
+(defn- copilot-studio-client?
+  [client-name]
+  (boolean (and (string? client-name)
+                (contains? copilot-studio-client-names (u/lower-case-en client-name)))))
+
+(defn- classic-copilot-studio-client?
+  [client-name]
+  (boolean (and (string? client-name)
+                (= "mcs" (u/lower-case-en client-name)))))
 
 (defn- standard-input-schema-client?
-  "True when `client-name`, from the `initialize` handshake, names a client known to read the standard input schemas.
+  "True when `client-name`, from the `initialize` handshake, selects the standard MCP input schemas.
   Every other client gets the OpenAI strict ones."
   [client-name]
-  ;; Copilot Studio initializes as "mcs" and asks the user for every required argument it can't fill.
   (boolean (when (string? client-name)
              (let [client-name (u/lower-case-en client-name)]
-               (or (= "mcs" client-name)
+               (or (copilot-studio-client? client-name)
                    ;; whole words only, so `zed` doesn't match inside "standardized"
                    (some standard-input-schema-client-names (str/split client-name #"[^a-z0-9]+")))))))
 
@@ -146,7 +164,7 @@
   Returns a response map or nil for notifications."
   [dispatch-method-fn {:keys [id method params] :as _msg} session-id token-scopes request-context eval-session-id]
   ;; Eval tracing (inert unless MB_AI_EVAL_CAPTURE): establish a session and open a per-request root
-  ;; span; tool/resource/agent-api spans nest under it automatically. Key on the harness-supplied
+  ;; span; tool/resource spans nest under it automatically. Key on the harness-supplied
   ;; `eval-session-id` when given (so it owns the trace file name), else the MCP session's UUID
   ;; correlator so an entire conversation's requests append to one `<uuid>.jsonl`. We key on the UUID
   ;; prefix (not the full `<uuid>.<base64>` id): it's stable across the conversation AND always
@@ -403,7 +421,10 @@
             session-id       (mcp.session/create!
                               user-id
                               {:supports-mcp-ui?        supports-mcp-ui?
-                               :standard-input-schemas? (standard-input-schema-client? client-name)})
+                               :standard-input-schemas? (standard-input-schema-client? client-name)
+                               :query-json-text?        (= "query-json-text"
+                                                           (get-in request [:headers "x-metabase-mcp-input-schema"]))
+                               :classic-copilot-studio? (classic-copilot-studio-client? client-name)})
             init-response (handle-initialize (:id body) params capabilities instructions)]
         ;; Record the session row (EE-only, best-effort). Identity + PII are captured once
         ;; here, from the on-thread request, and never overwritten.

@@ -1,1 +1,1 @@
-export { NewItemMenu } from "./NewItemMenu";
+export * from "./NewItemMenu";

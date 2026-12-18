@@ -20,7 +20,7 @@ describe("Instance Analytics Collection Header", () => {
       type: "instance-analytics" as CollectionType,
       can_write: false,
     },
-    enterprisePlugins: ["audit_app" as const, "collections" as const],
+    enterprisePlugins: ["audit_app" as const, "official_collections" as const],
     // 😬 this test needs the official_collections feature flag so that it
     // doesn't cause the following test block to fail
     tokenFeatures: { audit_app: true, official_collections: true },
@@ -119,7 +119,7 @@ describe("Official Collections Header", () => {
       name: "Rock Collection",
       can_write: true,
     },
-    enterprisePlugins: ["collections" as const, "audit_app" as const],
+    enterprisePlugins: ["official_collections" as const, "audit_app" as const],
     tokenFeatures: { official_collections: true },
     isAdmin: true,
   };
@@ -182,7 +182,7 @@ describe("collection cleanup", () => {
     setup({
       collection,
       isAdmin,
-      enterprisePlugins: ["clean_up"],
+      enterprisePlugins: ["collection_cleanup"],
       tokenFeatures: { collection_cleanup: true },
     });
   };

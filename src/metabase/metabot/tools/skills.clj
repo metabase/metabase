@@ -9,6 +9,7 @@
    [metabase.metabot.skills :as skills]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -63,7 +64,9 @@
           (log/info "Skill not available to current request" {:id id})
           (log/info "Unknown skill requested by load_skill"))
         (unknown-skill! {:id id :loadable (loadable-skill-ids)}))
-      {:output (format "<skill id=\"%s\">\n%s\n</skill>" (name (:id skill)) (:body skill))}))
+      {:output (format "<skill id=\"%s\">\n%s\n</skill>"
+                       (name (:id skill))
+                       (metabot.u/apply-application-name (:body skill)))}))
 
   tools/BatchedTool
   (batched-declaration [_ declared]

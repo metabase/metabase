@@ -30,6 +30,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.performance :refer [empty? mapv]]
    [potemkin :as p])
   (:import
@@ -336,11 +337,11 @@
   explicitly so their complete connection behavior remains auditable, including hosts from connection URIs and fixed
   or derived vendor endpoints.
 
-  Returning an empty collection says these details name nowhere at all, which lets the connection through unchecked --
-  so return it only when that is true, as it is for a file-backed database. It is not true of details that merely
-  leave the host out: a client substitutes a default of its own, which is why the `:sql-jdbc` implementation reads the
-  connection string it builds rather than the details alone. When the hosts cannot be worked out, throw; Metabase
-  turns that into a refusal."
+  Returning an empty collection says these details name nowhere at all. Under a network policy other than `allow-all`
+  that is a refusal, unless the driver is `:h2` or `:sqlite` or derives from one of them. Details that merely leave
+  the host out still name somewhere: a client substitutes a default of its own, which is why the `:sql-jdbc`
+  implementation reads the connection string it builds rather than the details alone. When the hosts cannot be worked
+  out, throw; Metabase turns that into a refusal."
   {:added "0.58.23" :arglists '([driver details])}
   dispatch-on-initialized-driver-safe-keys
   :hierarchy #'hierarchy)
@@ -898,6 +899,11 @@
     ;; Does the driver support percentile calculations (including median)
     :percentile-aggregations
     ;;
+    ;; Does the driver support discrete percentiles, i.e. `:percentile` and `:median` clauses with the option
+    ;; `:percentile-type :discrete`, which return an actual value from the column instead of interpolating?
+    ;; Requires `:percentile-aggregations`.
+    :percentile-aggregations/discrete
+    ;;
     ;; Does the driver support date extraction functions? (i.e get year component of a datetime column)
     ;; DEFAULTS TO TRUE
     :temporal-extract
@@ -1123,6 +1129,11 @@
     ;; whether this driver supports checking table writeable permissions
     :metadata/table-writable-check
     ;;
+    ;; Does `describe-database` give each table an `:estimated_row_count` from the database's catalog? Sync keeps a
+    ;; stored estimate when a table comes without the key only for a driver that declares this; for any other driver,
+    ;; a table without the key clears it. Sync may ask without a database, so the answer must not depend on one.
+    :metadata/table-row-count-estimates
+    ;;
     ;; Does this driver support creating a java.sql.Statement via a Connection?
     :jdbc/statements
     ;;
@@ -1170,6 +1181,12 @@
     ;; like Postgres that do not use an index for MIN/MAX when the aggregation is in a SELECT that has a WITH clause.
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
+    ;;
+    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
+    ;; count, the values of its fields, and their distinct count and nil fraction? The statistics depend on the
+    ;; engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child driver does
+    ;; not inherit it.
+    :table-statistics
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
     ;;
@@ -1495,10 +1512,10 @@
     (:oauth :azure-managed-identity)
     (let [{:keys [access_token expires_in]} auth-provider-response]
       (cond-> (assoc details :password access_token)
-        expires_in (assoc :password-expiry-timestamp (+ (System/currentTimeMillis)
-                                                        (* (- (parse-long expires_in)
-                                                              auth-provider/azure-auth-token-renew-slack-seconds)
-                                                           1000)))))
+        expires_in (assoc :password-expiry-timestamp (u/wallclock-ms-in
+                                                      (* (- (parse-long expires_in)
+                                                            auth-provider/azure-auth-token-renew-slack-seconds)
+                                                         1000)))))
 
     (merge details auth-provider-response)))
 
@@ -1825,6 +1842,111 @@
   {:arglists '([driver table fields rff opts]), :added "0.46.0"}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(mr/def ::table-statistics.options
+  "The options of [[table-statistics]].
+  - `:max-cost` is the cost the caller accepts: `:metadata`, catalog reads only, with no read of the table's data; or
+    `:scan`, which also allows reads of the table's data. A driver treats a cost it does not know as `:metadata`.
+  - `:want` names the parts the caller wants; with none named, it wants all. A driver spends no cost on a part not
+    wanted, and may still return it; it ignores a part it does not know.
+  - `:values-limit` is the most values a field's `:values` may have; without it, the driver uses 1,000, the most a
+    stored value list keeps. A driver gives no `:values` for a field with more."
+  [:map
+   {:closed true}
+   [:max-cost [:enum :metadata :scan]]
+   [:want {:optional true} [:set :keyword]]
+   [:values-limit {:optional true} ms/PositiveInt]])
+
+(mr/def ::table-statistics.kind
+  "How exact a part of an answer of [[table-statistics]] is: `:exact`; `:sampled`, which the database computed from a
+  sample of the rows, as Postgres `ANALYZE` does (not a sample that sync read); or `:estimate`."
+  [:enum :exact :sampled :estimate])
+
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (java.time.Instant/parse s)
+    true
+    (catch java.time.format.DateTimeParseException _
+      false)))
+
+(mr/def ::table-statistics.collected-at
+  "An ISO-8601 instant in UTC, with seconds, such as `2026-11-23T02:10:00Z`."
+  [:and
+   [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+   [:fn instant-string?]])
+
+(mr/def ::table-statistics.origin
+  "Where a part of an answer of [[table-statistics]] came from: `:source` `:catalog` or `:query`, its `:kind`, and,
+  if the database records it, `:collected-at`, the time the database collected the part."
+  [:map
+   {:closed true}
+   [:source [:enum :catalog :query]]
+   [:kind [:ref ::table-statistics.kind]]
+   [:collected-at {:optional true} [:maybe [:ref ::table-statistics.collected-at]]]])
+
+(mr/def ::table-statistics.fingerprint
+  "The part of a fingerprint that [[table-statistics]] gives: the global distinct count and nil fraction, and nothing
+  else."
+  [:map
+   {:closed true}
+   [:global {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint.global]]])
+
+(mr/def ::table-statistics.field
+  "The answer of [[table-statistics]] for one field; see `::table-statistics.result`."
+  [:map
+   {:closed true}
+   [:fingerprint {:optional true} [:ref ::table-statistics.fingerprint]]
+   [:values {:optional true} [:map
+                              {:closed true}
+                              [:complete? :boolean]
+                              [:declared? {:optional true} :boolean]
+                              [:values [:sequential [:ref ::mu/value]]]]]
+   [:origin [:ref ::table-statistics.origin]]
+   [:parts {:optional true} [:map-of :keyword [:ref ::table-statistics.origin]]]])
+
+(mr/def ::table-statistics.result
+  "An answer of [[table-statistics]], with only what the driver knows, so `{}` when it knows nothing.
+  `:row-count` is the table's estimated row count and its origin, like the `:estimated_row_count` of the tables of
+  [[describe-database]]. `:fields` is by Field id:
+  - `:fingerprint`, `{:global {:distinct-count n :nil% f}}` with the keys the database has; no other part of a
+    fingerprint is taken. `:distinct-count` counts NULL as a value, as a sample does; a driver whose catalog does not
+    count NULL (such as `pg_stats.n_distinct`) adds 1 when the field has NULLs.
+  - `:values`, the field's values in the form that a query of the column gives (an integer for an integer column, not
+    a string), at most `:values-limit`. `:complete? true` only when no value of the column is missing; a value can
+    have no rows, as a label of an enum type. `:declared? true` when they are the values the column can have, from its
+    type, not the values the database saw.
+  - `:origin`, where the field's parts came from, and `:parts`, by part, for a part with another origin."
+  [:map
+   {:closed true}
+   [:row-count {:optional true} [:map
+                                 {:closed true}
+                                 [:value [:int {:min 0}]]
+                                 [:origin [:ref ::table-statistics.origin]]]]
+   [:fields {:optional true}
+    [:map-of :metabase.lib.schema.id/field [:ref ::table-statistics.field]]]])
+
+(defmulti table-statistics
+  "What the database of `driver` knows about `table` and its `fields`, at a cost no higher than `(:max-cost opts)`; see
+  `::table-statistics.options` and `::table-statistics.result`. `database` is Lib metadata; `table` and `fields` are
+  Toucan instances, as for [[table-rows-sample]].
+
+  The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Of a fingerprint, only
+  the global distinct count and nil fraction are taken. Each part states its origin. A driver fills each part from the
+  source that is cheapest for its engine, for example `pg_stats` on Postgres. Declared value lists, such as the labels
+  of an enum type, come as `:values` with `:complete? true`, which must be the truth, and `:declared? true`. When the
+  driver cannot answer, it returns `{}`. When it throws, sync goes on without the answer, unless the throw is an Error
+  or an interrupt.
+
+  The default knows nothing and returns `{}`. Sync calls this only for a driver that supports `:table-statistics`."
+  {:arglists '([driver database table fields opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-statistics ::driver
+  [_driver _database _table _fields _opts]
+  {})
 
 ;;; TODO (Cam 2026-05-04) -- this is JDBC-specific, should be moved to [[metabase.driver.sql-jdbc]] or one of its
 ;;; sub-namespaces
@@ -2259,7 +2381,10 @@
 
    Either:
    (1) role is null, corresponding to the privileges of the DB connection's current user
-   (2) role is not null, corresponding to the privileges of the role"
+   (2) role is not null, corresponding to the privileges of the role
+
+   An implementation may honor the option `:timeout-seconds`, the longest that each statement it sends may run; the
+   Postgres, SQL Server and Oracle implementations do."
   {:added "0.48.0", :arglists '([driver database & args])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -2430,6 +2555,40 @@
   {:added "0.59.0" :arglists '([driver database workspace input])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(defmulti revoke-workspace-read-access!
+  "Revoke the read access that [[grant-workspace-read-access!]] gave the workspace's isolated user/role on each
+   schema in `schemas`, a sequence of schema-name strings (database names on ClickHouse), each as the warehouse resolves
+   it. The workspace's output schema is never among them, and its privileges there stay.
+
+   Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error.
+
+   On return, no permission granted to the user itself reads `schemas`, whoever granted it: none on the schemas, on
+   their objects or columns, or on the whole database. Revoke each such permission, or report it: when one survives
+   its REVOKE, for example one another role made, or is one the implementation does not revoke, such as CONTROL on the
+   whole database, throw an `ex-info` with `:status-code 412` that names it, rather than return. Out of scope, as for
+   [[grant-workspace-read-access!]]: what the user reads through a role it is a member of, through PUBLIC, through a
+   server-level permission of its login, through an object it owns, or through a view or routine in a schema it keeps,
+   and a permission that lets the user give itself access, such as ALTER on a role.
+
+   Refuse with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should tell the refusal
+   apart, when revoking would break something outside the workspace, or when it cannot revoke every grant on the
+   schemas. The refusal's message says whether the revokes that ran before it stay. Postgres rolls them back; Redshift
+   and SQL Server keep them; ClickHouse keeps them unless its message says that it granted them back.
+
+   The `:default` method refuses with 400 and changes nothing.
+
+   Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
+   bind [[metabase.driver.connection/with-admin-connection]] before invoking."
+  {:added "0.66.0" :arglists '([driver database workspace schemas])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod revoke-workspace-read-access! :default
+  [driver _database _workspace _schemas]
+  (throw (ex-info (format "The %s driver cannot remove input schemas from a workspace. Nothing was changed."
+                          (name driver))
+                  {:status-code 400})))
 
 (defmulti validate-impersonated-query
   "Validates a query for impersonation. Returns the query if it is valid and throws otherwise."

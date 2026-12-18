@@ -8,12 +8,14 @@
    [clojure.string :as str]
    [metabase.lib.core :as lib]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.storage :as serialization.storage]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.string :as u.str]
    [metabase.util.yaml :as yaml])
   (:import
+   (java.io InputStream)
    (java.nio.charset StandardCharsets)
    (org.eclipse.jgit.lib Constants ObjectInserter$Formatter)))
 
@@ -42,6 +44,13 @@
   "The memoized [[serialization-sorted-map*]], whose cache the memoize monitor measures."
   (memoize/memo serialization-sorted-map*))
 
+(defn- comparable-keys
+  "The map `m` with its string keys as keywords when only some of its keys are, as parsing YAML keeps a key that makes
+  no simple keyword a string."
+  [m]
+  (cond-> m
+    (and (some string? (keys m)) (some keyword? (keys m))) (update-keys keyword)))
+
 (defn serialization-deep-sort
   "The map `m` with every nested map sorted by [[serialization-sorted-map]], the same for the same content."
   ([m]
@@ -50,7 +59,7 @@
   ([m path]
    (cond
      (map? m)  (into (serialization-sorted-map path)
-                     (for [[k v] m]
+                     (for [[k v] (comparable-keys m)]
                        [k (serialization-deep-sort v (conj path k))]))
      (sequential? m) (mapv #(serialization-deep-sort % path) m)
      :else                  m)))
@@ -141,12 +150,12 @@
     [(into (vec (drop-last resolved)) (serialization.storage/resource-path-segments path)) content]))
 
 (defn- read-timestamps
-  "The parsed `entity` with its `:last_analyzed` and `*_at` values parsed as timestamps."
+  "The parsed `entity` with the strings of its `:last_analyzed` and `*_at` keys parsed as timestamps."
   [entity]
   (->> (keys entity)
        (filter #(or (#{:last_analyzed} %)
                     (.endsWith (name %) "_at")))
-       (reduce #(update %1 %2 u.date/parse) entity)))
+       (reduce (fn [entity k] (update entity k #(cond-> % (string? %) u.date/parse))) entity)))
 
 (defn- parse-key
   "Convert suitable string keys to clojure keywords, ignoring keys with whitespace, etc."
@@ -160,7 +169,7 @@
   "Throws unless `path` is a relative path that stays inside its entity's directory."
   [path]
   (when-not (serialization.storage/resource-path? path)
-    (throw (ex-info (format "Invalid resource file path: %s" path) {:path path}))))
+    (throw (serialization.error/read-error (format "Invalid resource file path: %s" path) path))))
 
 (defn parse-entity-yaml
   "The entity of the content `yaml` of its YAML file, without its resources: the inverse of [[entity-yaml]]."
@@ -183,12 +192,13 @@
 
 (def legal-top-level-paths
   "The top-level directories of an export, with `python-libraries` for the exports from before `python_libraries`."
-  #{"actions" "channels" "collections" "custom_viz_plugins" "data_apps" "databases" "embedding_themes" "glossary" "metabots" "python_libraries" "python-libraries" "osi_ai_context" "snippets" "test_suites" "transforms"})
+  #{"actions" "channels" "collections" "custom_viz_plugins" "data_apps" "data_test_fixtures" "databases" "embedding_themes" "glossary" "metabots" "python_libraries" "python-libraries" "osi_ai_context" "snippets" "test_suites" "transforms"})
 
-(def ^:private shared-top-level-paths
+(def shared-top-level-paths
   "The [[legal-top-level-paths]] whose directories also hold files serialization does not own, such as a data app's
-  source code, to the name of the entity files in them."
-  {"data_apps" "data_app.yaml"})
+  or a custom viz plugin's source code, to the name of the entity files in them."
+  {"data_apps"          "data_app.yaml"
+   "custom_viz_plugins" "custom_viz_plugin.yaml"})
 
 (defn entity-file-path?
   "Whether the `/`-separated relative `path` names an entity YAML file: a `.yaml` file that isn't a dotfile under one
@@ -206,6 +216,9 @@
                     true)))))
 
 (defn blob-id
-  "The id git gives a file with the content `content`."
-  [^String content]
-  (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB (.getBytes content StandardCharsets/UTF_8))))
+  "The id git gives a file with the content `content`, a string or bytes, or with the `size` bytes of the stream `in`."
+  ([content]
+   (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB
+                  ^bytes (if (string? content) (.getBytes ^String content StandardCharsets/UTF_8) content))))
+  ([^InputStream in size]
+   (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB (long size) in))))

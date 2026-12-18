@@ -52,11 +52,12 @@
       (is (nil? (.validate validator
                            (.parse (JsonParser. (json-util/encode simple-query)))))))
     (testing "representation examples validate"
-      (let [examples-dir "serialization_baseline/collections/main/queries"]
-        (doseq [f (.listFiles (io/file (io/resource examples-dir)))]
-          (let [query (:dataset_query (yaml/parse-string (slurp f)))]
-            (is (nil? (.validate validator
-                                 (.parse (JsonParser. (json-util/encode query))))))))))))
+      (doseq [^java.io.File f (file-seq (io/file (io/resource "serialization/import_export/input/collections")))
+              :when (.isFile f)
+              :let  [query (:dataset_query (yaml/parse-string (slurp f)))]
+              :when (:lib/type query)]
+        (testing (.getName f)
+          (is (nil? (.validate validator (.parse (JsonParser. (json-util/encode query)))))))))))
 
 (defn- clause-validator ^Validator []
   (let [schema-map (js/make-schema)
@@ -87,3 +88,16 @@
       (is (not (valid-clause? validator ["and" {} ["<" {} 1] true]))))
     (testing "unknown clauses are rejected"
       (is (not (valid-clause? validator ["no-such-clause" {} 1]))))))
+
+(deftest ^:parallel properties-with-default-are-not-required-test
+  (testing "an object requires only its properties without a default"
+    (is (= {:type                 "object"
+            :properties           {"a" {:type "integer", :default 1}, "b" {:type "string"}}
+            :required             ["b"]
+            :additionalProperties false}
+           (js/make-schema [:map {:closed true} [:a [:int {:default 1}]] [:b :string]]))))
+  (testing "an object whose properties all have a default requires none"
+    (is (= {:type                 "object"
+            :properties           {"a" {:type "integer", :default 1}}
+            :additionalProperties false}
+           (js/make-schema [:map {:closed true} [:a [:int {:default 1}]]])))))

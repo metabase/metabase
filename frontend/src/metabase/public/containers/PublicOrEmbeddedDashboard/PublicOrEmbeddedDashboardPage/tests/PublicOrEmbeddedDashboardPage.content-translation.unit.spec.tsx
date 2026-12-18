@@ -3,7 +3,15 @@ import fetchMock from "fetch-mock";
 import _ from "underscore";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import { setupDatabasesEndpoints } from "__support__/server-mocks";
+import {
+  setupDashboardParameterRemappingEndpoint,
+  setupDashboardParameterSearchEndpoint,
+  setupDashboardParameterValuesEndpoint,
+  setupDatabasesEndpoints,
+  setupEmbedDashboardEndpoints,
+  setupEmbedDashcardQueryEndpoint,
+} from "__support__/server-mocks";
+import { setupContentTranslationEndpoints } from "__support__/server-mocks/content-translation";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -20,7 +28,6 @@ import type {
   DashboardCard,
   DatasetColumn,
   DictionaryArray,
-  DictionaryResponse,
   Field,
   Parameter,
   ParameterId,
@@ -136,25 +143,6 @@ interface SetupOpts {
   queryString?: string;
 }
 
-function setupDictionaryEndpoint(dictionary: DictionaryArray) {
-  fetchMock.get(
-    "express:/api/ee/content-translation/dictionary/:token",
-    (call): DictionaryResponse => {
-      const url = new URL(call.url);
-      const token = url.pathname.split("/").at(-1);
-      const locale = url.searchParams.get("locale");
-      if (token !== MOCK_TOKEN) {
-        return { data: [] };
-      }
-      return {
-        data: dictionary
-          .filter((row) => row.locale === locale)
-          .map((row, id) => ({ ...row, id })),
-      };
-    },
-  );
-}
-
 function getRequestParameters(url: string): Record<string, unknown> {
   const parameters: unknown = JSON.parse(
     new URL(url).searchParams.get("parameters") ?? "{}",
@@ -169,9 +157,10 @@ function setupDashcardEndpoint({
   cols = [CATEGORY_BREAKOUT_COLUMN, COUNT_COLUMN],
   rows = COUNT_BY_CATEGORY_ROWS,
 }: DashcardSetup) {
-  fetchMock.get(
-    `path:/api/embed/dashboard/${MOCK_TOKEN}/dashcard/${dashcard.id}/card/${dashcard.card_id}`,
-    (call) =>
+  setupEmbedDashcardQueryEndpoint({
+    token: MOCK_TOKEN,
+    dashcard,
+    dataset: (call) =>
       createMockDataset({
         data: createMockDatasetData({
           cols,
@@ -181,7 +170,7 @@ function setupDashcardEndpoint({
               : rows,
         }),
       }),
-  );
+  });
 }
 
 async function setup({
@@ -206,7 +195,7 @@ async function setup({
   setupEnterpriseOnlyPlugin("whitelabel");
   setupEnterpriseOnlyPlugin("content_translation");
   setupDatabasesEndpoints([]);
-  setupDictionaryEndpoint(dictionary);
+  setupContentTranslationEndpoints({ dictionary, token: MOCK_TOKEN });
   // jsdom has no layout, and the table body is virtualized
   mockGetBoundingClientRect({ width: 800, height: 600 });
 
@@ -221,7 +210,7 @@ async function setup({
     ],
     dashcards: dashcards.map(({ dashcard }) => dashcard),
   });
-  fetchMock.get(`path:/api/embed/dashboard/${MOCK_TOKEN}`, dashboard);
+  setupEmbedDashboardEndpoints(MOCK_TOKEN, dashboard);
   dashcards.forEach(setupDashcardEndpoint);
 
   const href = `/embed/dashboard/${MOCK_TOKEN}${queryString}#locale=${locale}`;
@@ -529,9 +518,11 @@ describe("PublicOrEmbeddedDashboardPage > content translation", () => {
         },
       },
     });
-    fetchMock.get(
-      `path:/api/embed/pivot/dashboard/${MOCK_TOKEN}/dashcard/1/card/1`,
-      createMockDataset({
+    setupEmbedDashcardQueryEndpoint({
+      token: MOCK_TOKEN,
+      dashcard: { id: 1, card_id: 1 },
+      pivot: true,
+      dataset: createMockDataset({
         data: createMockDatasetData({
           cols: [
             CATEGORY_BREAKOUT_COLUMN,
@@ -548,7 +539,7 @@ describe("PublicOrEmbeddedDashboardPage > content translation", () => {
           ],
         }),
       }),
-    );
+    });
 
     await setup({
       locale: "fr",
@@ -588,13 +579,12 @@ describe("PublicOrEmbeddedDashboardPage > content translation", () => {
     });
 
     it("translates the selected label of a static-list filter", async () => {
-      fetchMock.get(
-        `path:/api/embed/dashboard/${MOCK_TOKEN}/params/static-list-id/remapping`,
-        (call) =>
-          new URL(call.url).searchParams.get("value") === "2"
-            ? ["2", "Widget"]
-            : [],
-      );
+      setupDashboardParameterRemappingEndpoint({
+        dashboardId: MOCK_TOKEN,
+        parameterId: "static-list-id",
+        remappings: [["2", "Widget"]],
+        basePath: "/api/embed/dashboard",
+      });
 
       const parameter = createMockParameter({
         id: "static-list-id",
@@ -687,12 +677,14 @@ describe("PublicOrEmbeddedDashboardPage > content translation", () => {
         ["Mediocre Wooden Table", "Widget"],
         ["Heavy Duty Copper Coat", "Widget"],
       ];
-      fetchMock.get(
-        `path:/api/embed/dashboard/${MOCK_TOKEN}/params/${parameter.id}/values`,
-        createMockParameterValues({
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: MOCK_TOKEN,
+        parameterId: parameter.id,
+        parameterValues: createMockParameterValues({
           values: [["Doohickey"], ["Gadget"], ["Gizmo"], ["Widget"]],
         }),
-      );
+        basePath: "/api/embed/dashboard",
+      });
 
       await setup({
         locale: "de",
@@ -794,19 +786,14 @@ describe("PublicOrEmbeddedDashboardPage > content translation", () => {
         source: "fields",
         field_ref: ["field", 20, null],
       });
-      fetchMock.get(
-        `express:/api/embed/dashboard/${MOCK_TOKEN}/params/${parameter.id}/search/:query`,
-        (call) => {
-          const query = decodeURIComponent(
-            new URL(call.url).pathname.split("/").at(-1) ?? "",
-          );
-          return createMockParameterValues({
-            values: names
-              .filter((name) => name.startsWith(query))
-              .map((name) => [name]),
-          });
-        },
-      );
+      setupDashboardParameterSearchEndpoint({
+        dashboardId: MOCK_TOKEN,
+        parameterId: parameter.id,
+        parameterValues: createMockParameterValues({
+          values: names.map((name) => [name]),
+        }),
+        basePath: "/api/embed/dashboard",
+      });
 
       await setup({
         locale: "fr",

@@ -16,9 +16,10 @@
 ;; Sometimes the wanted cards are still the nearest, and a looser cutoff would find them; sometimes an unrelated
 ;; card is nearer, and no cutoff can.
 ;; Semantic search returns the union of a keyword arm and a vector arm.
-;; The keyword arm gives the appdb/PostgreSQL results for every scenario here, but not for every query.
+;; The keyword arm gives the appdb/PostgreSQL results for most scenarios here.
 ;; With a language other than simple, appdb also indexes an unstemmed copy of the text and the semantic index
 ;; does not, so a half-typed word such as "shippi" finds "Shipping costs" on appdb but not in the keyword arm.
+;; The unstemmed-prefix scenarios use this to give app-db cards that semantic search's own arms miss.
 ;; Both arms are recorded.
 ;; Statistics compare the vector arm alone and semantic search with its app-db fallback.
 ;; The fallback is modelled as PostgreSQL; semantic rewrites record :keyword and :fallback hits separately.
@@ -362,6 +363,42 @@
            :appdb-mysql    [:C]
            :appdb-postgres [:C]
            :semantic       {:keyword [:C], :vector [:A :B :C :D]}}}
+ {:id     "unstemmed-prefix-only"
+  :focus  "app-db completes a half-typed word that semantic search misses"
+  :note
+  ["English stems \"Shipping\" to \"ship\", so only app-db's unstemmed copy completes \"shippi\". The"
+   "vector arm finds nothing either. Semantic search falls back only after its own arms find"
+   "something, so it returns nothing."]
+  :config "english"
+  :query  "shippi"
+  :docs   {:A {:name "Shipping costs"}
+           :B {:name "Shipping labels"}
+           :C {:name "Shipments by carrier"}
+           :D {:name "Ship dates"}
+           :E {:name "Shopping carts"}}
+  :expect {:in-place       [:A :B]
+           :appdb-h2       [:A :B]
+           :appdb-mysql    [:A :B]
+           :appdb-postgres [:A :B]
+           :semantic       {:keyword [], :vector []}}}
+ {:id     "unstemmed-prefix-fallback"
+  :focus  "the app-db fallback adds cards both semantic arms miss"
+  :note
+  ["English stems \"planning\" to \"plan\" but keeps \"planner\", so the keyword arm completes"
+   "\"plann\" only to \"Capacity planner\". The vector arm finds \"Project plans\". App-db's"
+   "unstemmed copy also finds both planning cards, and the fallback adds them."]
+  :config "english"
+  :query  "plann"
+  :docs   {:A {:name "Capacity planner"}
+           :B {:name "Workforce planning"}
+           :C {:name "Event planning checklist"}
+           :D {:name "Project plans"}
+           :E {:name "Plant locations"}}
+  :expect {:in-place       [:A :B :C]
+           :appdb-h2       [:A :B :C]
+           :appdb-mysql    [:A :B :C]
+           :appdb-postgres [:A :B :C]
+           :semantic       {:keyword [:A], :vector [:D]}}}
  {:id     "not-literal"
   :focus  "not is an ordinary word, not a negation operator"
   :config "simple"

@@ -2,8 +2,11 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupAdhocQueryEndpoint,
   setupCardCreateEndpoint,
+  setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
+  setupCardStoreEndpoints,
   setupModelIndexEndpoints,
   setupNativeQuerySnippetEndpoints,
 } from "__support__/server-mocks";
@@ -90,19 +93,14 @@ const setupNativeModelBackend = ({
   model: Card;
   datasetForQuery: DatasetForQuery;
 }) => {
-  let storedCard = model;
-
-  fetchMock.get(`path:/api/card/${model.id}`, () => storedCard);
-  fetchMock.put(`path:/api/card/${model.id}`, (call) => {
-    const changes: unknown = JSON.parse(String(call.options.body));
-    storedCard = Object.assign({}, storedCard, changes);
-    return storedCard;
-  });
+  const { getCard } = setupCardStoreEndpoints({ cards: [model] });
   const runStoredCard = () =>
-    datasetForQuery(JSON.stringify(storedCard.dataset_query));
+    datasetForQuery(
+      JSON.stringify(checkNotNull(getCard(model.id)).dataset_query),
+    );
 
-  fetchMock.post(`path:/api/card/${model.id}/query`, runStoredCard);
-  fetchMock.post("path:/api/dataset", (call) => {
+  setupCardQueryEndpoints(model, runStoredCard);
+  setupAdhocQueryEndpoint((call) => {
     const body = String(call.options.body);
     // A query on top of the model runs the saved model query
     return body.includes(`"source-card":${model.id}`)
@@ -332,7 +330,7 @@ describe("QueryBuilder > native models", () => {
         createMockCard(),
         createMockCardQueryMetadata({ databases: [TEST_DB] }),
       );
-      fetchMock.post("path:/api/dataset", (call) =>
+      setupAdhocQueryEndpoint((call) =>
         String(call.options.body).includes(QUERY)
           ? DATASET
           : createNativeDataset([], []),

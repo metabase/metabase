@@ -16,7 +16,6 @@
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.plugins.core :as plugins]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-processor :as qp]
    [metabase.sync.core :as sync.core]
    [metabase.sync.sync :as sync]
@@ -83,7 +82,7 @@
                  :human_readable_field_id (field-id "v_content" "name")}
                 (t2/select-one :model/Dimension :field_id (field-id "v_query_log" "card_qualified_id"))))))
     (testing "Cards in the audit collection have non-empty :result_metadata after installation"
-      (let [audit-cards             (t2/select (card-schema/selection [:name]) :database_id audit/audit-db-id)
+      (let [audit-cards             (t2/select [:model/Card :id :name :result_metadata] :database_id audit/audit-db-id)
             audit-cards-no-metadata (filter (comp empty? :result_metadata) audit-cards)]
         (is (seq audit-cards))
         (is (empty? audit-cards-no-metadata)
@@ -151,6 +150,27 @@
                                                   (ex-message e)))]
                                    (when-not (= :completed status)
                                      [(:entity_id card) status]))))
+                         (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
+
+(deftest analytics-chart-settings-name-shown-columns-test
+  (when (= :h2 (mdb/db-type))
+    (with-audit-db-restoration!
+      (testing "Every Usage analytics chart plots columns of its results that are shown, not FK remapping columns (#83007)"
+        (mt/with-premium-features #{:audit-app}
+          (mt/with-test-user :crowberto
+            (is (= []
+                   (into []
+                         (comp (filter (comp #{:line :area :bar :row :combo :scatter :waterfall} keyword :display))
+                               (keep (fn [{:keys [visualization_settings] :as card}]
+                                       (let [shown   (into #{}
+                                                           (comp (remove :remapped_from)
+                                                                 (map (comp u/lower-case-en :name)))
+                                                           (-> (qp/process-query (:dataset_query card)) :data :cols))
+                                             missing (remove (comp shown u/lower-case-en)
+                                                             (concat (:graph.dimensions visualization_settings)
+                                                                     (:graph.metrics visualization_settings)))]
+                                         (when (seq missing)
+                                           [(:entity_id card) (vec missing)])))))
                          (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
 
 (deftest question-overview-metadata-shows-models-and-metrics-test

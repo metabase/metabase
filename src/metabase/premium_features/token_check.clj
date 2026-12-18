@@ -40,7 +40,7 @@
    [toucan2.connection :as t2.conn])
   (:import
    (dev.failsafe CircuitBreakerOpenException FailsafeException TimeoutExceededException)
-   (java.util.concurrent Executors RejectedExecutionException ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors RejectedExecutionException ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -619,11 +619,7 @@
     (system/start!
      refresher-component
      (fn []
-       (doto (Executors/newSingleThreadScheduledExecutor
-              (reify ThreadFactory
-                (newThread [_ r]
-                  (doto (Thread. r "premium-features-token-refresher")
-                    (.setDaemon true)))))
+       (doto (Executors/newSingleThreadScheduledExecutor (u/thread-factory "premium-features-token-refresher"))
          (.scheduleWithFixedDelay ^Runnable safe-tick! (long interval-ms) (long interval-ms) TimeUnit/MILLISECONDS)))
      (fn [^ScheduledExecutorService exec]
        (.shutdownNow exec)
@@ -658,7 +654,8 @@
               ;; under the requester's token state and nothing else it has bound, such as its user or an app DB, so a
               ;; tick asked for under a bound state fills that state from the root app DB, with the refresher's own
               ;; permissions
-              (.execute exec ^Runnable (fn [] (mc/binding state-component box safe-tick!)))
+              #_{:clj-kondo/ignore [:discouraged-var]}
+              (.execute exec ^Runnable (fn [] (mc/with-bindings* {state-component box} safe-tick!)))
               (catch RejectedExecutionException _e
                 nil))))))))
 
@@ -823,12 +820,6 @@
    feature-name :- [:or string? mu/localized-string-schema]]
   (when-not (some has-feature? feature-flag)
     (throw (ee-feature-error feature-name))))
-
-(defn is-trial?
-  "True if the current premium token is a trial subscription.
-   Returns false if there is no token or the status cannot be fetched."
-  []
-  (-> (-token-status) :trial boolean))
 
 (defn log-enabled?
   "Returns true when we should record audit data into the audit log."

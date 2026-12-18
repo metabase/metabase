@@ -16,6 +16,8 @@
    [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase-enterprise.dependencies.task.util :as task.util]
+   [metabase.app-db.core :as mdb]
+   [metabase.cloud-migration.core :as cloud-migration]
    [metabase.lib-be.core :as lib-be]
    [metabase.premium-features.core :as premium-features]
    [metabase.task.core :as task]
@@ -142,7 +144,7 @@
    opts        :- ::deps.schema/job-opts]
   (lib-be/with-metadata-provider-cache
     (let [type-name (name entity-type)
-          statuses  (models.dependency-status/take-pending-statuses! entity-type batch-size)
+          statuses  (models.dependency-status/take-pending-statuses! entity-type batch-size opts)
           stale     (into {} (map (juxt :entity_id :stale)) statuses)]
       (when (seq statuses)
         (log/debugf "Processing a batch of %s %s(s)..." (count statuses) type-name))
@@ -234,8 +236,20 @@
 
 (mu/defn run-batch-in-place! :- ::task.util/batch-outcome
   "Run a batch of the UpdateDependencies job now rather than on its schedule."
+  [opts :- ::deps.schema/job-opts]
+  (task.util/run-batch-in-place! job opts))
+
+(mu/defn drain-unless-scheduled! :- :nil
+  "When this node's scheduler is disabled, run batches of the UpdateDependencies job now, in the worktree this thread
+  works in or the default one, with [[task.util/drain!]], until one finds nothing to do, the job is disabled, or the
+  drain's time limit passed. Does nothing in read-only mode."
   []
-  (task.util/run-batch-in-place! job))
+  (when (and (task/scheduler-disabled?) (not (cloud-migration/read-only-mode)))
+    ;; while only the default worktree exists a request works in every worktree, so a worktree created mid-drain would
+    ;; join it
+    (mdb/with-worktree-scope (or (mdb/worktree-id) mdb/default-worktree-id)
+      (task.util/drain! [#(run-batch-in-place! {})])))
+  nil)
 
 (mu/defn enabled? :- :boolean
   "Whether the UpdateDependencies job runs."

@@ -256,8 +256,6 @@
                               :standard-deviation-aggregations true
                               :metadata/key-constraints        false
                               :test/jvm-timezone-setting       false
-                              ;; disabled for now, see issue #40991 to fix this.
-                              :window-functions/cumulative     false
                               :database-routing                false
                               :jdbc/statements                 false
                               ;; Calling Statement.setQueryTimeout on Hive's JDBC driver closes the Thrift transport

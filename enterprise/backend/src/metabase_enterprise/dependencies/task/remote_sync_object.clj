@@ -54,7 +54,7 @@
 (mu/defn run-batch-in-place! :- ::task.util/batch-outcome
   "Run a batch of the UpdateRemoteSyncObjects job now rather than on its schedule."
   []
-  (task.util/run-batch-in-place! job))
+  (task.util/run-batch-in-place! job {}))
 
 (mu/defn trigger-remote-sync-object-job! :- :nil
   "Trigger the UpdateRemoteSyncObjects job, unless a MB_DEPENDENCY_REMOTE_SYNC_OBJECT_BATCH_SIZE that isn't positive disables it."

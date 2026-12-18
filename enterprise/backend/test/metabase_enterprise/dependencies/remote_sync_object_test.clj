@@ -122,7 +122,7 @@
                                                               :type                 :category
                                                               :values_source_type   :card
                                                               :values_source_config {:card_id (:id source)}}]}]
-      (task.util/drain! [task.dependency/run-batch-in-place!])
+      (task.util/drain! [#(task.dependency/run-batch-in-place! {})])
       (is (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id source)))
       (card/delete-cards! [(:id source)])
       (is (not (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id source)))))))
@@ -141,7 +141,7 @@
                                                   :dataset_query (lib/query mp (lib.metadata/table mp (:id table)))
                                                   :visualization_settings {}}]))]
         (try
-          (task.util/drain! [task.dependency/run-batch-in-place!])
+          (task.util/drain! [#(task.dependency/run-batch-in-place! {})])
           (is (str/includes? (stored-yaml! :model/Card (:id question)) "orders"))
           (table/update-tables! [{:id (:id table) :name "archived_orders"}])
           (is (str/includes? (stored-yaml! :model/Card (:id question)) "archived_orders"))
@@ -243,5 +243,5 @@
         (testing "row the disabled job did not export is exported in place"
           (is (nil? (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
           (is (str/includes? (some #(when (= (:id question) (:id (:row %))) (:yaml %))
-                                   (deps.remote-sync-object/remote-sync-objects :model/Card []))
+                                   (deps.remote-sync-object/remote-sync-objects :model/Card [] {:library-synced? true :transforms-synced? true}))
                              "name: Question")))))))

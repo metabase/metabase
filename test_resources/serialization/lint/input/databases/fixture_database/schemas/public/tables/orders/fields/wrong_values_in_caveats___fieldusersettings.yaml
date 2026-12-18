@@ -1,0 +1,31 @@
+caveats:
+  unexpected: true
+coercion_strategy:
+  unexpected: true
+custom_position:
+  unexpected: true
+data_sensitivity:
+  unexpected: true
+description:
+  unexpected: true
+display_name:
+  unexpected: true
+effective_type:
+  unexpected: true
+field_id:
+  unexpected: true
+fk_target_field_id:
+  unexpected: true
+has_field_values:
+  unexpected: true
+json_unfolding:
+  unexpected: true
+points_of_interest:
+  unexpected: true
+semantic_type:
+  unexpected: true
+settings: unexpected
+visibility_type:
+  unexpected: true
+serdes/meta:
+- model: FieldUserSettings

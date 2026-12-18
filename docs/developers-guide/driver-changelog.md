@@ -5,7 +5,81 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 # Driver Interface Changelog
 
+## Metabase 0.67.0
+
+- `metabase.driver.sql/unqualified-names-only-in-default-schema?` `[driver details default-schema]` -- new multimethod
+  that says whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only
+  a table of `default-schema`. The default is `false`, and a workspace then refuses native SQL with a name that may be a
+  copied table of another schema. Override it for a warehouse that looks for such a name in one schema only, and return
+  `true` only when the connection is certain to use `default-schema`. ClickHouse does.
+
+- New driver feature `:percentile-aggregations/discrete`: the driver can compute discrete percentiles, i.e.
+  `:percentile` and `:median` clauses whose options carry `:percentile-type :discrete`, which return an actual value
+  from the column instead of interpolating between the two nearest values. It defaults to false for every driver,
+  including `:sql`. A driver that declares it must honor the option in its `:percentile` and `:median`
+  implementations; you can use `metabase.lib.core/percentile-type` to check which type to use when compiling these
+  clauses. The `:sql` default emits `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY x)` for a discrete `:percentile`, and
+  compiles a discrete `:median` as a discrete `:percentile` of 0.5, so a driver whose database has standard
+  `PERCENTILE_DISC` only needs to declare the feature.
+
+- Every driver: if your `:median` implementation delegates to `:percentile`, pass the clause's options through
+  instead of `{}`, whether or not the driver declares `:percentile-aggregations/discrete`. `[:sql :percentile]` now
+  validates the clause, so with `{}` every median fails the schema check in dev and tests. In prod, if the driver
+  declares the feature, a discrete median compiles as a continuous one.
+
+- New registered HoneySQL functions in `metabase.util.honey-sql-2`, used as qualified keywords like
+  `::h2x/percentile-cont`: `[::h2x/percentile-disc expr p]` compiles to
+  `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY expr)`, and `[::h2x/percentile-within-group fn-name expr p]` compiles to
+  the same form with the SQL function named by the string `fn-name`, for databases whose percentile aggregate has
+  another name, e.g. `"APPROX_PERCENTILE_DISC"`.
+
 ## Metabase 0.66.0
+
+- New driver feature `:metadata/table-row-count-estimates`: declare it when `describe-database` gives each table an
+  `:estimated_row_count` from the database's catalog. Sync then keeps a table's stored estimate when the table comes
+  without the key, and an explicit nil clears it. Sync may call `database-supports?` for this feature with a nil
+  database. The helpers `metabase.driver.sql-jdbc.sync/with-row-count-estimates` and
+  `metabase.driver.sql-jdbc.sync/row-count-estimates` add the estimates of a catalog query to a driver's tables.
+  MySQL, SQL Server, Oracle, ClickHouse and Snowflake declare it, so their children inherit it; a child whose database
+  has no such catalog must declare it false.
+
+- `metabase.driver/current-user-table-privileges` and `metabase.driver.sql-jdbc.sync/current-user-table-privileges`
+  take an option `:timeout-seconds`: the longest that each statement the method sends may run. Data tests pass 30 when
+  they read the privileges of a database's default login. A method must accept options, as its arglists declare; a
+  method that takes none gets an arity error, and every data test on its databases is refused. Postgres, SQL Server and
+  Oracle honor the option; a driver that supports `:table-privileges` and `:transforms/testing` should too.
+
+- `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
+  inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that
+  supports `:workspace` and whose workspaces have input schemas must implement it; Postgres, Redshift, ClickHouse and
+  SQL Server do. The `:default` method throws a 400. An implementation must:
+  - revoke, or report in the 412 below, every permission granted to the workspace user that reads a schema of
+    `schemas` (a sequence of schema-name strings, database names on ClickHouse), matching each name as the warehouse
+    resolves it. SQL Server reports CONTROL on the whole database rather than revoke it;
+  - skip, without error, a schema the user holds nothing on or that no longer exists;
+  - leave the workspace's output schema alone;
+  - read the grant catalog afterwards, and throw an `ex-info` with `:status-code 412` that names each permission
+    that survived, such as one another role granted, or that it reports;
+  - say in the message of any refusal whether the revokes that ran before it stay;
+  - run under `metabase.driver.connection/with-admin-connection`, which the caller binds.
+
+  Out of scope, as for `grant-workspace-read-access!`: what the user reads through a role it is a member of, through
+  PUBLIC, through a server-level permission of its login, through an object it owns, or through a view or routine in a
+  schema it keeps, and a permission that lets the user give itself access, such as ALTER on a role.
+
+- New multimethod `metabase.driver/table-statistics` and feature flag `:table-statistics`, false by default. A driver
+  that supports the flag gives what its database's catalog knows about a table and its fields, at a cost no higher
+  than `:max-cost` (`:metadata`, catalog reads only, or `:scan`, which may read the table's data): `{:row-count {:value
+  n :origin o}, :fields {field-id {:fingerprint {:global {:distinct-count n :nil% f}}, :values {:complete? b :declared? b
+  :values [...]}, :origin o, :parts {part o}}}}`, with only the parts it has. Of a fingerprint, only the global distinct
+  count and nil fraction are taken; an answer with another fingerprint part is refused. The schemas are
+  `:metabase.driver/table-statistics.options` and `:metabase.driver/table-statistics.result`, closed maps. The default
+  returns `{}`. The statistics depend on the engine's catalog, so declare the flag for the driver itself, as
+  `(= driver :my-driver)`: a child driver that does not declare it is not asked, and one that does may use the method
+  it inherits. Sync calls the method once for each table in the fingerprint step, with a time limit. When it throws,
+  takes longer than the limit, or takes more than a tenth of the limit, sync uses the sample alone for that database
+  for the rest of the run; an Error or an interrupt instead fails the fingerprints of that table, and the next sync
+  tries them again.
 
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
@@ -151,6 +225,12 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 - A table returned by `metabase.driver/describe-database` can no longer have a `:visibility_type` key. No bundled
   driver set it. Sync hides tables that match the cruft patterns itself.
+
+- `metabase.driver/connection-hosts` returning an empty list is now a refusal under the `external-only` and
+  `allow-private` values of `MB_WAREHOUSE_ALLOWED_NETWORKS`. Only `:h2`, `:sqlite` and drivers derived from them are
+  exempt, because their database can be a local file. Under `allow-all` nothing changes. If your driver's database is
+  a local file and it returns an empty list, instances that run under one of those two policies will refuse its
+  connections.
 
 ## Metabase 0.65.3
 

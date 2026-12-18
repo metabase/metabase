@@ -65,18 +65,22 @@
   (let [^MessageDigest md (MessageDigest/getInstance "SHA-256")]
     (Hex/encodeHexString ^bytes (.digest md b))))
 
-(defn- with-bundle-hash
-  "The `row` with `bundle_hash` matching the `bundle` it sets."
-  [row]
-  (cond-> row
-    (contains? row :bundle) (assoc :bundle_hash (some-> ^bytes (:bundle row) bytes-hash))))
+(defn- check-bundle-size
+  "Throw a 400 if `bundle`, the bundle of the DataApp with `data-app-id`, is larger than
+  [[data-apps.schema/max-bundle-bytes]]."
+  [^bytes bundle data-app-id]
+  (when (and bundle (> (alength bundle) data-apps.schema/max-bundle-bytes))
+    (throw (ex-info (tru "A data app''s bundle must be less than 10 MiB.")
+                    {:status-code 400, :data-app-id data-app-id}))))
 
 (t2/define-before-insert :model/DataApp
-  [data-app]
-  (with-bundle-hash data-app))
+  [{:keys [bundle] :as data-app}]
+  (check-bundle-size bundle nil)
+  (cond-> data-app
+    (contains? data-app :bundle) (assoc :bundle_hash (some-> bundle bytes-hash))))
 
 (t2/define-before-update :model/DataApp
-  [data-app]
+  [{:keys [bundle] :as data-app}]
   (let [changes (t2/changes data-app)]
     (when (and (contains? changes :resource_collection_id)
                (some? (:resource_collection_id (t2/original data-app))))
@@ -85,7 +89,10 @@
     (when (contains? changes :bundle_hash)
       (throw (ex-info (tru "A data app''s bundle hash is computed from its bundle.")
                       {:status-code 400, :data-app-id (:id data-app)})))
-    (merge data-app (some-> changes with-bundle-hash))))
+    (when (contains? changes :bundle)
+      (check-bundle-size bundle (:id data-app)))
+    (cond-> data-app
+      (contains? changes :bundle) (assoc :bundle_hash (some-> bundle bytes-hash)))))
 
 ;; Reads always see `allowed_hosts` as a vector, never nil — a row synced before
 ;; the column existed has NULL until it's re-synced. Guard on `contains?` so
@@ -109,17 +116,17 @@
                                                  (contains? readable (:id app))))))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :can_write]
-  "Whether the current user can write each of `apps`, one answer for all of them: a superuser on an instance that is not
-  read-only."
+  "Whether the current user can write each of `apps`, one answer for all of them: a superuser unless synced content is
+  read-only here."
   [_model k apps]
-  (let [writable? (boolean (and api/*is-superuser?* (not (remote-sync/read-only?))))]
+  (let [writable? (boolean (and api/*is-superuser?* (not (remote-sync/current-worktree-read-only?))))]
     (for [app apps]
       (when app
         (assoc app k writable?)))))
 
 (defn- enabled-change-writable?
-  "Whether the current user can apply `changes` that only enable or disable an app, which a read-only instance still
-  accepts as `enabled` is not synced."
+  "Whether the current user can apply `changes` that only enable or disable an app, which is still accepted where
+  synced content is read-only as `enabled` is not synced."
   [changes]
   (boolean (and api/*is-superuser?*
                 (every? #{:enabled} (keys changes)))))
@@ -163,14 +170,10 @@
         bundles))
 
 (defn- import-bundles
-  "Imports the bundles of data app `entities` from the `files` at their bundle paths."
+  "Imports the bundles of data app `entities` from the `files` at their bundle paths, nil for a missing file."
   [_store entities files _opts]
   (mapv (fn [app files]
-          (let [path (entity-bundle-path app)]
-            (file->bundle
-             (or (get files path)
-                 (throw (ex-info (tru "Bundle file \"{0}\" not found." path)
-                                 {:status-code 400}))))))
+          (some-> (get files (entity-bundle-path app)) file->bundle))
         entities
         files))
 
@@ -195,6 +198,14 @@
           (when-let [collection-entity-id (or collection resource_collection_id)]
             [[:model/Collection collection-entity-id]]))
         entities))
+
+(defn- export-dependencies
+  "The Actions that each of the `data-apps` opts in to."
+  [data-apps]
+  (let [app-id->action-ids (data-apps.db/opted-in-action-ids (mapv :id data-apps))]
+    (mapv (fn [{:keys [id]}]
+            (into #{} (map #(vector :model/Action %)) (app-id->action-ids id)))
+          data-apps)))
 
 (defenterprise data-app-collection-ids
   "The resource collections of the data apps, which hold the copies an app runs."
@@ -289,11 +300,11 @@
                            :after-create  #(events/publish-event! :event/data-app-create (events/create-event %))}))
 
 (defn- without-held-bundles
-  "The `updates` of an import without the bundle that the stored app of the row already holds."
+  "The `updates` of an import without the bundles that the stored apps already have."
   [updates id->stored]
   (mapv (fn [{:keys [id bundle] :as row}]
           (cond-> row
-            (some-> ^bytes bundle bytes-hash (= (:bundle_hash (id->stored id)))) (dissoc :bundle)))
+            (= (some-> bundle bytes-hash) (:bundle_hash (id->stored id))) (dissoc :bundle)))
         updates))
 
 (defn- check-data-app-updates
@@ -345,11 +356,6 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defn- default-versions
-  "The load `items` of data apps, each with version 1 when its file declares none."
-  [items]
-  (mapv #(update-in % [:row :version] (fnil identity 1)) items))
-
 (defmethod serialization/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
    :copy                [:entity_id :slug :name :description :version :allowed_hosts]
@@ -361,13 +367,14 @@
                          :bundle                 {:as     :serdes/resources
                                                   :export export-bundles
                                                   :import import-bundles}}
-   :before-load         default-versions
+   :children            {:allowed_actions :model/DataAppAction}
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!
    :storage-paths       storage-paths
    :resource-paths      resource-paths
-   :import-dependencies import-dependencies})
+   :import-dependencies import-dependencies
+   :export-dependencies export-dependencies})
 
 (defmethod remote-sync/spec :model/DataApp
   [_model]
@@ -392,4 +399,5 @@
    :hydrate      data-apps.dependencies/hydrate
    :dependencies data-apps.dependencies/dependencies
 
-   :dependency-columns #{:resource_collection_id}})
+   :dependency-columns  #{:resource_collection_id}
+   :written-with-parts? true})

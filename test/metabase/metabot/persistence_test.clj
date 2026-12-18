@@ -3,10 +3,12 @@
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
    [malli.core :as mc]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.messages :as messages]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.persistence :as metabot-persistence]
    [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.schema.v2 :as schema.v2]
@@ -627,13 +629,75 @@
           (is (= 7250 (metabot-persistence/elapsed-ms assistant-created-at finished-at)
                  (metabot-persistence/elapsed-ms (:created_at row) (:finished_at row)))
               "the stored row gives the number that the live turn computed")))))
-  (testing "with no :finished-at, finished_at is the time of the call"
+  (testing "with no :finished-at, finished_at is the app database's time at the call, not this server's"
     (with-rasta-tx
       (let [conversation-id (str (random-uuid))
             {:keys [assistant-msg-id]}
-            (metabot-persistence/start-turn! conversation-id "internal" {:role "user" :content "hi"})]
-        (metabot-persistence/finalize-assistant-turn! assistant-msg-id [{:type :text :text "Hello"}])
-        (is (some? (:finished_at (t2/select-one :model/MetabotMessage :id assistant-msg-id))))))))
+            (metabot-persistence/start-turn! conversation-id "internal" {:role "user" :content "hi"})
+            ;; an app database whose clock is an hour behind this server's, and a turn that started 20 seconds ago
+            db-now          (t/minus (t/truncate-to (metabot.db/app-db-now) :millis) (t/hours 1))]
+        (t2/update! :model/MetabotMessage :id assistant-msg-id {:created_at (t/minus db-now (t/seconds 20))})
+        (mt/with-dynamic-fn-redefs [metabot.db/app-db-now (constantly db-now)]
+          (metabot-persistence/finalize-assistant-turn! assistant-msg-id [{:type :text :text "Hello"}]))
+        (let [row (t2/select-one :model/MetabotMessage :id assistant-msg-id)]
+          (is (= 20000 (metabot-persistence/elapsed-ms (:created_at row) (:finished_at row)))
+              "the duration holds no part of the hour between the two clocks")))))
+  (testing "turn-finished-at is the app database's time, not rounded"
+    (mt/with-dynamic-fn-redefs [metabot.db/app-db-now (constantly (t/offset-date-time 2026 12 7 10 0 0 123456000))]
+      (is (= (t/offset-date-time 2026 12 7 10 0 0 123456000)
+             (metabot-persistence/turn-finished-at)))))
+  (testing "the app database's time is stored unchanged, so the stored row gives the number of the live turn"
+    (with-rasta-tx
+      (let [{:keys [assistant-msg-id assistant-created-at]}
+            (metabot-persistence/start-turn! (str (random-uuid)) "internal" {:role "user" :content "hi"})
+            finished-at (metabot-persistence/turn-finished-at)]
+        (metabot-persistence/finalize-assistant-turn!
+         assistant-msg-id [{:type :text :text "Hello"}] :finished-at finished-at)
+        (let [row (t2/select-one :model/MetabotMessage :id assistant-msg-id)]
+          (is (= (t/instant finished-at) (t/instant (:finished_at row))))
+          (is (= (metabot-persistence/elapsed-ms assistant-created-at finished-at)
+                 (metabot-persistence/elapsed-ms (:created_at row) (:finished_at row)))))))))
+
+(deftest finalize-assistant-turn-with-no-app-db-time-test
+  (testing "when the read of the app database's time fails, the reply is still stored, and ends at this server's time"
+    (with-rasta-tx
+      (let [{:keys [assistant-msg-id]}
+            (metabot-persistence/start-turn! (str (random-uuid)) "internal" {:role "user" :content "hi"})]
+        (log.capture/with-log-messages-for-level [logs [metabase.metabot.persistence :warn]]
+          (mt/with-dynamic-fn-redefs [metabot.db/app-db-now (fn [] (throw (ex-info "no connection" {})))]
+            (metabot-persistence/finalize-assistant-turn! assistant-msg-id [{:type :text :text "Hello"}]))
+          (is (some #(re-find #"Failed to read the end time of a turn from the app database" (:message %))
+                    (logs))))
+        (is (=? {:finished    true
+                 :finished_at some?
+                 :data        [{:type "text" :text "Hello" :state "done"}]}
+                (t2/select-one :model/MetabotMessage :id assistant-msg-id)))))))
+
+(deftest turn-duration-in-a-zone-east-of-utc-test
+  (testing "with the app database's session and this JVM in a zone east of UTC, a turn's end and its created_at are
+            times of one clock"
+    ;; On MySQL the app DB layer reads a TIMESTAMP as a local time in the zone of the JVM.
+    (mt/with-system-timezone-id! (if (= :h2 (mdb/db-type)) "UTC" "Europe/Berlin")
+      (t2/with-connection [_conn]
+        ;; H2 fixes the zone of its sessions when it starts, so this session gets the zone here.
+        (when (= :h2 (mdb/db-type))
+          (t2/query ["SET TIME ZONE 'Europe/Berlin'"]))
+        (try
+          (with-rasta-tx
+            (let [{:keys [assistant-msg-id assistant-created-at]}
+                  (metabot-persistence/start-turn! (str (random-uuid)) "internal" {:role "user" :content "hi"})
+                  finished-at (metabot-persistence/turn-finished-at)
+                  elapsed     (metabot-persistence/elapsed-ms assistant-created-at finished-at)]
+              (metabot-persistence/finalize-assistant-turn!
+               assistant-msg-id [{:type :text :text "Hello"}] :finished-at finished-at)
+              (let [row (t2/select-one :model/MetabotMessage :id assistant-msg-id)]
+                (is (< elapsed 60000)
+                    "the duration holds no part of the zone's offset from UTC")
+                (is (= elapsed (metabot-persistence/elapsed-ms (:created_at row) (:finished_at row)))
+                    "the stored row gives the number of the live turn"))))
+          (finally
+            (when (= :h2 (mdb/db-type))
+              (t2/query ["SET TIME ZONE LOCAL"]))))))))
 
 (deftest finalize-assistant-turn-passes-through-aborted-and-errored-test
   (testing "finalize-assistant-turn! preserves :finished? false and JSON-encodes :error"
@@ -1603,6 +1667,52 @@
       (testing "a failed turn is not replayed, so its full block is not either"
         (is (false? (replays? (into full [:error {:message "boom"}]))))))))
 
+(deftest slack-context-block-is-not-replayed-test
+  (with-rasta-tx
+    (let [conversation-id (str (random-uuid))
+          slack-block     "<context>\n\nThe Slack user's information.\n</context>\n"
+          web-block       "<context>\n\nThe web chat user's information.\n</context>\n"
+          seed-as!        (fn [profile-id prompt reply block]
+                            (let [{:keys [assistant-msg-id]} (metabot-persistence/start-turn!
+                                                              conversation-id profile-id
+                                                              {:role "user" :content prompt})]
+                              (metabot-persistence/finalize-assistant-turn!
+                               assistant-msg-id [{:type :text :text reply}]
+                               :profile-id profile-id :context-block block :full-context? true)
+                              assistant-msg-id))
+          slack-id        (seed-as! "slackbot" "from slack" "slack reply" slack-block)]
+      (testing "a Slack row stores the full block"
+        (is (= {:type "data-context" :data {:block slack-block :full true}}
+               (first (:data (t2/select-one :model/MetabotMessage :id slack-id))))))
+      (testing "the history of a conversation with only Slack turns replays no block, so the next web turn sends one"
+        (let [messages (metabot-persistence/live-messages conversation-id)]
+          (is (= [{:role :user :content "from slack"}
+                  {:role :assistant :content "slack reply"}]
+                 (metabot-persistence/history messages)))
+          (is (false? (metabot-persistence/replays-full-context? messages)))))
+      (testing "a web chat turn in the same conversation replays its own block; the Slack turn still replays none"
+        (seed-as! "internal" "from web" "web reply" web-block)
+        (let [messages (metabot-persistence/live-messages conversation-id)]
+          (is (= [{:role :user :content "from slack"}
+                  {:role :assistant :content "slack reply"}
+                  {:role :user :content (str web-block "from web")}
+                  {:role :assistant :content "web reply"}]
+                 (metabot-persistence/history messages)))
+          (is (true? (metabot-persistence/replays-full-context? messages)))))
+      (testing "a fork copies the Slack row with its profile, so the fork replays no Slack block either"
+        (let [fork-id  (metabot-persistence/fork-conversation!
+                        conversation-id
+                        (t2/select-one-fn :external_id :model/MetabotMessage :id slack-id)
+                        (mt/user->id :rasta))
+              messages (metabot-persistence/live-messages fork-id)]
+          (is (= {:type "data-context" :data {:block slack-block :full true}}
+                 (first (:data (u/seek #(= :assistant (:role %)) messages))))
+              "the fork keeps the stored part")
+          (is (= [{:role :user :content "from slack"}
+                  {:role :assistant :content "slack reply"}]
+                 (metabot-persistence/history messages)))
+          (is (false? (metabot-persistence/replays-full-context? messages))))))))
+
 (def ^:private preload-call-id "skill_preload_sql-dialect-postgresql")
 
 (def ^:private dialect-preload
@@ -2216,3 +2326,43 @@
                     :turn-state {:todos [{:id "a"}]})
         (is (= {:todos [{:id "a"}]}
                (:state (metabot-persistence/conversation-detail conversation-id))))))))
+
+;;; ------------------------------------------- Prompt fingerprint -------------------------------------------
+
+(def ^:private prompt-fingerprint
+  {:prompt-template          "internal.selmer"
+   :prompt-template-hash     (apply str (repeat 64 "a"))
+   :custom-instructions-hash (apply str (repeat 64 "b"))
+   :tools-hash               (apply str (repeat 64 "c"))
+   :system-prompt-hash       (apply str (repeat 64 "d"))
+   :tool-names               ["search"]})
+
+(def ^:private prompt-fingerprint-columns
+  {:prompt_template          "internal.selmer"
+   :prompt_template_hash     (apply str (repeat 64 "a"))
+   :custom_instructions_hash (apply str (repeat 64 "b"))
+   :tools_hash               (apply str (repeat 64 "c"))
+   :system_prompt_hash       (apply str (repeat 64 "d"))})
+
+(deftest finalize-assistant-turn-stores-prompt-fingerprint-test
+  (t2/with-transaction [_conn nil {:rollback-only true}]
+    (testing "a finished turn stores the four values on the assistant row"
+      (let [[row] (start-and-finalize! :prompt-fingerprint prompt-fingerprint)]
+        (is (= prompt-fingerprint-columns (select-keys row (keys prompt-fingerprint-columns))))
+        (testing "and the user row of the turn holds NULL"
+          (is (= {} (u/remove-nils (select-keys (t2/select-one :model/MetabotMessage
+                                                               :conversation_id (:conversation_id row)
+                                                               :role :user)
+                                                (keys prompt-fingerprint-columns))))))))
+    (testing "a turn the client aborted stores them too"
+      (let [[row] (start-and-finalize! :finished? false :prompt-fingerprint prompt-fingerprint)]
+        (is (false? (:finished row)))
+        (is (= prompt-fingerprint-columns (select-keys row (keys prompt-fingerprint-columns))))))
+    (testing "a turn with no custom instructions stores NULL for their hash"
+      (let [[row] (start-and-finalize! :prompt-fingerprint (assoc prompt-fingerprint :custom-instructions-hash nil))]
+        (is (= (assoc prompt-fingerprint-columns :custom_instructions_hash nil)
+               (select-keys row (keys prompt-fingerprint-columns))))))
+    (testing "a turn that failed before the agent built its prompt has no fingerprint: the columns stay NULL"
+      (let [[row] (start-and-finalize! :error {:message "boom"} :prompt-fingerprint nil)]
+        (is (some? (:error row)))
+        (is (= {} (u/remove-nils (select-keys row (keys prompt-fingerprint-columns)))))))))

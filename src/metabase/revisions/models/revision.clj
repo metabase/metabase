@@ -111,11 +111,11 @@
   "The snapshots of the `rows` of `model`, in order, each a value of the schema of its spec: the tracked columns, and
   whatever its `:snapshot` adds."
   [model rows]
-  (let [{:keys [track snapshot]} (revisions.spec/spec model)
+  (let [{:keys [track], add-to-snapshots :snapshot} (revisions.spec/spec model)
         rows       (vec rows)
         snapshots* (mapv #(select-keys % track) rows)]
-    (validate-snapshots! model (if snapshot
-                                 (snapshot rows snapshots*)
+    (validate-snapshots! model (if add-to-snapshots
+                                 (add-to-snapshots rows snapshots*)
                                  snapshots*))))
 
 (defn snapshot
@@ -132,10 +132,10 @@
 (defn- revert-snapshot!
   "Return the row of `model` with `id` to the state that the decoded `snapshot` recorded."
   [model id user-id snapshot]
-  (let [{:keys [before-revert revert!]} (revisions.spec/spec model)]
-    (when-not revert!
+  (let [{:keys [before-revert], revert-row! :revert!} (revisions.spec/spec model)]
+    (when-not revert-row!
       (throw (ex-info (format "%s has no :revert! in its revisions spec" model) {:model model})))
-    (revert! id user-id (if before-revert (before-revert id user-id snapshot) snapshot))))
+    (revert-row! id user-id (if before-revert (before-revert id user-id snapshot) snapshot))))
 
 (defn revert-to-revision!
   "Return the row of `model` with `id` to the state that the `snapshot` of a Revision recorded, once decoded with the

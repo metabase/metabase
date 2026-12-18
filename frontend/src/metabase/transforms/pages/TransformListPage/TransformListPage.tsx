@@ -21,11 +21,18 @@ import CS from "metabase/css/core/index.css";
 import { PLUGIN_REPLACEMENT, PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
-import { useSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+  useSetting,
+} from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
-import { getShouldShowPythonTransformsUpsell } from "metabase/transforms/selectors";
+import {
+  canReadPythonLibraries,
+  canReadTransforms,
+  getShouldShowPythonTransformsUpsell,
+} from "metabase/transforms/selectors";
 import {
   Card,
   Ellipsified,
@@ -112,8 +119,8 @@ const globalFilterFn = (
 
 export const TransformListPage = () => {
   const location = useLocation();
-  const { transformsDatabases = [], isLoadingDatabases } =
-    useTransformPermissions();
+  const canRead = useSelector(canReadTransforms);
+  const canReadLibrary = useSelector(canReadPythonLibraries);
   const targetCollectionId =
     Urls.extractEntityId(
       new URLSearchParams(location.search).get("collectionId") ?? undefined,
@@ -153,17 +160,21 @@ export const TransformListPage = () => {
     isLoading: isLoadingTransforms,
   } = useListTransformsQuery({});
 
-  const isLoading =
-    isLoadingCollections || isLoadingTransforms || isLoadingDatabases;
+  const isLoading = isLoadingCollections || isLoadingTransforms;
   const error = collectionsError ?? transformsError;
   const shouldShowPythonTransformsUpsell = useSelector(
     getShouldShowPythonTransformsUpsell,
   );
 
   const warningsByTransformId = useGetTransformWarnings(transforms);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
 
   const treeData = useMemo(() => {
-    const data = buildTreeData(collections, transforms);
+    const data = buildTreeData(collections, transforms, {
+      isRemoteSyncEnabled,
+      isRemoteSyncMarkOfficial,
+    });
 
     // It will trigger the upsell modal if the feature isn't enabled.
     const shouldShowPythonLibraryRow =
@@ -178,16 +189,18 @@ export const TransformListPage = () => {
         url: Urls.transformPythonLibrary({
           path: PLUGIN_TRANSFORMS_PYTHON.sharedLibImportPath,
         }),
-        can_read: transformsDatabases.length > 0,
+        can_read: canReadLibrary,
       });
     }
     return data;
   }, [
     collections,
     hasPythonTransformsFeature,
+    isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
     shouldShowPythonTransformsUpsell,
     transforms,
-    transformsDatabases.length,
+    canReadLibrary,
   ]);
 
   const defaultExpanded = useMemo(
@@ -340,7 +353,7 @@ export const TransformListPage = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
-          {transformsDatabases.length > 0 && (
+          {canRead && (
             <>
               <CreateTransformMenu />
               <PLUGIN_REPLACEMENT.TransformToolsMenu />

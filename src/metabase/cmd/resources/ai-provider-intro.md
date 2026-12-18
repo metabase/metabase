@@ -1,6 +1,7 @@
 ---
 title: Supported AI providers
 summary: The AI providers Metabase can connect to, the credentials each one needs, and the models each one offers.
+generated: true
 ---
 
 # Supported AI providers

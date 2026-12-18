@@ -49,7 +49,7 @@
 (mu/defn run-batch-in-place! :- ::task.util/batch-outcome
   "Run a batch of the UpdateResultMetadata job now rather than on its schedule."
   [opts :- ::dependencies.schema/job-opts]
-  (task.util/run-batch-in-place! (assoc job :run-batch! #(run-batch! (merge % opts)))))
+  (task.util/run-batch-in-place! job opts))
 
 (mu/defn enabled? :- :boolean
   "Whether the UpdateResultMetadata job runs."

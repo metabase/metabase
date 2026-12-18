@@ -29,6 +29,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.realize :as t2.realize])
   (:import
+   (java.sql SQLTransientConnectionException)
    (java.time.temporal Temporal)))
 
 (set! *warn-on-reflection* true)
@@ -232,6 +233,8 @@
   entity being synced. Register additional classes with [[register-transient-exception]]."
   [e]
   (or (isa? transient-exception-hierarchy (class e) ::transient-exception)
+      (and (instance? SQLTransientConnectionException e)
+           (= "08006" (.getSQLState ^SQLTransientConnectionException e)))
       (some-> (ex-cause e) recur)))
 
 (defn- customer-environment-sql-exception?
@@ -272,12 +275,16 @@
            e)
          (throw e))))))
 
+(defn fatal-exception?
+  "Whether `e` is a Throwable with an Error or an interrupt in its chain, which no sync step retries past."
+  [e]
+  (boolean (and (instance? Throwable e)
+                (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain e)))))
+
 (defn rethrow-fatal
-  "Throw `result` when it is a Throwable with an Error or an interrupt in its chain, which no sync step retries past,
-  and return it otherwise."
+  "Throw `result` when it is a [[fatal-exception?]], and return it otherwise."
   [result]
-  (if (and (instance? Throwable result)
-           (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain result)))
+  (if (fatal-exception? result)
     (throw result)
     result))
 
@@ -316,6 +323,16 @@
    :analyze           :fingerprint
    :refingerprint     :fingerprint})
 
+(declare set-initial-database-sync-aborted!)
+
+(defn- log-escaped-error
+  "Logs `e`, which stopped the sync operation that `message` describes: at WARN when the cause is the connection or the
+  customer's environment, else at ERROR."
+  [message e]
+  (if (or (transient-exception? e) (customer-environment-exception? e))
+    (log/warnf "Error in %s: %s" message (ex-message e))
+    (log/errorf "Error in %s: %s" message (ex-message e))))
+
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
@@ -324,27 +341,34 @@
    database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
-  (if-let [busy (external-busy)]
-    (log/warnf "Skipping %s for database %d: %s"
-               (name operation) (u/the-id database) (:reason busy))
-    (let [run-type (operation->run-type operation)]
-      (task-history/with-task-run (when run-type
-                                    {:run_type    run-type
-                                     :entity_type :database
-                                     :entity_id   (u/the-id database)})
-        (let [sync-fn (with-duplicate-ops-prevented
-                       operation database
-                       (with-sync-events
-                        operation database
-                        (with-start-and-finish-logging
-                         message
-                         (with-db-logging-disabled
-                          (sync-in-context database
-                                           (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
-              result (database-routing/with-anonymous-router-access (sync-fn))]
-          (when (instance? Throwable result)
-            (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
-          result)))))
+  (driver.u/with-database-log-context database
+    (if-let [busy (external-busy)]
+      (log/warnf "Skipping %s for database %d: %s"
+                 (name operation) (u/the-id database) (:reason busy))
+      (let [run-type (operation->run-type operation)]
+        (task-history/with-task-run (when run-type
+                                      {:run_type    run-type
+                                       :entity_type :database
+                                       :entity_id   (u/the-id database)})
+          (let [sync-fn (with-duplicate-ops-prevented
+                         operation database
+                         (with-sync-events
+                          operation database
+                          (with-start-and-finish-logging
+                           message
+                           (with-db-logging-disabled
+                            (sync-in-context database
+                                             (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
+                result (try
+                         (database-routing/with-anonymous-router-access (sync-fn))
+                         (catch Throwable e
+                           (log-escaped-error message e)
+                           (when (#{:sync :sync-metadata} operation)
+                             (set-initial-database-sync-aborted! database e))
+                           (throw e)))]
+            (when (instance? Throwable result)
+              (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
+            result))))))
 
 (mu/defn do-sync-operation
   "Internal implementation of [[sync-operation]]; use that instead of calling this directly. Runs
@@ -559,6 +583,7 @@
   "Step-specific stats a `sync-fn` may add to its `StepRunMetadata`, across all of the sync/analyze steps."
   [:map {:closed true}
    [:added-indexes          {:optional true} :int]
+   [:chained-ctes           {:optional true} :boolean]
    [:cloud                  {:optional true} :boolean]
    [:created                {:optional true} :int]
    [:default-schema         {:optional true} [:maybe :string]]

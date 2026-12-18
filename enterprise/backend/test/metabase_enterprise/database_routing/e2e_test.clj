@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.database-routing.e2e-test
+(ns metabase-enterprise.database-routing.e2e-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase-enterprise.database-routing.e2e-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase-enterprise.database-routing.e2e-test]}
                                                             metabase.test.data/query          {:namespaces [metabase-enterprise.database-routing.e2e-test]}}}}}}
@@ -20,14 +20,17 @@
    [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.logger.core :as logger]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
+   [metabase.session.test-util :as session.tu]
    [metabase.sync.core :as sync]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
+   [metabase.test.http-client :as client]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -127,6 +130,58 @@
                   (is (= [["destination-2"]] (mt/rows response))))
                 (let [response (mt/user-http-request :crowberto :post 202 (str "card/" (u/the-id card) "/query"))]
                   (is (= [["router"]] (mt/rows response))))))))))))
+
+(deftest routed-query-error-log-names-router-database-test
+  (testing "the error of a query that fails on a destination database is logged with the id of the router database"
+    (mt/with-premium-features #{:database-routing}
+      (binding [driver.settings/*allow-testing-h2-connections* true]
+        (met/with-user-attributes!
+          :rasta
+          {"db_name" "destination-db-1"}
+          (with-routing-setup! [router-db [[destination-db-1 "destination-db-1"]]]
+            (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                    :user_attribute "db_name"}
+                           :model/Card card {:name          "Some Name"
+                                             :dataset_query {:database (u/the-id router-db)
+                                                             :type     :query
+                                                             :query    {:source-table (t2/select-one-pk :model/Table :db_id (u/the-id router-db))}}}]
+              ;; the query can fail only on the destination database
+              (execute-statement! destination-db-1 "DROP TABLE \"my_database_name\"")
+              (is (= "failed"
+                     (:status (mt/user-http-request :rasta :post 400 (str "card/" (u/the-id card) "/query")))))
+              (let [error-contexts (into #{}
+                                         (comp (filter #(str/starts-with? (str (:msg %)) "Error processing query"))
+                                               (map #(select-keys (:context %) ["db-id" "destination-db-id"])))
+                                         (logger/messages))]
+                (testing "and with the id of the destination database as destination-db-id"
+                  (is (contains? error-contexts {"db-id"             (str (u/the-id router-db))
+                                                 "destination-db-id" (str (u/the-id destination-db-1))})))
+                (is (not-any? #(= (str (u/the-id destination-db-1)) (get % "db-id")) error-contexts))))))))))
+
+(deftest a-previews-query-goes-to-the-persons-destination-database-test
+  (testing "a preview's query reads the destination of the person previewed, not the admin's who started it"
+    (mt/with-premium-features #{:database-routing :advanced-permissions}
+      (binding [driver.settings/*allow-testing-h2-connections* true]
+        (met/with-user-attributes! :crowberto {"db_name" "admin-destination-db"}
+          (met/with-user-attributes! :rasta {"db_name" "person-destination-db"}
+            (with-routing-setup! [router-db [[admin-destination-db "admin-destination-db"]
+                                             [person-destination-db "person-destination-db"]]]
+              (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                      :user_attribute "db_name"}]
+                (execute-statement! admin-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('admin-rows')")
+                (execute-statement! person-destination-db
+                                    "INSERT INTO \"my_database_name\" (str) VALUES ('person-rows')")
+                (mt/with-model-cleanup [:model/Session]
+                  (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
+                        {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))
+                        mp            (lib.metadata.jvm/application-database-metadata-provider (u/the-id router-db))
+                        table-id      (t2/select-one-pk :model/Table :db_id (u/the-id router-db))
+                        query         (dissoc (lib/query mp (lib.metadata/table mp table-id)) :lib/metadata)]
+                    (testing "guard: the admin's own query goes to the admin's destination"
+                      (is (= [["admin-rows"]] (mt/rows (client/client admin-session :post 202 "dataset" query)))))
+                    (testing "the preview's query goes to the person's destination"
+                      (is (= [["person-rows"]]
+                             (mt/rows (session.tu/as-preview token :post 202 "dataset" query)))))))))))))))
 
 ;; The reported exploit, verbatim: POST /api/dataset with a destination's id and a native query.
 ;; Before the fix this returned the destination's rows (a cross-tenant leak); it must be rejected,
@@ -427,7 +482,7 @@
                                           ["routed-bar"]]]])]
     (assoc dataset :hash-key (:hash-key router))))
 
-(deftest db-routing-e2e-test
+(deftest ^:mb/driver-tests db-routing-e2e-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:database-routing]})
     (mt/with-premium-features #{:database-routing}
       ;; Router: a normal synced DB that owns the Table/Field rows (matches prod + the H2 `with-routing-setup!`).
@@ -482,7 +537,7 @@
                     (is (=? {:updated-tables 0 :total-tables pos-int?}
                             (step-with-name "sync-tables")))))))))))))
 
-(deftest athena-region-bucket-routing-test
+(deftest ^:mb/driver-tests athena-region-bucket-routing-test
   (mt/test-driver :athena
     (mt/with-premium-features #{:database-routing}
       ;; Router: a normal synced DB that owns the Table/Field rows (matches prod + the H2 `with-routing-setup!`).
@@ -529,3 +584,52 @@
                            (->> (mt/query t_0)
                                 (mt/process-query)
                                 (mt/formatted-rows [int str]))))))))))))))
+
+(defn- routed-table-query
+  "A query of the one Table of `router-db`, built from its metadata."
+  [router-db]
+  (let [mp (lib.metadata.jvm/application-database-metadata-provider (u/the-id router-db))]
+    (lib/query mp (lib.metadata/table mp (t2/select-one-pk :model/Table :db_id (u/the-id router-db))))))
+
+(deftest stub-router-database-routes-to-destinations-test
+  (mt/with-premium-features #{:database-routing}
+    (binding [driver.settings/*allow-testing-h2-connections* true]
+      (met/with-user-attributes!
+        :crowberto
+        {"db_name" "__METABASE_ROUTER__"}
+        (met/with-user-attributes!
+          :rasta
+          {"db_name" "destination-db-1"}
+          (with-routing-setup! [router-db [[destination-db-1 "destination-db-1"]]]
+            (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                    :user_attribute "db_name"}
+                           :model/Card card {:name "Some Name", :dataset_query (routed-table-query router-db)}]
+              (execute-statement! destination-db-1 "INSERT INTO \"my_database_name\" (str) VALUES ('robin')")
+              (t2/update! :model/Database :id (u/the-id router-db) {:is_stub true})
+              (testing "a stub router still routes a query to the user's destination"
+                (is (= [["robin"]]
+                       (mt/rows (mt/user-http-request :rasta :post 202 (str "card/" (u/the-id card) "/query"))))))
+              (testing "a query on the stub router itself is refused"
+                (is (=? {:status "failed"
+                         :error  #".*placeholder with no connection details.*"}
+                        (mt/user-http-request :crowberto :post 400 (str "card/" (u/the-id card) "/query"))))))))))))
+
+(deftest stub-destination-database-is-refused-test
+  (mt/with-premium-features #{:database-routing}
+    (binding [driver.settings/*allow-testing-h2-connections* true]
+      (met/with-user-attributes!
+        :rasta
+        {"db_name" "destination-db-1"}
+        (with-routing-setup! [router-db [[destination-db-1 "destination-db-1"]]]
+          (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                  :user_attribute "db_name"}
+                         :model/Card card {:name "Some Name", :dataset_query (routed-table-query router-db)}]
+            (execute-statement! destination-db-1 "INSERT INTO \"my_database_name\" (str) VALUES ('wren')")
+            (testing "before the destination is a stub, a routed query opens its connection pool"
+              (is (= [["wren"]]
+                     (mt/rows (mt/user-http-request :rasta :post 202 (str "card/" (u/the-id card) "/query"))))))
+            (t2/update! :model/Database :id (u/the-id destination-db-1) {:is_stub true})
+            (testing "a routed query to a stub destination is refused, though its pool is open"
+              (is (=? {:status "failed"
+                       :error  #".*placeholder with no connection details.*"}
+                      (mt/user-http-request :rasta :post 400 (str "card/" (u/the-id card) "/query")))))))))))

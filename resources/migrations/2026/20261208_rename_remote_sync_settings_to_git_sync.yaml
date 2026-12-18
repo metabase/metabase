@@ -1,0 +1,11 @@
+## The git integration settings `remote-sync-*` are renamed to `git-sync-*`, so they are set with env vars such as
+## MB_GIT_SYNC_URL. Their rows move to the new keys, and a rollback moves them back.
+
+databaseChangeLog:
+  - changeSet:
+      id: tes70v
+      author: ranquild
+      comment: Move the remote-sync-* setting rows to the git-sync-* keys
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.RenameRemoteSyncSettingsToGitSync

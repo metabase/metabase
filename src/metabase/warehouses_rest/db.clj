@@ -1,4 +1,4 @@
-(ns metabase.warehouses-rest.db
+(ns ^{:instrument/args true} metabase.warehouses-rest.db
   "Application database queries for the warehouses REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -198,6 +198,12 @@
   "The Database with `database-id`, or nil."
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
+
+(mu/defn databases-named
+  "The Databases named `db-name`, as the app DB's collation compares names, that are not routing destinations, oldest
+  first."
+  [db-name :- :string]
+  (t2/select :model/Database :name db-name :router_database_id nil {:order-by [[:id :asc]]}))
 
 (mu/defn destination-database-ids :- [:sequential ::lib.schema.id/database]
   "The ids of the routing destination Databases of the Database with `router-database-id`."

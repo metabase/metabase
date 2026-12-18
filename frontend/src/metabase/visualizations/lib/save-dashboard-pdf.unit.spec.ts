@@ -1,4 +1,338 @@
-import { findPageBreakCandidates, getPageBreaks } from "./save-dashboard-pdf";
+import html2canvas from "html2canvas-pro";
+
+import { defer } from "metabase/utils/promise";
+
+import {
+  DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID,
+  DASHBOARD_PDF_EXPORT_ROOT_ID,
+  findPageBreakCandidates,
+  getPageBreaks,
+  saveDashboardPdf,
+  saveElementPdf,
+} from "./save-dashboard-pdf";
+
+const mockPdfCalls: unknown[][] = [];
+
+jest.mock("jspdf", () => ({
+  __esModule: true,
+  default: class {
+    constructor(...args: unknown[]) {
+      mockPdfCalls.push(["new", ...args]);
+    }
+    deletePage(...args: unknown[]) {
+      mockPdfCalls.push(["deletePage", ...args]);
+    }
+    addPage(...args: unknown[]) {
+      mockPdfCalls.push(["addPage", ...args]);
+    }
+    setFillColor(...args: unknown[]) {
+      mockPdfCalls.push(["setFillColor", ...args]);
+    }
+    rect(...args: unknown[]) {
+      mockPdfCalls.push(["rect", ...args]);
+    }
+    addImage(_pageCanvas: unknown, ...args: unknown[]) {
+      mockPdfCalls.push(["addImage", ...args]);
+    }
+    link(...args: unknown[]) {
+      mockPdfCalls.push(["link", ...args]);
+    }
+    save(...args: unknown[]) {
+      mockPdfCalls.push(["save", ...args]);
+    }
+  },
+}));
+
+jest.mock("html2canvas-pro", () => ({ __esModule: true, default: jest.fn() }));
+
+const GRID_WIDTH = 800;
+const GRID_HEIGHT = 3000;
+
+const CARDS = [
+  { top: 0, bottom: 900 },
+  { top: 900, bottom: 1800, rowBottom: 1350 },
+  { top: 1800, bottom: 2700 },
+  { top: 2700, bottom: 3000 },
+];
+
+const rect = (top: number, bottom: number) =>
+  new DOMRect(0, top, GRID_WIDTH, bottom - top);
+
+const createCard = ({ top, bottom, rowBottom }: (typeof CARDS)[number]) => {
+  const card = document.createElement("div");
+  jest.spyOn(card, "getBoundingClientRect").mockReturnValue(rect(top, bottom));
+
+  if (rowBottom !== undefined) {
+    const row = document.createElement("div");
+    row.setAttribute("data-allow-page-break-after", "true");
+    jest
+      .spyOn(row, "getBoundingClientRect")
+      .mockReturnValue(rect(rowBottom - 30, rowBottom));
+    card.append(row);
+  }
+
+  return card;
+};
+
+const mockHtml2canvas = () =>
+  jest.mocked(html2canvas).mockImplementation(async (_element, options) => {
+    const scale = options?.scale ?? 1;
+    const image = document.createElement("canvas");
+    image.width = Math.floor((options?.width ?? 0) * scale);
+    image.height = Math.floor((options?.height ?? 0) * scale);
+    return image;
+  });
+
+const getPageSliceRects = () =>
+  jest
+    .mocked(CanvasRenderingContext2D.prototype.drawImage)
+    .mock.calls.map(([, sourceX, sourceY, sourceWidth, sourceHeight]) => [
+      sourceX,
+      sourceY,
+      sourceWidth,
+      sourceHeight,
+    ]);
+
+const pdfCallsOf = (pdfCalls: unknown[][], name: string) =>
+  pdfCalls.filter(([callName]) => callName === name).map(([, ...args]) => args);
+
+type SetupOpts = { includeBranding: boolean };
+
+const setup = async ({ includeBranding }: SetupOpts) => {
+  document.documentElement.style.setProperty(
+    "--mb-color-bg-dashboard",
+    "#f9fbfc",
+  );
+
+  const root = document.createElement("div");
+  root.id = DASHBOARD_PDF_EXPORT_ROOT_ID;
+  const parameters = document.createElement("div");
+  parameters.id = DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID;
+  const grid = document.createElement("div");
+  grid.className = "react-grid-layout";
+  Object.defineProperty(grid, "offsetWidth", { value: GRID_WIDTH });
+  Object.defineProperty(grid, "offsetHeight", { value: GRID_HEIGHT });
+  jest.spyOn(grid, "getBoundingClientRect").mockReturnValue(rect(0, 3000));
+
+  CARDS.forEach((bounds, index) => {
+    const card = createCard(bounds);
+    card.setAttribute("data-dashcard-key", String(index));
+    grid.append(card);
+  });
+
+  root.append(parameters, grid);
+  document.body.append(root);
+
+  mockHtml2canvas();
+  const drawImage = jest.spyOn(CanvasRenderingContext2D.prototype, "drawImage");
+
+  await saveDashboardPdf({
+    fileName: "Sales.pdf",
+    selector: `#${DASHBOARD_PDF_EXPORT_ROOT_ID}`,
+    parametersNodeSelector: `#${DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID}`,
+    dashboardName: "Sales",
+    includeBranding,
+  });
+
+  const [[canvasElement, canvasOptions]] = jest.mocked(html2canvas).mock.calls;
+  const { onclone, cspNonce, ...otherCanvasOptions } = canvasOptions ?? {};
+
+  return {
+    grid,
+    canvasElement,
+    canvasOptions: otherCanvasOptions,
+    pageSlices: drawImage.mock.calls.map(([, , sourceY, , sourceHeight]) => [
+      sourceY,
+      sourceHeight,
+    ]),
+    pdfCalls: mockPdfCalls,
+  };
+};
+
+const fontsLoaded = defer<FontFaceSet>();
+fontsLoaded.resolve();
+
+type ElementSetupOpts = {
+  style?: string;
+  devicePixelRatio?: number;
+  fontsReady?: Promise<FontFaceSet>;
+};
+
+const setupElement = ({
+  style,
+  devicePixelRatio = 1,
+  fontsReady = fontsLoaded.promise,
+}: ElementSetupOpts = {}) => {
+  window.devicePixelRatio = devicePixelRatio;
+  const fonts: Pick<FontFaceSet, "ready"> = { ready: fontsReady };
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: fonts,
+  });
+
+  const parent = document.createElement("div");
+  const element = document.createElement("div");
+  element.className = "report";
+  if (style !== undefined) {
+    element.style.cssText = style;
+  }
+  jest.spyOn(element, "offsetWidth", "get").mockReturnValue(GRID_WIDTH);
+  const offsetHeight = jest
+    .spyOn(element, "offsetHeight", "get")
+    .mockReturnValue(GRID_HEIGHT);
+  jest
+    .spyOn(element, "getBoundingClientRect")
+    .mockReturnValue(rect(0, GRID_HEIGHT));
+  element.append(...CARDS.map(createCard));
+
+  const stylesheet = document.createElement("style");
+  stylesheet.textContent = ".report { padding: 16px; }";
+
+  parent.append(element);
+  document.body.append(stylesheet, parent);
+
+  mockHtml2canvas();
+  jest.spyOn(CanvasRenderingContext2D.prototype, "drawImage");
+
+  return { element, offsetHeight };
+};
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  mockPdfCalls.length = 0;
+  jest.mocked(html2canvas).mockReset();
+  jest.restoreAllMocks();
+  window.devicePixelRatio = 1;
+  Reflect.deleteProperty(document, "fonts");
+});
+
+describe("saveDashboardPdf", () => {
+  it("cuts the dashboard into pages between its cards, below the header, the parameters and the branding", async () => {
+    const { grid, canvasElement, canvasOptions, pageSlices, pdfCalls } =
+      await setup({ includeBranding: true });
+
+    expect(canvasElement).toBe(grid);
+    expect(canvasOptions).toEqual({
+      height: 3076,
+      width: 800,
+      useCORS: true,
+      backgroundColor: "#F9FBFC",
+      scale: 1,
+    });
+    expect(pageSlices).toEqual([
+      [0, 976],
+      [976, 900],
+      [1876, 900],
+      [2776, 300],
+    ]);
+    expect(pdfCallsOf(pdfCalls, "addPage")).toEqual([
+      [[832, 1008]],
+      [[832, 932]],
+      [[832, 932]],
+      [[832, 1028]],
+    ]);
+    expect(pdfCallsOf(pdfCalls, "addImage")).toEqual([
+      ["JPEG", 16, 16, 800, 976],
+      ["JPEG", 16, 16, 800, 900],
+      ["JPEG", 16, 16, 800, 900],
+      ["JPEG", 16, 16, 800, 300],
+    ]);
+    expect(pdfCallsOf(pdfCalls, "link")).toEqual([
+      [
+        16,
+        16,
+        800,
+        52,
+        {
+          url: "https://www.metabase.com?utm_source=product&utm_medium=export&utm_campaign=exports_branding&utm_content=pdf_export",
+        },
+      ],
+    ]);
+    expect(pdfCallsOf(pdfCalls, "save")).toEqual([["Sales.pdf"]]);
+  });
+
+  it("leaves out the branding and its link without branding", async () => {
+    const { canvasOptions, pageSlices, pdfCalls } = await setup({
+      includeBranding: false,
+    });
+
+    expect(canvasOptions).toEqual({
+      height: 3024,
+      width: 800,
+      useCORS: true,
+      backgroundColor: "#F9FBFC",
+      scale: 1,
+    });
+    expect(pageSlices).toEqual([
+      [0, 924],
+      [924, 900],
+      [1824, 900],
+      [2724, 300],
+    ]);
+    expect(pdfCallsOf(pdfCalls, "addPage")).toEqual([
+      [[832, 956]],
+      [[832, 932]],
+      [[832, 932]],
+      [[832, 1028]],
+    ]);
+    expect(pdfCallsOf(pdfCalls, "link")).toEqual([]);
+    expect(pdfCallsOf(pdfCalls, "save")).toEqual([["Sales.pdf"]]);
+  });
+});
+
+describe("saveElementPdf", () => {
+  const exportElement = (element: HTMLElement) =>
+    saveElementPdf({ element, fileName: "Report.pdf", includeBranding: true });
+
+  it.each([
+    {
+      name: "a padding shorthand with var()",
+      style: "--pad: 24px; padding: var(--pad)",
+    },
+    { name: "an !important top padding", style: "padding-top: 8px !important" },
+    { name: "no style attribute", style: undefined },
+  ])(
+    "leaves the element's style attribute as it was, with $name",
+    async ({ style }) => {
+      const { element } = setupElement({ style });
+      const elementBefore = element.cloneNode(false);
+
+      await exportElement(element);
+
+      expect(element.cloneNode(false)).toEqual(elementBefore);
+    },
+  );
+
+  it("takes each page slice at the scale html2canvas rendered the element at, at a device pixel ratio of 3", async () => {
+    const { element } = setupElement({ devicePixelRatio: 3 });
+
+    await exportElement(element);
+
+    const [[, canvasOptions]] = jest.mocked(html2canvas).mock.calls;
+    expect(canvasOptions?.scale).toBe(2);
+    expect(getPageSliceRects()).toEqual([
+      [0, 0, 1600, 1800],
+      [0, 1800, 1600, 1800],
+      [0, 3600, 1600, 1800],
+      [0, 5400, 1600, 600],
+    ]);
+  });
+
+  it("measures the element's height only after its fonts have loaded", async () => {
+    const fontsReady = defer<FontFaceSet>();
+    const { element, offsetHeight } = setupElement({
+      fontsReady: fontsReady.promise,
+    });
+
+    const exported = exportElement(element);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(offsetHeight).not.toHaveBeenCalled();
+
+    fontsReady.resolve();
+    await exported;
+    expect(offsetHeight).toHaveBeenCalled();
+  });
+});
 
 describe("save-dashboard-pdf", () => {
   describe("findPageBreakCandidates", () => {

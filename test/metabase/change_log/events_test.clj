@@ -348,6 +348,7 @@
   "The models we do not want tracked. [[tracked-models-test]] checks that none has a change-log spec. A new model
   goes here, or in [[tracked-models]] when a reader of the change log needs its changes."
   #{:model/Action
+    :model/ActionTest
     :model/AgentApiCallLog
     :model/AiUsageLog
     :model/AnalysisFinding
@@ -383,6 +384,7 @@
     :model/DashboardCardSeries
     :model/DashboardTab
     :model/DataApp
+    :model/DataAppAction
     :model/DatabaseRouter
     :model/DataComplexityScore
     :model/DataPermissions
@@ -413,6 +415,9 @@
     :model/McpSessionLog
     :model/McpToolCallLog
     :model/Measure
+    :model/MeasureTest
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/Metabot
     :model/MetabotConversation
     :model/MetabotFeedback
@@ -422,6 +427,7 @@
     :model/MetabotMessage
     :model/MetabotPermissions
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
     :model/MetabotToolCall
     :model/MetabotUsedTable
@@ -435,6 +441,7 @@
     :model/OAuthRefreshToken
     :model/OsiAiContext
     :model/ParameterCard
+    :model/PermissionPreviewSession
     :model/Permissions
     :model/PermissionsRevision
     :model/PersistedInfo
@@ -478,6 +485,7 @@
     :model/TableUserSettings
     :model/TaskHistory
     :model/TaskRun
+    :model/TestFixture
     :model/TestSuite
     :model/TestSuiteMember
     :model/TestSuiteRun

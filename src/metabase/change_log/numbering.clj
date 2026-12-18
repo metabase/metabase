@@ -9,9 +9,10 @@
    [metabase.app-db.core :as mdb]
    [metabase.change-log.db :as change-log.db]
    [metabase.global-system.system :as system]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -39,7 +40,7 @@
         (cluster-lock/with-cluster-lock ::number-entries
           (let [ids (change-log.db/unnumbered-ids batch-size)]
             (when (seq ids)
-              (let [start (max (* 1000 (System/currentTimeMillis))
+              (let [start (max (* 1000 (u/now-epoch-ms))
                                (inc (or (change-log.db/highest-position) 0)))]
                 (doseq [statement-ids (partition-all size ids)]
                   (change-log.db/set-positions! statement-ids start (first ids)))))
@@ -47,7 +48,7 @@
       0)))
 
 ;; The numbering of this node: `{:executor ..., :awake-until ...}`. `:awake-until` is an atom that holds when the
-;; numbering goes to sleep, in milliseconds since the epoch.
+;; numbering goes to sleep, as a [[u/deadline-in]] deadline, or nil before the first wake.
 (def ^:private numbering-component
   (system/mutable-component-handle ::numbering (constantly nil)))
 
@@ -55,7 +56,7 @@
   "What the executor runs every 5 seconds. It numbers the entries, unless the numbering is asleep."
   [awake-until]
   (try
-    (when (< (System/currentTimeMillis) @awake-until)
+    (when-not (u/deadline-passed? @awake-until)
       ;; A full batch means that more entries may wait, as after the delete of a large database.
       (while (and (not (.isInterrupted (Thread/currentThread)))
                   (= batch-size (number-entries!)))))
@@ -63,13 +64,9 @@
       (log/warn e "Could not number the change log entries."))))
 
 (defn- start-numbering []
-  (let [awake-until (atom 0)]
+  (let [awake-until (atom nil)]
     {:awake-until awake-until
-     :executor    (doto (Executors/newSingleThreadScheduledExecutor
-                         (reify ThreadFactory
-                           (newThread [_ r]
-                             (doto (Thread. r "change-log-numbering")
-                               (.setDaemon true)))))
+     :executor    (doto (Executors/newSingleThreadScheduledExecutor (u/thread-factory "change-log-numbering"))
                     (.scheduleWithFixedDelay ^Runnable #(number-while-awake! awake-until)
                                              (long interval-ms) (long interval-ms) TimeUnit/MILLISECONDS))}))
 
@@ -84,7 +81,7 @@
   []
   (try
     (let [{:keys [awake-until]} (system/ensure-started! numbering-component start-numbering stop-numbering)]
-      (reset! awake-until (+ (System/currentTimeMillis) awake-ms)))
+      (reset! awake-until (u/deadline-in awake-ms)))
     (catch Exception e
       (log/debug e "Could not wake the change log numbering.")))
   nil)

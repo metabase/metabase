@@ -30,8 +30,12 @@
 (defmulti have-select-privilege?
   "Check if we have SELECT privileges for given `table`.
 
+  Pass `:reuse-connection? true` to the default implementation only after closing all listing result sets.
+  Pass `:probe-abort-error` a function of the exception and a flag that is true if only cleanup failed.
+  Return an exception to abort discovery or nil to use the default handling.
   Default impl is in [[metabase.driver.sql-jdbc.sync.describe-database]]."
-  {:added "0.37.1" :arglists '([driver ^java.sql.Connection connection ^String table-schema ^String table-name])}
+  {:added    "0.37.1"
+   :arglists '([driver ^java.sql.Connection connection ^String table-schema ^String table-name & options])}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
@@ -103,9 +107,17 @@
   [_driver _jdbc-spec]
   nil)
 
+(defn nested-field-source?
+  "Whether `field`, a Field's metadata from the warehouse, has a base type deriving from `:type/JSON`: the columns
+  that [[describe-nested-field-columns]] can unfold."
+  [field]
+  (isa? (:base-type field) :type/JSON))
+
 (defmulti describe-nested-field-columns
   "Return information about the nestable columns in a `table`. Required for drivers that support
-  `:nested-field-columns`. Results should be a set of `:metabase.sync.schema/table-metadata-field`, or nil."
+  `:nested-field-columns`. Results should be a set of `:metabase.sync.schema/table-metadata-field`, or nil.
+
+  Sync calls this only for a table whose field metadata has a column for which [[nested-field-source?]] is true."
   {:added "0.43.0", :arglists '([driver database table])}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
@@ -127,7 +139,10 @@
 
    Either:
    (1) role is null, corresponding to the privileges of the DB connection's current user
-   (2) role is not null, corresponding to the privileges of the role"
+   (2) role is not null, corresponding to the privileges of the role
+
+   An implementation may honor the option `:timeout-seconds`, the longest that each statement it sends may run; the
+   Postgres, SQL Server and Oracle implementations do."
   {:added "0.49.0" :arglists '([driver conn-spec & args])}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)

@@ -9,7 +9,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
-  (:import [java.io Reader]))
+  (:import (java.io Reader)))
 
 (set! *warn-on-reflection* true)
 

@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.cache-test
+(ns metabase.query-processor.middleware.cache-test
   "Tests for the Query Processor cache."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.cache-test]}}}}}}
   (:require
@@ -15,10 +15,12 @@
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.query :as query]
+   [metabase.query-processor.middleware.add-remaps :as qp.add-remaps]
    [metabase.query-processor.middleware.cache :as cache]
    [metabase.query-processor.middleware.cache-backend.db :as backend.db]
    [metabase.query-processor.middleware.cache-backend.interface :as i]
@@ -457,6 +459,17 @@
       (is (= :not-cached
              (run-query {:cache-strategy nil}))))))
 
+(deftest cache-skip-warn-log-test
+  (testing "when results are too large to cache, a WARN-level log is emitted (not just INFO)"
+    (with-mock-cache! [save-chan]
+      (mt/with-log-messages-for-level [messages [metabase.query-processor.middleware.cache.impl :warn]]
+        (mt/with-temporary-setting-values [query-caching-max-kb 0]
+          (run-query)
+          (mt/wait-for-result save-chan))
+        (is (some #(re-find #"(?i)too large" (str (:message %)))
+                  (messages))
+            "Expected a WARN-level log message when results exceed cache size limit")))))
+
 (deftest max-kb-test
   (testing "check that `query-caching-max-kb` is respected and queries aren't cached if they're past the threshold"
     (with-mock-cache! [save-chan]
@@ -566,7 +579,7 @@
                    :status        :completed}
                   result)))))))
 
-(deftest array-query-can-be-cached-test
+(deftest ^:mb/driver-tests array-query-can-be-cached-test
   (mt/test-drivers (disj (mt/normal-drivers-with-feature :test/arrays)
                          ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
                          #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
@@ -597,7 +610,7 @@
             (is (= (dissoc original-result :cache/details)
                    (dissoc cached-result :cache/details)))))))))
 
-(deftest postgres-domain-can-be-cached-test
+(deftest ^:mb/driver-tests postgres-domain-can-be-cached-test
   ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
   #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
   (mt/test-driver :postgres
@@ -670,7 +683,14 @@
 
 (deftest e2e-test-2
   (testing "Cached results don't impact average execution time"
-    (let [save-execution-metadata-count       (atom 0)
+    (let [query                               (assoc (mt/mbql-query venues {:order-by [[:asc $id]] :limit 42})
+                                                     :cache-strategy (assoc (ttl-strategy) :multiplier 5000))
+          q-hash                              (qp.util/query-hash query)
+          ;; other tests' queued QueryExecutions can be saved by the batch-processing thread while this test runs, and
+          ;; with-redefs is global, so count only the calls for this test's query
+          this-query?                         (fn [^bytes query-hash]
+                                                (and query-hash (java.util.Arrays/equals query-hash ^bytes q-hash)))
+          save-execution-metadata-count       (atom 0)
           update-avg-execution-count          (atom 0)
           called-promise                      (promise)
           save-execution-metadata-original    (mt/original-fn #'process-userland-query/save-execution-metadata!*)
@@ -680,33 +700,33 @@
       ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
       (with-redefs [process-userland-query/save-execution-metadata!*          (fn [query-executions]
-                                                                                (swap! save-execution-metadata-count inc)
-                                                                                (save-execution-metadata-original query-executions)
-                                                                                (deliver called-promise true))
+                                                                                (let [ours? (some (comp this-query? :hash) query-executions)]
+                                                                                  (when ours?
+                                                                                    (swap! save-execution-metadata-count inc))
+                                                                                  (save-execution-metadata-original query-executions)
+                                                                                  (when ours?
+                                                                                    (deliver called-promise true))))
                     query/save-queries-and-update-average-execution-times! (fn [entries]
-                                                                             (swap! update-avg-execution-count + (count entries))
+                                                                             (swap! update-avg-execution-count + (count (filter (comp this-query? :query-hash) entries)))
                                                                              (save-query-update-avg-time-original entries))]
-        (let [query  (assoc (mt/mbql-query venues {:order-by [[:asc $id]] :limit 42})
-                            :cache-strategy (assoc (ttl-strategy) :multiplier 5000))
-              q-hash (qp.util/query-hash query)]
-          (with-mock-cache! [save-chan]
-            (t2/delete! :model/Query :query_hash q-hash)
-            (is (not (:cached (qp/process-query (qp/userland-query query)))))
-            (a/alts!! [save-chan (a/timeout 200)]) ;; wait-for-result closes the channel
-            (u/deref-with-timeout called-promise 500)
-            (is (= 1 @save-execution-metadata-count))
-            (is (= 1 @update-avg-execution-count))
-            (let [avg-execution-time (query/average-execution-time-ms q-hash)]
-              (is (pos? avg-execution-time))
-              ;; rerun query getting cached results
-              (is (=? {:cached ZonedDateTime}
-                      (qp/process-query (qp/userland-query query))))
-              (mt/wait-for-result save-chan)
-              (is (= 2 @save-execution-metadata-count)
-                  "Saving execution times of a cache lookup")
-              (is (= 1 @update-avg-execution-count)
-                  "Cached query execution should not update average query duration")
-              (is (= avg-execution-time (query/average-execution-time-ms q-hash))))))))))
+        (with-mock-cache! [save-chan]
+          (t2/delete! :model/Query :query_hash q-hash)
+          (is (not (:cached (qp/process-query (qp/userland-query query)))))
+          (a/alts!! [save-chan (a/timeout 200)]) ;; wait-for-result closes the channel
+          (u/deref-with-timeout called-promise 500)
+          (is (= 1 @save-execution-metadata-count))
+          (is (= 1 @update-avg-execution-count))
+          (let [avg-execution-time (query/average-execution-time-ms q-hash)]
+            (is (pos? avg-execution-time))
+            ;; rerun query getting cached results
+            (is (=? {:cached ZonedDateTime}
+                    (qp/process-query (qp/userland-query query))))
+            (mt/wait-for-result save-chan)
+            (is (= 2 @save-execution-metadata-count)
+                "Saving execution times of a cache lookup")
+            (is (= 1 @update-avg-execution-count)
+                "Cached query execution should not update average query duration")
+            (is (= avg-execution-time (query/average-execution-time-ms q-hash)))))))))
 
 (def ^:private expected-inner-metadata
   (for [name ["ID"
@@ -964,7 +984,7 @@
                                      (repeat 10000 [1]))))))
     (testing "Make sure we don't block somewhere if we decide not to save results"
       (is (= 10000 (count (transduce identity
-                                     (#'cache/save-results-xform (System/currentTimeMillis) {} (byte 0) (ttl-strategy) conj)
+                                     (#'cache/save-results-xform (u/start-timer) {} (byte 0) (ttl-strategy) conj)
                                      (repeat 10000 [1]))))))
     (testing "Make sure we properly handle situations where we abort serialization (e.g. due to result being too big)"
       (let [max-bytes (* (metabase.cache.core/query-caching-max-kb) 1024)]
@@ -1033,6 +1053,35 @@
                            :data          {:rows [[1000]]}}
                           result))
                   (is (nil? (get-in result [:data :native_form]))))))))))))
+
+(deftest cached-results-strip-remap-dictionaries-test
+  (testing "Cached results don't carry the remap dictionaries, even from an entry cached before they were stripped"
+    (let [mp    (-> (mt/metadata-provider)
+                    (lib.tu/remap-metadata-provider (mt/id :venues :category_id) {4 "Foo", 11 "Bar"})
+                    (lib.tu/remap-metadata-provider (mt/id :venues :price) (mt/id :categories :name)))
+          field #(lib.metadata/field mp (mt/id :venues %))
+          query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                    (lib/with-fields [(field :id) (field :category_id) (field :price)])
+                    (lib/order-by (field :id))
+                    (lib/limit 2)
+                    (assoc :cache-strategy (ttl-strategy)))]
+      (with-mock-cache! [save-chan]
+        (letfn [(remap-keys [result]
+                  (->> (tree-seq coll? seq result)
+                       (filter map?)
+                       (mapcat keys)
+                       (filter #{:lib/internal-remap :lib/external-remap})))]
+          (testing "Populate the cache with results that still carry the dictionaries"
+            (mt/with-dynamic-fn-redefs [qp.add-remaps/strip-remap-dictionaries (fn [_query rff] rff)]
+              (is (= #{:lib/internal-remap :lib/external-remap}
+                     (set (remap-keys (qp/process-query query))))))
+            (mt/wait-for-result save-chan))
+          (let [result (qp/process-query query)]
+            (is (=? {:cache/details {:cached true}
+                     :data          {:rows [[1 4 3 "Foo"]
+                                            [2 11 2 "Bar"]]}}
+                    result))
+            (is (empty? (remap-keys result)))))))))
 
 (deftest ^:parallel cached-results-rff-preserves-fresh-accumulator-test
   (testing "On cache hit, the rff chain's accumulator (with any modifications from middlewares
