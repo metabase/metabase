@@ -2,6 +2,7 @@
   "/api/notification endpoints"
   (:require
    [clojure.data :refer [diff]]
+   [clojure.string :as str]
    [malli.error :as me]
    [medley.core :as m]
    [metabase.api.common :as api]
@@ -156,6 +157,41 @@
       (throw (ex-info (tru "Dashboard notifications cannot have a custom template.") {:status-code 400})))
     (when (some #(not= :notification-subscription/cron (some-> (:type %) keyword)) subscriptions)
       (throw (ex-info (tru "Dashboard notifications can only have cron subscriptions.") {:status-code 400})))))
+
+(defn- recipient-type [recipient] (some-> (:type recipient) keyword))
+
+(defn- recipient-fits-handler?
+  "Whether `recipient` has a shape the handler of `channel-type` sends to: an email handler takes users and email
+  addresses (and groups and templates, which the dashboard checks reject on their own), a Slack handler only names."
+  [channel-type recipient]
+  (let [{:keys [value channel_id]} (:details recipient)]
+    (case channel-type
+      :channel/email (case (recipient-type recipient)
+                       :notification-recipient/raw-value (and (u/email? value) (nil? channel_id))
+                       true)
+      :channel/slack (and (= :notification-recipient/raw-value (recipient-type recipient))
+                          (not (str/blank? value)))
+      true)))
+
+(defn- check-handler-channels!
+  "Throw a 400 if a handler of `handlers` names a channel that does not exist, or one of another type than its
+  `channel_type`, or has a recipient its channel type does not send to. Only recipients without an id are shape-checked,
+  so that an update can echo the rows it has."
+  [handlers]
+  (let [channel-ids   (into [] (comp (keep :channel_id) (distinct)) handlers)
+        channel-types (if (seq channel-ids) (notification.db/channel-types-by-id channel-ids) {})]
+    (doseq [{:keys [channel_id channel recipients] :as handler} handlers
+            :let [channel-type (handler-type handler)]]
+      (when (and channel_id (not (contains? channel-types channel_id)))
+        (throw (ex-info (tru "Channel {0} does not exist." channel_id) {:status-code 400})))
+      (doseq [other-type [(when channel_id (get channel-types channel_id))
+                          (some-> (:type channel) keyword)]
+              :when (and other-type (not= other-type channel-type))]
+        (throw (ex-info (tru "A {0} handler cannot send through a {1} channel." (name channel-type) (name other-type))
+                        {:status-code 400})))
+      (when-not (every? (partial recipient-fits-handler? channel-type) (remove :id recipients))
+        (throw (ex-info (tru "A {0} handler has a recipient of the wrong kind." (name channel-type))
+                        {:status-code 400}))))))
 
 (defn- check-no-system-event-subscriptions!
   "Throw a 400 if the card or dashboard notification `body` has a system-event subscription."
@@ -335,6 +371,7 @@
   [notification-info :- ::CreateNotificationParams]
   (check-request-shape ::CreateNotificationParams notification-info)
   (check-handler-templates! (:handlers notification-info))
+  (check-handler-channels! (:handlers notification-info))
   (check-dashboard-notification! notification-info)
   (check-notification-shape! notification-info)
   (api/create-check :model/Notification notification-info)
@@ -418,6 +455,7 @@
     (check-payload-type-unchanged! body existing-notification)
     (api/update-check existing-notification body)
     (check-handler-templates! (:handlers body) (:handlers existing-notification))
+    (check-handler-channels! (:handlers body))
     (check-dashboard-notification! (assoc body :payload_type (:payload_type existing-notification)))
     (check-notification-shape! (assoc body :payload_type (:payload_type existing-notification)))
     (check-dashboard-id-unchanged! body existing-notification)
@@ -475,6 +513,7 @@
   [_route _query body :- ::CreateNotificationParams request]
   (check-handler-templates! (:handlers body))
   (check-inline-channels! (:handlers body))
+  (check-handler-channels! (:handlers body))
   (check-dashboard-notification! body)
   (check-notification-shape! body)
   (api/create-check :model/Notification body)
