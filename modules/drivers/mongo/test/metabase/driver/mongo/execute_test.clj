@@ -4,6 +4,7 @@
   (:require
    [clojure.core.async :as a]
    [clojure.test :refer :all]
+   [metabase.driver.mongo.connection :as mongo.connection]
    [metabase.driver.mongo.conversion :as mongo.conversion]
    [metabase.driver.mongo.execute :as mongo.execute]
    [metabase.query-processor.middleware.cache.impl :as middleware.cache.impl]
@@ -12,7 +13,9 @@
    [metabase.server.streaming-response :as streaming-response]
    [metabase.test :as mt])
   (:import
-   (java.util NoSuchElementException)))
+   (com.mongodb.client ClientSession MongoClient)
+   (java.util NoSuchElementException)
+   (org.bson BsonBoolean BsonDocument)))
 
 (set! *warn-on-reflection* true)
 
@@ -67,32 +70,57 @@
                     :columns ["_id" "name" "last_login" "alias"]}
                    (mt/rows+column-names (qp/process-query query))))))))))
 
+(defn- running-on-server?
+  "Whether the server has an operation in progress for `session`."
+  [^MongoClient client ^ClientSession session]
+  (let [lsid (.. session getServerSession getIdentifier (get "id"))
+        cmd  (doto (BsonDocument. "currentOp" BsonBoolean/TRUE)
+               (.append "lsid.id" lsid))]
+    (boolean (seq (.getList (.runCommand (.getDatabase client "admin") cmd) "inprog" Object)))))
+
+(defn- cancel-when-running
+  "Wait for `started` to hold the client and session of the query, wait until the server is running it, then cancel
+  it through `canceled-chan`. Give up once `done` is realized."
+  [started done canceled-chan]
+  (future
+    (when-let [[client session] (deref started 60000 nil)]
+      (loop []
+        (cond
+          (realized? done)                    nil
+          (running-on-server? client session) (a/>!! canceled-chan ::streaming-response/request-canceled)
+          :else                               (do (Thread/sleep 10) (recur)))))))
+
 (deftest ^:parallel kill-an-in-flight-query-test
-  (mt/test-driver
-    :mongo
-    (mt/dataset
-      test-data
-      ;; Dummy query execution here. If the dataset was not initialized before running this test, the timing gets out of
-      ;; sync and test fails. I suspect dataset initialization happens after (or while) the future is executed.
-      ;; To overcome that next line is executed - and dataset initialization forced - before the test code runs.
-      (mt/run-mbql-query people {:limit 10})
-      (let [canceled-chan (a/chan)]
-        (binding [qp.pipeline/*canceled-chan* canceled-chan]
-          (let [query (mt/mbql-query orders
-                        {:aggregation [[:sum $total]],
-                         :breakout [!month.created_at],
-                         :order-by [[:asc !month.created_at]],
-                         :joins [{:alias "People_User",
-                                  :strategy :left-join,
-                                  :condition
-                                  [:!= $user_id &People_User.people.id],
-                                  :source-table $$people}]})]
-            (future (Thread/sleep 500)
-                    (a/>!! canceled-chan ::streaming-response/request-canceled))
-            (testing "Cancel signal kills the in progress query"
+  (mt/test-driver :mongo
+    (mt/dataset test-data
+      ;; Cancel only once the aggregate is running on the server. A cancel that comes sooner is taken by the
+      ;; pipeline's own `canceled?` check, so the query returns nil without reaching Mongo, or it kills the session
+      ;; before the aggregate is sent, and the aggregate then runs to completion.
+      (let [canceled-chan (a/promise-chan)
+            started       (promise)
+            done          (promise)
+            aggregate     @#'mongo.execute/*aggregate*
+            query         (mt/mbql-query orders
+                            {:aggregation [[:sum $total]],
+                             :breakout    [!month.created_at],
+                             :order-by    [[:asc !month.created_at]],
+                             :joins       [{:alias        "People_User",
+                                            :strategy     :left-join,
+                                            :condition    [:!= $user_id &People_User.people.id],
+                                            :source-table $$people}]})]
+        (cancel-when-running started done canceled-chan)
+        (binding [qp.pipeline/*canceled-chan* canceled-chan
+                  mongo.execute/*aggregate*   (fn [db coll session stages timeout-ms]
+                                                (let [result (aggregate db coll session stages timeout-ms)]
+                                                  (deliver started [mongo.connection/*mongo-client* session])
+                                                  result))]
+          (testing "Cancel signal kills the in progress query"
+            (try
               (is (thrown-with-msg? Throwable
                                     #"Command.*failed.*11601"
-                                    (qp/process-query query))))))))))
+                                    (qp/process-query query)))
+              (finally
+                (deliver done true)))))))))
 
 (deftest ^:synchronized question-base-on-native-model-cache-test
   (testing "Question based on native model is cacheable (#43901)"
