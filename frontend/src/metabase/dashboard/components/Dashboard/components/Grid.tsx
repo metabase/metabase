@@ -1,12 +1,13 @@
-import { useCallback, useMemo } from "react";
-import { t } from "ttag";
+import { useCallback, useEffect, useMemo } from "react";
 
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
 } from "metabase/current-user";
+import { getSketchTabCards } from "metabase/dashboard/dashboard-sketch";
+import { useDashboardSketch } from "metabase/dashboard/hooks/use-dashboard-sketch";
+import { getDashboardSketchTabId } from "metabase/dashboard/selectors";
 import { useSelector } from "metabase/redux";
-import { Loader } from "metabase/ui";
 import type { DashboardCard } from "metabase-types/api";
 
 import { useDashboardContext } from "../../../context";
@@ -73,13 +74,39 @@ export const Grid = ({
 
   const isEmpty = !dashboardHasCards || (dashboardHasCards && !tabHasCards);
 
-  if (!dashboard) {
-    return <DashboardGridSkeleton dashboardId={dashboardId} />;
-  }
+  // A refetch of a dashboard that's already open keeps its cards on screen,
+  // but shouldn't flash the empty state while it might be gaining cards.
+  const isRefetchingWhileEmpty = isLoadingWithoutCards && isEmpty;
+  const isLoading = !dashboard || isRefetchingWhileEmpty;
 
-  // Only a refetch of a dashboard that's already open gets here.
-  if (isLoadingWithoutCards) {
-    return <Loader size="lg" label={t`Loading…`} />;
+  const { sketch, rememberSketch } = useDashboardSketch(dashboardId);
+  const sketchTabId = useSelector((state) =>
+    sketch && dashboardId != null
+      ? getDashboardSketchTabId(state, dashboardId, sketch)
+      : null,
+  );
+  const sketchCards = useMemo(
+    () => (sketch ? getSketchTabCards(sketch, sketchTabId) : []),
+    [sketch, sketchTabId],
+  );
+
+  useEffect(() => {
+    if (!isLoading && !isEditing) {
+      rememberSketch();
+    }
+  }, [isLoading, isEditing, rememberSketch]);
+
+  // Swapped for the real grid at once, rather than revealed: the cards land
+  // where their skeletons were, and each reveals itself when its query is done
+  const gridSkeleton = (
+    <DashboardGridSkeleton
+      cards={sketchCards}
+      isFixedWidth={sketch?.isFixedWidth ?? true}
+    />
+  );
+
+  if (isLoading) {
+    return gridSkeleton;
   }
 
   if (isEmpty) {
@@ -96,18 +123,16 @@ export const Grid = ({
       );
     }
 
-    if (dashboardHasCards && !tabHasCards) {
-      return isEditableDashboard ? (
-        <DashboardEmptyState
-          canCreateQuestions={canCreateQuestions}
-          addQuestion={handleAddQuestion}
-          isDashboardEmpty={false}
-          isEditing={isEditing}
-        />
-      ) : (
-        <DashboardEmptyStateWithoutAddPrompt isDashboardEmpty={false} />
-      );
-    }
+    return isEditableDashboard ? (
+      <DashboardEmptyState
+        canCreateQuestions={canCreateQuestions}
+        addQuestion={handleAddQuestion}
+        isDashboardEmpty={false}
+        isEditing={isEditing}
+      />
+    ) : (
+      <DashboardEmptyStateWithoutAddPrompt isDashboardEmpty={false} />
+    );
   }
 
   return (
@@ -116,6 +141,7 @@ export const Grid = ({
       className={className}
       style={style}
       p={p}
+      sizingPlaceholder={gridSkeleton}
     />
   );
 };

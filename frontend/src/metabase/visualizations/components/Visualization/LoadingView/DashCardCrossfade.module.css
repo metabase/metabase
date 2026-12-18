@@ -1,0 +1,13 @@
+/* The card's body fills the card below its caption, so its skeleton and
+   content do too */
+.root {
+  flex: 1 1 0;
+}
+
+.chart {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
