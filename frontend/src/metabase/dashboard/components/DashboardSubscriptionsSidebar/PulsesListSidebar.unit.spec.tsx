@@ -111,6 +111,15 @@ describe("PulsesListSidebar", () => {
     expect(screen.getByText("Sent to #sales Monday at 9:00 AM")).toBeVisible();
   });
 
+  it("describes a schedule the schedule form can't show in words", () => {
+    setup({
+      handler: createMockNotificationDashboardHandlerEmail(),
+      cron: "0 0/5 * * * ? *",
+    });
+
+    expect(screen.getByText("Emailed every 5 minutes")).toBeVisible();
+  });
+
   it("opens the edit form of an email subscription whose channel is not configured", async () => {
     const { pulse, editPulse } = setup({
       handler: createMockNotificationDashboardHandlerEmail(),
@@ -121,7 +130,7 @@ describe("PulsesListSidebar", () => {
     await userEvent.click(screen.getByText("Emailed daily at 8:00 AM"));
 
     expect(editPulse).toHaveBeenCalledTimes(1);
-    expect(editPulse).toHaveBeenCalledWith(pulse, "email");
+    expect(editPulse).toHaveBeenCalledWith(pulse, pulse.handlers[0]);
   });
 
   it("does not open an edit form for a channel the form input leaves out", async () => {

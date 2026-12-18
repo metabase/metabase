@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import _ from "underscore";
 
 import { renderWithProviders, screen } from "__support__/ui";
 import type { DashboardNotificationListItem } from "metabase/notifications/types";
@@ -128,6 +129,16 @@ describe("DashboardNotificationCard", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a Slack channel whose recipients the server stripped", () => {
+    setup({
+      listItem: getListItem({
+        handlers: [_.omit(createMockNotificationHandlerSlack(), "recipients")],
+      }),
+    });
+
+    expect(screen.getByText("Slack’d daily at 8:00 AM")).toBeInTheDocument();
+  });
+
   it.each([
     ["0 0 * * * ? *", "Emailed hourly"],
     ["0 0 8 ? * 2 *", "Emailed Monday at 8:00 AM"],
@@ -196,6 +207,29 @@ describe("DashboardNotificationCard", () => {
 
     expect(onArchive).toHaveBeenCalledWith(listItem);
     expect(onUnsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("unsubscribes the creator when others hidden from them receive it too", async () => {
+    const listItem = getListItem({ handlers: [getEmailHandler([CREATOR.id])] });
+    const { onUnsubscribe, onArchive } = setup({
+      listItem: {
+        ...listItem,
+        item: {
+          ...listItem.item,
+          caller_is_recipient: true,
+          has_other_recipients: true,
+        },
+      },
+    });
+
+    const action = screen.getByLabelText("close icon");
+    await userEvent.hover(action);
+    expect(await screen.findByText("Unsubscribe")).toBeInTheDocument();
+    expect(screen.queryByText("Delete")).not.toBeInTheDocument();
+
+    await userEvent.click(action);
+    expect(onUnsubscribe).toHaveBeenCalledTimes(1);
+    expect(onArchive).not.toHaveBeenCalled();
   });
 
   it("offers no action when not editable", () => {

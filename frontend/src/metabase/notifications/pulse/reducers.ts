@@ -1,15 +1,11 @@
 import { handleActions } from "redux-actions";
 
 import type { DashboardSubscriptionDraft } from "metabase/notifications/dashboard-subscription";
-import type {
-  ChannelApiResponse,
-  DashboardSubscription,
-} from "metabase-types/api";
+import type { ChannelApiResponse } from "metabase-types/api";
 
 import {
   CANCEL_EDITING_PULSE,
   FETCH_PULSE_FORM_INPUT,
-  FETCH_PULSE_LIST_BY_DASHBOARD_ID,
   SAVE_EDITING_PULSE,
   SET_EDITING_PULSE,
   UPDATE_EDITING_PULSE,
@@ -47,17 +43,4 @@ export const formInput = handleActions(
   },
   // Unjustified type cast. FIXME
   {} as ChannelApiResponse,
-);
-
-export const pulseList = handleActions(
-  {
-    [FETCH_PULSE_LIST_BY_DASHBOARD_ID]: {
-      next: (
-        _state: DashboardSubscription[],
-        { payload }: { payload: DashboardSubscription[] },
-      ) => payload,
-    },
-  },
-  // Unjustified type cast. FIXME
-  [] as DashboardSubscription[],
 );

@@ -139,18 +139,18 @@ export type NotificationChannelType =
 
 export type NotificationHandlerEmail = {
   channel_type: "channel/email";
-  recipients: NotificationRecipient[];
+  recipients?: NotificationRecipient[];
 } & NotificationHandlerBase;
 
 export type NotificationHandlerSlack = {
   channel_type: "channel/slack";
-  recipients: NotificationRecipientRawValue[];
+  recipients?: NotificationRecipientRawValue[];
 } & NotificationHandlerBase;
 
 export type NotificationHandlerHttp = {
   channel_id: number;
   channel_type: "channel/http";
-  recipients: NotificationRecipient[];
+  recipients?: NotificationRecipient[];
 } & NotificationHandlerBase;
 
 export type NotificationHandler =
@@ -160,7 +160,7 @@ export type NotificationHandler =
 
 export type NotificationDashboardHandlerEmail = {
   channel_type: "channel/email";
-  recipients: (NotificationRecipientUser | NotificationRecipientRawValue)[];
+  recipients?: (NotificationRecipientUser | NotificationRecipientRawValue)[];
 } & NotificationHandlerBase;
 
 // dashboard notifications take no group recipients and no http handlers
@@ -241,6 +241,10 @@ type NotificationCommon<THandler extends NotificationHandler> = {
 
   creator_id: UserId;
   creator: UserInfo;
+
+  // on /api/notification reads, counting recipients hidden from the caller
+  caller_is_recipient?: boolean;
+  has_other_recipients?: boolean;
 
   updated_at?: string;
   created_at?: string;

@@ -288,3 +288,49 @@
           (sandboxed
            (mt/user-http-request :rasta :put 200 url (dissoc (mt/user-http-request :rasta :get 200 url) :creator_id)))
           (is (= original (stored-recipients id))))))))
+
+(defn- recipient-flags [notification]
+  (select-keys notification [:caller_is_recipient :has_other_recipients]))
+
+(deftest caller-with-hidden-co-recipients-has-other-recipients-test
+  (notification.tu/with-dashboard-notification
+    [notification {:notification  {:creator_id (mt/user->id :rasta)}
+                   :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ?"}]
+                   :handlers      [{:channel_type :channel/email
+                                    :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                                   {:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}]
+    (testing "a sandboxed creator who sees only themselves still learns that someone else gets it"
+      (sandboxed
+       (let [url (str "notification/" (:id notification))]
+         (doseq [fetched (conj (fetched-by :rasta notification)
+                               (mt/user-http-request :rasta :put 200 url (dissoc (mt/user-http-request :rasta :get 200 url) :creator_id)))]
+           (is (= #{(mt/user->id :rasta)} (:users (handler-recipients fetched))))
+           (is (= {:caller_is_recipient true :has_other_recipients true}
+                  (recipient-flags fetched)))))))))
+
+(deftest caller-who-cannot-read-the-dashboard-has-other-recipients-test
+  (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+    (notification.tu/with-dashboard-notification
+      [notification {:dashboard    {:collection_id coll-id}
+                     :card         {:collection_id coll-id}
+                     :notification {:creator_id (mt/user->id :rasta)}
+                     :handlers     [{:channel_type :channel/slack
+                                     :recipients   [{:type :notification-recipient/raw-value :details {:value "#general"}}]}]}]
+      (testing "a creator whose recipients are stripped still learns that the Slack channel gets it"
+        (doseq [fetched (fetched-by :rasta notification)]
+          (is (every? #(not (contains? % :recipients)) (:handlers fetched)))
+          (is (= {:caller_is_recipient false :has_other_recipients true}
+                 (recipient-flags fetched))))))))
+
+(deftest sole-recipient-has-no-other-recipients-test
+  (notification.tu/with-dashboard-notification
+    [notification {:notification {:creator_id (mt/user->id :rasta)}
+                   :handlers     [{:channel_type :channel/email
+                                   :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}]
+    (testing "a creator who is the only recipient"
+      (doseq [fetched (fetched-by :rasta notification)]
+        (is (= {:caller_is_recipient true :has_other_recipients false}
+               (recipient-flags fetched)))))
+    (testing "the flags are the caller's: for a superuser who is not a recipient, rasta is another recipient"
+      (is (= {:caller_is_recipient false :has_other_recipients true}
+             (recipient-flags (mt/user-http-request :crowberto :get 200 (str "notification/" (:id notification)))))))))

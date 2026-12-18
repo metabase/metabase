@@ -201,6 +201,12 @@ const getRecipientIdentity = (recipient: NotificationRecipient) => {
 };
 
 export const canArchive = (item: Notification, user: User) => {
+  const isCreator = item.creator?.id === user.id;
+  const { caller_is_recipient, has_other_recipients } = item;
+  if (caller_is_recipient != null && has_other_recipients != null) {
+    return isCreator && (!caller_is_recipient || !has_other_recipients);
+  }
+
   const recipients = item.handlers.flatMap((channel) => {
     if (channel.recipients) {
       return channel.recipients.map(getRecipientIdentity);
@@ -209,7 +215,6 @@ export const canArchive = (item: Notification, user: User) => {
     }
   });
 
-  const isCreator = item.creator?.id === user.id;
   const isSubscribed = recipients.includes(user.id);
   const isOnlyRecipient = recipients.length === 1;
 

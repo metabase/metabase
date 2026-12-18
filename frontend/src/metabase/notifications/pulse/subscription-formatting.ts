@@ -11,6 +11,7 @@ import {
   deserializeStringParameterValue,
   deserializeTemporalUnitParameterValue,
 } from "metabase/querying/parameters/utils/parsing";
+import { getScheduleExplanation } from "metabase/utils/cron";
 import { conjunct } from "metabase/utils/formatting";
 import MetabaseSettings from "metabase/utils/settings";
 import { formatFrame } from "metabase/utils/time-dayjs";
@@ -123,10 +124,24 @@ export function formatSubscriptionDelivery(
   if (schedule.type === "unset") {
     return t`Schedule not set`;
   }
-  const when = formatScheduleInSentence(schedule);
+  return formatDelivery(handler, formatScheduleInSentence(schedule));
+}
+
+/**
+ * How and when a subscription on a cron the schedule form can't show sends,
+ * like "Emailed every 5 minutes".
+ */
+export function formatSubscriptionCronDelivery(
+  handler: NotificationHandler,
+  cron: string,
+): string {
+  return formatDelivery(handler, getScheduleExplanation(cron) ?? cron);
+}
+
+function formatDelivery(handler: NotificationHandler, when: string): string {
   const slackChannel =
     handler.channel_type === "channel/slack"
-      ? handler.recipients[0]?.details.value
+      ? handler.recipients?.[0]?.details.value
       : undefined;
   return match(handler.channel_type)
     .with(

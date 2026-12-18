@@ -117,7 +117,7 @@ const getHandlerMessage = (
     return schedule ? t`Emailed ${schedule}` : t`Emailed`;
   }
 
-  const channels = handler.recipients
+  const channels = (handler.recipients ?? [])
     .map((recipient) => recipient.details.value)
     .join(", ");
 

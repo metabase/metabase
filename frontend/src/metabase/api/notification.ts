@@ -151,12 +151,12 @@ export const notificationApi = Api.injectEndpoints({
         body,
       }),
       invalidatesTags: (_result, error, { notification_ids }) =>
-        invalidateTags(
-          error,
-          provideAdminNotificationListTags(
+        invalidateTags(error, [
+          listTag("notification"),
+          ...provideAdminNotificationListTags(
             notification_ids.map((id) => ({ id })),
           ),
-        ),
+        ]),
     }),
     adminNotificationDetail: builder.query<
       AdminNotificationDetail,
@@ -178,6 +178,8 @@ export const notificationApi = Api.injectEndpoints({
         url: "/api/notification/unsubscribe",
         body,
       }),
+      invalidatesTags: (_result, error) =>
+        invalidateTags(error, [listTag("notification")]),
     }),
     undoUnsubscribeFromNotificationByEmail: builder.mutation<
       UndoUnsubscribeResponse,
@@ -188,6 +190,8 @@ export const notificationApi = Api.injectEndpoints({
         url: "/api/notification/unsubscribe/undo",
         body,
       }),
+      invalidatesTags: (_result, error) =>
+        invalidateTags(error, [listTag("notification")]),
     }),
   }),
 });

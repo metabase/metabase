@@ -27,6 +27,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   returns `400 Bad Request` for them.
 - `GET /api/collection/:id/items` and `GET /api/collection/root/items` no longer accept `pulse` in `models`, and
   return `400 Bad Request` for it. Their results no longer include pulses.
+- Notifications returned by `GET /api/notification`, `GET /api/notification/:id`, `POST /api/notification` and
+  `PUT /api/notification/:id` have two booleans: `caller_is_recipient`, whether the caller is a user recipient, and
+  `has_other_recipients`, whether any recipient (a user, a group, an email address or a Slack channel) is not the
+  caller. Both count the recipients hidden from the caller.
 - Notification handlers in the request bodies and responses of `/api/notification` have an optional `details` object,
   or `null`, of options that depend on the handler's channel. Other keys are ignored, and an update replaces it whole.
 - `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and `GET /api/notification`

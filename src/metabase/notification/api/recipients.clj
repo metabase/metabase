@@ -87,11 +87,25 @@
                     (m/update-existing :handlers (fn [handlers] (mapv #(dissoc % :recipients) handlers))))))
             notifications))))
 
-(defn for-caller
-  "`notifications`, hydrated, as the current caller may see them: [[strip-unreadable-payloads]],
-  [[hide-invisible-recipients]], then [[trim-user-metadata]]."
+(defn- assoc-caller-recipient-flags
+  "`notifications`, hydrated, each with `:caller_is_recipient`, whether a user recipient is the current caller, and
+  `:has_other_recipients`, whether any recipient is not."
   [notifications]
-  (-> notifications strip-unreadable-payloads hide-invisible-recipients trim-user-metadata))
+  (let [caller? (fn [{:keys [user_id] :as recipient}]
+                  (and (= :notification-recipient/user (keyword (:type recipient)))
+                       (= api/*current-user-id* user_id)))]
+    (mapv (fn [notification]
+            (let [recipients (all-recipients [notification])]
+              (assoc notification
+                     :caller_is_recipient  (boolean (some caller? recipients))
+                     :has_other_recipients (boolean (some (complement caller?) recipients)))))
+          notifications)))
+
+(defn for-caller
+  "`notifications`, hydrated, as the current caller may see them: [[assoc-caller-recipient-flags]] on every recipient,
+  then [[strip-unreadable-payloads]], [[hide-invisible-recipients]] and [[trim-user-metadata]]."
+  [notifications]
+  (-> notifications assoc-caller-recipient-flags strip-unreadable-payloads hide-invisible-recipients trim-user-metadata))
 
 (defn restore-hidden-recipients
   "`body`, the update of the hydrated `existing` notification, with back in the handlers that carry `:recipients` the

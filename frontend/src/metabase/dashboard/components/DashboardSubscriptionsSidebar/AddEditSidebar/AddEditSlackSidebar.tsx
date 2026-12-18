@@ -30,6 +30,7 @@ import {
   DataPermissionValue,
   type NotificationHandlerSlack,
   type ScheduleSettings,
+  type SendNotificationResponse,
   type SubscriptionSupportingCard,
 } from "metabase-types/api";
 
@@ -52,7 +53,7 @@ interface AddEditSlackSidebarProps {
   onCancel: () => void;
   onHandlerChange: (handler: NotificationHandlerSlack) => void;
   onScheduleChange: (schedule: ScheduleSettings) => void;
-  testPulse: () => Promise<unknown>;
+  testPulse: () => Promise<SendNotificationResponse | undefined>;
   toggleSkipIfEmpty: () => void;
   handleArchive: () => void;
   setPulseParameters: (parameters: UiParameter[]) => void;

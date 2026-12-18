@@ -16,6 +16,7 @@ import {
   type DashboardNotificationDraft,
   type DashboardSubscriptionDraft,
   getDashboardNotificationUpdate,
+  getHandlerChannelType,
   getNewSubscriptionDraft,
   getSaveRequest,
   getSubscriptionCards,
@@ -50,6 +51,7 @@ import type {
   NotificationDashboardHandlerEmail,
   NotificationHandlerSlack,
   ScheduleSettings,
+  SendNotificationResponse,
   SubscriptionSupportingCard,
   UpdateDashboardNotificationRequest,
   User,
@@ -113,17 +115,24 @@ function shouldDisplayNewPulse(
   return false;
 }
 
-/** The first active handler of a channel, with its index in the draft. */
+/** The edited handler: a saved one by its id, one of an unsaved draft by its index. */
+type EditedHandlerKey = { id: number } | { index: number };
+
+const NEW_DRAFT_HANDLER_KEY: EditedHandlerKey = { index: 0 };
+
+/** The edited handler when it is of the channel, with its index in the draft. */
 function findEditedHandler<T extends DashboardNotificationHandler>(
   pulse: DashboardSubscriptionDraft,
+  key: EditedHandlerKey,
   isOfChannel: (handler: DashboardNotificationHandler) => handler is T,
 ): [T, number] | null {
   const { handlers } = pulse.notification;
-  const index = handlers.findIndex(
-    (handler) => handler.active !== false && isOfChannel(handler),
-  );
+  const index =
+    "id" in key
+      ? handlers.findIndex((handler) => handler.id === key.id)
+      : key.index;
   const handler = handlers[index];
-  return index >= 0 && isOfChannel(handler) ? [handler, index] : null;
+  return handler != null && isOfChannel(handler) ? [handler, index] : null;
 }
 
 const isEmailHandler = (
@@ -148,7 +157,9 @@ interface DashboardSubscriptionsSidebarInnerProps {
       | CreateDashboardNotificationRequest
       | UpdateDashboardNotificationRequest,
   ) => Promise<unknown>;
-  testPulse: (request: CreateDashboardNotificationRequest) => Promise<unknown>;
+  testPulse: (
+    request: CreateDashboardNotificationRequest,
+  ) => Promise<{ payload: SendNotificationResponse }>;
   updateEditingPulse: (pulse: DashboardSubscriptionDraft) => void;
   cancelEditingPulse: () => void;
   notifications?: DashboardNotification[];
@@ -177,6 +188,9 @@ function DashboardSubscriptionsSidebarInner({
     EDITING_MODES.LIST_PULSES_OR_NEW_PULSE,
   );
   const [returnMode, setReturnMode] = useState<EditingMode[]>([]);
+  const [editedHandlerKey, setEditedHandlerKey] = useState<EditedHandlerKey>(
+    NEW_DRAFT_HANDLER_KEY,
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [users, setUsers] = useState<User[] | undefined>(undefined);
 
@@ -225,6 +239,7 @@ function DashboardSubscriptionsSidebarInner({
       }
 
       setPulse(getNewSubscriptionDraft(dashboard.id, channelSpec));
+      setEditedHandlerKey(NEW_DRAFT_HANDLER_KEY);
     },
     [dashboard.id, formInput, setPulse],
   );
@@ -332,9 +347,11 @@ function DashboardSubscriptionsSidebarInner({
     [updatePulse],
   );
 
-  // a notification has one schedule, shared by every handler
+  // a notification has one schedule, shared by every handler; an edited
+  // schedule replaces the saved cron
   const onScheduleChange = useCallback(
-    (schedule: ScheduleSettings) => updatePulse((p) => ({ ...p, schedule })),
+    (schedule: ScheduleSettings) =>
+      updatePulse((p) => ({ ...p, schedule, cron_schedule: undefined })),
     [updatePulse],
   );
 
@@ -395,8 +412,10 @@ function DashboardSubscriptionsSidebarInner({
     (handler: DashboardNotificationHandler) => {
       const p = pulseRef.current;
       return p != null
-        ? testPulseFn(getTestSendRequest(p, handler, dashboardCards))
-        : Promise.resolve();
+        ? testPulseFn(getTestSendRequest(p, handler, dashboardCards)).then(
+            ({ payload }) => payload,
+          )
+        : Promise.resolve(undefined);
     },
     [testPulseFn, dashboardCards],
   );
@@ -407,8 +426,16 @@ function DashboardSubscriptionsSidebarInner({
   }, [editingMode]);
 
   const editPulse = useCallback(
-    (notification: DashboardNotification, channelType: ChannelType) => {
+    (
+      notification: DashboardNotification,
+      handler: DashboardNotificationHandler,
+    ) => {
       setPulse(getSubscriptionDraft(notification));
+      setEditedHandlerKey(
+        handler.id != null
+          ? { id: handler.id }
+          : { index: notification.handlers.indexOf(handler) },
+      );
       const editingModeMap: Partial<Record<ChannelType, EditingMode>> = {
         [CHANNEL_TYPES.EMAIL]: EDITING_MODES.ADD_EMAIL,
         [CHANNEL_TYPES.SLACK]: EDITING_MODES.ADD_SLACK,
@@ -418,7 +445,8 @@ function DashboardSubscriptionsSidebarInner({
         editingMode || EDITING_MODES.LIST_PULSES_OR_NEW_PULSE,
       ]);
       setEditingMode(
-        editingModeMap[channelType] ?? EDITING_MODES.LIST_PULSES_OR_NEW_PULSE,
+        editingModeMap[getHandlerChannelType(handler)] ??
+          EDITING_MODES.LIST_PULSES_OR_NEW_PULSE,
       );
     },
     [editingMode, setPulse],
@@ -484,7 +512,11 @@ function DashboardSubscriptionsSidebarInner({
   }
 
   if (editingMode === EDITING_MODES.ADD_EMAIL && pulse != null) {
-    const editedHandler = findEditedHandler(pulse, isEmailHandler);
+    const editedHandler = findEditedHandler(
+      pulse,
+      editedHandlerKey,
+      isEmailHandler,
+    );
     // protection from a failure where the handlers aren't loaded yet
     if (editedHandler == null) {
       return <Sidebar>{null}</Sidebar>;
@@ -520,7 +552,11 @@ function DashboardSubscriptionsSidebarInner({
   }
 
   if (editingMode === EDITING_MODES.ADD_SLACK && pulse != null) {
-    const editedHandler = findEditedHandler(pulse, isSlackHandler);
+    const editedHandler = findEditedHandler(
+      pulse,
+      editedHandlerKey,
+      isSlackHandler,
+    );
     const channelSpec = formInput.channels.slack;
 
     // protection from a failure where the handlers aren't loaded yet
@@ -606,7 +642,9 @@ interface AddEditEmailSidebarWithHooksProps {
     ) => DashboardNotificationHandler,
   ) => void;
   onScheduleChange: (schedule: ScheduleSettings) => void;
-  testPulse: (handler: DashboardNotificationHandler) => Promise<unknown>;
+  testPulse: (
+    handler: DashboardNotificationHandler,
+  ) => Promise<SendNotificationResponse | undefined>;
   toggleSkipIfEmpty: () => void;
   setNotification: (notification: DashboardNotificationDraft) => void;
   users: User[];

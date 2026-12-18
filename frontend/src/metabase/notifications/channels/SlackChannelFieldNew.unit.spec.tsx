@@ -67,7 +67,7 @@ function setup({
 function getLastDetails(spy: jest.MockedFunction<OnChange>) {
   const lastCall = spy.mock.calls[spy.mock.calls.length - 1];
   const [handler] = lastCall;
-  return handler.recipients[0]?.details;
+  return handler.recipients?.[0]?.details;
 }
 
 describe("SlackChannelFieldNew", () => {

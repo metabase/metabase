@@ -38,7 +38,7 @@ export const SlackChannelFieldNew = ({
   );
   const slackOptions = channelField?.options ?? [];
   const displayNames = getDisplayNames(slackOptions);
-  const value = channel.recipients[0]?.details.value ?? "";
+  const value = channel.recipients?.[0]?.details.value ?? "";
 
   const updateChannel = (value: string) => {
     const newChannelId = findChannelId(slackOptions, value);

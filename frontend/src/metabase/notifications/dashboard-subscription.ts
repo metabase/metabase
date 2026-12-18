@@ -9,6 +9,7 @@ import {
   getScheduleDefaults,
 } from "metabase/common/components/Schedule/domain";
 import { type RecipientPickerValue, recipientIsValid } from "metabase/pulse";
+import { normalizeCronSpacing } from "metabase/utils/cron";
 import { isNotNull } from "metabase/utils/types";
 import { normalizeParameterValue } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
@@ -50,10 +51,13 @@ export type DashboardNotificationDraft = Omit<
  * The subscription sidebar's draft. The schedule is kept beside the
  * notification because the form can hold a schedule that misses its hour,
  * which has no cron; it is written to the notification's cron on save.
+ * `cron_schedule` is the saved cron, which a save keeps until the schedule is
+ * edited.
  */
 export type DashboardSubscriptionDraft = {
   notification: DashboardNotificationDraft;
   schedule: ScheduleSettings;
+  cron_schedule?: string;
 };
 
 type ChannelSpecs = ChannelApiResponse["channels"];
@@ -106,11 +110,21 @@ export function getScheduleCron(
   );
 }
 
-/** The schedule of a cron, or hourly when the schedule form can't show it. */
-export function getCronSchedule(cron: string | undefined): ScheduleSettings {
-  const value = cronToBuilderValue(cron);
+function parseCron(cron: string | undefined) {
+  try {
+    return cronToBuilderValue(cron && normalizeCronSpacing(cron));
+  } catch {
+    return null;
+  }
+}
+
+/** The schedule of a cron, or null when the schedule form can't show it. */
+export function parseCronSchedule(
+  cron: string | undefined,
+): ScheduleSettings | null {
+  const value = parseCron(cron);
   if (value == null || value.schedule_type === "every_n_minutes") {
-    return HOURLY_SCHEDULE;
+    return null;
   }
   return {
     schedule_type: value.schedule_type,
@@ -118,6 +132,11 @@ export function getCronSchedule(cron: string | undefined): ScheduleSettings {
     schedule_day: value.schedule_day ?? null,
     schedule_frame: value.schedule_frame ?? null,
   };
+}
+
+/** The schedule of a cron, or hourly when the schedule form can't show it. */
+export function getCronSchedule(cron: string | undefined): ScheduleSettings {
+  return parseCronSchedule(cron) ?? HOURLY_SCHEDULE;
 }
 
 /** Whether a schedule has every field its type needs. */
@@ -163,9 +182,23 @@ export function getShownHandlers<T extends DashboardNotificationHandler>(
   const shownHandlers = handlers.filter(
     (handler) =>
       handler.channel_type !== "channel/email" ||
-      handler.recipients.some(isShownRecipient),
+      (handler.recipients ?? []).some(isShownRecipient),
   );
   return shownHandlers.length > 0 ? shownHandlers : handlers;
+}
+
+/**
+ * The handler that a subscription's card in the list shows and opens: the
+ * first shown handler that is active, else the first shown handler.
+ */
+export function getListedHandler<T extends DashboardNotificationHandler>(
+  handlers: T[],
+): T | undefined {
+  const shownHandlers = getShownHandlers(handlers);
+  return (
+    shownHandlers.find((handler) => handler.active !== false) ??
+    shownHandlers[0]
+  );
 }
 
 /**
@@ -194,7 +227,7 @@ export function getShownRecipients(
   handler: NotificationDashboardHandlerEmail,
   users: User[],
 ): RecipientPickerValue[] {
-  return handler.recipients
+  return (handler.recipients ?? [])
     .map((recipient): RecipientPickerValue | null => {
       if (recipient.type === "notification-recipient/raw-value") {
         return { email: recipient.details.value, entityId: recipient.id };
@@ -242,7 +275,9 @@ export function withPickedRecipients(
     ...handler,
     recipients: [
       ...values.map(getPickedRecipient),
-      ...handler.recipients.filter((recipient) => !isShownRecipient(recipient)),
+      ...(handler.recipients ?? []).filter(
+        (recipient) => !isShownRecipient(recipient),
+      ),
     ],
   };
 }
@@ -271,8 +306,8 @@ export function withSavedSlackRecipientIds(
   }
   return {
     ...handler,
-    recipients: handler.recipients.map((recipient) => {
-      const id = savedHandler.recipients.find((saved) =>
+    recipients: (handler.recipients ?? []).map((recipient) => {
+      const id = savedHandler.recipients?.find((saved) =>
         isSameRawRecipient(saved, recipient),
       )?.id;
       return id != null ? { ...recipient, id } : recipient;
@@ -291,6 +326,15 @@ export function getHandlerDetails(
   };
 }
 
+function isValidEmailRecipient(
+  recipient: DashboardNotificationRecipient,
+): boolean {
+  return (
+    recipient.type === "notification-recipient/user" ||
+    recipientIsValid({ email: recipient.details.value })
+  );
+}
+
 /** Whether the sidebar can send to a handler: a Slack channel, or at least one valid email recipient shown. */
 export function isHandlerTargetValid(
   handler: DashboardNotificationHandler,
@@ -300,16 +344,11 @@ export function isHandlerTargetValid(
     return false;
   }
   if (handler.channel_type === "channel/slack") {
-    return Boolean(handler.recipients[0]?.details.value);
+    return Boolean(handler.recipients?.[0]?.details.value);
   }
-  const shownRecipients = handler.recipients.filter(isShownRecipient);
+  const shownRecipients = (handler.recipients ?? []).filter(isShownRecipient);
   return (
-    shownRecipients.length > 0 &&
-    shownRecipients.every(
-      (recipient) =>
-        recipient.type === "notification-recipient/user" ||
-        recipientIsValid({ email: recipient.details.value }),
-    )
+    shownRecipients.length > 0 && shownRecipients.every(isValidEmailRecipient)
   );
 }
 
@@ -364,26 +403,40 @@ export function getNewSubscriptionDraft(
 export function getSubscriptionDraft(
   notification: DashboardNotification,
 ): DashboardSubscriptionDraft {
+  const cronSchedule = notification.subscriptions[0]?.cron_schedule;
   return {
     notification,
-    schedule: getCronSchedule(notification.subscriptions[0]?.cron_schedule),
+    schedule: getCronSchedule(cronSchedule),
+    cron_schedule: cronSchedule,
   };
 }
 
 /**
  * The cards of the dashboard that a subscription can attach, each with the
- * attachment options the notification has for it.
+ * attachment options the notification has for it. Options without a
+ * dashboard card, as a migration can leave them, go to the card's only
+ * dashboard card.
  */
 export function getSubscriptionCards(
   dashboardCards: SubscriptionSupportingCard[],
   dashcards: NotificationDashboardCard[] | undefined,
 ): SubscriptionSupportingCard[] {
   return dashboardCards.map((card) => {
-    const dashcard = dashcards?.find(
-      (dashcard) =>
-        dashcard.card_id === card.id &&
-        dashcard.dashboard_card_id === card.dashboard_card_id,
-    );
+    const isOnlyDashcardOfCard =
+      dashboardCards.filter(({ id }) => id === card.id).length === 1;
+    const dashcard =
+      dashcards?.find(
+        (dashcard) =>
+          dashcard.card_id === card.id &&
+          dashcard.dashboard_card_id === card.dashboard_card_id,
+      ) ??
+      (isOnlyDashcardOfCard
+        ? dashcards?.find(
+            (dashcard) =>
+              dashcard.card_id === card.id &&
+              dashcard.dashboard_card_id == null,
+          )
+        : undefined);
     if (dashcard == null) {
       return card;
     }
@@ -489,7 +542,7 @@ function getRequestHandler(
     return {
       ...common,
       channel_type: handler.channel_type,
-      recipients: handler.recipients
+      recipients: (handler.recipients ?? [])
         .filter(keepRecipient)
         .map((recipient) => getRequestRawRecipient(recipient, withIds)),
     };
@@ -497,7 +550,7 @@ function getRequestHandler(
   return {
     ...common,
     channel_type: handler.channel_type,
-    recipients: handler.recipients
+    recipients: (handler.recipients ?? [])
       .filter(keepRecipient)
       .map((recipient) => getRequestRecipient(recipient, withIds)),
   };
@@ -506,8 +559,9 @@ function getRequestHandler(
 /**
  * The handlers a save sends. A handler the sidebar can't send to is left out,
  * except a saved email handler: it may hold recipients only the server sees,
- * so it is sent back by id, last, with only the recipients the sidebar
- * doesn't show, and the server keeps it and restores its hidden recipients.
+ * so it is sent back by id, last, without the addresses that aren't valid,
+ * and the server keeps it and restores its hidden recipients. A saved Slack
+ * handler the caller can't edit is sent back unchanged, last.
  */
 function getSavedHandlers(
   handlers: DashboardNotificationHandler[],
@@ -522,27 +576,35 @@ function getSavedHandlers(
       handler.id != null &&
       !validHandlers.includes(handler),
   );
+  const keptSlackHandlers = handlers.filter(
+    (handler) =>
+      handler.channel_type === "channel/slack" &&
+      handler.id != null &&
+      channelSpecs.slack == null,
+  );
   return [
     ...validHandlers.map((handler) => getRequestHandler(handler, true)),
     ...keptEmailHandlers.map((handler) =>
       getRequestHandler(
         handler,
         true,
-        (recipient) => !isShownRecipient(recipient),
+        (recipient) =>
+          !isShownRecipient(recipient) || isValidEmailRecipient(recipient),
       ),
     ),
+    ...keptSlackHandlers.map((handler) => getRequestHandler(handler, true)),
   ];
 }
 
 function getRequestSubscription(
-  schedule: ScheduleSettings,
+  cronSchedule: string,
   savedSubscription: NotificationCronSubscription | undefined,
 ): NotificationCronSubscription {
   return {
     ...(savedSubscription?.id != null ? { id: savedSubscription.id } : {}),
     type: "notification-subscription/cron",
     event_name: null,
-    cron_schedule: getScheduleCron(schedule),
+    cron_schedule: cronSchedule,
     ui_display_type: "cron/builder",
   };
 }
@@ -558,7 +620,7 @@ type SaveRequestOpts = {
  * updates these rows in place, or the creation of a new one.
  */
 export function getSaveRequest(
-  { notification, schedule }: DashboardSubscriptionDraft,
+  { notification, schedule, cron_schedule }: DashboardSubscriptionDraft,
   { dashboardCards, channelSpecs }: SaveRequestOpts,
 ): CreateDashboardNotificationRequest | UpdateDashboardNotificationRequest {
   const request: CreateDashboardNotificationRequest = {
@@ -566,7 +628,10 @@ export function getSaveRequest(
     payload: getRequestPayload(notification.payload, dashboardCards),
     handlers: getSavedHandlers(notification.handlers, channelSpecs),
     subscriptions: [
-      getRequestSubscription(schedule, notification.subscriptions[0]),
+      getRequestSubscription(
+        cron_schedule ?? getScheduleCron(schedule),
+        notification.subscriptions[0],
+      ),
     ],
   };
   return notification.id != null
@@ -587,7 +652,9 @@ export function getTestSendRequest(
     payload_type: "notification/dashboard",
     payload: getRequestPayload(notification.payload, dashboardCards),
     handlers: [getRequestHandler(handler, false, isShownRecipient)],
-    subscriptions: [getRequestSubscription(schedule, undefined)],
+    subscriptions: [
+      getRequestSubscription(getScheduleCron(schedule), undefined),
+    ],
   };
 }
 

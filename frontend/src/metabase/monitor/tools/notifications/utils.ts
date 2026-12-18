@@ -10,10 +10,9 @@ import type {
 export type ChannelSummary<TChannel extends NotificationChannelType> = {
   channel: TChannel;
   count: number;
-  recipients: Extract<
-    NotificationHandler,
-    { channel_type: TChannel }
-  >["recipients"];
+  recipients: NonNullable<
+    Extract<NotificationHandler, { channel_type: TChannel }>["recipients"]
+  >;
 };
 
 export type ChannelSummaries = {
@@ -38,7 +37,7 @@ export const getHandlerTargetCount = (
     // Webhook handlers target the configured HTTP channel via channel_id, not recipients.
     return 1;
   }
-  return handler.recipients.length;
+  return handler.recipients?.length ?? 0;
 };
 
 const buildSummary = <TChannel extends NotificationChannelType>(
@@ -80,17 +79,17 @@ export const summarizeChannels = (
     "channel/email": buildSummary(
       "channel/email",
       email,
-      email.flatMap((handler) => handler.recipients),
+      email.flatMap((handler) => handler.recipients ?? []),
     ),
     "channel/slack": buildSummary(
       "channel/slack",
       slack,
-      slack.flatMap((handler) => handler.recipients),
+      slack.flatMap((handler) => handler.recipients ?? []),
     ),
     "channel/http": buildSummary(
       "channel/http",
       http,
-      http.flatMap((handler) => handler.recipients),
+      http.flatMap((handler) => handler.recipients ?? []),
     ),
   };
 };

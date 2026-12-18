@@ -2,7 +2,6 @@ const NOT_AUTHORIZED_PAGE_TRIGGERS = [
   /\/api\/dashboard\/\d+$/,
   /\/api\/collection\/\d+(?:\/items)?$/,
   /\/api\/card\/\d+$/,
-  /\/api\/pulse\/\d+$/,
   /\/api\/notification\/\d+$/,
 ];
 

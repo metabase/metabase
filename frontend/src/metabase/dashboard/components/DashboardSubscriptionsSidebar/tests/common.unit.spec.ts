@@ -12,7 +12,9 @@ import {
   createMockCard,
   createMockDashboardCard,
   createMockNotificationCronSubscription,
+  createMockNotificationDashboardCard,
   createMockNotificationDashboardHandlerEmail,
+  createMockNotificationDashboardPayload,
   createMockNotificationHandlerDetails,
   createMockNotificationHandlerSlack,
   createMockNotificationRecipientUser,
@@ -104,6 +106,74 @@ describe("DashboardSubscriptionsSidebar", () => {
       expect(await screen.findByText("Emailed hourly")).toBeInTheDocument();
       expect(screen.getByText("Emailed daily at 8:00 AM")).toBeInTheDocument();
     });
+
+    it("should list and open the Slack channel of a subscription whose email channel is turned off", async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            active: false,
+            recipients: [
+              createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+            ],
+          }),
+          createMockNotificationHandlerSlack({
+            id: 13,
+            details: createMockNotificationHandlerDetails(),
+            recipients: [
+              {
+                id: 41,
+                type: "notification-recipient/raw-value",
+                details: { value: "#general", channel_id: "C001" },
+              },
+            ],
+          }),
+        ],
+      });
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByText("Sent to #general hourly"));
+
+      expect(
+        await screen.findByPlaceholderText("Pick a user or channel..."),
+      ).toHaveValue("#general");
+    });
+
+    it("should open the email channel that the list shows", async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [
+              createMockNotificationRecipientUser({
+                id: 40,
+                user_id: 99,
+                user: null,
+              }),
+            ],
+          }),
+          createMockNotificationDashboardHandlerEmail({
+            id: 14,
+            recipients: [
+              {
+                id: 42,
+                type: "notification-recipient/raw-value",
+                details: { value: "listed@example.com" },
+              },
+            ],
+          }),
+        ],
+      });
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByText("Emailed hourly"));
+
+      expect(await screen.findByText("listed@example.com")).toBeInTheDocument();
+    });
   });
 
   it("should apply a schedule change to every handler and keep their ids", async () => {
@@ -171,6 +241,159 @@ describe("DashboardSubscriptionsSidebar", () => {
       ],
     });
   });
+
+  it("should keep the attachment options of a migrated subscription whose options have no dashboard card on a schedule change", async () => {
+    const ordersDashcard = createMockDashboardCard({
+      id: 11,
+      card_id: 21,
+      card: createMockCard({ id: 21, name: "Orders", display: "table" }),
+    });
+    const notification = createMockSubscriptionNotification({
+      id: 10,
+      subscriptions: [createCronSubscription("0 0 * * * ? *")],
+      payload: createMockNotificationDashboardPayload({
+        dashboard_subscription_dashcards: [
+          createMockNotificationDashboardCard({
+            card_id: 21,
+            dashboard_card_id: null,
+            include_csv: true,
+            include_xls: true,
+            format_rows: false,
+            pivot_results: true,
+          }),
+        ],
+      }),
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({
+          id: 12,
+          recipients: [
+            createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+          ],
+        }),
+      ],
+    });
+    setupUpdateNotificationEndpoint(notification);
+    setup({ notifications: [notification], dashcards: [ordersDashcard] });
+
+    await userEvent.click(await screen.findByText("Emailed hourly"));
+    await pickFrequency("daily");
+    await selectScheduleTime();
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/notification/10", {
+          method: "PUT",
+        }),
+      ).toHaveLength(1),
+    );
+    expect(
+      await getLastRequestBody("path:/api/notification/10", "PUT"),
+    ).toMatchObject({
+      subscriptions: [{ cron_schedule: "0 0 8 * * ? *" }],
+      payload: {
+        dashboard_subscription_dashcards: [
+          {
+            card_id: 21,
+            dashboard_card_id: 11,
+            include_csv: true,
+            include_xls: true,
+            format_rows: false,
+            pivot_results: true,
+          },
+        ],
+      },
+    });
+  });
+
+  it("should keep a Slack channel the user can't edit when they edit the email channel", async () => {
+    const notification = createMockSubscriptionNotification({
+      id: 10,
+      subscriptions: [createCronSubscription("0 0 * * * ? *")],
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({
+          id: 12,
+          recipients: [
+            createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+          ],
+        }),
+        createMockNotificationHandlerSlack({
+          id: 13,
+          details: createMockNotificationHandlerDetails(),
+          recipients: [
+            {
+              id: 41,
+              type: "notification-recipient/raw-value",
+              details: { value: "#general", channel_id: "C001" },
+            },
+          ],
+        }),
+      ],
+    });
+    setupUpdateNotificationEndpoint(notification);
+    setup({ notifications: [notification], slack: false });
+
+    await userEvent.click(await screen.findByText("Emailed hourly"));
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/notification/10", {
+          method: "PUT",
+        }),
+      ).toHaveLength(1),
+    );
+    expect(
+      await getLastRequestBody("path:/api/notification/10", "PUT"),
+    ).toMatchObject({
+      handlers: [
+        { id: 12, channel_type: "channel/email" },
+        {
+          id: 13,
+          channel_type: "channel/slack",
+          recipients: [
+            { id: 41, details: { value: "#general", channel_id: "C001" } },
+          ],
+        },
+      ],
+    });
+  });
+
+  it.each(["0  0 8 * * ?", "0 0/5 * * * ? *", "garbage"])(
+    "should keep the saved cron %s when the schedule isn't edited",
+    async (cron) => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription(cron)],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [
+              createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+            ],
+          }),
+        ],
+      });
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByLabelText("Pulse Card"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Done" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification/10", {
+            method: "PUT",
+          }),
+        ).toHaveLength(1),
+      );
+      expect(
+        await getLastRequestBody("path:/api/notification/10", "PUT"),
+      ).toMatchObject({ subscriptions: [{ cron_schedule: cron }] });
+    },
+  );
 
   describe("an email channel that shows no recipients", () => {
     const slackHandler = createMockNotificationHandlerSlack({
@@ -886,6 +1109,29 @@ describe("DashboardSubscriptionsSidebar", () => {
           ],
         },
       });
+    });
+
+    it("should warn, and not say the email was sent, when the server skips a test send", async () => {
+      setup({ sendResponse: { status: "skipped", skip_reason: "No results" } });
+
+      await userEvent.click(await screen.findByText("Email it"));
+      await userEvent.click(
+        await screen.findByPlaceholderText(
+          "Enter user names or email addresses",
+        ),
+      );
+      await userEvent.click(
+        await screen.findByText(`${user.first_name} ${user.last_name}`),
+      );
+      await userEvent.click(await screen.findByText("Send email now"));
+
+      expect(
+        await screen.findByText("No subscription to send (No results)"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Email sent")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Send email now" }),
+      ).toBeInTheDocument();
     });
 
     it("should not enable 'Done' without a recipient, and keep 'Send email now' enabled when the frequency change clears the time (metabase#17657)", async () => {

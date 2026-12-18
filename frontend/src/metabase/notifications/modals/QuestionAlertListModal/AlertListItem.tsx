@@ -166,7 +166,7 @@ const formatEmailHandlerInfo = (
 
   const usersMap = _.indexBy(users, "id");
 
-  const emailRecipients = emailHandler.recipients
+  const emailRecipients = (emailHandler.recipients ?? [])
     .map((recipient) => {
       if (recipient.type === "notification-recipient/raw-value") {
         return recipient.details.value;
@@ -195,7 +195,7 @@ const formatEmailHandlerInfo = (
 };
 
 const formatSlackHandlerInfo = (handler: NotificationHandlerSlack) => {
-  return handler.recipients[0]?.details.value;
+  return handler.recipients?.[0]?.details.value;
 };
 
 const formatHttpHandlersInfo = (

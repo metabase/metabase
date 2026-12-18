@@ -185,6 +185,9 @@ describe("getCronSchedule", () => {
         schedule_day: "fri",
       },
     ],
+    ["0  0 8 * * ?", { schedule_type: "daily", schedule_hour: 8 }],
+    ["0 0 8 * * L#1", { schedule_type: "hourly" }],
+    ["garbage", { schedule_type: "hourly" }],
   ])("reads the cron %s as a schedule", (cron, schedule) => {
     expect(getCronSchedule(cron)).toEqual({
       schedule_hour: null,
@@ -316,7 +319,7 @@ describe("recipients", () => {
         user_id: 4,
         user: newUser,
       }),
-      handler.recipients[2],
+      handler.recipients?.[2],
     ]);
   });
 });
@@ -347,7 +350,7 @@ describe("withSavedSlackRecipientIds", () => {
     expect(
       withSavedSlackRecipientIds(withChannel("#general", "C001"), savedHandler)
         .recipients,
-    ).toEqual([savedHandler.recipients[0]]);
+    ).toEqual([savedHandler.recipients?.[0]]);
   });
 
   it("gives no id to a recipient of another channel", () => {
@@ -399,6 +402,52 @@ describe("getSubscriptionCards", () => {
       }),
       createSupportingCard({ id: 2, dashboard_card_id: 2 }),
     ]);
+  });
+
+  const migratedDashcard = createMockNotificationDashboardCard({
+    card_id: 1,
+    dashboard_card_id: null,
+    include_csv: true,
+    include_xls: true,
+    format_rows: false,
+    pivot_results: true,
+  });
+
+  it("gives options without a dashboard card to the card's only dashboard card", () => {
+    expect(
+      getSubscriptionCards([createSupportingCard()], [migratedDashcard]),
+    ).toEqual([
+      createSupportingCard({
+        include_csv: true,
+        include_xls: true,
+        format_rows: false,
+        pivot_results: true,
+      }),
+    ]);
+  });
+
+  it("doesn't give options without a dashboard card to a card on two dashboard cards", () => {
+    const cards = [
+      createSupportingCard({ dashboard_card_id: 1 }),
+      createSupportingCard({ dashboard_card_id: 2 }),
+    ];
+    expect(getSubscriptionCards(cards, [migratedDashcard])).toEqual(cards);
+  });
+
+  it("prefers the options of the card's own dashboard card", () => {
+    expect(
+      getSubscriptionCards(
+        [createSupportingCard()],
+        [
+          migratedDashcard,
+          createMockNotificationDashboardCard({
+            card_id: 1,
+            dashboard_card_id: 1,
+            include_csv: false,
+          }),
+        ],
+      ),
+    ).toMatchObject([{ include_csv: false }]);
   });
 });
 
@@ -556,6 +605,76 @@ describe("getSaveRequest", () => {
     );
     expect(getSaveRequest(draft, SAVE_OPTS).handlers).toEqual([]);
   });
+
+  it("sends back unchanged a saved Slack handler the caller can't edit", () => {
+    const slackHandler = createMockNotificationHandlerSlack({
+      id: 13,
+      details: createMockNotificationHandlerDetails({ include_pdf: true }),
+      recipients: [
+        {
+          id: 41,
+          type: "notification-recipient/raw-value",
+          details: { value: "#general", channel_id: "C001" },
+        },
+      ],
+    });
+    const draft = getSubscriptionDraft(
+      createMockDashboardNotification({
+        id: 5,
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [
+              createMockNotificationRecipientUser({ id: 20, user_id: 7 }),
+            ],
+          }),
+          slackHandler,
+        ],
+      }),
+    );
+    expect(
+      getSaveRequest(draft, {
+        ...SAVE_OPTS,
+        channelSpecs: { email: CHANNEL_SPECS.email },
+      }).handlers,
+    ).toEqual([
+      expect.objectContaining({ id: 12, channel_type: "channel/email" }),
+      {
+        id: 13,
+        channel_type: "channel/slack",
+        active: true,
+        details: {
+          subject: null,
+          attachment_only: false,
+          include_pdf: true,
+        },
+        recipients: [
+          {
+            id: 41,
+            type: "notification-recipient/raw-value",
+            details: { value: "#general", channel_id: "C001" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it.each(["0  0 8 * * ?", "garbage"])(
+    "keeps the saved cron %s when the schedule isn't edited",
+    (cron) => {
+      const draft = getSubscriptionDraft(
+        createMockDashboardNotification({
+          id: 5,
+          subscriptions: [
+            createMockNotificationCronSubscription({ cron_schedule: cron }),
+          ],
+        }),
+      );
+      expect(getSaveRequest(draft, SAVE_OPTS).subscriptions).toMatchObject([
+        { cron_schedule: cron },
+      ]);
+    },
+  );
 
   describe("of a saved notification", () => {
     const notification = createMockDashboardNotification({
@@ -834,6 +953,69 @@ describe("getSaveRequest", () => {
         expect(getSaveRequest(draft, SAVE_OPTS).handlers).toEqual([
           expect.objectContaining({ id: 13, channel_type: "channel/slack" }),
           { ...keptEmailHandler, recipients: [] },
+        ]);
+      } finally {
+        MetabaseSettings.set("subscription-allowed-domains", null);
+      }
+    });
+
+    it("sends back a handler with an address outside the allowed domains with its other recipients", () => {
+      MetabaseSettings.set("subscription-allowed-domains", "metabase.test");
+      const emailHandler = createMockNotificationDashboardHandlerEmail({
+        id: 12,
+        active: false,
+        details: createMockNotificationHandlerDetails({ subject: "Hi" }),
+        recipients: [
+          createMockNotificationRecipientUser({ id: 20, user_id: 7 }),
+          {
+            id: 22,
+            type: "notification-recipient/raw-value",
+            details: { value: "ok@metabase.test" },
+          },
+          {
+            id: 23,
+            type: "notification-recipient/raw-value",
+            details: { value: "bad@example.com" },
+          },
+          createMockNotificationRecipientUser({
+            id: 21,
+            user_id: 2,
+            user: null,
+          }),
+        ],
+      });
+      const draft = getSubscriptionDraft(
+        createMockDashboardNotification({
+          id: 5,
+          handlers: [emailHandler, slackHandler],
+        }),
+      );
+
+      try {
+        expect(getSaveRequest(draft, SAVE_OPTS).handlers).toEqual([
+          expect.objectContaining({ id: 13, channel_type: "channel/slack" }),
+          {
+            ...keptEmailHandler,
+            recipients: [
+              {
+                id: 20,
+                type: "notification-recipient/user",
+                user_id: 7,
+                details: null,
+              },
+              {
+                id: 22,
+                type: "notification-recipient/raw-value",
+                details: { value: "ok@metabase.test" },
+              },
+              {
+                id: 21,
+                type: "notification-recipient/user",
+                user_id: 2,
+                details: null,
+              },
+            ],
+          },
         ]);
       } finally {
         MetabaseSettings.set("subscription-allowed-domains", null);
