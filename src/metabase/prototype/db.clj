@@ -3,6 +3,7 @@
   (:require
    [metabase.collections.core :as collections]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.metrics.core :as metrics]
    [metabase.queries.models.card :as queries.card]
    [metabase.util.malli :as mu]
    [metabase.warehouses.schema :as warehouses.schema]
@@ -179,7 +180,8 @@
   "The id of the dimension of the metric `metric-id` on the column `column-name`, or nil."
   [metric-id column-name]
   (some (fn [dimension] (when (= column-name (:name dimension)) (:id dimension)))
-        (t2/select-one-fn :dimensions :model/Card :id metric-id)))
+        ;; computed on read, not stored on the card
+        (-> (metrics/with-dimensions [(t2/select-one :model/Card :id metric-id)]) first :dimensions)))
 
 (defn upsert-glossary-entry!
   "Insert or update the glossary entry for `term`."

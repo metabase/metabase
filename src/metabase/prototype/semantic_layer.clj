@@ -328,7 +328,7 @@
   (let [fk-ids (prototype.db/field-ids-by-name table-id)]
     (doseq [[fk-column [related-table columns]] related
             :let [field-ids (prototype.db/field-ids-by-name (get table-ids related-table))]]
-      (metrics/add-dimensions! :metadata/metric metric-id
+      (metrics/add-dimensions! metric-id
                                (for [column columns]
                                  {:id             (str (random-uuid))
                                   :mapping_target [:field {:source-field (get fk-ids fk-column)}
@@ -363,14 +363,11 @@
                                                             {:description description
                                                              :definition  definition
                                                              :creator-id  admin-id})]]
-        ;; The app gives a metric its dimensions the first time somebody opens it. Do it now, so that the rest of
-        ;; the dimension settings have something to change.
-        (metrics/sync-dimensions! :metadata/metric [metric-id])
         (add-related-dimensions! table-ids table-id metric-id (:related metric))
         (let [dimension-id (some->> default-column (prototype.db/metric-dimension-id metric-id))]
-          (metrics/set-default-dimension! :metadata/metric metric-id dimension-id)
+          (metrics/set-default-dimension! metric-id dimension-id)
           (when default-unit
-            (metrics/update-dimension! :metadata/metric metric-id dimension-id
+            (metrics/update-dimension! metric-id dimension-id
                                        {:default_temporal_unit default-unit})))))
     (let [collection-id (prototype.db/top-level-collection-id! questions-collection-name)]
       (doseq [{table-name :table, question-name :name, :keys [description display settings query]} (questions)
