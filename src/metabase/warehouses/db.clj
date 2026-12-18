@@ -105,7 +105,7 @@
                      #_{:clj-kondo/ignore [:metabase/change-log-raw-write]}
                      (t2/update! (t2/table-name :model/Database)
                                  :id [:in ids] :field_values_scan_due_at nil
-                                 {:field_values_scan_due_at :%now}))
+                                 {:field_values_scan_due_at [:now]}))
                    database-ids))
 
 (mu/defn clear-field-values-scans-due!
