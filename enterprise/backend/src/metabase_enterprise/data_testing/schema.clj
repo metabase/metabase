@@ -602,6 +602,79 @@
    [:offset :int]
    [:total  :int]])
 
+(mr/def ::coverage-kind
+  "What a subject of a saved test is to a person: a card by its own type, any other subject by its test type. The order
+  is the order of a coverage report."
+  [:enum :transform :model :metric :question :segment :measure :action])
+
+(mr/def ::coverage-subject
+  "An entity that a saved test could cover: its test type, its kind, its id and its name."
+  [:map {:closed true}
+   [:type ::test-type]
+   [:kind ::coverage-kind]
+   [:id   ms/PositiveInt]
+   [:name :string]])
+
+(mr/def ::coverage-test-status
+  "The status of a test's newest run, or `never-run` for a test with no run."
+  [:enum :started :passed :failed :error :timeout :never-run])
+
+(mr/def ::coverage-status
+  "`uncovered`: no test. `failing`: a test's newest run failed, errored or timed out. `unrun`: otherwise, a test never
+  ran or its newest run has not finished. `passing`: every test's newest run passed."
+  [:enum :uncovered :failing :unrun :passing])
+
+(mr/def ::coverage-test
+  "A saved test in a coverage report: its newest run's status, and the id and start time of that run."
+  [:map {:closed true}
+   [:id          ms/PositiveInt]
+   [:name        :string]
+   [:status      ::coverage-test-status]
+   [:last_run_id [:maybe ms/PositiveInt]]
+   [:last_run_at [:maybe ms/TemporalInstant]]])
+
+(mr/def ::coverage-entity
+  "A subject in a coverage report, with the tests the current user can read, in name order, and its status."
+  [:merge
+   ::coverage-subject
+   [:map {:closed true}
+    [:status     ::coverage-status]
+    [:test_count nat-int?]
+    [:tests      [:sequential ::coverage-test]]]])
+
+(mr/def ::coverage-counts
+  "The subjects of one kind, those with a test, and their tests."
+  [:map {:closed true}
+   [:entities nat-int?]
+   [:covered  nat-int?]
+   [:tests    nat-int?]])
+
+(mr/def ::coverage-summary
+  "The subjects by status, their tests by their newest run's status, and both per kind."
+  [:map {:closed true}
+   [:entities [:map {:closed true}
+               [:total     nat-int?]
+               [:covered   nat-int?]
+               [:uncovered nat-int?]
+               [:passing   nat-int?]
+               [:failing   nat-int?]
+               [:unrun     nat-int?]]]
+   [:tests    [:map {:closed true}
+               [:total     nat-int?]
+               [:passed    nat-int?]
+               [:failed    nat-int?]
+               [:error     nat-int?]
+               [:timeout   nat-int?]
+               [:started   nat-int?]
+               [:never-run nat-int?]]]
+   [:by_kind  [:map-of ::coverage-kind ::coverage-counts]]])
+
+(mr/def ::coverage
+  "The coverage of some subjects: each with its tests, in kind and then name order, and the counts."
+  [:map {:closed true}
+   [:summary  ::coverage-summary]
+   [:entities [:sequential ::coverage-entity]]])
+
 (mr/def ::transform-test.response
   "A transform test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
   for a transform what `::card-test.response` says they mean for a card."
