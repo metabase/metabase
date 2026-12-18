@@ -790,10 +790,10 @@
   [entity-ids :- [:sequential :string]]
   (app-db/select-batched #(t2/select :model/Transform :entity_id [:in %]) entity-ids))
 
-(mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string]]]
-  "The id and name of each Database whose name is one of `db-names`."
+(mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
+  "The id, name and engine of each Database whose name is one of `db-names`."
   [db-names :- [:sequential :string]]
-  (app-db/select-batched #(t2/select [:model/Database :id :name] :name [:in %]) db-names))
+  (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."
