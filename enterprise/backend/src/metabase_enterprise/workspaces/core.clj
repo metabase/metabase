@@ -19,7 +19,7 @@
      `config.yml` `:workspace` section (`metabase-enterprise.advanced-config.file.workspace`)
      sets both from the format that came before these settings.
      Workspace-aware code (transform target rewriting, table-remapping QP middleware)
-     reads them via [[workspace-mode?]] / [[db-workspace-schema]].
+     reads them via [[workspace-mode?]] / [[db-workspace-namespace]].
 
    Per-database lifecycle for the manager-side rows. A create inserts every row
    `provisioning`, and so does an add of one database to an existing workspace.
@@ -242,7 +242,7 @@
   "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting
    is on). Single source of truth for gating features that conflict with workspace
    remapping (DB routing, impersonation, writeback, CSV upload, model persistence).
-   Use [[db-workspace-schema]] when you need per-database scoping.
+   Use [[db-workspace-namespace]] when you need per-database scoping.
 
    Deliberately ungated on premium features: a workspace instance may boot from
    `config.yml` or env vars *before* its token is installed; if it is a workspace,
@@ -259,12 +259,13 @@
   [database-id]
   (ws.db/database-has-workspace-databases? database-id))
 
-(defn db-workspace-schema
-  "The schema that the transforms of the Database with `db-id` write to, or `nil` when
-   this instance is not a workspace or the database has no `database-workspace-schema`."
-  [db-id]
+(mu/defn db-workspace-namespace :- [:maybe [:map {:closed true} [:schema ms/NonBlankString]]]
+  "Where the transforms of the Database with `db-id` write, as `{:schema <schema>}`, or `nil` when this instance is not
+   a workspace or the database has no `database-workspace-schema`. A map, so that other kinds of isolation can add
+   keys."
+  [db-id :- ::lib.schema.id/database]
   (when (ws.settings/workspaces-enabled)
-    (some-> (ws.db/database db-id) database-workspace-schema)))
+    (some->> (ws.db/database db-id) database-workspace-schema (hash-map :schema))))
 
 (defn list-remappings
   "Return all TableRemapping rows, ordered by id."

@@ -425,9 +425,8 @@ components:
     WorkspaceInstanceSettings:
       x-pr: 86735
       description: |
-        Each database with a `database-workspace-schema`. `databases` is a list, not a map keyed by id.
-        The `{db, schema}` the sidecar writes to is derived: `schema` is this value, `db` is the database's own
-        catalog on SQL Server and BigQuery. Unknown keys are ignored: the server
+        Each database with a `database-workspace-schema`, the schema that its transforms write to. `databases` is a
+        list, not a map keyed by id. Unknown keys are ignored: the server
         accepts and drops them. That includes `workspace_id` and `parent_url`, which an earlier draft of this
         contract listed (decision 0034). The sidecar stores and returns neither.
       type: object
@@ -456,7 +455,7 @@ components:
       properties:
         id: { type: integer }
         database_id: { type: integer }
-        from_schema: { type: string, description: '"" when the engine has no schema slot. Never null.' }
+        from_schema: { type: string, description: '"" for a table without a schema. Never null.' }
         from_table_name: { type: string }
         to_schema: { type: string, description: '"" when absent. Never null.' }
         to_table_name:

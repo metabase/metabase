@@ -202,7 +202,7 @@
 ;;;
 ;;; This block closes the loop: it loads each per-driver fixture YAML through the real
 ;;; loader (`apply-workspace-section!`), reads the workspace schema via the production
-;;; reader (`db-workspace-schema`), assembles a remapping the way `add-transform-target-mapping!` would, and runs
+;;; reader (`db-workspace-namespace`), assembles a remapping the way `add-transform-target-mapping!` would, and runs
 ;;; the rewriter against canonical SQL. If any link in the chain breaks
 ;;; (loader/atom/reader/spec drift), this test catches it.
 ;;;
@@ -256,7 +256,8 @@
 
 (deftest per-driver-fixture-rewriter-chain-test
   (testing "Each per-driver fixture YAML loads, sets up a TableRemapping, and the rewriter swaps slots correctly"
-    (doseq [{:keys [fixture-driver driver engine details catalog source-table canonical-sql]} fixture-rewriter-test-cases
+    (doseq [{:keys [fixture-driver driver engine details catalog source-table canonical-sql]}
+            fixture-rewriter-test-cases
             :when (workspaces.tu/driver-loadable? driver)]
       (testing (str fixture-driver " fixture -> rewriter chain")
         (let [section          (load-fixture-section fixture-driver)
@@ -271,13 +272,13 @@
                   ;; 1. Load through the production loader. Sets the workspace settings.
                   (advanced-config.file.workspace/apply-workspace-section! section)
                   ;; 2. Read the schema via the production reader.
-                  (let [ws-schema  (ws/db-workspace-schema db-id)
+                  (let [ws-schema  (:schema (ws/db-workspace-namespace db-id))
                         to-spec    (assoc from-spec :schema ws-schema)
                         {:keys [tables rewritten]} (rewrite-and-parse
                                                     driver canonical-sql
                                                     {(ws.table-remapping/prune-no-level from-spec)
                                                      (ws.table-remapping/prune-no-level to-spec)})]
-                    (testing "db-workspace-schema matches the fixture's :output"
+                    (testing "db-workspace-namespace matches the fixture's :output"
                       (is (= expected-schema ws-schema)))
                     (testing "rewritten SQL parses to the workspace :schema slot"
                       (is (contains? tables {:schema expected-schema :table source-table})

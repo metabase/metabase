@@ -58,14 +58,14 @@
     (ws.settings/workspaces-enabled! false)
     (is (zero? (t2/count :model/TableRemapping)))))
 
-(deftest db-workspace-schema-reads-database-local-setting-test
-  (testing "db-workspace-schema is the database's database-workspace-schema, only while workspaces-enabled is on"
+(deftest db-workspace-namespace-reads-database-local-setting-test
+  (testing "db-workspace-namespace is the database's database-workspace-schema, only while workspaces-enabled is on"
     (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :settings {:database-workspace-schema "ws_scratch"}}
                    :model/Database {other-id :id} {:engine :postgres}]
-      (is (nil? (ws/db-workspace-schema db-id)))
+      (is (nil? (ws/db-workspace-namespace db-id)))
       (ws.settings/workspaces-enabled! true)
-      (is (= "ws_scratch" (ws/db-workspace-schema db-id)))
-      (is (nil? (ws/db-workspace-schema other-id))))))
+      (is (= {:schema "ws_scratch"} (ws/db-workspace-namespace db-id)))
+      (is (nil? (ws/db-workspace-namespace other-id))))))
 
 (deftest workspaces-enabled-env-var-test
   (testing "MB_WORKSPACES_ENABLED turns workspace mode on, and clear-instance-workspace! throws while it is set"
@@ -133,7 +133,7 @@
                                     {:settings {:database-workspace-schema " ws_old "}})
               (is (= 1 (t2/count :model/TableRemapping :database_id db-id)))
               (testing "and transforms write to the trimmed schema, the one the rows point at"
-                (is (= "ws_old" (ws/db-workspace-schema db-id)))))
+                (is (= {:schema "ws_old"} (ws/db-workspace-namespace db-id)))))
             (testing "changed schema deletes them"
               (mt/user-http-request :crowberto :put 200 (str "database/" db-id)
                                     {:settings {:database-workspace-schema "ws_new"}})

@@ -8,7 +8,7 @@
 
    2. **Workspace-managed database** — a *database-scoped state*. True iff this
       instance is in workspace mode AND the database has a `database-workspace-schema`
-      database-local setting. The `(ws/db-workspace-schema db-id)` predicate (EE only).
+      database-local setting. The `(ws/db-workspace-namespace db-id)` predicate (EE only).
 
    3. **Table remapping engaged** — a *query-time data state*. True iff
       `:model/TableRemapping` rows exist for the database. The
@@ -29,7 +29,7 @@
 
    If a future use case requires running a feature against a non-workspace-
    managed database on a child, refine the call sites to per-database checks
-   using the EE `db-workspace-schema` predicate.
+   using the EE `db-workspace-namespace` predicate.
 
    ## OSS vs EE
 
@@ -44,7 +44,7 @@
    setting is on.
 
    For the per-database check, use the EE function
-   `metabase-enterprise.workspaces.core/db-workspace-schema` (returns the
+   `metabase-enterprise.workspaces.core/db-workspace-namespace` (returns the
    schema that the database's transforms write to if this instance is in workspace
    mode AND the database has a `database-workspace-schema`).
 

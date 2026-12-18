@@ -457,7 +457,8 @@
                                                         (= output-table-name (:name %)))
                                                   tables)
                                             "the input-schema output table appears in the app db")
-                                        (is (= [] (filter #(= isolation-schema (:schema %)) (map #(select-keys % [:schema :name]) tables)))
+                                        (is (= [] (filter #(= isolation-schema (:schema %))
+                                                          (map #(select-keys % [:schema :name]) tables)))
                                             "no app-db Table row points at the isolation schema")))
                                     (testing "A table remapping record exists"
                                       (is (= [{:to_schema       isolation-schema
@@ -465,10 +466,13 @@
                                                :from_table_name output-table-name
                                                :database_id     (:id ws-db)}]
                                              (for [r (t2/select :model/TableRemapping :database_id (:id ws-db))]
-                                               (select-keys r [:to_schema :from_schema :from_table_name :database_id])))))
+                                               (select-keys r [:to_schema :from_schema :from_table_name
+                                                               :database_id])))))
                                     ;; --- Assertion: describe-database stays in main ------
                                     (testing "describe-database returns only input-schema tables"
-                                      (let [described (into [] (:tables (driver/describe-database admin-driver (driver.u/ensure-lib-database ws-db))))]
+                                      (let [described (into [] (:tables (driver/describe-database
+                                                                         admin-driver
+                                                                         (driver.u/ensure-lib-database ws-db))))]
                                         (is (some #(and (= main-schema (:schema %))
                                                         (= src-name (:name %)))
                                                   described)
@@ -556,7 +560,8 @@
                                                         (= src-name (:name %)))
                                                   tables)
                                             "the input-schema source table appears in the app db")
-                                        (is (= [] (filter #(= isolation-schema (:schema %)) (map #(select-keys % [:schema :name]) tables)))
+                                        (is (= [] (filter #(= isolation-schema (:schema %))
+                                                          (map #(select-keys % [:schema :name]) tables)))
                                             "no app-db Table row points at the isolation schema")))
                                     (testing "DELETE /api/transform/:id/table succeeds for the workspace user"
                                       (let [outcome (try (mt/user-http-request :crowberto :delete 204
@@ -700,7 +705,8 @@
                                           b-to-table  (:to_table_name b-row)
                                           rows (jdbc/query admin-spec
                                                            [(format "SELECT n FROM %s"
-                                                                    (qualified-table-sql admin-driver admin-details (:to_schema b-row) b-to-table))])]
+                                                                    (qualified-table-sql admin-driver admin-details
+                                                                                         (:to_schema b-row) b-to-table))])]
                                       (is (= [{:n 3}] (vec rows))
                                           "B's iso output reflects rewriter routing B's SELECT to A's iso table"))))))))))
                     (finally
@@ -747,7 +753,8 @@
                     (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
                       (mt/with-db ws-db
                         (sync/sync-database! (:id ws-db) {:scan :schema})
-                        (let [src-table   (t2/select-one :model/Table :db_id (:id ws-db) :schema main-schema :name src-name)
+                        (let [src-table   (t2/select-one :model/Table
+                                                         :db_id (:id ws-db) :schema main-schema :name src-name)
                               mp          (mt/metadata-provider)
                               failing-q   (lib/native-query mp (format "SELECT * FROM %s"
                                                                        (qualified-table-sql admin-driver admin-details
@@ -780,7 +787,8 @@
                                 (is (run-failed? (t2/select-one :model/Transform :id (:id ok-transform))))
                                 (is (= after-success (remap-rows))))
                               (testing "the main table still reads the earlier run's output"
-                                (let [tgt-table (t2/select-one :model/Table :db_id (:id ws-db) :schema main-schema :name tgt-name)]
+                                (let [tgt-table (t2/select-one :model/Table
+                                                               :db_id (:id ws-db) :schema main-schema :name tgt-name)]
                                   (is (= 3 (count (mt/rows (qp/process-query
                                                             (lib/query mp (lib.metadata/table mp (:id tgt-table)))))))))))))))
                     (finally

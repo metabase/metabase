@@ -34,9 +34,9 @@
   [db-id target]
   ;; Read the workspace schema once and decide from that read. A second read could see a schema cleared since the
   ;; first, and return the canonical target on a workspace instance.
-  (let [workspace-schema (ws/db-workspace-schema db-id)]
+  (let [workspace-ns (ws/db-workspace-namespace db-id)]
     (cond
-      (some? workspace-schema)
+      (some? workspace-ns)
       (merge target (ws.table-remapping/transform-target-remapping db-id target))
 
       (ws/workspace-mode?)
@@ -59,7 +59,7 @@
    Deliberately ungated on premium features, like [[workspace-transform-target]]."
   :feature :none
   [db-id target]
-  (when (some? (ws/db-workspace-schema db-id))
+  (when (some? (ws/db-workspace-namespace db-id))
     (ws.table-remapping/add-transform-target-mapping! db-id target))
   nil)
 

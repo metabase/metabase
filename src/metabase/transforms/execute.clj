@@ -25,7 +25,7 @@
 
   When `target-db-id` returns nil (no per-type impl, or transform shape doesn't
   identify a target DB), the rewrite is skipped — workspace rewriting requires a
-  known DB id to look up `db-workspace-schema`.
+  known DB id to look up `db-workspace-namespace`.
 
   Also hydrates the declared indexes and their request ids onto the target so the base reads them off
   `(:indexes target)` and `(:index-request-ids target)` at every table-creation seam, and stashes

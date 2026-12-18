@@ -165,7 +165,7 @@
 (mu/defn workspace-database? :- :boolean
   "Whether the Database with `db-id` has a workspace schema, which keeps its writes away from its real tables."
   [db-id :- ::lib.schema.id/database]
-  (some? (ws/db-workspace-schema db-id)))
+  (some? (ws/db-workspace-namespace db-id)))
 
 (mu/defn check-not-impersonated :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is

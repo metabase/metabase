@@ -32,8 +32,8 @@
 ;;; ----------------------------- Per-driver DDL ---------------------------------
 
 (defn- quoted-namespace
-  "Driver-correct quoted reference to a schema (or database, on ClickHouse). Used in CREATE/DROP statements where the helper builds
-   the SQL by string concatenation."
+  "Driver-correct quoted reference to a schema (or database, on ClickHouse). Used in CREATE/DROP statements where the
+   helper builds the SQL by string concatenation."
   [driver namespace-name]
   (case driver
     (:postgres :redshift :h2) (str \" namespace-name \")

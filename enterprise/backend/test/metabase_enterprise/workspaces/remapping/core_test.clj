@@ -45,8 +45,10 @@
 (deftest map-store-get-mapping-test
   (testing "targeted lookup by source spec"
     (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
-                                              {1 {{:schema "public" :table "orders"} {:schema "ws"       :table "orders"}
-                                                  {:schema "core"   :table "users"}  {:schema "ws_alice" :table "users"}}})]
+                                              {1 {{:schema "public" :table "orders"}
+                                                  {:schema "ws" :table "orders"}
+                                                  {:schema "core" :table "users"}
+                                                  {:schema "ws_alice" :table "users"}}})]
       (testing "found: returns the to-side spec"
         (is (= {:schema "ws" :table "orders"}
                (ws.remapping/get-mapping 1 {:schema "public" :table "orders"})))

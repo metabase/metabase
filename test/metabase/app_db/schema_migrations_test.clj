@@ -4883,6 +4883,32 @@
           (t2/delete! :metabase_database :id db-id)
           (is (= #{} (set (remaps)))))))))
 
+(deftest drop-table-remapping-catalog-columns-keeps-newest-row-test
+  (testing "yybk6d..hqgt41 keep, by id, the newest row of a source with two targets and of a target with two sources"
+    (impl/test-migrations ["yybk6d" "hqgt41"] [migrate!]
+      (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                               :engine     "sqlserver"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :details    "{}"})
+            row   (fn [catalog from-table to-schema to-table]
+                    {:database_id     db-id
+                     :from_db         catalog
+                     :from_schema     "dbo"
+                     :from_table_name from-table
+                     :to_db           catalog
+                     :to_schema       to-schema
+                     :to_table_name   to-table})
+            ids   (fn [& rows] (mapv #(t2/insert-returning-pk! :table_remapping %) rows))
+            [old-source new-source] (ids (row "old" "orders" "ws_a" "dbo__orders")
+                                         (row "new" "orders" "ws_b" "dbo__orders"))
+            [old-target new-target] (ids (row "old" "a__b" "ws_c" "dbo__a__b")
+                                         (row "new" "b" "ws_c" "dbo__a__b"))]
+        (is (< old-source new-source))
+        (is (< old-target new-target))
+        (migrate!)
+        (is (= #{new-source new-target} (t2/select-pks-set :table_remapping :database_id db-id)))))))
+
 (deftest ^:parallel recreate-workspace-tables-test
   (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"
     (impl/test-migrations ["ucb8em" "xj2pfn"] [migrate!]

@@ -111,8 +111,8 @@
   ;; without going through the app DB.
   ;;
   ;; Specs MUST be `{:schema, :table}` maps. The empty-string sentinel `""` is the only
-  ;; allowed value for an absent schema -- the canonical shape across the whole codebase. This impl does no normalization; tests get the same shape contract
-  ;; as production.
+  ;; allowed value for an absent schema -- the canonical shape across the whole codebase. This impl does no
+  ;; normalization; tests get the same shape contract as production.
   RemappingStore
   (enabled-for-db?* [_ db-id]
     (boolean (seq (get @!mappings db-id))))

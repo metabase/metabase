@@ -117,6 +117,17 @@
                               :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:mysql feature] [_driver _feature _db] supported?))
 
+;;; MySQL has no schema layer: a qualified name is `db.table`, and the connection is bound to one database. Compiled
+;;; SELECTs emit an unqualified `t`, because the SQL compiler reads the `quote-name` rules, not this multimethod.
+(defmethod driver.sql/table-qualification-style :mysql
+  [_driver]
+  :table-qualification-style/db-table)
+
+(defmethod driver.sql/db-slot-value :mysql
+  [_driver database]
+  ;; Details with both keys connect to `:dbname`, which is the one the admin form stores.
+  ((some-fn (comp not-empty :dbname) (comp not-empty :db)) (:details database)))
+
 (doseq [feature [:actions :actions/custom :actions/data-editing]]
   (defmethod driver/database-supports? [:mysql feature]
     [driver _feat _db]
