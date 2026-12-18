@@ -1057,14 +1057,28 @@
 
 (deftest ^:parallel field-values-change-keep-too-large-test
   (let [field     {:id 1 :name "f"}
-        too-large {:id 10 :field_id 1 :type :full :values ["a" "b"] :has_more_values true}]
+        too-large {:id 10 :field_id 1 :type :full :values ["a" "b"] :has_more_values true
+                   :updated_at (t/offset-date-time)}]
     (binding [field-values/*distinct-limit* 2]
       (testing "a list that was too large and is still too large is kept when asked"
         (is (= ::field-values/fv-skipped
                (:result (field-values/field-values-change field too-large ["c" "d"] {:keep-too-large? true})))))
       (testing "without the option it is stored again, as before"
         (is (= ::field-values/fv-updated
+               (:result (field-values/field-values-change field too-large ["c" "d"]))))
+        (is (= ::field-values/fv-updated
                (:result (field-values/field-values-change field too-large ["c" "d"] nil)))))
+      (testing "a list whose values were stored 30 days ago or more is stored again, once"
+        (is (= ::field-values/fv-updated
+               (:result (field-values/field-values-change field
+                                                          (assoc too-large :updated_at (t/minus (t/offset-date-time)
+                                                                                                (t/days 31)))
+                                                          ["c" "d"] {:keep-too-large? true}))))
+        (is (= ::field-values/fv-skipped
+               (:result (field-values/field-values-change field
+                                                          (assoc too-large :updated_at (t/minus (t/offset-date-time)
+                                                                                                (t/days 29)))
+                                                          ["c" "d"] {:keep-too-large? true})))))
       (testing "a list that becomes too large is stored"
         (is (= ::field-values/fv-updated
                (:result (field-values/field-values-change field (assoc too-large :has_more_values false) ["c" "d"]

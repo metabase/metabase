@@ -129,11 +129,11 @@
   "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
   queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
   or the Throwable fetching or comparing its values threw. It takes the ::scan-options of the scan and reads the same
-  values for every option: unless `:rescan?`, a list that is still too large is kept.
+  values for every option: a routine scan keeps a list that is still too large.
 
   Nested fields (with a `:parent_id`) and unfolded JSON fields (with an `:nfc_path`) do not go in the UNION batch query,
   because it uses only the field name, which is not a column for these fields."
-  [database table fields fvs-map {:keys [rescan?]}]
+  [database table fields fvs-map opts]
   (if (empty? fields)
     {:queries 0 :changes []}
     (let [{nested true plain false}    (group-by (comp boolean (some-fn :parent_id :nfc_path)) fields)
@@ -153,7 +153,7 @@
                                     (format "Error updating field values for %s" (sync-util/name-for-logging field))
                                      (field-values/field-values-change
                                       field (get fvs-map field-id) (get-in results [field-id :values] [])
-                                      {:keep-too-large? (not rescan?)})))]))
+                                      {:keep-too-large? (sync-util/routine? opts)})))]))
                       fields)})))
 
 (defn- record-scan-times!
@@ -293,9 +293,9 @@
           tables)))
 
 (mu/defn- update-field-values-for-tables!
-  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. A manual
-  rescan (`:rescan?`) also stores again the lists that are still too large. It puts `database` in the log context, so
-  each caller logs with the database."
+  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. A
+  routine scan keeps the lists that are still too large, as [[field-values/field-values-change]] says. It puts
+  `database` in the log context, so each caller logs with the database."
   [database :- ::lib.schema.metadata/database
    tables   :- [:sequential ::warehouse-schema.schema/table]
    opts     :- ::scan-options]
