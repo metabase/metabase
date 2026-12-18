@@ -18,31 +18,35 @@ export const PLAY_BUTTON_SPACE = rem(40);
 
 /**
  * V8 notebook picker: a side panel section like a question's step. The label
- * has the block's colour, and play shows the query's first rows up to here.
+ * has the block's colour. With `preview`, play shows the query's result up to here.
  */
 export function NotebookSection({
   label,
   color,
-  query,
-  previewUpTo,
+  preview,
   children,
 }: {
   label: string;
   color: ColorName;
-  /** Null while there's nothing to preview. */
-  query: Lib.Query | null;
-  /** The last part of the query the preview includes. */
-  previewUpTo: Lib.ClauseType;
+  preview?: {
+    /** Null while there's nothing to preview. */
+    query: Lib.Query | null;
+    /** The last part of the query the preview includes. */
+    upTo: Lib.ClauseType;
+  };
   children: ReactNode;
 }) {
+  const query = preview?.query ?? null;
+  const previewUpTo = preview?.upTo ?? null;
   const [isPreviewOpen, { open: openPreview, close: closePreview }] =
     useDisclosure(false);
   const step = useMemo(
     () => ({
       stageIndex: STAGE_INDEX,
-      previewQuery: query
-        ? Lib.previewQuery(query, STAGE_INDEX, previewUpTo, null)
-        : null,
+      previewQuery:
+        query && previewUpTo
+          ? Lib.previewQuery(query, STAGE_INDEX, previewUpTo, null)
+          : null,
     }),
     [query, previewUpTo],
   );
@@ -50,24 +54,28 @@ export function NotebookSection({
 
   return (
     <SidebarSection label={label} labelColor={color}>
-      <Flex align="center">
+      <Flex align="center" mr={preview ? 0 : PLAY_BUTTON_SPACE}>
         <Box flex={1} miw={0}>
           {children}
         </Box>
         {/* Through Box, as in NotebookStep: that's what leaves the icon without a background. */}
-        <Box
-          className={cx(StepS.PreviewButton, {
-            [StepS.noPreviewButton]: !canPreview || isPreviewOpen,
-          })}
-          component={NotebookActionButton}
-          icon="play"
-          title="Preview"
-          color="text-disabled"
-          onClick={openPreview}
-        />
+        {preview && (
+          <Box
+            className={cx(StepS.PreviewButton, {
+              [StepS.noPreviewButton]: !canPreview || isPreviewOpen,
+            })}
+            component={NotebookActionButton}
+            icon="play"
+            title="Preview"
+            color="text-disabled"
+            onClick={openPreview}
+          />
+        )}
       </Flex>
       {canPreview && isPreviewOpen && (
-        <NotebookStepPreview step={step} onClose={closePreview} />
+        <Box mr={PLAY_BUTTON_SPACE}>
+          <NotebookStepPreview step={step} onClose={closePreview} />
+        </Box>
       )}
     </SidebarSection>
   );

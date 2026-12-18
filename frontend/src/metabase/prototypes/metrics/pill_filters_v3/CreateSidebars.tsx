@@ -423,16 +423,13 @@ export function NewMeasureSidebar({
           <NotebookSection
             label="Table"
             color="background_surface-brand-strong"
-            query={query}
-            previewUpTo="data"
           >
             {tableSelect}
           </NotebookSection>
           <NotebookSection
             label="Formula"
             color="core-summarize"
-            query={aggregation ? query : null}
-            previewUpTo="aggregation"
+            preview={{ query: aggregation ? query : null, upTo: "aggregation" }}
           >
             {aggregationPicker}
           </NotebookSection>

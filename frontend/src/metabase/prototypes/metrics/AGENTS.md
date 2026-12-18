@@ -50,7 +50,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 - V8 notebook picker (`v8-notebook-picker`, iteration 8) is V8, but New measure's table is picked as in a
   question's Data step (`NotebookPickerContext` → `pill_filters_v3/NotebookTablePicker.tsx`, the real
   `NotebookDataPicker`), limited to the Sample Database's tables. Its sections are named Table and Formula, in
-  their blocks' colours, each with a question's play button and preview (`pill_filters_v3/NotebookSection.tsx`), then a Description.
+  their blocks' colours, Formula with a question's play button and preview (`pill_filters_v3/NotebookSection.tsx`), then a Description.
 - V8 beside chart (`v8-beside-chart`, iteration 8) is V8 notebook picker, but New measure and New segment open in
   About's place, right of the chart and as tall as it, in a column that widens from 360px to 480px
   (`CreateBesideChartContext`, `BesideChartColumn` in `MetricEditorPrototype.tsx`). View details still opens the side panel.
