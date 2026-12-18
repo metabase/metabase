@@ -185,6 +185,9 @@ describe("getCronSchedule", () => {
         schedule_day: "fri",
       },
     ],
+    ["0  0 8 * * ?", { schedule_type: "daily", schedule_hour: 8 }],
+    ["0 0 8 * * L#1", { schedule_type: "hourly" }],
+    ["garbage", { schedule_type: "hourly" }],
   ])("reads the cron %s as a schedule", (cron, schedule) => {
     expect(getCronSchedule(cron)).toEqual({
       schedule_hour: null,
@@ -655,6 +658,23 @@ describe("getSaveRequest", () => {
       },
     ]);
   });
+
+  it.each(["0  0 8 * * ?", "garbage"])(
+    "keeps the saved cron %s when the schedule isn't edited",
+    (cron) => {
+      const draft = getSubscriptionDraft(
+        createMockDashboardNotification({
+          id: 5,
+          subscriptions: [
+            createMockNotificationCronSubscription({ cron_schedule: cron }),
+          ],
+        }),
+      );
+      expect(getSaveRequest(draft, SAVE_OPTS).subscriptions).toMatchObject([
+        { cron_schedule: cron },
+      ]);
+    },
+  );
 
   describe("of a saved notification", () => {
     const notification = createMockDashboardNotification({

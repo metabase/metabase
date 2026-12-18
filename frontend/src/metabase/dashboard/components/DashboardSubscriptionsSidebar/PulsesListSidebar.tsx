@@ -9,10 +9,12 @@ import {
   getCronSchedule,
   getEditableHandler,
   getListedHandler,
+  parseCronSchedule,
 } from "metabase/notifications/dashboard-subscription";
 import {
   buildFilterText,
   buildRecipientText,
+  formatSubscriptionCronDelivery,
   formatSubscriptionDelivery,
 } from "metabase/notifications/pulse/subscription-formatting";
 import { connect } from "metabase/redux";
@@ -163,9 +165,9 @@ function _PulsesListSidebar({
                       className={cx(CS.hoverChild, CS.hoverInherit)}
                       mb="0"
                     >
-                      {formatSubscriptionDelivery(
+                      {getDeliveryText(
                         shownHandler,
-                        getCronSchedule(pulse.subscriptions[0]?.cron_schedule),
+                        pulse.subscriptions[0]?.cron_schedule,
                       )}
                     </Label>
                   )}
@@ -183,6 +185,17 @@ function _PulsesListSidebar({
       </div>
     </Sidebar>
   );
+}
+
+function getDeliveryText(
+  handler: DashboardNotificationHandler,
+  cron: string | undefined,
+): string {
+  const schedule = parseCronSchedule(cron);
+  if (schedule == null && cron != null) {
+    return formatSubscriptionCronDelivery(handler, cron);
+  }
+  return formatSubscriptionDelivery(handler, schedule ?? getCronSchedule(cron));
 }
 
 function getEmailSubject(

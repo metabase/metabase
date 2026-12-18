@@ -9,6 +9,7 @@ import {
   getScheduleDefaults,
 } from "metabase/common/components/Schedule/domain";
 import { type RecipientPickerValue, recipientIsValid } from "metabase/pulse";
+import { normalizeCronSpacing } from "metabase/utils/cron";
 import { isNotNull } from "metabase/utils/types";
 import { normalizeParameterValue } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
@@ -50,10 +51,13 @@ export type DashboardNotificationDraft = Omit<
  * The subscription sidebar's draft. The schedule is kept beside the
  * notification because the form can hold a schedule that misses its hour,
  * which has no cron; it is written to the notification's cron on save.
+ * `cron_schedule` is the saved cron, which a save keeps until the schedule is
+ * edited.
  */
 export type DashboardSubscriptionDraft = {
   notification: DashboardNotificationDraft;
   schedule: ScheduleSettings;
+  cron_schedule?: string;
 };
 
 type ChannelSpecs = ChannelApiResponse["channels"];
@@ -106,11 +110,21 @@ export function getScheduleCron(
   );
 }
 
-/** The schedule of a cron, or hourly when the schedule form can't show it. */
-export function getCronSchedule(cron: string | undefined): ScheduleSettings {
-  const value = cronToBuilderValue(cron);
+function parseCron(cron: string | undefined) {
+  try {
+    return cronToBuilderValue(cron && normalizeCronSpacing(cron));
+  } catch {
+    return null;
+  }
+}
+
+/** The schedule of a cron, or null when the schedule form can't show it. */
+export function parseCronSchedule(
+  cron: string | undefined,
+): ScheduleSettings | null {
+  const value = parseCron(cron);
   if (value == null || value.schedule_type === "every_n_minutes") {
-    return HOURLY_SCHEDULE;
+    return null;
   }
   return {
     schedule_type: value.schedule_type,
@@ -118,6 +132,11 @@ export function getCronSchedule(cron: string | undefined): ScheduleSettings {
     schedule_day: value.schedule_day ?? null,
     schedule_frame: value.schedule_frame ?? null,
   };
+}
+
+/** The schedule of a cron, or hourly when the schedule form can't show it. */
+export function getCronSchedule(cron: string | undefined): ScheduleSettings {
+  return parseCronSchedule(cron) ?? HOURLY_SCHEDULE;
 }
 
 /** Whether a schedule has every field its type needs. */
@@ -384,9 +403,11 @@ export function getNewSubscriptionDraft(
 export function getSubscriptionDraft(
   notification: DashboardNotification,
 ): DashboardSubscriptionDraft {
+  const cronSchedule = notification.subscriptions[0]?.cron_schedule;
   return {
     notification,
-    schedule: getCronSchedule(notification.subscriptions[0]?.cron_schedule),
+    schedule: getCronSchedule(cronSchedule),
+    cron_schedule: cronSchedule,
   };
 }
 
@@ -576,14 +597,14 @@ function getSavedHandlers(
 }
 
 function getRequestSubscription(
-  schedule: ScheduleSettings,
+  cronSchedule: string,
   savedSubscription: NotificationCronSubscription | undefined,
 ): NotificationCronSubscription {
   return {
     ...(savedSubscription?.id != null ? { id: savedSubscription.id } : {}),
     type: "notification-subscription/cron",
     event_name: null,
-    cron_schedule: getScheduleCron(schedule),
+    cron_schedule: cronSchedule,
     ui_display_type: "cron/builder",
   };
 }
@@ -599,7 +620,7 @@ type SaveRequestOpts = {
  * updates these rows in place, or the creation of a new one.
  */
 export function getSaveRequest(
-  { notification, schedule }: DashboardSubscriptionDraft,
+  { notification, schedule, cron_schedule }: DashboardSubscriptionDraft,
   { dashboardCards, channelSpecs }: SaveRequestOpts,
 ): CreateDashboardNotificationRequest | UpdateDashboardNotificationRequest {
   const request: CreateDashboardNotificationRequest = {
@@ -607,7 +628,10 @@ export function getSaveRequest(
     payload: getRequestPayload(notification.payload, dashboardCards),
     handlers: getSavedHandlers(notification.handlers, channelSpecs),
     subscriptions: [
-      getRequestSubscription(schedule, notification.subscriptions[0]),
+      getRequestSubscription(
+        cron_schedule ?? getScheduleCron(schedule),
+        notification.subscriptions[0],
+      ),
     ],
   };
   return notification.id != null
@@ -628,7 +652,9 @@ export function getTestSendRequest(
     payload_type: "notification/dashboard",
     payload: getRequestPayload(notification.payload, dashboardCards),
     handlers: [getRequestHandler(handler, false, isShownRecipient)],
-    subscriptions: [getRequestSubscription(schedule, undefined)],
+    subscriptions: [
+      getRequestSubscription(getScheduleCron(schedule), undefined),
+    ],
   };
 }
 

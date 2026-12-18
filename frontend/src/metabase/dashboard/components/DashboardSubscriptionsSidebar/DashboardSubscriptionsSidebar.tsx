@@ -344,9 +344,11 @@ function DashboardSubscriptionsSidebarInner({
     [updatePulse],
   );
 
-  // a notification has one schedule, shared by every handler
+  // a notification has one schedule, shared by every handler; an edited
+  // schedule replaces the saved cron
   const onScheduleChange = useCallback(
-    (schedule: ScheduleSettings) => updatePulse((p) => ({ ...p, schedule })),
+    (schedule: ScheduleSettings) =>
+      updatePulse((p) => ({ ...p, schedule, cron_schedule: undefined })),
     [updatePulse],
   );
 

@@ -359,6 +359,42 @@ describe("DashboardSubscriptionsSidebar", () => {
     });
   });
 
+  it.each(["0  0 8 * * ?", "0 0/5 * * * ? *", "garbage"])(
+    "should keep the saved cron %s when the schedule isn't edited",
+    async (cron) => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription(cron)],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [
+              createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+            ],
+          }),
+        ],
+      });
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByLabelText("Pulse Card"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Done" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification/10", {
+            method: "PUT",
+          }),
+        ).toHaveLength(1),
+      );
+      expect(
+        await getLastRequestBody("path:/api/notification/10", "PUT"),
+      ).toMatchObject({ subscriptions: [{ cron_schedule: cron }] });
+    },
+  );
+
   describe("an email channel that shows no recipients", () => {
     const slackHandler = createMockNotificationHandlerSlack({
       id: 13,

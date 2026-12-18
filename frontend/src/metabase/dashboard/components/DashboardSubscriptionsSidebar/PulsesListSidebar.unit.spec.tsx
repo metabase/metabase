@@ -111,6 +111,15 @@ describe("PulsesListSidebar", () => {
     expect(screen.getByText("Sent to #sales Monday at 9:00 AM")).toBeVisible();
   });
 
+  it("describes a schedule the schedule form can't show in words", () => {
+    setup({
+      handler: createMockNotificationDashboardHandlerEmail(),
+      cron: "0 0/5 * * * ? *",
+    });
+
+    expect(screen.getByText("Emailed every 5 minutes")).toBeVisible();
+  });
+
   it("opens the edit form of an email subscription whose channel is not configured", async () => {
     const { pulse, editPulse } = setup({
       handler: createMockNotificationDashboardHandlerEmail(),
