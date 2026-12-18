@@ -842,6 +842,22 @@
            (testing "both indexes of a worktree search score view counts against main's percentiles"
              (is (= [main-table main-table] @scales)))))))))
 
+(deftest ^:synchronized worktree-search-scores-recency-at-one-time-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (mt/user->id :rasta)
+    (let [scored-at   (atom [])
+          query-index (mt/original-fn #'metabase.search.appdb.core/query-index)]
+      (mt/with-dynamic-fn-redefs [metabase.search.appdb.core/query-index (fn [table search-ctx & more]
+                                                                           (swap! scored-at conj (:scored-at search-ctx))
+                                                                           (apply query-index table search-ctx more))]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (search.tu/search-results "orders" {:search-engine "appdb"})
+           (testing "both indexes of a worktree search score recency from the same time"
+             (is (=? [some? some?] @scored-at))
+             (is (apply = @scored-at)))))))))
+
 (deftest ^:synchronized worktree-diagnosis-reads-shared-documents-from-main-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)

@@ -149,7 +149,10 @@
   "The results of `search-ctx` in a remote sync worktree other than the default one, from the worktree's index, which
   holds its own documents, and from the default worktree's index, for its documents that every worktree shares."
   [search-ctx]
-  (let [shared (shared-documents-clause)]
+  ;; Each query would otherwise score recency against the database's time when it runs, and the two run apart, so the
+  ;; later one would score every document a little lower.
+  (let [search-ctx (update search-ctx :scored-at #(or % (t/offset-date-time)))
+        shared     (shared-documents-clause)]
     (search.index/do-with-active-table
      (fn [worktree-table]
        (from-main-table
