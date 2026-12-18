@@ -11,6 +11,7 @@ import type {
   ParametersForActionExecution,
   PrefetchActionValuesRequest,
   PrefetchDashcardValuesRequest,
+  RunHttpActionDefinitionRequest,
   UpdateActionRequest,
   WritebackAction,
   WritebackActionId,
@@ -26,6 +27,8 @@ import {
   provideActionTags,
 } from "./tags";
 import { handleLoadedByEntityId } from "./utils/lifecycle";
+
+const RUN_HTTP_ACTION_DEFINITION_URL = "/api/ee/http-action/run";
 
 export const actionApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -163,6 +166,16 @@ export const actionApi = Api.injectEndpoints({
         body: { parameters },
       }),
     }),
+    runHttpActionDefinition: builder.mutation<
+      ActionExecutionResult,
+      RunHttpActionDefinitionRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: RUN_HTTP_ACTION_DEFINITION_URL,
+        body,
+      }),
+    }),
     executeUnsavedAction: builder.mutation<
       ActionExecutionResult,
       ExecuteUnsavedActionRequest
@@ -228,6 +241,7 @@ export const {
     deleteActionPublicLink,
     createActionPublicLink,
     executeAction,
+    runHttpActionDefinition,
     executeUnsavedAction,
     prefetchActionValues,
     executeDashcardAction,

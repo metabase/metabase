@@ -4556,6 +4556,7 @@
    :uses #{actions
            analytics
            api
+           api-scope
            data-apps
            global-system
            lib.schema

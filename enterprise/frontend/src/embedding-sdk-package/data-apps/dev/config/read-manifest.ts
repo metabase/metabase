@@ -9,6 +9,8 @@ export type DataAppManifest = {
   allowed_hosts?: string[];
   /** The entity ID of the app's collection, whose file sits under the repository's `collections/data_apps/`. */
   collection?: string;
+  /** The entity IDs of the actions the app runs besides its own, from its `allowed_actions` entries. */
+  allowed_actions?: string[];
 };
 
 const isString = (value: unknown): value is string => typeof value === "string";
@@ -26,6 +28,29 @@ const parseCollection = (
   }
 
   return value;
+};
+
+const isActionEntry = (entry: unknown): entry is { action_id: string } =>
+  typeof entry === "object" &&
+  entry !== null &&
+  "action_id" in entry &&
+  isString(entry.action_id);
+
+const parseAllowedActions = (
+  value: unknown,
+  manifestPath: string,
+): string[] | undefined => {
+  if (value == null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value) || !value.every(isActionEntry)) {
+    throw new Error(
+      `${manifestPath}: "allowed_actions" must be a list of {action_id} entries.`,
+    );
+  }
+
+  return value.map((entry) => entry.action_id);
 };
 
 const parseAllowedHosts = (
@@ -97,8 +122,12 @@ export const readManifest = (
     fs.readFileSync(manifestPath, "utf8"),
   );
 
-  const raw: { slug?: unknown; allowed_hosts?: unknown; collection?: unknown } =
-    typeof parsed === "object" && parsed !== null ? parsed : {};
+  const raw: {
+    slug?: unknown;
+    allowed_hosts?: unknown;
+    collection?: unknown;
+    allowed_actions?: unknown;
+  } = typeof parsed === "object" && parsed !== null ? parsed : {};
 
   return {
     manifestPath,
@@ -106,6 +135,7 @@ export const readManifest = (
       slug: parseSlug(raw.slug, manifestPath),
       allowed_hosts: parseAllowedHosts(raw.allowed_hosts, manifestPath),
       collection: parseCollection(raw.collection, manifestPath),
+      allowed_actions: parseAllowedActions(raw.allowed_actions, manifestPath),
     },
   };
 };

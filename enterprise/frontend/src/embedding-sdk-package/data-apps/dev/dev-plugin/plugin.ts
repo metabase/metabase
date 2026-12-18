@@ -4,6 +4,7 @@ import path from "node:path";
 import { type Plugin, loadEnv } from "vite";
 
 import { dropInstanceOrigin } from "../config/dev-instance-relay";
+import { readManifest } from "../config/read-manifest";
 import { validateDataAppManifest } from "../config/validate-manifest";
 import { DATA_APP_REBUILT_EVENT } from "../constants/bundle";
 import { DATA_APP_DIAGNOSTICS_CHANGED_EVENT } from "../constants/diagnostics-channel";
@@ -75,7 +76,16 @@ export function dataAppSandboxDevPlugin(
       }
 
       server.middlewares.use(getAppBundleMiddleware(bundle));
-      server.middlewares.use(getResourceMiddleware(collectionsPath));
+      server.middlewares.use(
+        getResourceMiddleware(collectionsPath, () => {
+          const manifest = readManifest(root)?.manifest;
+
+          return {
+            collection: manifest?.collection,
+            allowedActionIds: manifest?.allowed_actions ?? [],
+          };
+        }),
+      );
       server.middlewares.use(
         getDiagnosticsEndpointMiddleware({
           store: diagnostics,
