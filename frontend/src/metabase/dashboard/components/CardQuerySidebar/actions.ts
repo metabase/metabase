@@ -381,6 +381,24 @@ export const switchToNotebookMode =
     }
   };
 
+/**
+ * PROTOTYPE (Version D): opens the side panel on a blank card, to pick its data. A card that was
+ * started in the notebook and left blank starts over, like any other blank card.
+ */
+export const editBlankCardData =
+  (dashcardId: DashCardId) => (dispatch: Dispatch, getState: GetState) => {
+    const dashcard = readDashCard(getState, dashcardId);
+    if (dashcard != null && isInNotebookMode(dashcard)) {
+      writeDashCard(dispatch, dashcardId, {
+        visualization_settings: _.omit(
+          dashcard.visualization_settings,
+          CARD_MODE_SETTING,
+        ),
+      });
+    }
+    dispatch(editCardQuery(dashcardId));
+  };
+
 type DraftCard = {
   card: Card;
   splitCount: number;

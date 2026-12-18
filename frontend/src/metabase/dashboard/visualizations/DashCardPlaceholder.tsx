@@ -7,10 +7,14 @@ import {
   isInCollectionTree,
 } from "metabase/common/components/Pickers";
 import { replaceCard } from "metabase/dashboard/actions";
-import { editCardQuery } from "metabase/dashboard/components/CardQuerySidebar";
+import {
+  editBlankCardData,
+  editCardQuery,
+} from "metabase/dashboard/components/CardQuerySidebar";
 import { getSidebar } from "metabase/dashboard/selectors";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
-import { Button, Flex } from "metabase/ui";
+import { Button, Flex, Icon, Text } from "metabase/ui";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import type { VisualizationDefinition } from "metabase/viz-core";
 import type { Dashboard, VirtualDashboardCard } from "metabase-types/api";
@@ -35,6 +39,11 @@ function DashCardPlaceholderInner({
   const sidebar = useSelector(getSidebar);
   const isPickingData =
     sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
+
+  // PROTOTYPE (Version D): a blank card has a title and one button, which opens the panel's
+  // default view however the card was started
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const isVersionD = prototypeVersion === "vd";
 
   const handleSelectQuestion = (nextCard: OmniPickerItem) => {
     if (typeof nextCard.id === "number") {
@@ -69,10 +78,29 @@ function DashCardPlaceholderInner({
     <>
       <Flex
         p={2}
+        pos="relative"
         style={{ flex: 1, pointerEvents }}
         opacity={isEditingParameter ? 0.25 : 1}
       >
-        {isEditing && !isPickingData && (
+        {isEditing && isVersionD && (
+          <Text pos="absolute" top={11} left={15} fw="bold" lh={1.22}>
+            {t`New question`}
+          </Text>
+        )}
+        {isEditing && !isPickingData && isVersionD && (
+          <Flex align="center" justify="center" w="100%">
+            <Button
+              variant="light"
+              color="neutral"
+              leftSection={<Icon name="add" />}
+              onClick={() => dispatch(editBlankCardData(dashcard.id))}
+              style={{ pointerEvents }}
+              onMouseDown={preventDragging}
+              onPointerDown={preventDragging}
+            >{t`Add data`}</Button>
+          </Flex>
+        )}
+        {isEditing && !isPickingData && !isVersionD && (
           <Flex
             direction="column"
             align="center"
