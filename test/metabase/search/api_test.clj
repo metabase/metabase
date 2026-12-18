@@ -36,7 +36,6 @@
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
-   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
@@ -1958,6 +1957,17 @@
                                                :include_model_counts true)]
             (is (= all-models (set (map name (keys (:model_counts response))))))
             (is (not (contains? response :model_counts_capped)))))
+        (testing "a search with exactly as many results as the cap is not capped, and one more result is"
+          (doseq [engine ["appdb" "in-place"]
+                  :let   [total (reduce + (vals (result-model-counts search-term :search_engine engine)))]
+                  [cap capped?] [[total false] [(dec total) true]]]
+            (testing (str engine ", cap " cap " of " total " results")
+              (with-redefs [search.config/*db-max-results* cap]
+                (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                     :search_engine engine :include_model_counts true)]
+                  (is (= cap (:total response)))
+                  (is (= capped? (boolean (:total_capped response))))
+                  (is (= capped? (boolean (:model_counts_capped response)))))))))
         (testing "at the cap, the counts are lower bounds and the types the cap left out are still listed"
           (with-redefs [search.config/*db-max-results* 2]
             (doseq [[engine context] [["appdb" "search-app"] ["appdb" "type-filter"] ["in-place" "search-app"]]]
@@ -1973,7 +1983,8 @@
               (with-redefs [search.engine/model-set (fn [_] (throw (ex-info "unexpected types query" {})))
                             search.config/*db-max-results* 1]
                 (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
-                                                     :models "card" :search_engine "appdb" :context "search-app")]
+                                                     :models ["card" "dashboard"] :search_engine "appdb"
+                                                     :context "search-app")]
                   (is (true? (:total_capped response)))
                   (is (not (contains? response :available_models))))))
             (testing "the type lookup ignores paging, which would otherwise turn off scoring and change the capped set"
@@ -2007,8 +2018,8 @@
                                       :search_engine "appdb" :context "type-filter"))))
       (testing "the in-place engine lists the types without running the search, and gives no counts"
         (let [models   (set (keys (result-model-counts search-term :search_engine "in-place")))
-              response (mt/with-dynamic-fn-redefs [search.impl/ranked-results
-                                                   (fn [_] (throw (ex-info "ran the ranked search" {})))]
+              ;; `results` is a multimethod, which `with-dynamic-fn-redefs` cannot proxy.
+              response (with-redefs [search.engine/results (fn [_] (throw (ex-info "ran the ranked search" {})))]
                          (mt/user-http-request :crowberto :get 200 "search" :q search-term
                                                :search_engine "in-place" :context "type-filter"))]
           (is (=? {:data [] :available_models #(= models (set %))} response))
@@ -3080,18 +3091,20 @@
     (mt/with-temp [:model/Collection {read-only-id :id} {}
                    :model/Collection {writable-id :id} {}
                    :model/Dashboard {dashboard-id :id} {:name search-term, :collection_id read-only-id}
-                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}]
+                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}
+                   :model/Card {card-2-id :id} {:name search-term, :collection_id writable-id}]
       (perms/revoke-collection-permissions! (perms/all-users-group) read-only-id)
       (perms/grant-collection-read-permissions! (perms/all-users-group) read-only-id)
       (perms/grant-collection-readwrite-permissions! (perms/all-users-group) writable-id)
       (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
       (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+      (mt/user-http-request :crowberto :put 200 (str "card/" card-2-id) {:archived true})
       (doseq [engine (keyword-engines)]
         (testing (name engine)
           (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
                                                :search_engine (name engine) :archived true
                                                :calculate_available_models true)]
-            (is (= #{card-id} (set (map :id (:data response)))))
+            (is (= #{card-id card-2-id} (set (map :id (:data response)))))
             (with-redefs [search.config/*db-max-results* 1]
               (let [capped (mt/user-http-request :rasta :get 200 "search" :q search-term
                                                  :search_engine (name engine) :archived true

@@ -40,6 +40,9 @@
 (defmulti results
   "Return a reducible of the search result matching a given query.
 
+  An engine that applies its own row limit before filtering, so that search cannot see how many rows the limit cut,
+  marks the result with `::truncated?` in its metadata when it reached that limit.
+
   When the engine has no index that can serve the query, it throws an ex-info with `:search/index-not-found? true`
   in its ex-data. Callers check it with `metabase.search.core/index-not-found?`."
   {:arglists '([search-context])}

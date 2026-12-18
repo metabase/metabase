@@ -481,7 +481,7 @@
                                        :search-string "orders"
                                        :model-counts? true
                                        :limit-int     0})
-        ranked (with-meta [{:model "card"}] {::search.impl/capped? true})]
+        ranked [{:model "card"}]]
     (mt/with-dynamic-fn-redefs [search.engine/fallback-engine (constantly :search.engine/appdb)]
       (is (=? {:total_capped     true
                :model_counts     {"card" 1}
@@ -491,7 +491,8 @@
                                             (is (= :search.engine/appdb (:search-engine lookup)))
                                             (is (= "orders" (:search-string lookup)))
                                             #{"dashboard"})
-                                          ranked))))))
+                                          ranked
+                                          {:capped? true}))))))
 
 (deftest ranked-results-timing-test
   (doseq [[ctx-overrides timed?] [[{:telemetry-caller :api, :search-string "orders"} true]
