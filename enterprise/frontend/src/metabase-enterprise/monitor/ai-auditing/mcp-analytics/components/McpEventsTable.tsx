@@ -20,6 +20,7 @@ import {
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { formatNumber } from "metabase/utils/formatting";
+import { getErrorCategoryLabel } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/error-category";
 import { useMcpEventsQuery } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/hooks/useMcpEventsQuery";
 import {
   MCP_EVENT_SORT_COLUMNS,
@@ -82,6 +83,11 @@ const EVENT_COLUMN_META: Record<
     align: "right",
     render: (value) =>
       value == null ? EMPTY_CELL_PLACEHOLDER : formatNumber(Number(value)),
+  }),
+  error_category: () => ({
+    title: t`Error category`,
+    sort: "error_category",
+    render: (value) => getErrorCategoryLabel(value) ?? EMPTY_CELL_PLACEHOLDER,
   }),
   error_type: () => ({ title: t`Error type`, sort: "error_type" }),
   error_message: () => ({ title: t`Error message`, sort: "error_message" }),
