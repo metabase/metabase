@@ -162,9 +162,9 @@
 
 (defn- worktree-engine
   "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
-  when asked for, else one that serves the worktree from an index of it, else in-place while the index is built.
-  When it falls back to in-place, it requests the build of the worktree's index, see
-  [[search.worktree/request-index-build!]], except in tests, where the build would outlive the test's worktree."
+  when asked for, else one that serves the worktree from an index of it.
+  Without one, requests the index's build and throws, as a search with no index does in the default worktree. Requests
+  no build in tests, where it would outlive the test's worktree."
   [engine]
   (cond
     (= :search.engine/in-place engine)
@@ -172,9 +172,14 @@
 
     :else
     (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
+        ;; Don't serve the worktree from the default worktree's index until its own is built: that index holds the
+        ;; default worktree's rows. A worktree's copy of an entity has an id of its own, so a hit there names a row this
+        ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
+        ;; misses what only the worktree has. A worktree has no index only until its first build after its creation, an
+        ;; upgrade or a change to a new site locale. A rebuild keeps the old index serving until the new one is ready.
         (do (when-not config/is-test?
               (search.worktree/request-index-build!))
-            :search.engine/in-place))))
+            (throw (search.worktree/index-not-found-exception))))))
 
 (defn- requested-engine
   "The engine a search asks for with `value`: `value` when it names a supported engine, else the default one."

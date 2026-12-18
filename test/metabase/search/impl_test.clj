@@ -436,16 +436,18 @@
             ;; a real build would run on another thread, outside the transaction that holds this test's rows
             (with-redefs [config/is-test?                       false
                           search.worktree/request-index-build! #(swap! requests inc)]
-              (testing "search in a worktree with no index uses the in-place engine, and requests the index's build"
-                (is (= {:engine :search.engine/in-place, :requests 1}
-                       {:engine   (#'search.impl/parse-engine "appdb")
-                        :requests @requests})))
-              (testing "search in worktree finds its content and not default worktree's"
+              (testing "search in a worktree with no index throws, as in main, and requests the index's build"
+                (is (= {:index-not-found? true, :requests 1}
+                       {:index-not-found? (try (#'search.impl/parse-engine "appdb")
+                                               false
+                                               (catch Exception e (search/index-not-found? e)))
+                        :requests         @requests})))
+              (testing "in-place search in a worktree finds its content and not default worktree's"
                 (mt/with-current-user (mt/user->id :crowberto)
                   (is (= #{card-id}
                          (->> (search.impl/search (search.impl/search-context
                                                    {:search-string         search-term
-                                                    :search-engine         "appdb"
+                                                    :search-engine         "in-place"
                                                     :archived?             false
                                                     :models                #{"card"}
                                                     :current-user-id       (mt/user->id :crowberto)

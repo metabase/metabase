@@ -23,6 +23,7 @@
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
+   [metabase.search.worktree :as search.worktree]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -270,7 +271,14 @@
 (defmethod search.engine/serves-worktree? :search.engine/appdb [_]
   (search.index/has-active-table?))
 
+(defmethod search.engine/sync-worktree-tracking! :search.engine/appdb [_]
+  (search.index/sync-tracking-atoms!)
+  nil)
+
 (defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
+  ;; A pending table that a failed build left can hold documents deleted since, which nothing would remove, as when the
+  ;; site locale changed back meanwhile. The build lock keeps other builds from using it.
+  (search.index/discard-pending!)
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
   (when-not (search.index/maybe-create-pending!)
     (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))
@@ -301,13 +309,15 @@
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
-  ;; The index metadata is keyed by locale, so MySQL needs the new locale's index too, though its words don't change.
-  (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
+  ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
+  (when (and (= :site-locale (-> event :details :key)) (supported-db? (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
                      ;; the index holds the default worktree's rows, whichever worktree the admin works in
                      (mdb/with-default-worktree-scope
-                       (search.engine/reindex! :search.engine/appdb {})))]
+                       (search.engine/reindex! :search.engine/appdb {})
+                       ;; An existing index in this locale missed writes made under the previous locale.
+                       (search.worktree/request-index-builds! {:rebuild? true})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))
