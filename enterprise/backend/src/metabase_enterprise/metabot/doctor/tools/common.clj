@@ -112,6 +112,13 @@
                             (str/replace #"(?s)^.*@" "")
                             (str/replace #"(?s)([?#;]).*" "$1[not shown]")))))))
 
+(mu/defn qualified-name :- :string
+  "The `names` of a table or a column and of what holds it, outermost first, joined with `.`, as
+  `\"schema\".\"table\"`. It leaves out a nil name, such as the schema of a table with none, and quotes each other name
+  as [[quoted-name]] does."
+  [& names :- [:* [:maybe :string]]]
+  (str/join "." (map quoted-name (remove nil? names))))
+
 (def max-candidates
   "How many things that match a name a tool lists."
   10)

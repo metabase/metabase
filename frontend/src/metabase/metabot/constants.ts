@@ -154,6 +154,10 @@ export const TOOL_MESSAGES = {
     active: () => t`Retrieving table metadata`,
     done: () => t`Retrieved table metadata`,
   },
+  filter_status: {
+    active: () => t`Reading the filter settings`,
+    done: () => t`Read the filter settings`,
+  },
   instance_status: {
     active: () => t`Reading the instance status`,
     done: () => t`Read the instance status`,
