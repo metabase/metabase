@@ -17,6 +17,7 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.test :as qp]
    [metabase.sync.core :as sync]
+   [metabase.sync.util :as sync-util]
    [metabase.test :as mt]
    [metabase.test.data.presto-jdbc :as data.presto-jdbc]
    [metabase.test.fixtures :as fixtures]
@@ -27,7 +28,7 @@
    (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
    (java.io File)
    (java.net InetSocketAddress)
-   (java.sql DriverManager SQLException SQLTransientConnectionException)
+   (java.sql DriverManager SQLException)
    (java.util Properties)))
 
 (set! *warn-on-reflection* true)
@@ -348,8 +349,10 @@
           (is (= #{{:name "probed", :schema "default"}}
                  (describe-database-with-probe-response! response))))))
     (testing "A transport error stops describe-database"
-      (is (thrown? SQLTransientConnectionException
-                   (describe-database-with-probe-response! 502))))))
+      (is (sync-util/transient-exception?
+           (try (describe-database-with-probe-response! 502)
+                nil
+                (catch Exception e e)))))))
 
 (deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
