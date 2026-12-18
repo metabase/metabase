@@ -276,6 +276,9 @@
   nil)
 
 (defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
+  ;; A pending table that a failed build left can hold documents deleted since, which nothing would remove, as when the
+  ;; site locale changed back meanwhile. The build lock keeps other builds from using it.
+  (search.index/discard-pending!)
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
   (when-not (search.index/maybe-create-pending!)
     (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))

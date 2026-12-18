@@ -29,7 +29,7 @@
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2])
   (:import
-   (java.util.concurrent Executors RejectedExecutionException)))
+   (java.util.concurrent Executors)))
 
 (set! *warn-on-reflection* true)
 
@@ -876,11 +876,12 @@
 
 (deftest ^:synchronized failed-builds-wait-before-another-request-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "failed-build-test-branch"}]
+    ;; committed, so the build, on a connection of its own, finds the worktree
+    (worktree.tu/with-committed-worktree [worktree-id]
       (let [handle @#'search.worktree/builds-component]
         (doseq [[failure e] {"finds the lock held" (ex-info "Failed to obtain cluster lock: test" {:lock-names ["test"]})
                              "throws"              (ex-info "Index build failed: test" {})}]
-          ;; the build's future inherits the binding, so no state outlives the test
+          ;; the build inherits the binding, so no state outlives the test
           (mc/with-bindings {handle {:building #{}, :retry-at {}}}
             (let [builds (atom 0)]
               (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index! (fn [] (swap! builds inc) (throw e))]
@@ -895,9 +896,10 @@
 
 (deftest ^:synchronized unserving-builds-wait-before-another-request-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "unserving-build-test-branch"}]
+    ;; committed, so the build, on a connection of its own, finds the worktree
+    (worktree.tu/with-committed-worktree [worktree-id]
       (let [builds (atom 0)]
-        ;; the build's future inherits the binding, so no state outlives the test
+        ;; the build inherits the binding, so no state outlives the test
         (mc/with-bindings {@#'search.worktree/builds-component {:building #{}, :retry-at {}}}
           ;; as when no active engine indexes worktrees
           (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index! (fn [] (swap! builds inc) nil)
@@ -915,10 +917,55 @@
       (let [shut-down (doto (Executors/newSingleThreadExecutor) (.shutdown))]
         (mdb/with-worktree-scope worktree-id
           (mt/with-dynamic-fn-redefs [search.worktree/build-executor (constantly shut-down)]
-            (is (thrown? RejectedExecutionException (search.worktree/request-index-build!))))
+            (testing "a build that its executor rejects is logged, and the request returns nil"
+              (is (= {:result nil, :logged? true}
+                     (mt/with-log-messages-for-level [messages [metabase.search.worktree :error]]
+                       {:result  (search.worktree/request-index-build!)
+                        :logged? (boolean (some #(re-find #"Failed to submit the build" (:message %)) (messages)))})))))
           (mt/with-dynamic-fn-redefs [search.worktree/served? (constantly true)]
             (testing "a build that its executor rejects leaves the next request free to claim the build"
               (is (future? (some-> (search.worktree/request-index-build!) (doto deref)))))))))))
+
+(deftest ^:synchronized failed-requests-leave-the-other-worktrees-builds-test
+  (let [requested (atom [])]
+    (mt/with-dynamic-fn-redefs [search.db/non-default-worktree-ids (constantly [101 102])
+                                search.worktree/request-index-build! (fn [& _]
+                                                                       (swap! requested conj (mdb/worktree-id))
+                                                                       (when (= 101 (mdb/worktree-id))
+                                                                         (throw (ex-info "Rejected" {}))))]
+      (search.worktree/request-index-builds!)
+      (testing "a worktree whose request fails does not stop the requests of the worktrees after it"
+        (is (= [101 102] @requested))))))
+
+(deftest ^:synchronized deleted-worktrees-are-not-built-test
+  (when config/ee-available?
+    (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str "deleted-" (random-uuid))})
+          builds      (atom 0)]
+      (mdb/with-worktree-scope worktree-id
+        (mt/with-dynamic-fn-redefs [search.worktree/served?               (constantly false)
+                                    search.worktree/build-worktree-index! (fn [] (swap! builds inc) nil)]
+          (t2/delete! :model/RemoteSyncWorktree :id worktree-id)
+          (some-> (search.worktree/request-index-build!) deref)
+          (testing "a worktree deleted before its build runs is not built"
+            (is (zero? @builds))))))))
+
+(deftest ^:synchronized builds-start-from-an-empty-pending-index-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    ;; the card's creator, whom a worktree cannot create
+    (mt/user->id :rasta)
+    (do-with-worktree-index!
+     (fn [_worktree-id]
+       (let [card-id (t2/insert-returning-pk! :model/Card (assoc (mt/with-temp-defaults :model/Card)
+                                                                 :name "zqwp stale card"))]
+         ;; as a failed build leaves its pending index, with a card deleted since
+         (search.index/maybe-create-pending!)
+         (search.index/index-docs! :search/reindexing (search.ingestion/searchable-documents))
+         (binding [search.ingestion/*disable-updates* true]
+           (t2/delete! :model/Card :id card-id))
+         (search/build-worktree-index!)
+         (testing "a build indexes from an empty pending index, not one a failed build left"
+           (is (not (contains? (indexed-ids (search.index/active-table) "card") (str card-id))))))))))
 
 (deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
   (when config/ee-available?
@@ -979,16 +1026,18 @@
         (let [worktree-ids                   [worktree-id other-worktree-id]
               requests-every-other-worktree? (every-pred #(every? (set %) worktree-ids)
                                                          #(not-any? #{mdb/default-worktree-id} %))]
-          (testing "creating a worktree requests its index's build"
-            (is (= [worktree-id]
-                   (build-requests! false #(events/publish-event! :event/remote-sync-worktree-create
-                                                                  {:worktree-id worktree-id})))))
-          (testing "a worktree created in a transaction is built once it commits, and not when it rolls back"
-            (let [create! #(events/publish-event! :event/remote-sync-worktree-create {:worktree-id worktree-id})]
-              (is (= {:committed [worktree-id], :rolled-back []}
-                     {:committed   (build-requests! false #(t2/with-transaction [_conn] (create!)))
-                      :rolled-back (build-requests! false #(t2/with-transaction [_conn nil {:rollback-only true}]
-                                                             (create!)))}))))
+          ;; outside tests, where a worktree's creation requests no build
+          (with-redefs [config/is-test? false]
+            (testing "creating a worktree requests its index's build"
+              (is (= [worktree-id]
+                     (build-requests! false #(events/publish-event! :event/remote-sync-worktree-create
+                                                                    {:worktree-id worktree-id})))))
+            (testing "a worktree created in a transaction is built once it commits, and not when it rolls back"
+              (let [create! #(events/publish-event! :event/remote-sync-worktree-create {:worktree-id worktree-id})]
+                (is (= {:committed [worktree-id], :rolled-back []}
+                       {:committed   (build-requests! false #(t2/with-transaction [_conn] (create!)))
+                        :rolled-back (build-requests! false #(t2/with-transaction [_conn nil {:rollback-only true}]
+                                                               (create!)))})))))
           (testing "initializing or rebuilding main's index requests the build of each other worktree's index"
             (is (=? {:init    requests-every-other-worktree?
                      :reindex requests-every-other-worktree?}

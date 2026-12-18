@@ -55,3 +55,32 @@
              @(quick-task/submit-task-on! executor #(.getName (Thread/currentThread)))))
       (finally
         (.shutdownNow ^ExecutorService executor)))))
+
+(deftest submit-task-on-takes-a-timeout-test
+  (let [executor    (Executors/newSingleThreadExecutor)
+        interrupted (promise)]
+    (try
+      @(quick-task/submit-task-on! executor
+                                   {:timeout-ms 100}
+                                   #(try
+                                      (Thread/sleep 60000)
+                                      (catch InterruptedException _
+                                        (deliver interrupted true))))
+      (is (true? (deref interrupted 5000 :not-interrupted))
+          "a task that outlasts the timeout it was submitted with is interrupted")
+      (finally
+        (.shutdownNow ^ExecutorService executor)))))
+
+(deftest stopping-the-executor-stops-its-running-task-test
+  (let [executor    (Executors/newSingleThreadExecutor)
+        started     (promise)
+        interrupted (promise)]
+    (quick-task/submit-task-on! executor #(try
+                                            (deliver started true)
+                                            (Thread/sleep 60000)
+                                            (catch InterruptedException _
+                                              (deliver interrupted true))))
+    (deref started 5000 :not-started)
+    (.shutdownNow ^ExecutorService executor)
+    (is (true? (deref interrupted 5000 :not-interrupted))
+        "the task's own thread is interrupted with the executor's")))

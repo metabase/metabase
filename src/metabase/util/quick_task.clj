@@ -61,6 +61,8 @@
         (.cancel fut true)
         nil)
       (catch InterruptedException _
+        ;; The task runs on a thread of its own, which the interrupt of this one does not stop.
+        (.cancel fut true)
         (.interrupt (Thread/currentThread)))
       (catch Exception e
         (log/warnf "Task threw exception: %s" (ex-message e))))))
@@ -74,9 +76,8 @@
    (run-on-named-thread-with-timeout! f timeout-ms nil)))
 
 (defn- submit-now!
-  ^Future [^ExecutorService executor-service ^Callable f]
-  (let [task       (bound-fn* f)
-        timeout-ms (task-timeout-ms)]
+  ^Future [^ExecutorService executor-service timeout-ms ^Callable f]
+  (let [task (bound-fn* f)]
     ;; The task runs on a thread named after the executor's, so that logs and thread dumps name the caller's work.
     (.submit executor-service ^Callable (fn []
                                           (run-on-named-thread-with-timeout!
@@ -90,13 +91,16 @@
   This prevents a single stuck task from blocking all subsequent tasks.
   The task conveys the bindings of the submitting thread as the [[register-submission-wrapper!]] wrappers leave them,
   so a task submitted inside a transaction of the app DB runs outside it, on a connection of its own.
+  `:timeout-ms` in `opts` replaces that timeout.
   Returns the `Future` of the task."
-  ^Future [^ExecutorService executor-service ^Callable f]
-  {:pre [(some? f)]}
-  (let [result (volatile! nil)
-        submit (fn [] (vreset! result (submit-now! executor-service f)))]
-    ((reduce (fn [thunk [_k wrap]] #(wrap thunk)) submit (rseq @submission-wrappers)))
-    @result))
+  (^Future [executor-service f]
+   (submit-task-on! executor-service nil f))
+  (^Future [^ExecutorService executor-service {:keys [timeout-ms]} ^Callable f]
+   {:pre [(some? f)]}
+   (let [result (volatile! nil)
+         submit (fn [] (vreset! result (submit-now! executor-service (or timeout-ms (task-timeout-ms)) f)))]
+     ((reduce (fn [thunk [_k wrap]] #(wrap thunk)) submit (rseq @submission-wrappers)))
+     @result)))
 
 (defn submit-task!
   "Submit a task to the single thread executor, as [[submit-task-on!]] does to another.

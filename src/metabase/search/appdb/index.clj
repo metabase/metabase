@@ -429,6 +429,21 @@
                   (log/infof "New pending index %s" pending)
                   pending))))))))
 
+(defn discard-pending!
+  "Drop the pending index of the worktree whose indexes this thread uses, and its metadata, so that the next
+  [[maybe-create-pending!]] creates an empty one."
+  []
+  (with-index-worktree-scope
+    (mc/with-slot-lock indexes-component
+      (when-let [table-name (:pending (if *mocking-tables* (tracked) (sync-tracking-atoms!)))]
+        (log/infof "Discarding pending index %s" table-name)
+        (when-not *mocking-tables*
+          (search-index-metadata/delete-non-active-index! :appdb (search.spec/index-version-hash) table-name))
+        (swap-tracked! #(assoc % :pending nil))
+        ;; Without its metadata, a sweep outside the caller's transaction drops it, as [[delete-obsolete-tables!]] does.
+        (when-not (ddl-commits-caller-transaction?)
+          (drop-table! table-name))))))
+
 (defn- analyze-table!
   "Refresh the table's statistics so size estimates are accurate as soon as it becomes active.
   Best-effort: a failure here must never block activation."

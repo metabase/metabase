@@ -116,16 +116,17 @@
   worktree unserved, has not passed.
   With `:rebuild? true`, queue a fresh build even if another is running or an active index exists. A build already
   running may have started before the change that prompted the rebuild, or under a different site locale.
-  Returns the `Future` of the build, or nil.
-  Throws what the submission of the build throws, as when its executor rejects it."
+  Returns the `Future` of the build, or nil, as after logging that its executor rejected it."
   [& {:keys [rebuild?]}]
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
       (when (or rebuild? (claim-build! worktree-id))
         (try
           ;; a quick task runs outside any transaction of the caller, on a connection of its own
+          ;; A build takes as long as the worktree's rows take to index. Cut short, it would fail and start again.
           (quick-task/submit-task-on!
            (build-executor)
+           {:timeout-ms Long/MAX_VALUE}
            (fn []
              (let [failed? (volatile! true)]
                (try
@@ -134,7 +135,9 @@
                                        ;; An engine may track the worktree's indexes from a read minutes old, which after a change of the
                                        ;; site locale still names the index in the old one.
                                        (sync-tracking!)
-                                       (when (or rebuild? (not (served?)))
+                                       ;; A worktree deleted while its build waited has nothing to index.
+                                       (when (and (or rebuild? (not (served?)))
+                                                  (search.db/worktree-exists? worktree-id))
                                          (build-worktree-index!))))
                  ;; A build that leaves the worktree unserved, as when no active engine indexes worktrees, waits as a
                  ;; failed one does, or each search would request another.
@@ -146,24 +149,32 @@
                  (finally
                    (when-not rebuild?
                      (release-build! worktree-id @failed?)))))))
-          (catch Throwable e
+          (catch Exception e
             ;; The task never ran, so its `finally` cannot release the claim. A failed submission, as when the executor
             ;; has shut down, says nothing of the build, so the next request may claim it at once.
             (when-not rebuild?
               (release-build! worktree-id false))
-            (throw e)))))))
+            ;; Callers request a build on the way to other work, such as a search or the creation of the worktree, which
+            ;; must not fail with it.
+            (log/errorf e "Failed to submit the build of the search index of worktree %d" worktree-id)
+            nil))))))
 
 (defn request-index-builds!
   "Request, with [[request-index-build!]], the build of the indexes of every remote sync worktree but the default one.
   With `:rebuild? true`, replace existing indexes too.
-  Logs and returns nil when the worktrees cannot be read."
+  Logs and returns nil when the worktrees cannot be read, and logs a failed request and goes on to the next worktree."
   [& {:as opts}]
-  (try
-    (doseq [worktree-id (search.db/non-default-worktree-ids)]
-      (mdb/with-worktree-scope worktree-id
-        (request-index-build! opts)))
-    (catch Exception e
-      (log/error e "Failed to request the search index builds of the remote sync worktrees"))))
+  (when-let [worktree-ids (try
+                            (search.db/non-default-worktree-ids)
+                            (catch Exception e
+                              (log/error e "Failed to read the remote sync worktrees whose search indexes to build")
+                              nil))]
+    (doseq [worktree-id worktree-ids]
+      (try
+        (mdb/with-worktree-scope worktree-id
+          (request-index-build! opts))
+        (catch Exception e
+          (log/errorf e "Failed to request the build of the search index of worktree %d" worktree-id))))))
 
 (defn index-not-found-exception
   "The exception a search throws in a remote sync worktree whose index is still being built."

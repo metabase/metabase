@@ -520,6 +520,14 @@
                    :from   [:remote_sync_worktree]
                    :where  [:<> :id mdb/default-worktree-id]})))
 
+(mu/defn worktree-exists? :- :boolean
+  "Whether the remote sync worktree with `worktree-id` exists."
+  [worktree-id :- pos-int?]
+  (boolean (seq (t2/query {:select [[[:inline 1] :one]]
+                           :from   [:remote_sync_worktree]
+                           :where  [:= :id worktree-id]
+                           :limit  [:inline 1]}))))
+
 (mu/defn indexed-worktree-ids :- [:set pos-int?]
   "The ids of the remote sync worktrees, other than the default one, with an active or pending index of
   `engine`, `version` and `lang-code`."
