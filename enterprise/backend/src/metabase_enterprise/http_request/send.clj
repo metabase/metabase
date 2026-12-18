@@ -160,8 +160,9 @@
                    [:headers    [:map-of :string :any]]
                    [:body-bytes bytes?]
                    [:truncated? :boolean]]
-  "Send `rendered` and return the raw response, at most [[max-response-bytes]] of its body. `:timeout-ms` is the
-  total deadline, from before connecting to the last byte read. Redirects are never followed, and `Set-Cookie` doesn't come back. Throws what
+  "Send `rendered`, as [[metabase-enterprise.http-request.render/render-request]] returns it, and return the raw
+  response, at most [[max-response-bytes]] of its body. `:timeout-ms` is the total deadline, from before connecting to
+  the last byte read. Redirects are never followed, and `Set-Cookie` doesn't come back. Throws what
   [[check-secret-origins]] throws, a 400 `host-not-allowed` for a host the network policy refuses, a 504
   `upstream-timeout` and a 502 `upstream-unavailable`; no message or log holds a secret value."
   [{:keys [url] :as rendered} :- [:map
