@@ -52,7 +52,7 @@
       (is (nil? (.validate validator
                            (.parse (JsonParser. (json-util/encode simple-query)))))))
     (testing "representation examples validate"
-      (doseq [^java.io.File f (file-seq (io/file (io/resource "serialization/import_export/collections")))
+      (doseq [^java.io.File f (file-seq (io/file (io/resource "serialization/import_export/input/collections")))
               :when (.isFile f)
               :let  [query (:dataset_query (yaml/parse-string (slurp f)))]
               :when (:lib/type query)]

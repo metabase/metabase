@@ -880,6 +880,20 @@
               (testing "\nthe enclosing transaction remains usable"
                 (is (true? (t2/exists? :model/User)))))))))))
 
+(deftest delete-index-rows-test
+  (search.tu/with-temp-index-table
+    (let [table (search.index/active-table)]
+      (search.tu/index-labelled-documents! [[1 {:name "Orders"}]
+                                            [2 {:name "Revenue"}]
+                                            [4 {:name "Customers"}]
+                                            [1 {:model "dashboard", :name "Overview"}]] identity)
+      (testing "A separate lookup could miss a concurrent insert that hasn't committed yet"
+        (t2/with-call-count [call-count]
+          (is (= 2 (specialization/delete-rows! table "card" [1 "2" "3"])))
+          (is (= 1 (call-count)))))
+      (is (= 0 (specialization/delete-rows! table "card" [1])))
+      (is (= #{["dashboard" "1"] ["card" "4"]} (t2/select-fn-set (juxt :model :model_id) table))))))
+
 (deftest nullable-timestamps-stay-null-test
   (testing "A document without timestamps stores NULL, whether or not its batch has documents with them"
     (search.tu/with-temp-index-table

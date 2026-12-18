@@ -201,16 +201,11 @@
 
 (def ^:private derived-or-kept-columns
   "The columns without a null by model that a file can leave out, since an import computes them or keeps the local ones."
-  {"Card"                     #{:database_id}
-   "Collection"               #{:slug :parent_id}
-   "DashboardCard"            #{:entity_id}
-   "Database"                 #{:engine}
-   "MetabotPrompt"            #{:entity_id}
-   "OsiAiContext"             #{:entity_id}
-   "Setting"                  #{:value}
-   "TimelineEvent"            #{:entity_id :icon}
-   "TransformJobTransformTag" #{:entity_id}
-   "TransformTransformTag"    #{:entity_id}})
+  {"Card"          #{:database_id}
+   "Collection"    #{:slug :parent_id}
+   "Database"      #{:engine}
+   "Setting"       #{:value}
+   "TimelineEvent" #{:icon}})
 
 (defn- optional-keys
   "The keys `schema` declares that can be missing or nil, across every branch of a `:multi`."

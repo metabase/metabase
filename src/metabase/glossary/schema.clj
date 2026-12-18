@@ -19,7 +19,7 @@
   {:id          ms/PositiveInt
    :term        ::glossary.term
    :definition  ::glossary.definition
-   :creator_id  ::lib.schema.id/user
+   :creator_id  ::models.schema/creator-id
    :entity_id   ms/NanoIdString
    :created_at  ms/TemporalInstant
    :updated_at  ms/TemporalInstant

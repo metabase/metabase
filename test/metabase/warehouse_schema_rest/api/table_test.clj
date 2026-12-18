@@ -18,6 +18,7 @@
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.logger.core :as logger]
    [metabase.metrics.core :as metrics]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
@@ -452,6 +453,36 @@
       (testing "hosted instance without :transforms-basic does not hydrate the source transform"
         (mt/with-premium-features #{:hosting}
           (is (nil? (:transform (mt/user-http-request :crowberto :get 200 (format "table/%d/query_metadata" table-id))))))))))
+
+(deftest get-table-transform-hydration-test
+  (testing "GET /api/table/:id and GET /api/table/by-name hydrate the :transform that writes the Table"
+    (mt/with-temp [:model/Table     {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "bird_sightings"}
+                   :model/Transform transform {:name            "Bird sightings"
+                                               :source          {:type  :query
+                                                                 :query (lib/native-query (mt/metadata-provider)
+                                                                                          "SELECT 'finch' AS bird")}
+                                               :target          {:type "table" :database (mt/id) :name "bird_sightings"}
+                                               :target_table_id table-id}]
+      (let [get-table (fn [user]
+                        {:by-id   (mt/user-http-request user :get 200 (format "table/%d" table-id))
+                         :by-name (mt/user-http-request user :get 200 "table/by-name"
+                                                        :db (:name (mt/db)) :schema "PUBLIC" :table "bird_sightings")})]
+        (testing "self-hosted without :transforms-basic"
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mt/with-premium-features #{}
+              (testing "a user who can read the Transform gets it"
+                (is (=? {:by-id   {:transform {:id (:id transform)}}
+                         :by-name {:transform {:id (:id transform)}}}
+                        (get-table :crowberto))))
+              (testing "a user who can read the Table but not the Transform gets nil"
+                (is (=? {:by-id   {:transform nil}
+                         :by-name {:transform nil}}
+                        (get-table :rasta)))))))
+        (testing "a hosted instance without :transforms-basic does not hydrate it"
+          (mt/with-premium-features #{:hosting}
+            (is (=? {:by-id   {:transform (symbol "nil #_\"key is not present.\"")}
+                     :by-name {:transform (symbol "nil #_\"key is not present.\"")}}
+                    (get-table :crowberto)))))))))
 
 (deftest fk-target-permissions-test
   (testing "GET /api/table/:id/query_metadata"
@@ -1125,6 +1156,17 @@
       (testing "sync called?"
         (is (true?
              (deref sync-called? timeout :sync-never-called)))))))
+
+(deftest sync-schema-connection-error-log-context-test
+  (testing "POST /api/table/:id/sync_schema logs a failed connection test with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "Toucans", :engine "h2", :details {:db "mem:toucans"}}
+                   :model/Table    {table-id :id} {:db_id db-id, :name (mt/random-name)}]
+      (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "connection refused")))]
+        (mt/user-http-request :crowberto :post 422 (format "table/%d/sync_schema" table-id)))
+      (is (= #{"metabase.driver.util" "metabase.warehouse-schema-rest.api.table"}
+             (into #{}
+                   (keep #(when (= (str db-id) (get-in % [:context "db-id"])) (:fqns %)))
+                   (logger/messages)))))))
 
 (deftest sync-schema-with-manage-table-metadata-permission-test
   (testing "POST /api/table/:id/sync_schema"
