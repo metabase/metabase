@@ -211,7 +211,7 @@
 
 (def ^:private features-by-kind
   {:habit   [:nested-queries :expressions :window-functions]
-   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime]})
+   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime :now]})
 
 (defn required-features
   "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
@@ -361,10 +361,12 @@
     (lib/fresh-uuids bound)))
 
 (defn- observed-until
-  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]]: the last moment a
-  Cohorts analysis observes, unless its data ends earlier."
+  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]], but not one after
+  now: the last moment a Cohorts analysis observes, unless its data ends earlier. A period that hasn't begun can't
+  be observed yet."
   [{:keys [end]}]
-  (lib/+ (range-moment end) (lib/interval -1 :second)))
+  (let [last-moment #(lib/+ (range-moment end) (lib/interval -1 :second))]
+    (lib/case [[(lib/> (last-moment) (lib/now)) (lib/now)]] (last-moment))))
 
 (def ^:private max-offsets
   "How many periods of each granularity after it a Cohorts analysis can observe a cohort: 100 years of them."

@@ -6953,7 +6953,7 @@
 
 (deftest product-analysis-cohorts-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime)
+                                                   :expressions/datetime :now)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [base-query (:base_query (orders-cohorts-analysis))
@@ -6996,7 +6996,18 @@
           (testing "a range that ends in the future observes the cohorts up to the last order"
             (is (= (comparable-cohort-cells
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
-                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~2100-12-31")))))
+                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~2100-12-31"))))
+            (testing "or up to the current period, with the empty periods shown"
+              (is (= (comparable-cohort-cells
+                      (expected-cohort-cells orders {:start?      any?
+                                                     :return?     any?
+                                                     :return-rule :exactly
+                                                     :last-period (month-number
+                                                                   (str (java.time.LocalDate/now
+                                                                         java.time.ZoneOffset/UTC)))}))
+                     (cells-of (assoc (orders-cohorts-analysis)
+                                      :date_range                 "2016-01-01~2100-12-31"
+                                      :cohorts.show_empty_periods true))))))
           (testing "a range open at its end observes them up to the last event"
             (is (= (comparable-cohort-cells
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
@@ -7037,7 +7048,7 @@
 
 (deftest product-analysis-cohorts-table-id-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime)
+                                                   :expressions/datetime :now)
     (mt/with-model-cleanup [:model/Card]
       (let [card-id (create-analysis-card! (orders-cohorts-analysis))]
         (testing "a saved Cohorts analysis is on its events table, though its query starts at a row generator"
@@ -7074,7 +7085,7 @@
 
 (deftest product-analysis-cohorts-drill-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime)
+                                                   :expressions/datetime :now)
     (let [analysis   (orders-cohorts-analysis)
           base-query (:base_query analysis)
           state      (fn [return-rule date-range drill]

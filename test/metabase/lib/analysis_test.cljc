@@ -290,7 +290,7 @@
 (def ^:private cohorts-metadata-provider
   "A database with the features a Cohorts analysis needs."
   (meta/updated-metadata-provider update :features into [:stage-ctes :row-generators :window-functions
-                                                         :expressions/datetime]))
+                                                         :expressions/datetime :now]))
 
 (defn- cohorts-orders-query []
   (lib/query cohorts-metadata-provider (lib.metadata/table cohorts-metadata-provider (meta/id :orders))))
@@ -419,10 +419,13 @@
                         :activity (-> query :ctes first :query :stages second :expressions)
                         :offsets  (first (:stages query))
                         :people   (-> query :stages second :joins first :stages)}))
-        ;; The range's last moment.
-        until      [:+ {} [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]] [:interval {} -1 :second]]]
-    (testing (str "a range with bounds observes the cohorts to its end or to the last event, whichever is earlier, "
-                  "and reads the events once less than without bounds")
+        ;; The range's last moment, but not one after now.
+        until      (let [last-moment [:+ {}
+                                      [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]
+                                      [:interval {} -1 :second]]]
+                     [:case {} [[[:> {} last-moment [:now {}]] [:now {}]]] last-moment])]
+    (testing (str "a range with bounds observes the cohorts to its end, to now or to the last event, whichever is "
+                  "earliest, and reads the events once less than without bounds")
       (let [to-until [:datetime-diff {} [:field {} "cohort"] until :week]
             to-last  [:datetime-diff {} [:field {} "cohort"] [:field {} "last"] :week]]
         (is (=? {:valid?   true
@@ -440,7 +443,7 @@
                                             to-last]]}
                             some?]}
                 (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
-      (testing "or, with the empty periods shown, to its end"
+      (testing "or, with the empty periods shown, to its end or to now"
         (is (=? {:valid?   true
                  :reads    2
                  :activity [[:window {:lib/expression-name "cohort"} some? some?]]
@@ -467,7 +470,7 @@
                 (plan (lib/> created-at "2024-01-01") show-empty-periods?)))))))
 
 (deftest ^:parallel cohorts-unsupported-database-test
-  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime}]
+  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}]
                      (cons #{} (map #(disj needed %) needed)))
           :let [mp       (meta/updated-metadata-provider assoc :features features)
                 analysis (assoc (make-cohorts-analysis)
@@ -494,7 +497,7 @@
 
 (deftest ^:parallel required-features-test
   (testing "Cohorts needs the features its plan is built on"
-    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime}
+    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}
            (set (analysis/required-features :cohorts)))))
   (testing "Habit needs its stages, its events and the windows of its percent and breakout"
     (is (= #{:nested-queries :expressions :window-functions}
