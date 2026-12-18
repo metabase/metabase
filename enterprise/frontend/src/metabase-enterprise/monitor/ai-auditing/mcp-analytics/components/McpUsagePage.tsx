@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { SimpleGrid, Stack, Title } from "metabase/ui";
+import { getErrorCategoryChartLabel } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/error-category";
 import { buildCallsByDayByStatusQuery } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/query-utils";
 
 import { McpBreakoutChart } from "./McpBreakoutChart";
@@ -78,9 +79,10 @@ export function McpUsagePage() {
               userId={userId}
               groupId={groupId}
               tenantId={tenantId}
-              title={t`Errors by type`}
+              title={t`Errors by category`}
               display="pie"
-              breakoutColumn="error_type"
+              breakoutColumn="error_category"
+              labelMapper={getErrorCategoryChartLabel}
               errorsOnly
               h={500}
             />
