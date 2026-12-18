@@ -848,13 +848,13 @@
           (is (= [{:reason :changed}] (opts! #(sync/sync-database! (mt/id)))))
           (is (= [{:reason :changed}] (opts! #(sync/sync-table! table))))
           (is (= [{:reason :changed}] (opts! #(sync/sync-fields-grouped-by-table!
-                                                [(t2/select-one :model/Field :id (mt/id :venues :price))])))))
+                                               [(t2/select-one :model/Field :id (mt/id :venues :price))])))))
         (testing "a sync with a reason passes it on"
           (is (= [{:reason :routine}] (opts! #(sync/sync-database! (mt/id) {:reason :routine}))))
           (is (= [{:reason :routine}] (opts! #(sync/sync-table! table {:reason :routine})))))
         (testing "a Field that a new filter or parameter uses, on a Database with on-demand lists"
           (is (= [{:reason :on-demand}] (opts! #(sync/update-field-values-for-on-demand-dbs!
-                                                  #{(mt/id :venues :price)})))))))))
+                                                 #{(mt/id :venues :price)})))))))))
 
 (deftest routine?-test
   (is (true? (sync-util/routine? {:reason :routine})))
