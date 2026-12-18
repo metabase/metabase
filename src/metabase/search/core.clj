@@ -85,6 +85,11 @@
   (for [model (keys (search.spec/specifications))]
     {:model model}))
 
+;; Read the effective configuration after startup applies config.yml.
+(defmethod startup/def-startup-logic! ::engine-gauges [_]
+  (let [{:keys [mismatch?]} (search.engine/default-selection)]
+    (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (if mismatch? 1 0))))
+
 (defmethod analytics.core/known-labels :metabase-search/engine-default
   [_]
   (analytics.core/known-labels :metabase-search/engine-active))
