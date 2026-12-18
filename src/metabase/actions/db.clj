@@ -128,6 +128,14 @@
    :parameter_mappings :parameters :public_uuid :public_uuid_prefix :type :updated_at :visualization_settings
    :http_action])
 
+(mu/defn http-actions
+  "The id, name, type and definition of each HTTP action of the worktree this thread works in, only those `archived?`
+  says when it is given."
+  [{:keys [archived?]} :- [:map [:archived? {:optional true} :boolean]]]
+  (t2/select [:model/Action :id :name :type :http_action]
+             {:where (cond-> [:and [:= :type "http_action"]]
+                       (some? archived?) (conj [:= :archived archived?]))}))
+
 (mu/defn insert-actions!
   "Insert the Action `rows` and return the inserted instances."
   [rows :- [:sequential (mut/select-keys ::actions.schema/action.create action-columns)]]
@@ -343,8 +351,13 @@
     (-> (app-db/select-batched #(t2/select [:model/Action :id :name :type :model_id :collection_id] :id [:in %]) ids)
         (t2/hydrate [:model [:collection :effective_ancestors]] [:collection :effective_ancestors])
         (->> (mapv (fn [action]
-                     (-> (collection.root/hydrate-root-collection action (if (:model_id action) root actions-root))
-                         (update :model #(some-> % (collection.root/hydrate-root-collection root))))))))))
+                     (if (:model_id action)
+                       (-> (collection.root/hydrate-root-collection action root)
+                           (update :model #(some-> % (collection.root/hydrate-root-collection root))))
+                       ;; The nested hydration leaves a map without a model, which the change list would take for
+                       ;; one in the default root.
+                       (-> (collection.root/hydrate-root-collection action actions-root)
+                           (assoc :model nil)))))))))
 
 (mu/defn query-action-queries :- [:map-of ::lib.schema.id/action :map]
   "The `:dataset_query` of the QueryActions of the Actions with `action-ids`, keyed by Action id."

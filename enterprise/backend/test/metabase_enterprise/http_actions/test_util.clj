@@ -4,6 +4,7 @@
    [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util.yaml :as yaml]
    [potemkin :as p]
@@ -42,6 +43,20 @@
   [& body]
   `(do-with-crm-service (fn [] ~@body)))
 
+(defn do-with-committed-crm-service!
+  "Call `f` with the HttpService [[crm-service]] stored outside a test transaction, so that what `f` writes commits and
+  the checks at the commit run, deleting the services, actions, secrets and variables stored meanwhile afterwards."
+  [f]
+  (mt/initialize-if-needed! :db)
+  (mt/with-model-cleanup [:model/Action :model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]
+    (t2/insert! :model/HttpService crm-service)
+    (f)))
+
+(defmacro with-committed-crm-service
+  "Run `body` with the HttpService [[crm-service]] stored as [[do-with-committed-crm-service!]] stores it."
+  [& body]
+  `(do-with-committed-crm-service! (fn [] ~@body)))
+
 (defn request-discount
   "An HTTP action of the test CRM's service, modelled on the test backend's `request_discount.yaml`, with a hidden
   parameter, and a name no other action has."
@@ -77,6 +92,11 @@
   "The HTTP action of [[request-discount-yaml]]."
   []
   (yaml/parse-string @request-discount-yaml))
+
+(defn load-request-discount!
+  "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
+  []
+  (first (serialization/load :model/Action [(request-discount-entity)])))
 
 (defn saved!
   "`action`, an HTTP action, created as an import creates it, as the model selects it."

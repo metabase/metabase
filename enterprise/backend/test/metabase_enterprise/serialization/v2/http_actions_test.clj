@@ -3,9 +3,11 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase-enterprise.serialization.test-util :as ts]
+   [metabase-enterprise.serialization.v2.extract :as extract]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -86,3 +88,49 @@
                                                               "implicit:\n- kind: row/create\nserdes/meta:\n"))))]
         (is (=? {:model :model/Action :id "2cfpNUk0Pb5sItOz4jVAg"} (ex-data e)))
         (is (str/includes? (u/strip-error e nil) "{:implicit \"disallowed key\"}"))))))
+
+(def ^:private service-eid
+  "The entity id of the service that [[import-service-with-actions-test]] imports, which no other test stores."
+  "importedservicehttp01")
+
+(defn- action-file
+  "The file of an HTTP action modelled on [[http-actions.tu/request-discount-yaml]], named `action-name` with
+  `entity-id`, naming the service with [[service-eid]] and sending its request to `path`."
+  [action-name entity-id path]
+  (-> @http-actions.tu/request-discount-yaml
+      (str/replace "name: requestDiscount" (str "name: " action-name))
+      (str/replace "2cfpNUk0Pb5sItOz4jVAg" entity-id)
+      (str/replace http-actions.tu/crm-service-eid service-eid)
+      (str/replace "\"/api/v2/deals/{{params.deal_id}}/discounts\"" (pr-str path))))
+
+(deftest import-service-with-actions-test
+  (testing "one import of a service and of actions that name it loads the service first, so it checks each action on it"
+    (mt/with-premium-features #{:data-apps}
+      (mt/with-model-cleanup [:model/Action :model/HttpService]
+        (let [report (load-files! {"collections/data_actions/a.yaml" (action-file "importedA" "importedactionhttp001"
+                                                                                  "/deals/{{params.deal_id}}")
+                                   "collections/data_actions/b.yaml" (action-file "importedB" "importedactionhttp002"
+                                                                                  "/deals/{{params.missing}}")
+                                   "services/imported.yaml"          (-> @http-actions.tu/crm-service-yaml
+                                                                         (str/replace http-actions.tu/crm-service-eid service-eid)
+                                                                         (str/replace "name: CRM" "name: Imported CRM"))}
+                                  {:continue-on-error true})]
+          (testing "an action whose request its service makes wrong is refused"
+            (is (=? [{:model :model/Action :id "importedactionhttp002"}] (map ex-data (:errors report))))
+            (is (not (t2/exists? :model/Action :entity_id "importedactionhttp002"))))
+          (testing "and the other runs on the service"
+            (is (=? {:definition {:service service-eid :request {:url "{{variables.crm_base_url}}/deals/{{params.deal_id}}"}}}
+                    (http-actions.resolve/resolve-action
+                     (t2/select-one :model/Action :entity_id "importedactionhttp001"))))))))))
+
+(deftest export-action-with-service-test
+  (testing "an export of an HTTP action takes the service it names, and no other"
+    (http-actions.tu/with-crm-service
+      (mt/with-temp [:model/HttpService {other-eid :entity_id} {:name "Other" :request {:url "https://other.example"}}]
+        (mt/with-model-cleanup [:model/Action]
+          (let [{:keys [id]} (http-actions.tu/load-request-discount!)
+                exported     (set (for [entity (into [] (extract/extract {:targets [[:model/Action id]] :no-settings true}))]
+                                    [(:model (last (:serdes/meta entity))) (:entity_id entity)]))]
+            (is (contains? exported ["Action" "2cfpNUk0Pb5sItOz4jVAg"]))
+            (is (contains? exported ["HttpService" http-actions.tu/crm-service-eid]))
+            (is (not (contains? exported ["HttpService" other-eid])))))))))

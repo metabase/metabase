@@ -57,7 +57,9 @@
   "An atom of what the writes of a batch mark when it ends: `:dependency` and `:analysis`, the entities whose own
   statuses go stale, as `{entity-type #{entity-id}}`; `:transitive`, the measures and snippets whose every transitive
   dependent goes stale, as `{entity-type [entity]}`; `:dependents`, the entities whose direct dependents go stale;
-  `:data-app-collections`, the resource collections of the data apps whose dependencies go stale;
+  `:data-app-collections`, the resource collections of the data apps whose dependencies go stale; `:http-actions?`,
+  whether the dependencies of every HTTP action go stale; `:http-services`, the entity ids of the services whose
+  dependencies go stale;
   `:dependents-of-changes`, as `{dependent-type {entity-type #{entity-id}}}`, the entities whose dependents of
   `dependent-type` have their dependencies computed again; `:analysis-dependents-of-changes`, in the same shape, those
   whose dependents of `dependent-type` are analyzed again; `:dependents-via-changes`, as
@@ -339,6 +341,22 @@
       (swap! batched update-in [:analysis-databases analyzed-type] (fnil conj #{}) (:id object)))
     (boolean (seq types))))
 
+(mu/defn- mark-http-request-row!
+  "Have `batched` mark what creating or deleting `row` of `model` changes of the HTTP actions and services: of a
+  service, every HTTP action, as they find their service by entity id; of a secret or variable, the service it is
+  stored under."
+  [batched :- Marks
+   model   :- :keyword
+   row     :- [:map]]
+  (case model
+    :model/HttpService
+    (swap! batched assoc :http-actions? true)
+
+    (:model/HttpRequestSecret :model/HttpRequestVariable)
+    (swap! batched update :http-services (fnil conj #{}) (:service_entity_id row))
+
+    nil))
+
 (mu/defn- mark-update! :- :boolean
   "Mark the statuses that the update `event` makes stale, and return whether it marked any:
   - the entity's own, when a column that the dependency or analysis job reads changes, or on any update of an entity
@@ -419,11 +437,12 @@
 (defn- flush-marks!
   "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks` hold:
   the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
-  resource collections, the dependents of changes, directly or through another entity, for their dependencies, and
+  resource collections, the HTTP actions, the services, the dependents of changes, directly or through another entity, for their dependencies, and
   directly or transitively for their analysis, the entities on Databases whose change they analyze, the entities that
   read default schemas, the entities that name the created rows, the entities whose edges end at the deleted rows of
   models with `:named-by`, the remapped Tables and the remap targets."
-  [{:keys [dependency analysis transitive dependents data-app-collections dependents-of-changes dependents-via-changes
+  [{:keys [dependency analysis transitive dependents data-app-collections http-actions? http-services dependents-of-changes
+           dependents-via-changes
            analysis-dependents-of-changes analysis-upstream-changes analysis-databases default-schema-databases named
            named-deleted remapped-tables remap-targets]}]
   (when (seq dependency)
@@ -440,6 +459,10 @@
       (models.analysis-finding-status/mark-analysis-finding-statuses-stale! dependents)))
   (when (seq data-app-collections)
     (models.dependency-status/mark-data-app-dependency-statuses-stale! (vec data-app-collections)))
+  (when http-actions?
+    (models.dependency-status/mark-http-action-dependency-statuses-stale!))
+  (when (seq http-services)
+    (models.dependency-status/mark-http-service-dependency-statuses-stale! (vec http-services)))
   (doseq [[dependent-type type->ids] dependents-of-changes
           [entity-type entity-ids]   type->ids]
     (models.dependency-status/mark-dependents-dependency-statuses-stale! dependent-type entity-type entity-ids nil))
@@ -494,6 +517,7 @@
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
   (mark-named! batched model row)
+  (mark-http-request-row! batched model row)
   (case model
     (:model/Action :model/Card) (mark-data-apps! batched [(:collection_id row)])
     :model/Dimension            (mark-dimension! batched lookups row)
@@ -511,6 +535,7 @@
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
   (mark-named-deleted! batched model row)
+  (mark-http-request-row! batched model row)
   (case model
     (:model/Action :model/Card) (mark-data-apps! batched [(:collection_id row)])
     :model/Dimension            (mark-dimension! batched lookups row)

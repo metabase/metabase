@@ -45,9 +45,10 @@
              (mapv #(some-> % actions.http-action/without-unknown-keys) definitions))})
 
 (defn import-dependencies
-  "The `[model ref]` of the Collection, model, Database, Table and query references of each of the Action `entities`."
+  "The `[model ref]` of the Collection, model, Database, Table, query and service references of each of the Action
+  `entities`."
   [entities]
-  (mapv (fn [action]
+  (mapv (fn [action service]
           (set (concat (when-let [collection-id (:collection_id action)]
                          [[:model/Collection collection-id]])
                        (when-let [model-id (:model_id action)]
@@ -57,21 +58,25 @@
                        (when (= (keyword (:type action)) :query)
                          (let [{:keys [database_id dataset_query]} (first (:query action))]
                            (cond-> (serialization/import-mbql-dependencies dataset_query)
-                             database_id (conj [:model/Database database_id])))))))
-        entities))
+                             database_id (conj [:model/Database database_id]))))
+                       service)))
+        entities
+        (actions.http-action/import-dependencies entities)))
 
 (defn export-dependencies
-  "The `[model id]` of the Collection, model, Database and query references of each of the `actions`."
+  "The `[model id]` of the Collection, model, Database, query and service references of each of the `actions`."
   [actions]
   (let [queries (when-let [ids (seq (keep #(when (= (keyword (:type %)) :query) (:id %)) actions))]
                   (into {} (map (juxt :action_id identity)) (actions.db/query-actions (vec ids))))]
-    (mapv (fn [{:keys [id collection_id model_id]}]
+    (mapv (fn [{:keys [id collection_id model_id]} service]
             (set (concat (when collection_id [[:model/Collection collection_id]])
                          (when model_id [[:model/Card model_id]])
                          (when-let [{:keys [database_id dataset_query]} (get queries id)]
                            (concat (when database_id [[:model/Database database_id]])
-                                   (serialization/export-mbql-dependencies dataset_query))))))
-          actions)))
+                                   (serialization/export-mbql-dependencies dataset_query)))
+                         service)))
+          actions
+          (actions.http-action/export-dependencies actions))))
 
 (defn loaded-entities
   "The Action `entities` an import loads, all but the HTTP actions it no longer loads."

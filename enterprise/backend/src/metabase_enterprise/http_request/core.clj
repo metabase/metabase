@@ -9,6 +9,7 @@
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.send :refer [check-secret-origins send!]]
    [metabase-enterprise.http-request.service]
+   [metabase-enterprise.http-request.usages]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [potemkin :as p]))
@@ -25,7 +26,9 @@
   request-template-errors
   template-names]
  [metabase-enterprise.http-request.send
-  error])
+  error]
+ [metabase-enterprise.http-request.usages
+  usages])
 
 (def ^:private default-timeout-ms 10000)
 
