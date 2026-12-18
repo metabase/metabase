@@ -114,7 +114,8 @@
                               :describe-default-expr                  true
                               :describe-is-nullable                   true
                               :describe-is-generated                  true
-                              :workspace                              true}]
+                              :workspace                              true
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:mysql feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :mysql
@@ -871,8 +872,30 @@
            (sql-jdbc.common/handle-additional-options details)
            (set-local-infile false))))))
 
+(defn- bound-schema-name
+  "The schema name of the database that `conn` is bound to, as `information_schema` stores it. On a Vitess or
+  PlanetScale connection that targets a tablet type, such as `<db>@replica`, the bound name carries that routing suffix,
+  which no `TABLE_SCHEMA` has."
+  ^String [^java.sql.Connection conn]
+  (some-> (.getCatalog conn) (str/replace #"@(?:primary|master|replica|rdonly)$" "")))
+
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database of `conn`, by table name."
+  [^java.sql.Connection conn]
+  (sql-jdbc.sync/row-count-estimates
+   :table_name :table_rows
+   ;; On MySQL 8, `TABLE_ROWS` can come from a cache that lasts up to `information_schema_stats_expiry` seconds, so a
+   ;; new table can show 0 and a changed table an old count. Only base tables: a view has no count, and on MariaDB the
+   ;; count of a `SYSTEM VERSIONED` table includes its history rows. The bound database is the schema that `getTables`
+   ;; reads for a nil catalog, as in `active-tables` below.
+   (jdbc/query {:connection conn}
+               [(str "SELECT TABLE_NAME AS table_name, TABLE_ROWS AS table_rows FROM information_schema.TABLES"
+                     " WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'")
+                (bound-schema-name conn)]
+               {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
+
 (defmethod sql-jdbc.sync/active-tables :mysql
-  [& args]
+  [driver conn & args]
   ;; Pass `nil` for the catalog filter (the default). Our MySQL/MariaDB JDBC driver defaults to
   ;; `nullCatalogMeansCurrent=true`, so a `nil` catalog already scopes `getTables()` to the connection's
   ;; current (bound) database — it does NOT enumerate every DB the user can read.
@@ -887,7 +910,9 @@
   ;;
   ;; (If no database is bound, current-DB scoping resolves to nothing and `getTables` returns zero tables;
   ;; this fails safe and is unreachable in practice since a MySQL Database always has `:dbname`.)
-  (apply sql-jdbc.sync/post-filtered-active-tables args))
+  (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog ^java.sql.Connection conn))
+    #(query-row-count-estimates conn) :name
+    (apply sql-jdbc.sync/post-filtered-active-tables driver conn args)))
 
 (defmethod sql-jdbc.sync/excluded-schemas :mysql
   [_]

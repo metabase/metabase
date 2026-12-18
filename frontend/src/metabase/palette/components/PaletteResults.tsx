@@ -70,7 +70,9 @@ const FullSearchCTA = ({
         <span>
           {promptSearchEverything
             ? t`Search everything`
-            : t`View and filter all ${searchResults.total} results`}
+            : searchResults.total_capped
+              ? t`View and filter results`
+              : t`View and filter all ${searchResults.total} results`}
         </span>
         <Icon name="chevronright" size={12} />
       </Group>

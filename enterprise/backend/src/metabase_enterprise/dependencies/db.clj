@@ -13,6 +13,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -491,13 +492,6 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-fn->fn :id :type [:model/Card :id :type] :id [:in %]) card-ids))
 
-(mu/defn column-value :- [:maybe ms/PositiveInt]
-  "The `column` of the row of `model` with `id`, or nil."
-  [model  :- :keyword
-   column :- :keyword
-   id     :- ms/PositiveInt]
-  (t2/select-one-fn column [model column] :id id))
-
 (mu/defn column-values :- [:map-of ms/PositiveInt [:maybe ms/PositiveInt]]
   "The `column` of each of the rows of `model` with `ids`, by primary key."
   [model  :- :keyword
@@ -787,7 +781,8 @@
    table-alias :- :keyword]
   (let [model (dependencies/entity-model entity-type)]
     (if (some #{model} (remote-sync/synced-models))
-      (remote-sync/synced-filter-clause model table-alias nil)
+      (remote-sync/synced-filter-clause model table-alias {:library-synced?    (remote-sync/library-synced?)
+                                                           :transforms-synced? (remote-sync/transforms-synced?)})
       [:= 1 0])))
 
 (mr/def ::pending-statuses-opts
@@ -1196,10 +1191,12 @@
 (mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
   "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose
   RemoteSyncObject is missing, counts a write, or was exported by another version than `current-version`, those
-  exported by `current-version` first, after inserting each missing RemoteSyncObject with one write counted."
+  exported by `current-version` first, after inserting each missing RemoteSyncObject with one write counted; `opts`
+  say what syncs."
   [model           :- :keyword
    batch-size      :- ms/PositiveInt
-   current-version :- :string]
+   current-version :- :string
+   opts            :- ::remote-sync.schema/synced-filter-opts]
   (let [pk       (u/qualified-key :entity (first (t2/primary-keys model)))
         outdated [:or [:= :se.version nil] [:not= :se.version current-version]]
         statuses (mapv #(select-keys % [:entity_id :stale])
@@ -1210,7 +1207,7 @@
                                                                                     [:= :se.entity_type (name model)]
                                                                                     [:= :se.entity_id pk]]]
                          :where     [:and
-                                     (remote-sync/synced-filter-clause model :entity nil)
+                                     (remote-sync/synced-filter-clause model :entity opts)
                                      [:or [:= :se.id nil]
                                       [:and [:= :se.terminal false] [:or [:> :se.stale 0] outdated]]]]
                          :order-by  [[[:case outdated [:inline 1] :else [:inline 0]]]]
@@ -1284,9 +1281,11 @@
   (record-failure! :model/RemoteSyncObject (name model) entity-id max-failures))
 
 (mu/defn unsynced-remote-sync-object-ids :- [:sequential ms/PositiveInt]
-  "Up to `batch-size` ids of rows of `model` that have a RemoteSyncObject but are deleted or no longer synced."
+  "Up to `batch-size` ids of rows of `model` that have a RemoteSyncObject but are deleted or not synced with
+  `opts`."
   [model      :- :keyword
-   batch-size :- ms/PositiveInt]
+   batch-size :- ms/PositiveInt
+   opts       :- ::remote-sync.schema/synced-filter-opts]
   (let [table (t2/table-name :model/RemoteSyncObject)
         pk    (u/qualified-key :entity (first (t2/primary-keys model)))]
     (vec (t2/select-fn-vec :entity_id [:model/RemoteSyncObject :entity_id]
@@ -1296,7 +1295,7 @@
                                            :from   [[(t2/table-name model) :entity]]
                                            :where  [:and
                                                     [:= pk (u/qualified-key table :entity_id)]
-                                                    (remote-sync/synced-filter-clause model :entity nil)]}]]
+                                                    (remote-sync/synced-filter-clause model :entity opts)]}]]
                             :limit batch-size}))))
 
 (mu/defn delete-remote-sync-objects!
@@ -1316,21 +1315,23 @@
     (mdb/select-batched #(t2/select-fn-vec pk [model pk] column [:in %]) ids)))
 
 (mu/defn- synced-remote-sync-object-ids :- [:set ms/PositiveInt]
-  "Those of `ids` whose rows of `model` remote sync syncs."
+  "Those of `ids` whose rows of `model` remote sync syncs, with `opts`."
   [model :- :keyword
-   ids   :- [:set ms/PositiveInt]]
+   ids   :- [:set ms/PositiveInt]
+   opts  :- ::remote-sync.schema/synced-filter-opts]
   (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
     (into #{} (mdb/select-batched #(t2/select-fn-vec :id [model [pk :id]]
                                                      {:from  [[(t2/table-name model) :entity]]
-                                                      :where [:and [:in pk %] (remote-sync/synced-filter-clause model :entity nil)]})
+                                                      :where [:and [:in pk %] (remote-sync/synced-filter-clause model :entity opts)]})
                                   ids))))
 
 (mu/defn mark-remote-sync-objects-stale!
   "Count one more write in the RemoteSyncObjects of those of the rows `model->ids` that remote sync syncs, with fresh
   attempts, inserting those missing."
-  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
+  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]
+   opts       :- ::remote-sync.schema/synced-filter-opts]
   (doseq [[model ids] model->ids
-          :let        [synced (synced-remote-sync-object-ids model ids)]
+          :let        [synced (synced-remote-sync-object-ids model ids opts)]
           :when       (seq synced)]
     (upsert-remote-sync-objects-stale! model synced)))
 
@@ -1348,7 +1349,8 @@
   `current-version` and counts no write since, nil otherwise."
   [model           :- :keyword
    columns         :- [:sequential :keyword]
-   current-version :- :string]
+   current-version :- :string
+   opts            :- ::remote-sync.schema/synced-filter-opts]
   (let [pk (first (t2/primary-keys model))]
     (t2/select (-> [model]
                    (into (map #(u/qualified-key :entity %)) (distinct (cons pk columns)))
@@ -1359,7 +1361,7 @@
                                                                            [:= :se.entity_id (u/qualified-key :entity pk)]
                                                                            [:= :se.stale 0]
                                                                            [:= :se.version current-version]]]
-                :where     (remote-sync/synced-filter-clause model :entity nil)
+                :where     (remote-sync/synced-filter-clause model :entity opts)
                 :order-by  [[(u/qualified-key :entity pk) :asc]]})))
 
 (mu/defn remote-sync-object-contents :- [:sequential [:map {:closed true}

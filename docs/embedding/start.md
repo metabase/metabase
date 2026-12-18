@@ -91,6 +91,10 @@ Guest embedding is a secure way to embed charts and dashboards. Guest embeds are
 
 Replace the React SDK's default loading screen, error screen, and no-results image with your own.
 
+### [Test components that use the SDK](./sdk/testing.md)
+
+Unit test your React components without connecting to a Metabase.
+
 ### [Custom visualizations in embeds](./custom-visualizations.md)
 
 Allowlist the custom visualizations that your embedded components can load. Available in modular embeds that use SSO, with web components or the React SDK.

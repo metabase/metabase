@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupParameterValuesEndpoints,
+  setupPropertiesEndpoints,
+  setupSettingsEndpoints,
   setupTokenStatusEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -22,6 +24,8 @@ import type {
 import {
   createMockCard,
   createMockDashboard,
+  createMockSettingDefinition,
+  createMockSettings,
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -88,12 +92,19 @@ export async function setup({
   });
   setupTokenStatusEndpoint({ valid: !!enterprisePlugins });
 
-  const settings = mockSettings({
+  const settingValues = createMockSettings({
     "enable-embedding": true,
-    "embedding-secret-key": "my_super_secret_key",
     "token-features": tokenFeatures,
     "available-fonts": enterprisePlugins ? FONTS_MOCK_VALUES : undefined,
   });
+  const settings = mockSettings(settingValues);
+  setupPropertiesEndpoints(settingValues);
+  setupSettingsEndpoints([
+    createMockSettingDefinition({
+      key: "embedding-secret-key",
+      value: "**********ey",
+    }),
+  ]);
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
     settings: settings,
