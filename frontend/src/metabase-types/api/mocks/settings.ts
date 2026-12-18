@@ -298,6 +298,7 @@ export const createMockSettings = (
   "show-static-embed-terms": true,
   "show-modular-embed-terms": true,
   "git-sync-mark-official": true,
+  "git-sync-transforms": false,
   "google-auth-auto-create-accounts-domain": null,
   "google-auth-client-id": null,
   "google-auth-configured": false,

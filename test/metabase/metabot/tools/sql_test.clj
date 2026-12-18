@@ -83,7 +83,9 @@
             (testing "instructions contain actual query ID link"
               (is (str/includes? output (str "metabase://query/" query-id))))
             (testing "instructions say that the query is not saved"
-              (is (str/includes? output instructions/not-saved-instruction)))))))))
+              (is (str/includes? output instructions/not-saved-instruction)))
+            (testing "instructions give no general advice on how to present results"
+              (is (not (str/includes? output "Present the results in a way"))))))))))
 
 (deftest create-sql-query-says-whether-its-results-can-be-read-test
   (mt/test-drivers #{:h2}
@@ -181,7 +183,10 @@
                 (is (str/includes? output instructions/not-saved-instruction)))
               (testing "instructions mention error-analysis flow"
                 (is (str/includes? output "If the returned SQL query is NOT correct"))
-                (is (str/includes? output "Make further refinements using this tool again"))))))))))
+                (is (str/includes? output "Make further refinements using this tool again")))
+              (testing "the link line stays and the general advice to analyse the query goes"
+                (is (str/includes? output "Always provide a direct link using"))
+                (is (not (str/includes? output "thorough analysis")))))))))))
 
 (deftest replace-sql-query-output-test
   (testing "replace_sql_query output includes replace-specific instructions with query ID"
@@ -209,7 +214,10 @@
               (testing "instructions say that the query is not saved"
                 (is (str/includes? output instructions/not-saved-instruction)))
               (testing "instructions mention edit_sql_query as alternative"
-                (is (str/includes? output "this tool or edit_sql_query again"))))))))))
+                (is (str/includes? output "this tool or edit_sql_query again")))
+              (testing "the link line stays and the general advice to analyse the query goes"
+                (is (str/includes? output "Always provide a direct link using"))
+                (is (not (str/includes? output "thorough analysis")))))))))))
 
 (deftest edit-and-replace-sql-query-viz-part-test
   (testing "edit_sql_query and replace_sql_query emit a generated_entity card unless a code-editor buffer is open"

@@ -3,6 +3,7 @@
   collections checks, and of the documents a push or pull keeps."
   (:require
    [clojure.string :as str]
+   [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
@@ -58,8 +59,9 @@
   "The `{:model :row :used-by}` of each row of a synced model that isn't synced nor on every instance, yet synced rows
   depend on, `:used-by` holding the `[model row]` of the rows of exported models that depend on it."
   []
-  (let [synced  (into {}
-                      (map (juxt identity remote-sync.db/synced-rows))
+  (let [opts    (deps.remote-sync-object/synced-filter-opts)
+        synced  (into {}
+                      (map (juxt identity #(remote-sync.db/synced-rows % opts)))
                       (remote-sync/exported-models))
         rows    (into {}
                       (for [[model model-rows] synced

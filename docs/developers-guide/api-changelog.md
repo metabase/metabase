@@ -177,6 +177,20 @@ summary: Breaking changes to the Metabase API, listed by release.
   `GET /api/measure/` no longer returns `dimensions` and `dimension_mappings`, and neither do the Measures of a Table
   returned by other endpoints. Get them from `GET /api/measure/:id`.
 
+- The `/api/ee/apps/generate` endpoints now generate a data app's TypeScript files from the questions and actions of
+  its YAML files, with no deprecation period. metabase-cli (`@metabase/cli`) 0.6.1 and earlier send the old requests,
+  so they can't generate the files of a data app on Metabase 67. The old requests to the `POST` endpoints return
+  `400 Bad Request`.
+  - `GET /api/ee/apps/generate/schema`, which returned an app's `src/metabase.schema.ts`, is removed.
+  - `POST /api/ee/apps/generate/queries` takes `queries`, the app's questions, each with the `name` to export it
+    under, its `entity_id` and its `query`. It returns the text of `src/metabase.queries.ts` as `text/plain`. It no
+    longer takes `collection` or `defineQuery` definitions, and no longer returns the questions' YAML files.
+  - `POST /api/ee/apps/generate/actions` takes `actions`, the app's implicit actions, each with the `name` to export
+    it under, its `entity_id`, its `kind`, its `table_id` and optionally its `visualization_settings`, whose hidden
+    fields it leaves out of the parameters and whose defaults make a parameter optional, as a run of the action does.
+    It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
+    `defineAction` definitions, and no longer returns the actions' YAML files.
+
 ## Metabase 0.66.2
 
 - `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings

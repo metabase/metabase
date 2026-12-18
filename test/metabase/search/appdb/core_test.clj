@@ -34,7 +34,7 @@
   "Search the appdb index with the tracking state `tracked`. Returns the results, or the exception that the search
   throws."
   [tracked]
-  (mc/reset! (search.index/indexes-handle) tracked)
+  (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id tracked})
   (try
     (vec (search.tu/search-results "orders" {:search-engine "appdb"}))
     (catch Exception e
@@ -43,7 +43,10 @@
 (defn- search-with-tracking!
   "[[search-catching!]], where a sync of the tracking state finds `synced`."
   [tracked synced]
-  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn [] (mc/reset! (search.index/indexes-handle) synced))]
+  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn []
+                                                                  (mc/reset! (search.index/indexes-handle)
+                                                                             {mdb/default-worktree-id synced})
+                                                                  synced)]
     (search-catching! tracked)))
 
 (deftest results-sync-the-tracking-state-test
@@ -85,9 +88,11 @@
             (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]})))))
         (testing "any caller of do-with-active-table recovers from a gone index, and the transaction goes on"
           (t2/with-transaction [_conn]
-            (mc/reset! (search.index/indexes-handle) {:active gone})
+            (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active gone}})
             (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms!
-                                        (fn [] (mc/reset! (search.index/indexes-handle) {:active table}))]
+                                        (fn []
+                                          (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active table}})
+                                          {:active table})]
               (is (= {:count [{:n 0}], :ok [{:ok 1}]}
                      {:count (search.index/do-with-active-table
                               #(t2/query {:select [[[:count :*] :n]], :from [%], :where [:= :model "no-such-model"]}))
@@ -175,9 +180,10 @@
         (tracing.tu/with-span-exporter [exporter]
           (mt/with-dynamic-fn-redefs [tracing/group-enabled? #(= % :search)]
             (is (= 2 (count (:data (search.impl/search (timing-search-context))))))
-            (is (=? {"search.query" {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
-                     "search.rank" {:search.row_count 4, :search.outcome "success"}
-                     "search.page" {:search.row_count 2, :search.outcome "success"}}
+            (is (=? {"search.query"   {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
+                     "search.rank"    {:search.row_count 4, :search.outcome "success"}
+                     "search.page"    {:search.row_count 2, :search.outcome "success"}
+                     "search.execute" {:search.row_count 2, :search.outcome "success"}}
                     (into {} (map (fn [{:keys [name attrs]}] [name (update-keys attrs keyword)]))
                           (tracing.tu/finished-spans exporter))))))))))
 

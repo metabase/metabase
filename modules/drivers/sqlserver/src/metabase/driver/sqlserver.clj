@@ -12,6 +12,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc :as sql-jdbc]
@@ -87,7 +88,8 @@
                               :describe-is-generated                  true
                               :workspace                              true
                               :table-privileges                       true
-                              :stage-ctes                             true}]
+                              :stage-ctes                             true
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
 (defmethod driver.sql/db-slot-value :sqlserver
@@ -1058,6 +1060,50 @@
 (defmethod sql-jdbc.sync/excluded-schemas :sqlserver
   [_]
   #{"sys" "INFORMATION_SCHEMA"})
+
+;;; ------------------------------------------------ Table samples -------------------------------------------------
+
+;; `TABLESAMPLE SYSTEM (p PERCENT)` reads a random set of pages of the table. A table alias goes before it, and the
+;; source table here has none.
+(defmethod sql.qp/table-sample->honeysql :sqlserver
+  [driver table-expr {:keys [percent] :as table-sample}]
+  (if percent
+    ;; a plain decimal, since Java prints a double below 0.001 as 1.0E-4
+    [:raw [table-expr
+           " TABLESAMPLE SYSTEM (" (.toPlainString (.stripTrailingZeros ^BigDecimal (bigdec percent))) " PERCENT)"]]
+    ((get-method sql.qp/table-sample->honeysql :sql) driver table-expr table-sample)))
+
+;; for SQL Server itself only, since a child's engine may have no `TABLESAMPLE`
+(defmethod driver/database-supports? [:sqlserver :table-random-sample]
+  [driver _feature _db]
+  (= driver :sqlserver))
+
+;; `TABLESAMPLE` can't be used with views. The block sample needs a row count estimate, which a view does not get
+;; (`sys.tables` has no views), so the block sample declines for views.
+(defmethod driver/table-random-sample :sqlserver
+  [_driver table fields rff opts]
+  (table-rows-sample/block-sample table fields rff opts))
+
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database of `conn`, by schema and table name."
+  [^Connection conn]
+  (sql-jdbc.sync/row-count-estimates
+   (juxt :table_schema :table_name) :row_count
+   ;; `rows` of `sys.partitions` is approximate. Index 0 is the heap and 1 the clustered index; a nonclustered index
+   ;; holds the same rows again. `sys.tables` has no views, and shows only the tables the user has a permission on.
+   (jdbc/query {:connection conn}
+               [(str "SELECT s.name AS table_schema, t.name AS table_name, SUM(p.rows) AS row_count"
+                     " FROM sys.tables t"
+                     " JOIN sys.schemas s ON s.schema_id = t.schema_id"
+                     " JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)"
+                     " GROUP BY s.name, t.name")]
+               {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
+
+(defmethod sql-jdbc.sync/active-tables :sqlserver
+  [driver ^Connection conn & args]
+  (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog conn))
+    #(query-row-count-estimates conn) (juxt :schema :name)
+    (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
 
 ;; From the dox:
 ;;

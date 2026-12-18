@@ -30,7 +30,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [empty? mapv]]
+   [metabase.util.malli.schema :as ms]
+   [metabase.util.performance :as perf :refer [empty? mapv]]
    [potemkin :as p])
   (:import
    (clojure.core.async.impl.channels ManyToManyChannel)))
@@ -1124,6 +1125,11 @@
     ;; whether this driver supports checking table writeable permissions
     :metadata/table-writable-check
     ;;
+    ;; Does `describe-database` give each table an `:estimated_row_count` from the database's catalog? Sync keeps a
+    ;; stored estimate when a table comes without the key only for a driver that declares this; for any other driver,
+    ;; a table without the key clears it. Sync may ask without a database, so the answer must not depend on one.
+    :metadata/table-row-count-estimates
+    ;;
     ;; Does this driver support creating a java.sql.Statement via a Connection?
     :jdbc/statements
     ;;
@@ -1171,6 +1177,17 @@
     ;; like Postgres that do not use an index for MIN/MAX when the aggregation is in a SELECT that has a WITH clause.
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
+    ;;
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? The sample uses the
+    ;; engine's own sampling syntax, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child
+    ;; driver keeps its own [[table-rows-sample]] unless it declares the feature too.
+    :table-random-sample
+    ;;
+    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
+    ;; count, the values of its fields, and their distinct count and nil fraction? The statistics depend on the
+    ;; engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child driver does
+    ;; not inherit it.
+    :table-statistics
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
     ;;
@@ -1826,6 +1843,158 @@
   {:arglists '([driver table fields rff opts]), :added "0.46.0"}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(mr/def ::table-random-sample.options
+  "The options of [[table-random-sample]]:
+  - `:rows`: about how many rows to read.
+  - `:row-count`: the row count estimate of the table, or nil.
+  - `:truncation-size`: as for [[table-rows-sample]]."
+  [:map
+   {:closed true}
+   [:rows            {:optional true} pos-int?]
+   [:row-count       {:optional true} [:maybe :int]]
+   [:truncation-size {:optional true} [:maybe pos-int?]]])
+
+(mr/def ::table-random-sample.result
+  "A sample, as [[table-random-sample]] returns it."
+  [:map
+   {:closed true}
+   [:method   :keyword]
+   [:result   :any]
+   [:fraction {:optional true} [:maybe number?]]
+   [:runs     {:optional true} [:maybe :int]]])
+
+(defmulti table-random-sample
+  "Reduce, with `rff`, a sample of the rows of `fields` of `table` that is better than its first rows, and return a map
+  of how the sample was read and what the reduction returned:
+
+    {:method :block | :row | :first-rows | :unspecified, :fraction 0.004, :runs 200, :result <what rff returned>}
+
+  `:method` is an open set: `:block` and `:row` are better samples, `:first-rows` is what a driver reports when it
+  falls back for a table, and `:unspecified` is what [[table-rows-sample]] gives. `:fraction` and `:runs` are optional.
+
+  To decline for a table, for example a view, return `{:method :first-rows}` with no `:result`: sync then reads the
+  first rows with [[table-rows-sample]], outside the time limit of the better sample.
+
+  `opts` is `::table-random-sample.options`: `:rows`, about how many rows to read; `:row-count`, the row count
+  estimate of the table, or nil; and `:truncation-size`, as for [[table-rows-sample]].
+
+  Sync calls this only for a driver that supports `:table-random-sample`. [[table-rows-sample]] stays the fallback: sync uses it for a driver without the feature, and when
+  this method throws an Exception that is not a connection failure, returns a value that is not
+  `::table-random-sample.result`, or takes too long. An Error, an interrupt and a connection failure are rethrown."
+  {:arglists '([driver table fields rff opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-random-sample ::driver
+  [driver table fields rff opts]
+  {:method :unspecified
+   :result (table-rows-sample driver table fields rff (perf/select-keys opts [:truncation-size]))})
+
+(mr/def ::table-statistics.options
+  "The options of [[table-statistics]].
+  - `:max-cost` is the cost the caller accepts: `:metadata`, catalog reads only, with no read of the table's data; or
+    `:scan`, which also allows reads of the table's data. A driver treats a cost it does not know as `:metadata`.
+  - `:want` names the parts the caller wants; with none named, it wants all. A driver spends no cost on a part not
+    wanted, and may still return it; it ignores a part it does not know.
+  - `:values-limit` is the most values a field's `:values` may have; without it, the driver uses 1,000, the most a
+    stored value list keeps. A driver gives no `:values` for a field with more."
+  [:map
+   {:closed true}
+   [:max-cost [:enum :metadata :scan]]
+   [:want {:optional true} [:set :keyword]]
+   [:values-limit {:optional true} ms/PositiveInt]])
+
+(mr/def ::table-statistics.kind
+  "How exact a part of an answer of [[table-statistics]] is: `:exact`; `:sampled`, which the database computed from a
+  sample of the rows, as Postgres `ANALYZE` does (not a sample that sync read); or `:estimate`."
+  [:enum :exact :sampled :estimate])
+
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (java.time.Instant/parse s)
+    true
+    (catch java.time.format.DateTimeParseException _
+      false)))
+
+(mr/def ::table-statistics.collected-at
+  "An ISO-8601 instant in UTC, with seconds, such as `2026-11-23T02:10:00Z`."
+  [:and
+   [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+   [:fn instant-string?]])
+
+(mr/def ::table-statistics.origin
+  "Where a part of an answer of [[table-statistics]] came from: `:source` `:catalog` or `:query`, its `:kind`, and,
+  if the database records it, `:collected-at`, the time the database collected the part."
+  [:map
+   {:closed true}
+   [:source [:enum :catalog :query]]
+   [:kind [:ref ::table-statistics.kind]]
+   [:collected-at {:optional true} [:maybe [:ref ::table-statistics.collected-at]]]])
+
+(mr/def ::table-statistics.fingerprint
+  "The part of a fingerprint that [[table-statistics]] gives: the global distinct count and nil fraction, and nothing
+  else."
+  [:map
+   {:closed true}
+   [:global {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint.global]]])
+
+(mr/def ::table-statistics.field
+  "The answer of [[table-statistics]] for one field; see `::table-statistics.result`."
+  [:map
+   {:closed true}
+   [:fingerprint {:optional true} [:ref ::table-statistics.fingerprint]]
+   [:values {:optional true} [:map
+                              {:closed true}
+                              [:complete? :boolean]
+                              [:declared? {:optional true} :boolean]
+                              [:values [:sequential [:ref ::mu/value]]]]]
+   [:origin [:ref ::table-statistics.origin]]
+   [:parts {:optional true} [:map-of :keyword [:ref ::table-statistics.origin]]]])
+
+(mr/def ::table-statistics.result
+  "An answer of [[table-statistics]], with only what the driver knows, so `{}` when it knows nothing.
+  `:row-count` is the table's estimated row count and its origin, like the `:estimated_row_count` of the tables of
+  [[describe-database]]. `:fields` is by Field id:
+  - `:fingerprint`, `{:global {:distinct-count n :nil% f}}` with the keys the database has; no other part of a
+    fingerprint is taken. `:distinct-count` counts NULL as a value, as a sample does; a driver whose catalog does not
+    count NULL (such as `pg_stats.n_distinct`) adds 1 when the field has NULLs.
+  - `:values`, the field's values in the form that a query of the column gives (an integer for an integer column, not
+    a string), at most `:values-limit`. `:complete? true` only when no value of the column is missing; a value can
+    have no rows, as a label of an enum type. `:declared? true` when they are the values the column can have, from its
+    type, not the values the database saw.
+  - `:origin`, where the field's parts came from, and `:parts`, by part, for a part with another origin."
+  [:map
+   {:closed true}
+   [:row-count {:optional true} [:map
+                                 {:closed true}
+                                 [:value [:int {:min 0}]]
+                                 [:origin [:ref ::table-statistics.origin]]]]
+   [:fields {:optional true}
+    [:map-of :metabase.lib.schema.id/field [:ref ::table-statistics.field]]]])
+
+(defmulti table-statistics
+  "What the database of `driver` knows about `table` and its `fields`, at a cost no higher than `(:max-cost opts)`; see
+  `::table-statistics.options` and `::table-statistics.result`. `database` is Lib metadata; `table` and `fields` are
+  Toucan instances, as for [[table-rows-sample]].
+
+  The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Of a fingerprint, only
+  the global distinct count and nil fraction are taken. Each part states its origin. A driver fills each part from the
+  source that is cheapest for its engine, for example `pg_stats` on Postgres. Declared value lists, such as the labels
+  of an enum type, come as `:values` with `:complete? true`, which must be the truth, and `:declared? true`. When the
+  driver cannot answer, it returns `{}`. When it throws, sync goes on without the answer, unless the throw is an Error
+  or an interrupt.
+
+  The default knows nothing and returns `{}`. Sync calls this only for a driver that supports `:table-statistics`."
+  {:arglists '([driver database table fields opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-statistics ::driver
+  [_driver _database _table _fields _opts]
+  {})
 
 ;;; TODO (Cam 2026-05-04) -- this is JDBC-specific, should be moved to [[metabase.driver.sql-jdbc]] or one of its
 ;;; sub-namespaces

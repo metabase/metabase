@@ -19,7 +19,6 @@ import {
 } from "./async-leaks.ts";
 import { installTestGlobals } from "./collect.ts";
 import { installDom } from "./dom.ts";
-import { ignoreUnmatchedCallsAfterBody } from "./fetch-mock.ts";
 import { startFileLog } from "./file-log.ts";
 import { installJestObject } from "./jest-object.ts";
 import { prepareMocks } from "./mocks.ts";
@@ -71,7 +70,6 @@ function installEnvironment(): void {
   recordRealmBaseline();
   recordEnvironmentBaseline();
   setRepositoryReset(loadRepositoryReset());
-  ignoreUnmatchedCallsAfterBody();
   rememberCanvasMocks();
 }
 
