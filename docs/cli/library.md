@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb library"
-summary: "Curate the Metabase Library — publish trusted tables to its Data collection."
+summary: "Curate the Library — publish trusted tables."
 ---
 
 # mb library
 
-Curate the Metabase Library — publish trusted tables to its Data collection.
+Curate the Library — publish trusted tables.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

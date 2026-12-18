@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb api-key"
-summary: "Manage Metabase API keys."
+summary: "Manage API keys."
 ---
 
 # mb api-key
 
-Manage Metabase API keys.
+Manage API keys.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
@@ -33,7 +33,7 @@ mb api-key list --json
 
 Create an API key acting as a member of a group.
 
-The JSON body needs `name` and `group_id` (2 is Administrators). No later read returns the key: without \--save-as-profile it\'s printed once, as `unmasked_key` under \--json, so store it where it\'s needed and never paste it into chat. Admins only.
+The JSON body needs `name` and `group_id` (2 is Administrators). The key has the permissions of its group and of All Users, whichever grants more. No later read returns the key: without \--save-as-profile it\'s printed once, as `unmasked_key` under \--json, so store it where it\'s needed and never paste it into chat. Admins only.
 
 With \--save-as-profile, the key is stored the way `mb auth login` stores one, in the OS keychain where available, and only its `masked_key` is printed, with `profile` and `url` in place of `unmasked_key` under \--json. A name that\'s already a profile is refused (exit 2) before any key is created. If the key is created but can\'t be stored, it\'s printed once on stderr to save by hand, and the command exits 1. If the output fails after the key is stored (a `--fields` path the result lacks, a small `--max-bytes`), the error names the profile that holds the key, and the command exits 2.
 

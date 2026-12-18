@@ -33,8 +33,8 @@ On a list, the paths you give `--fields` start at each item in `data`. On a sing
 `--max-bytes` limits how much a command prints. `--max-bytes 0` removes the limit. What happens at the limit depends on the command:
 
 - A list drops items from its end. JSON output sets `truncated`, and text output says so on stderr.
-- A command that prints one item fails with exit code `2`. Narrow it with `--fields`, or raise the limit.
-- A data test or test suite write ([`mb test create`](../test.md#mb-test-create), [`mb test update`](../test.md#mb-test-update), [`mb test-suite create`](../test-suite.md#mb-test-suite-create), [`mb test-suite update`](../test-suite.md#mb-test-suite-update)) has already saved what it prints, so it exits `0`. Its JSON keeps the fields that fit and names the others in `truncated.omitted`; read them back with `get`, and don't send the write again.
+- A command that reads one item fails with exit code `2`. Narrow it with `--fields`, or raise the limit.
+- A write, any command that creates, changes, archives, deletes, runs or sends something on the server, has already landed when it prints, so it exits `0`. Its JSON keeps the fields that fit and names the others in `truncated.omitted`; read them back with `get`, and don't send the write again. A `--fields` path the answer lacks prints the default fields instead, with a warning. A run or git-sync task that ended failed still exits `1` with its failure, and says the result wasn't printed.
 
 ## Page through a list
 

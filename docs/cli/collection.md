@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb collection"
-summary: "Manage Metabase collections."
+summary: "Manage collections."
 ---
 
 # mb collection
 
-Manage Metabase collections.
+Manage collections.
 
 Every command on this page takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
 

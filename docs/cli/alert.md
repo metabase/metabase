@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb alert"
-summary: "Manage Metabase question alerts (scheduled card delivery on a send condition)."
+summary: "Manage alerts (scheduled card delivery on a condition)."
 ---
 
 # mb alert
 
-Manage Metabase question alerts (scheduled card delivery on a send condition).
+Manage alerts (scheduled card delivery on a condition).
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
