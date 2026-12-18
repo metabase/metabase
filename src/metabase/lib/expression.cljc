@@ -662,6 +662,13 @@
           (some (every-pred aggregation-function? (complement window-function)) path-tags))
      (first expr)
 
+     ;; `:filtered` wraps an aggregation expression, which nests the way it would without the wrapper. Its condition
+     ;; applies to rows, like the argument of any other aggregation function.
+     (lib.util/clause-of-type? expr :filtered)
+     (let [[_filtered _opts aggregation condition] expr]
+       (or (invalid-nesting aggregation path-tags)
+           (invalid-nesting condition (conj path-tags :filtered))))
+
      (lib.util/clause? expr)
      (some #(invalid-nesting % (conj path-tags (first expr))) (nnext expr)))))
 

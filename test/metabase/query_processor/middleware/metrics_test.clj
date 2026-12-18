@@ -1058,6 +1058,14 @@
                  (lib/aggregate query (lib/share (lib/< (m/find-first (comp #{"Product ID"} :display-name)
                                                                       (lib/filterable-columns query))
                                                         30))))}
+   ;; the filter of the metric goes into the aggregation that the clause wraps, next to the condition of the clause.
+   ;; The clause wraps a count, which is never NULL, as the tests below subtract the values.
+   {:operator :filtered
+    :aggregate (fn [query]
+                 (lib/aggregate query (lib/filtered (lib/count)
+                                                    (lib/< (m/find-first (comp #{"Product ID"} :display-name)
+                                                                         (lib/filterable-columns query))
+                                                           30))))}
    ;; WITH FEATURE FLAG
    ;; Computing cumulative aggregations with use of post processing middlewareware is not compatible with metrics.
    ;; For details see the https://github.com/metabase/metabase/issues/56390
@@ -1282,3 +1290,21 @@
                      :count     [[0 0] [0 0] [0 0] [6551 6551] [1980 1980]]
                      :cum-count [[0 0] [0 0] [0 0] [6551 6551] [8531 8531]])
                    (metric-rows-by-year mp [2 3])))))))))
+
+(deftest ^:parallel ^:mb/driver-tests filtered-metric-expression-of-aggregations-test
+  (testing "A referenced metric with a filter and an expression over two aggregations runs: each aggregation gets a
+            copy of the filter with UUIDs of its own (#90608)"
+    (mt/test-drivers (mt/normal-drivers-with-feature :expression-aggregations)
+      (let [mp       (mt/metadata-provider)
+            quantity (lib.metadata/field mp (mt/id :orders :quantity))
+            mp       (lib.tu/mock-metadata-provider
+                      mp
+                      {:cards [{:id            1
+                                :type          :metric
+                                :dataset-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                   (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total))
+                                                                      100))
+                                                   (lib/aggregate (lib/- (lib/max quantity) (lib/min quantity))))}]})]
+        ;; the range of the quantity of the orders with a total over 100
+        (is (= [[3] [20] [100] [83] [33]]
+               (metric-rows-by-year mp [1])))))))
