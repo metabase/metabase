@@ -146,7 +146,7 @@
                                   (sync-databases-trigger/unschedule-tasks-for-db! (mi/instance :model/Database {:id database-id}))
                                   (log/warnf "Cannot update Field values for Database %d: Database does not exist." database-id)))]
           (if (:is_full_sync database)
-            (sync.field-values/update-field-values! database-id)
+            (sync.field-values/update-field-values! database-id {:reason :routine})
             (log/infof "Skipping update, automatic Field value updates are disabled for Database %d." database-id)))))))
 
 (task/defjob UpdateFieldValues

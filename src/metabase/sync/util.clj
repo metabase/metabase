@@ -34,6 +34,12 @@
 
 (set! *warn-on-reflection* true)
 
+(defn routine?
+  "Whether a sync or scan with `opts`, whose `:reason` is a :metabase.sync.schema/reason, is a routine run of a
+  scheduled job, so that a step may skip work that only a change of the data would need."
+  [opts]
+  (= :routine (:reason opts)))
+
 (def ^:private transform-temp-table-prefix
   "Prefix used for temporary tables created during transforms."
   "mb_transform_temp_table")

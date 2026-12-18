@@ -30,10 +30,28 @@
            [:force? {:optional true} [:maybe :boolean]]
            [:reset? {:optional true} [:maybe :boolean]]]])
 
-(mr/def ::sync-database-options
-  "The options of a Database sync: a `:full` sync by default, or a `:schema` sync that skips analysis."
+(mr/def ::reason
+  "Why a sync or a value-list scan runs. Its entry point sets it once, and each step reads it:
+
+  - `:routine`: a Quartz job runs it on its schedule, and nobody said the data changed.
+  - `:changed`: the caller knows, or was told, that the data changed: the notify API, a CSV upload, a transform run,
+    the sync-now and table-sync endpoints, a new Database, the config file, the sample and audit Databases. This is
+    the reason of a sync whose caller gives none.
+  - `:rescan`: a user asked for a rescan of the value lists.
+  - `:on-demand`: a new filter or parameter uses a Field of a Database whose value lists are read on demand."
+  [:enum :routine :changed :rescan :on-demand])
+
+(mr/def ::sync-options
+  "The options of a sync of a Table: why it runs, `:changed` when not given."
   [:maybe [:map {:closed true}
-           [:scan {:optional true} [:maybe [:enum :schema :full]]]]])
+           [:reason {:optional true} ::reason]]])
+
+(mr/def ::sync-database-options
+  "The options of a Database sync: a `:full` sync by default, or a `:schema` sync that skips analysis; and why it
+  runs, `:changed` when not given."
+  [:maybe [:map {:closed true}
+           [:scan   {:optional true} [:maybe [:enum :schema :full]]]
+           [:reason {:optional true} ::reason]]])
 
 (mr/def ::database-metadata-table
   "Schema for the expected output of `describe-database` for a Table."
