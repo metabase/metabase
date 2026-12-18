@@ -62,11 +62,18 @@ Click a run to see when it started and ended, its status, who ran it, and its **
 
 By default, Metabase keeps the result of a run for 30 days, and keeps a run in the list for 180 days. Metabase always keeps the newest run of each test. When a run has no stored result, its page says **This run has no stored result**.
 
+A run's result can hold rows that your data permissions would otherwise hide, so only these people can see it:
+
+- **Admins**, for every run.
+- **The person who started the run**, as long as they can still run the test, and have [Can view](../../permissions/data.md#can-view-data-permission) data permission on the item's database, with no row and column security or impersonation.
+
+Everyone else sees the run, but not its result.
+
 ## Prerequisites and permissions for data tests
 
 Data tests are supported on the same databases as [transform tests](../transforms/tests.md#prerequisites-and-permissions), and need the same database setup: a writable connection, and a read-only main connection. To test a data action, the action's database also needs [data actions turned on](../data-actions.md#turn-on-data-actions-for-a-database).
 
-To see an item's tests, you need to be able to see the item.
+Data tests are part of [Data Studio](../data-studio.md), so only admins and members of the [Data Analysts](../../people-and-groups/managing.md#data-analysts) group can see and run them. A member of the Data Analysts group also needs to be able to see the item to see its tests.
 
 To run a test, you need permission to query the data that the item uses, and native query permission on the item's database (the [Query builder and native](../../permissions/data.md#query-builder-and-native-create-queries-permission) create queries permission). To run a test on a data action, you also need to be able to see every question that the action's SQL uses.
 

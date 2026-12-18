@@ -24,7 +24,7 @@ Tests run on the database's main connection. To keep tests from changing your re
 
 If the database has no writable connection of its own, or Metabase finds that the main connection's login can change tables, Metabase refuses to save or run the test, and says why. You also can't test a transform on a database that uses [database routing](../../permissions/database-routing.md).
 
-Transform tests follow the permissions of the transform they belong to. To see a transform's tests, you need to be able to see the transform. See [Permissions for transforms](transforms-overview.md#permissions-for-transforms) for more.
+Transform tests are part of [Data Studio](../data-studio.md), so only admins and members of the [Data Analysts](../../people-and-groups/managing.md#data-analysts) group can see and run them. Transform tests also follow the permissions of the transform they belong to. To see a transform's tests, you need to be able to see the transform. See [Permissions for transforms](transforms-overview.md#permissions-for-transforms) for more.
 
 Tests send their inputs and checks to the transform's database as SQL, so running, creating, and editing tests also needs native query permission on that database (the [Query builder and native](../../permissions/data.md#query-builder-and-native-create-queries-permission) create queries permission):
 
