@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { Button, Group, Icon, Stack, Text } from "metabase/ui";
 import { useTestActionMutation } from "metabase-enterprise/api";
 import type {
+  HttpActionFailureCondition,
   HttpActionParameter,
   WritebackActionId,
 } from "metabase-types/api";
@@ -20,6 +21,8 @@ type HttpActionTestPanelProps = {
   actionId: WritebackActionId;
   /** The typed parameters of the action; the hidden ones are left out of the form. */
   parameters: readonly HttpActionParameter[];
+  /** The conditions that fail a success status of the action, defaults included. */
+  failureWhen: readonly HttpActionFailureCondition[];
   state: HttpActionTestState;
   onStateChange: Dispatch<SetStateAction<HttpActionTestState>>;
 };
@@ -27,6 +30,7 @@ type HttpActionTestPanelProps = {
 export function HttpActionTestPanel({
   actionId,
   parameters,
+  failureWhen,
   state,
   onStateChange,
 }: HttpActionTestPanelProps) {
@@ -42,7 +46,11 @@ export function HttpActionTestPanel({
         action_id: actionId,
         parameters: getTestRequestParameters(formParameters, state.values),
       }).unwrap();
-      const outcome: HttpActionTestRunOutcome = { type: "run", run };
+      const outcome: HttpActionTestRunOutcome = {
+        type: "run",
+        run,
+        failureWhen,
+      };
       onStateChange((current) => ({ ...current, outcome, lastRun: outcome }));
     } catch (error) {
       onStateChange((current) => ({
