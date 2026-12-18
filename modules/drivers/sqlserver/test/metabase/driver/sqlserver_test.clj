@@ -43,6 +43,8 @@
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.util.timezone :as test.tz]
+   [metabase.transforms-base.init]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
@@ -2530,3 +2532,22 @@
                                     {})
              (is (= [{:run run}]
                     (jdbc/query conn-spec [(format "SELECT run FROM %s.target" schema)]))))))))))
+
+(deftest ^:synchronized full-incremental-run-onto-existing-table-in-non-default-schema-test
+  (mt/test-driver :sqlserver
+    (testing "a full run of an incremental transform replaces a target that exists, also outside the connection's default schema"
+      (let [schema (str "incr_s" (subs (str (random-uuid)) 0 8))]
+        (do-with-temp-schema!
+         schema
+         (fn [conn-spec]
+           (driver/create-table! :sqlserver (mt/id) (keyword schema "target") {"run" "INT"} {})
+           (let [{:keys [status error]} (transforms-base.i/execute-base!
+                                         {:source                {:type  :query
+                                                                  :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS run")}
+                                          :target                {:type "table-incremental", :schema schema, :name "target"}
+                                          :full-incremental-run? true}
+                                         {})]
+             (is (= {:status :succeeded, :error nil}
+                    {:status status, :error (some-> error ex-message)})))
+           (is (= [{:run 1}]
+                  (jdbc/query conn-spec [(format "SELECT run FROM %s.target" schema)])))))))))
