@@ -501,6 +501,18 @@
           (log/errorf e "Pulse %d (dashboard %d): not migrated, the failure rolled back its rows" pulse-id dash-id)
           {:outcome :failed})))))
 
+(defn- migrated-pulse-ids
+  "The ids among `pulse-ids` that have a dashboard notification. It joins `notification`, as a `notification_dashboard`
+  row left without one by a raw delete would otherwise mark its pulse migrated forever."
+  [pulse-ids]
+  (into #{}
+        (mapcat #(t2/select-fn-set :legacy_pulse_id :notification_dashboard
+                                   {:join  [:notification [:and
+                                                           [:= :notification.payload_type "notification/dashboard"]
+                                                           [:= :notification.payload_id :notification_dashboard.id]]]
+                                    :where [:in :notification_dashboard.legacy_pulse_id %]}))
+        (partition-all in-partition-size pulse-ids)))
+
 (defn- page-context
   "What `migrate-pulse!` reads about the pulses of a page, read for the whole page."
   [pulses]
@@ -515,9 +527,7 @@
      :dashboard-ids       (existing-ids :report_dashboard (keep :dashboard_id pulses))
      :card-ids            (existing-ids :report_card (map :card_id pulse-cards))
      :dashcard-ids        (existing-ids :report_dashboardcard (keep :dashboard_card_id pulse-cards))
-     :migrated-pulse-ids  (into #{} (mapcat #(t2/select-fn-set :legacy_pulse_id :notification_dashboard
-                                                               :legacy_pulse_id [:in %]))
-                                (partition-all in-partition-size pulse-ids))}))
+     :migrated-pulse-ids  (migrated-pulse-ids pulse-ids)}))
 
 (defn- migrate-subscriptions!
   "Migrate every dashboard subscription. Return the number of pulses by outcome, the ids of the pulses that failed or
