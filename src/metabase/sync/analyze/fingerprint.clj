@@ -273,7 +273,8 @@
 
 (mu/defn- sample-fingerprints
   "The fingerprints of `fields` of `table` from a sample of its rows, with the parts that the database's catalog knows
-  (see [[catalog-statistics]], which takes `database`): `:rows`, the update rows that save them, and `:stats`."
+  (see [[catalog-statistics]], which takes `database`): `:rows`, the update rows that save them, and `:stats`. Throws
+  the error of a Field's fingerprinter that is a [[sync-util/vm-error-or-interrupt?]]."
   [database :- [:maybe ::lib.schema.metadata/database]
    table    :- ::warehouse-schema.schema/table
    fields   :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
@@ -283,6 +284,7 @@
                                                                          :sync/field-count (count fields)}
                        (read-sample database table fields rff {:truncation-size *truncation-size*}))
         fingerprints (:result how)
+        _            (some-> (u/seek sync-util/vm-error-or-interrupt? fingerprints) throw)
         origin       (sample-origin table how)
         catalog      (catalog-statistics database table (vec fields))]
     {:rows  (into []
@@ -355,6 +357,7 @@
                      (nil? throwable)                           (:rows sample)
                      (sync-util/transient-exception? throwable) []
                      (sync-util/fatal-exception? throwable)     []
+                     (sync-util/vm-error-or-interrupt? throwable) []
                      :else                                      (mapv failed-row fields))
            :stats  (if throwable
                      (merge (empty-stats-map 0) sample)
@@ -362,12 +365,14 @@
 
 (defn- save-table-fingerprints!
   "Save the rows of `result`, the fingerprints of one Table, returning it with the stats of a failure when that fails,
-  after advancing the fingerprint version of its Fields unless the failure is transient."
+  after advancing the fingerprint version of its Fields unless the failure is transient. Throws a
+  [[sync-util/fatal-exception?]] of the save."
   [{:keys [table fields rows] :as result}]
   (let [saved (sync-util/with-returning-throwable (format "Error fingerprinting %s" (sync-util/name-for-logging table))
                 (save-fingerprints! rows fields))]
     (if-let [throwable (:throwable saved)]
-      (do (when-not (sync-util/transient-exception? throwable)
+      (do (sync-util/rethrow-fatal throwable)
+          (when-not (sync-util/transient-exception? throwable)
             (save-fingerprints! (mapv failed-row fields) fields))
           (assoc result :stats (merge (empty-stats-map 0) saved)))
       result)))
@@ -408,7 +413,7 @@
 (defn- fingerprint-group!
   "Fingerprint the Tables of `group` of `database` one by one and save their fingerprints at once, returning `acc` with
   their stats added, `reduced` once `continue?` says to stop or a Table could not reach its database. When sampling a
-  Table throws an Error or an interrupt, saves the fingerprints of the Tables before it and throws that."
+  Table throws a [[sync-util/vm-error-or-interrupt?]], saves the fingerprints of the Tables before it and throws that."
   [database acc group log-progress-fn continue?]
   (let [limit                    (sync.settings/fingerprint-max-fields-per-table)
         table-id->fields         (fields-to-fingerprint group (inc limit))
@@ -421,14 +426,16 @@
                                                  state   {:results (conj results result) :running running}]
                                              (if (and (continue? running)
                                                       (not (sync-util/abandon-sync? (:stats result)))
-                                                      (not (sync-util/fatal-exception? (:throwable (:stats result)))))
+                                                      (not (sync-util/vm-error-or-interrupt? (:throwable (:stats result)))))
                                                state
                                                (reduced (assoc state :stop? true)))))
                                          {:results [] :running acc}
                                          group)
         acc                      (transduce (map :stats) (completing add-table-stats) acc
                                             (save-fingerprints-of-tables! results))]
-    (run! #(sync-util/rethrow-fatal (:throwable (:stats %))) results)
+    (when-let [throwable (:throwable (:stats (peek results)))]
+      (when (sync-util/vm-error-or-interrupt? throwable)
+        (throw throwable)))
     (cond-> acc
       stop? reduced)))
 
