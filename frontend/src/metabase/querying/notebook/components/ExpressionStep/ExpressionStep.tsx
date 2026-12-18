@@ -20,6 +20,7 @@ import { ExpressionAddButton } from "./ExpressionAddButton";
 import { ExpressionPill } from "./ExpressionPill";
 import S from "./ExpressionStep.module.css";
 import { renameExpression } from "./rename-expression";
+import { useRemoveExpression } from "./use-remove-expression";
 
 type DraftCustomName = {
   session: number;
@@ -70,15 +71,16 @@ export const ExpressionStep = ({
     updateQuery(Lib.swapClauses(query, stageIndex, sourceClause, targetClause));
   };
 
-  const handleRemove = (clause: Lib.ExpressionClause) =>
-    stepEditor.removeClause(
-      clause,
-      () => {
-        updateQuery(Lib.removeClause(query, stageIndex, clause));
-        (addButtonRef.current ?? draftPillRef.current)?.focus();
-      },
-      { closesEditor: expressions.length === 1 },
-    );
+  const { removeExpression, confirmationModal } = useRemoveExpression({
+    query,
+    stageIndex,
+    stepEditor,
+    updateQuery,
+    onRemove: () => (addButtonRef.current ?? draftPillRef.current)?.focus(),
+  });
+
+  // cancels a delayed click, which would replace the action that an open prompt confirms
+  const canOpen = !readOnly && !isDiscardPending && confirmationModal === null;
 
   const getRename = (
     clause: Lib.ExpressionClause,
@@ -121,9 +123,11 @@ export const ExpressionStep = ({
                   readOnly={readOnly}
                   rename={readOnly ? undefined : getRename(clause, displayName)}
                   onOpen={
-                    readOnly ? undefined : () => stepEditor.toggleClause(clause)
+                    canOpen ? () => stepEditor.toggleClause(clause) : undefined
                   }
-                  onRemove={readOnly ? undefined : () => handleRemove(clause)}
+                  onRemove={
+                    readOnly ? undefined : () => removeExpression(clause)
+                  }
                 />
               </ClauseStepDndItem>
             );
@@ -159,6 +163,7 @@ export const ExpressionStep = ({
           onDraftNameChange={setDraftName}
         />
       )}
+      {confirmationModal}
     </>
   );
 };
