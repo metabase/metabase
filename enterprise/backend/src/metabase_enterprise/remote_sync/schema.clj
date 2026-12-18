@@ -3,6 +3,7 @@
   (:require
    [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.transforms-python.schema :as transforms-python.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.collections.schema :as collections.schema]
@@ -67,6 +68,7 @@
    "document"           ::documents.schema/document
    "fieldusersettings"  ::warehouse-schema.schema/field-user-settings
    "glossary"           ::glossary.schema/glossary
+   "httpservice"        ::http-request.schema/service.synced-item
    "measure"            ::measures.schema/measure
    "measuretest"        ::data-testing.schema/measure-test
    "nativequerysnippet" ::native-query-snippets.schema/native-query-snippet
