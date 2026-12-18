@@ -275,11 +275,7 @@
           dashcard-id->series (when (seq dashcard-ids)
                                 (as-> (dashboards.db/series-cards-for-dashcards dashcard-ids) series
                                   (group-by :dashboardcard_id series)
-                                  ;; :result_metadata is selected only so the Card schema upgrade can run; it is not
-                                  ;; part of the series payload.
-                                  (update-vals series #(map (fn [card]
-                                                              (dissoc card :dashboardcard_id :result_metadata))
-                                                            %))))]
+                                  (update-vals series #(map (fn [card] (dissoc card :dashboardcard_id)) %))))]
       (map (fn [dashcard]
              (assoc dashcard :series (get dashcard-id->series (:id dashcard) [])))
            dashcards))))
@@ -305,11 +301,6 @@
 
 (def ^:private link-card-models
   (set (keys serialization/link-card-model->toucan-model)))
-
-(defn link-card-entity
-  "The instance of the link-card `model` (a string like \"card\" or \"table\") with `id`, or nil."
-  [model id]
-  (dashboards.db/link-card-entity model id))
 
 (defn link-card-entities
   "The instances of the link-card `model` (a string like \"card\" or \"table\") with integer `ids`."
@@ -569,6 +560,21 @@
   (when-let [ids (seq (questions-to-archive dashboard-id new-cards))]
     (card/update-cards! (mapv (fn [id] {:id id :archived true}) (mapv :id (dashboards.db/cards-to-set-archived (vec ids) true))))))
 
+(defn- resolve-detail-dashcards!
+  "Import the visualization settings of the loaded `items` with a click behavior that names a DashboardCard again, now
+  that all DashboardCards of their Dashboard are loaded."
+  [items]
+  (let [names-dashcard? (fn [viz]
+                          (some (comp :objectDetailDashCardId :click_behavior) (cons viz (vals (:column_settings viz)))))
+        items           (filter (comp names-dashcard? :visualization_settings :entity) items)]
+    (when (seq items)
+      (update-dashboard-cards!
+       (mapv (fn [item settings]
+               {:id (get-in item [:instance :id]), :visualization_settings settings})
+             items
+             (serialization/import-visualization-settings
+              serialization/app-db-store (mapv (comp :visualization_settings :entity) items) {}))))))
+
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/DashboardCard [_model]
@@ -584,6 +590,7 @@
    :insert!   #(create-dashboard-cards! % {:writer :import})
    :update!   #(do (update-dashboard-cards! %) %)
    :delete!   delete-dashboard-cards!
+   :after-load resolve-detail-dashcards!
    :transform {:dashboard_id           serialization/import-only-transform
                :card_id                (serialization/fk-transform :model/Card)
                :action_id              (serialization/fk-transform :model/Action)

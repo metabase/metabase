@@ -130,23 +130,18 @@
                limit
                (assoc :limit limit))))
 
-(mu/defn dashboard-collection-id
-  "The Collection id of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one-fn :collection_id [:model/Dashboard :collection_id] :id dashboard-id))
-
 (mu/defn max-collection-position
   "The `:max_position` of the Cards in the Collection with `collection-id` (nil for the root)."
   [collection-id :- [:maybe ::lib.schema.id/collection]]
   (t2/select-one [:model/Card [[:max :collection_position] :max_position]] :collection_id collection-id))
 
 (mu/defn cards-to-move-to-collection
-  "The id, Collection, position, query, and schema of the Cards among `card-ids` not already in
-  `new-collection-id-or-nil`."
+  "The id, Collection, position, query, type and entity id of the Cards among `card-ids` not already in
+  `new-collection-id-or-nil`. The type and entity id are for the move's permission check."
   [card-ids :- [:set ::lib.schema.id/card]
    new-collection-id-or-nil :- [:maybe ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :collection_position :dataset_query :card_schema :type
-                                   :entity_id :result_metadata]
+  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :collection_position :dataset_query :type
+                                   :entity_id]
                                   {:where [:and [:in :id %]
                                            [:or [:not= :collection_id new-collection-id-or-nil]
                                             (when new-collection-id-or-nil

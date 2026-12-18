@@ -1,0 +1,6 @@
+allowed_actions:
+- unexpected: true
+allowed_hosts:
+- unexpected: true
+serdes/meta:
+- model: DataApp

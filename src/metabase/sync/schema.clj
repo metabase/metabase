@@ -43,7 +43,9 @@
    ;; true if the current connection can make insert, update and delete operations. Only works for drivers that support
    ;; :table-privileges feature
    [:is_writable             {:optional true} [:maybe :boolean]]
-   ;; for databases that store an estimated row count in system tables (e.g: postgres)
+   ;; the table's row count estimate, for databases that store one in system tables (e.g. postgres). nil clears the
+   ;; stored estimate. Without the key, sync keeps the stored estimate for a driver that supports
+   ;; `:metadata/table-row-count-estimates` (give no key when the estimates cannot be read), and clears it otherwise.
    [:estimated_row_count     {:optional true} [:maybe :int]]
    ;; for databases that support forcing query to include a filter (e.g: partitioned table on bigquery)
    [:database_require_filter {:optional true} [:maybe :boolean]]

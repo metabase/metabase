@@ -1,0 +1,58 @@
+collection_id: missing_0000000000341
+creator_id: user@example.com
+description: text
+entity_id: dangling_000000000027
+implicit:
+- kind: row/create
+  table_id:
+  - Fixture Database
+  - PUBLIC
+  - MISSING_342
+- kind: row/update
+  table_id:
+  - Fixture Database
+  - null
+  - EVENTS
+- kind: row/delete
+made_public_by_id: user@example.com
+model_id: missing_0000000000343
+name: Action implicit
+parameter_mappings:
+- parameter_id: text
+  target:
+  - text-tag
+  - text
+- parameter_id: text
+  target:
+  - variable
+  - - template-tag
+    - text
+parameters:
+- id: text
+  type: number
+- id: text
+  target:
+  - text-tag
+  - text
+  type: number
+query:
+- database_id: Missing Database 344
+  dataset_query:
+    database: Fixture Database
+    stages:
+    - native: SELECT * FROM {{#card}}
+      template-tags:
+      - card-id: card_0000000000000000
+        display-name: Card
+        id: 00000000-0000-4000-8000-000000000001
+        name: '#card'
+        type: card
+      lib/type: mbql.stage/native
+    lib/type: mbql/query
+- database_id: Fixture Database
+  dataset_query: {}
+type: implicit
+visualization_settings:
+  map.region: text
+serdes/meta:
+- model: Action

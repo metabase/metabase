@@ -128,8 +128,9 @@ export const badgeOverrides = {
         "--badge-fz": fz,
       };
 
-      // Non-BadgeColor values fall through to Mantine's default resolver so
-      // colors like "core-filter" can still work.
+      // Mantine types `color` as any color string, so narrow it to the badge
+      // and category colors.
+      // Callers that need a custom color pass `c` and `bg` instead.
       if (isBadgeColor(badgeColor)) {
         if (isIndicator) {
           root["--badge-bg"] = color(INDICATOR_BG[badgeColor]);

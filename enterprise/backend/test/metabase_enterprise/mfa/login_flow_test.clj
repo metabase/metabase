@@ -76,6 +76,16 @@
 (deftest bogus-token-rejected-test
   (mt/client :post 401 "session/mfa/verify" {:challenge_token "not-a-real-token" :code "000000"}))
 
+(deftest password-login-disabled-issues-no-challenge-test
+  (with-enrolled-rasta! [_secret]
+    (testing "POST /api/session with password login disabled gives a right password no MFA challenge"
+      (mt/with-premium-features #{:multi-factor-auth :disable-password-login}
+        (mt/with-temporary-setting-values [google-auth-client-id "pretend-client-id.apps.googleusercontent.com"
+                                           google-auth-enabled   true
+                                           enable-password-login false]
+          (is (= {:errors {:password "did not match, or password login is disabled"}}
+                 (mt/client :post 401 "session" (mt/user->credentials :rasta)))))))))
+
 (deftest expired-challenge-token-rejected-test
   (with-enrolled-rasta! [secret]
     (testing "a challenge token past its 5-minute TTL is rejected even with a valid code"

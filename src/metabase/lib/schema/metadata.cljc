@@ -864,7 +864,6 @@
    [:collection-id   {:optional true} [:maybe ::lib.schema.id/collection]]
    [:entity-id              {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:created-at             {:optional true} [:maybe [:or :string #?(:clj (lib.schema.common/instance-of-class java.time.temporal.Temporal))]]]
-   [:card-schema            {:optional true} [:maybe :int]]
    [:visualization-settings {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
    [:description            {:optional true} [:maybe :string]]
    [:display                {:optional true} [:maybe [:or :keyword :string]]]
@@ -976,7 +975,7 @@
   "Status of a dimension indicating whether it's active or has issues.
    - :status/active   - Column exists, dimension is usable
    - :status/orphaned - Column was removed from schema, dimension preserved for reference"
-  [:enum :status/active :status/orphaned])
+  [:enum {:decode/normalize lib.schema.common/normalize-keyword} :status/active :status/orphaned])
 
 (mr/def ::persisted-dimension
   "Schema for a persisted dimension definition with status tracking.

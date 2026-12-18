@@ -8,7 +8,9 @@
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -335,3 +337,15 @@
                      (java.sql.SQLException. ^String (long-text "o") (java.io.IOException. ^String (long-text "r"))))]
       (is (re-find #"m\.\.\. Exceptions, outermost first:\.\.\. IOException: r{134}\.\.\.$" error))
       (is (= 500 (count error))))))
+
+(deftest check-database-connection-log-context-test
+  (testing "the connection test runs with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+      (let [seen (atom nil)]
+        (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details?
+                                    (fn [& _]
+                                      (reset! seen (select-keys (ThreadContext/getImmutableContext)
+                                                                ["mb-db-id" "mb-db-name"]))
+                                      true)]
+          (run-tool doctor.warehouse/check-database-connection-tool db-id))
+        (is (= {"mb-db-id" (str db-id), "mb-db-name" "Remote"} @seen))))))
