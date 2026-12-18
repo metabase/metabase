@@ -3303,7 +3303,7 @@
             } ]
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "action_id" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.id.action"
@@ -3387,7 +3387,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -3743,7 +3743,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -3824,7 +3824,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -4330,7 +4330,7 @@
             "format" : "date-time"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -4451,7 +4451,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -4512,7 +4512,7 @@
             } ]
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "action_id" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.id.action"
@@ -4579,7 +4579,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -4856,7 +4856,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -5040,7 +5040,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -5132,7 +5132,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.fixture-row-list"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "format" : {
             "const" : "rows"
@@ -5151,7 +5151,7 @@
             "format" : "date-time"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -5296,7 +5296,7 @@
             "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.inputs"
           },
           "creator_id" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
           },
           "description" : {
             "anyOf" : [ {
@@ -9982,7 +9982,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -13400,7 +13400,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -13692,7 +13692,7 @@
                 },
                 "creator_id" : {
                   "anyOf" : [ {
-                    "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+                    "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
                   }, {
                     "type" : "null"
                   } ]
@@ -14502,7 +14502,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -15533,7 +15533,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -16873,9 +16873,7 @@
         "anyOf" : [ {
           "$ref" : "#/components/schemas/metabase.lib.schema.id.table"
         }, {
-          "description" : "`card__<id>` string Table ID",
-          "type" : "string",
-          "pattern" : "^card__[1-9]\\d*$"
+          "$ref" : "#/components/schemas/metabase.lib.schema.id.legacy-source-card"
         } ]
       },
       "metabase.legacy-mbql.schema.aggregation" : {
@@ -18610,11 +18608,7 @@
           },
           "lib/source" : {
             "anyOf" : [ {
-              "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.source"
-              }, {
-                "type" : "string"
-              } ]
+              "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.source"
             }, {
               "type" : "null"
             } ]
@@ -19770,6 +19764,165 @@
           "$ref" : "#/components/schemas/metabase.lib.schema.common..open-json.object"
         } ]
       },
+      "metabase.lib.schema.common.external-options" : {
+        "description" : "[[::options]] as serialization writes them, keeping only the `:lib/uuid`s other clauses refer to.",
+        "default" : { },
+        "type" : "object",
+        "properties" : {
+          "metabase.query-processor.util.add-alias-info/source-table" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common..add-alias-info.source-table"
+          },
+          "metabase.mcp.v2.query/keyset" : {
+            "type" : "boolean"
+          },
+          "qp/allow-coercion-for-columns-without-integer-qp.add.source-table" : {
+            "type" : "boolean"
+          },
+          "inherited-temporal-unit" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+          },
+          "database-type" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabase.driver.sql.query-processor/forced-alias" : {
+            "type" : "boolean"
+          },
+          "metabase.driver.sql.parameters.substitution/compiling-field-filter?" : {
+            "type" : "boolean"
+          },
+          "display-name" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "effective-type" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "base-type" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "lib/transformation-added-base-type" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabase.query-processor.util.add-alias-info/nfc-path" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "metabase.driver.sql.query-processor/add-cast" : {
+            "type" : "string"
+          },
+          "lib/uuid" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.uuid"
+          },
+          "name" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "lib/expression-name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "metabase.query-processor.middleware.add-remaps/original-field-dimension-id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.dimension"
+          },
+          "metabase.driver.sqlserver/optimized-bucketing?" : {
+            "type" : "boolean"
+          },
+          "metabase.query-processor.middleware.add-remaps/new-field-dimension-id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.dimension"
+          },
+          "case-sensitive" : {
+            "type" : "boolean"
+          },
+          "lib/original-effective-type" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.base-type"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabase.query-processor.util.add-alias-info/source-alias" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabase.driver.sql.query-processor/wrap-in-case" : {
+            "type" : "boolean"
+          },
+          "metabase.query-processor.util.add-alias-info/desired-alias" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "lib/source-name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "qp/ignore-coercion" : {
+            "type" : "boolean"
+          },
+          "source-field" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.field"
+          },
+          "join-alias" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.join.alias"
+          },
+          "metabase.driver.mongo.query-processor/join-local" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.join.alias"
+          },
+          "qp/native-sandbox-column.force-coercion-strategy" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.coercion-strategy"
+          },
+          "metabase.query-processor.util.add-alias-info/resolved" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.metadata.column"
+          },
+          "include-current" : {
+            "type" : "boolean"
+          },
+          "temporal-unit" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+          },
+          "default" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.expression.expression"
+          },
+          "semantic-type" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.semantic-or-relation-type"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field" : {
+            "type" : "boolean"
+          }
+        },
+        "additionalProperties" : false
+      },
       "metabase.lib.schema.common.field-value" : {
         "anyOf" : [ {
           "anyOf" : [ {
@@ -20378,6 +20531,10 @@
       "metabase.lib.schema.expression.window..offset.n" : {
         "type" : "integer"
       },
+      "metabase.lib.schema.external-query" : {
+        "description" : "Schema for \"External MBQL\" 5 query.",
+        "$ref" : "#/components/schemas/metabase.lib.schema.query"
+      },
       "metabase.lib.schema.external-remapping" : {
         "description" : "One external (Dimension) column remapping, as recorded on a query or stage\n  by [[metabase.query-processor.middleware.add-remaps]]. Mirrors `:metabase.query-processor.middleware.add-remaps/external-remapping`;\n  it is duplicated here because Lib may not depend on the query processor.",
         "type" : "object",
@@ -20502,6 +20659,124 @@
         "type" : "integer",
         "minimum" : 1
       },
+      "metabase.lib.schema.id.external-action" : {
+        "description" : "An Action as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-card" : {
+        "description" : "A Card as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-collection" : {
+        "description" : "A Collection as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-dashboard" : {
+        "description" : "A Dashboard as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-dashboard-tab" : {
+        "description" : "A DashboardTab as serialization references it, by entity id, or as `[dashboard-entity-id tab-entity-id]` in older\n  exports.",
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "array",
+          "prefixItems" : [ {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.external-dashboard"
+          }, {
+            "type" : "string"
+          } ],
+          "minItems" : 2,
+          "maxItems" : 2
+        } ]
+      },
+      "metabase.lib.schema.id.external-dashcard" : {
+        "description" : "A DashboardCard as serialization references it, by entity id, or as `[dashboard-entity-id dashcard-entity-id]` in\n  older exports.",
+        "anyOf" : [ {
+          "type" : "string"
+        }, {
+          "type" : "array",
+          "prefixItems" : [ {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.external-dashboard"
+          }, {
+            "type" : "string"
+          } ],
+          "minItems" : 2,
+          "maxItems" : 2
+        } ]
+      },
+      "metabase.lib.schema.id.external-database" : {
+        "description" : "A Database as serialization references it, by name.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-dimension" : {
+        "description" : "A Dimension as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-document" : {
+        "description" : "A Document as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-field" : {
+        "type" : "array",
+        "items" : {
+          "type" : "string"
+        },
+        "minItems" : 4,
+        "prefixItems" : [ {
+          "$ref" : "#/components/schemas/metabase.lib.schema.id.external-database"
+        }, {
+          "anyOf" : [ {
+            "type" : "string"
+          }, {
+            "type" : "null"
+          } ]
+        }, {
+          "type" : "string"
+        } ],
+        "description" : "A Field as serialization references it, as `[db-name schema table-name & field-names]`, one name per nesting\n  level."
+      },
+      "metabase.lib.schema.id.external-measure" : {
+        "description" : "A Measure as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-pulse" : {
+        "description" : "A Pulse as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-segment" : {
+        "description" : "A Segment as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-snippet" : {
+        "description" : "A Snippet as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-table" : {
+        "type" : "array",
+        "minItems" : 3,
+        "prefixItems" : [ {
+          "$ref" : "#/components/schemas/metabase.lib.schema.id.external-database"
+        }, {
+          "anyOf" : [ {
+            "type" : "string"
+          }, {
+            "type" : "null"
+          } ]
+        }, {
+          "type" : "string"
+        } ],
+        "maxItems" : 3,
+        "description" : "A Table as serialization references it, as `[db-name schema table-name]` with a nil schema for a schemaless Table."
+      },
+      "metabase.lib.schema.id.external-transform" : {
+        "description" : "A Transform as serialization references it, by entity id.",
+        "type" : "string"
+      },
+      "metabase.lib.schema.id.external-user" : {
+        "description" : "A User as serialization references it, by email.",
+        "type" : "string"
+      },
       "metabase.lib.schema.id.field" : {
         "description" : "Valid Field ID",
         "type" : "integer",
@@ -20515,6 +20790,11 @@
           "type" : "integer",
           "minimum" : 1
         } ]
+      },
+      "metabase.lib.schema.id.legacy-source-card" : {
+        "description" : "A Card as the `:source-table` of a legacy query, as a `card__<id>` string",
+        "type" : "string",
+        "pattern" : "^card__[1-9]\\d*$"
       },
       "metabase.lib.schema.id.measure" : {
         "description" : "Valid Measure ID",
@@ -27126,8 +27406,11 @@
             "type" : "string"
           },
           "id" : {
-            "type" : "integer",
-            "minimum" : 1
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.card"
+            }, {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.measure"
+            } ]
           },
           "type" : {
             "type" : "string"
@@ -28122,7 +28405,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -31052,11 +31335,7 @@
           },
           "lib/source" : {
             "anyOf" : [ {
-              "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.source"
-              }, {
-                "type" : "string"
-              } ]
+              "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.source"
             }, {
               "type" : "null"
             } ]
@@ -31152,6 +31431,10 @@
         },
         "required" : [ "type" ]
       },
+      "metabase.models.schema.creator-id" : {
+        "description" : "The id of the User who created an entity. A serialized entity names them by email instead, as\n  `::external-creator-id`, which the external registry of serialized entities puts in its place.",
+        "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+      },
       "metabase.native-query-snippets.schema.native-query-snippet" : {
         "description" : "A NativeQuerySnippet as selected from the app DB: every column of `:native_query_snippet`, plus `:creator` and\n  `:collection` some callers hydrate onto it.",
         "type" : "object",
@@ -31241,7 +31524,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -33288,14 +33571,7 @@
                 },
                 "result_metadata" : {
                   "anyOf" : [ {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata"
-                    }, {
-                      "type" : "array",
-                      "items" : {
-                        "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata.model-override"
-                      }
-                    } ]
+                    "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata"
                   }, {
                     "type" : "null"
                   } ]
@@ -33509,7 +33785,7 @@
                 },
                 "creator_id" : {
                   "anyOf" : [ {
-                    "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+                    "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
                   }, {
                     "type" : "null"
                   } ]
@@ -35078,14 +35354,7 @@
                 },
                 "result_metadata" : {
                   "anyOf" : [ {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata"
-                    }, {
-                      "type" : "array",
-                      "items" : {
-                        "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata.model-override"
-                      }
-                    } ]
+                    "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata"
                   }, {
                     "type" : "null"
                   } ]
@@ -35299,7 +35568,7 @@
                 },
                 "creator_id" : {
                   "anyOf" : [ {
-                    "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+                    "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
                   }, {
                     "type" : "null"
                   } ]
@@ -37319,73 +37588,6 @@
           "$ref" : "#/components/schemas/metabase.lib.schema.metadata.lib-or-legacy-column"
         }
       },
-      "metabase.queries.schema..card.result-metadata.model-override" : {
-        "description" : "A model's result metadata column as serialization exports it: only the keys a user can override, which the Card's\n  hooks merge onto the metadata computed from its query.",
-        "type" : "object",
-        "properties" : {
-          "settings" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.visualization.visualization-settings"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "visibility_type" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "id" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.field"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "name" : {
-            "type" : "string"
-          },
-          "semantic_type" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.common.semantic-or-relation-type"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "display_name" : {
-            "anyOf" : [ {
-              "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "lib/source_display_name" : {
-            "anyOf" : [ {
-              "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "description" : {
-            "anyOf" : [ {
-              "type" : "string"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "fk_target_field_id" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.field"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        },
-        "required" : [ "name" ],
-        "additionalProperties" : false
-      },
       "metabase.queries.schema..card.type" : {
         "$ref" : "#/components/schemas/metabase.lib.schema.metadata..card.type"
       },
@@ -38008,14 +38210,7 @@
           },
           "result_metadata" : {
             "anyOf" : [ {
-              "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata"
-              }, {
-                "type" : "array",
-                "items" : {
-                  "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata.model-override"
-                }
-              } ]
+              "$ref" : "#/components/schemas/metabase.queries.schema..card.result-metadata"
             }, {
               "type" : "null"
             } ]
@@ -38219,7 +38414,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -39095,7 +39290,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -40100,7 +40295,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -40205,7 +40400,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -40863,7 +41058,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -41329,11 +41524,11 @@
           "can_create_queries" : {
             "type" : "boolean"
           },
-          "can_access_transforms" : {
+          "can_create_transforms" : {
             "type" : "boolean"
           }
         },
-        "required" : [ "can_create_queries", "can_create_native_queries" ]
+        "required" : [ "can_create_queries", "can_create_native_queries", "can_create_transforms" ]
       },
       "metabase.users.schema..user-parameter-value.value" : {
         "description" : "The `:value` column of a UserParameterValue, decoded.",
@@ -43532,7 +43727,7 @@
           },
           "creator_id" : {
             "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+              "$ref" : "#/components/schemas/metabase.models.schema.creator-id"
             }, {
               "type" : "null"
             } ]
@@ -53986,6 +54181,106 @@
             "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-or-internal-query"
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/dataset" ]
+      }
+    },
+    "/api/dataset/external" : {
+      "post" : {
+        "operationId" : "post-api-dataset-external",
+        "summary" : "POST /api/dataset/external",
+        "description" : "Convert a query to its external form, with the references serialization writes in YAML in place of ids. Drops its\n  `parameters`, which are not saved with a query.\n\n  Superusers only.",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "properties" : {
+                    "query" : {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.external-query"
+                    }
+                  },
+                  "required" : [ "query" ],
+                  "additionalProperties" : false
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "query" : {
+                    "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-query"
+                  }
+                },
+                "required" : [ "query" ],
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/dataset" ]
+      }
+    },
+    "/api/dataset/instance" : {
+      "post" : {
+        "operationId" : "post-api-dataset-instance",
+        "summary" : "POST /api/dataset/instance",
+        "description" : "Convert a query in its external form to one this instance can run, with ids in place of references.\n\n  Superusers only.",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "object",
+                  "properties" : {
+                    "query" : {
+                      "$ref" : "#/components/schemas/metabase.lib.schema.query"
+                    }
+                  },
+                  "required" : [ "query" ],
+                  "additionalProperties" : false
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "query" : {
+                    "$ref" : "#/components/schemas/metabase.lib.schema.external-query"
+                  }
+                },
+                "required" : [ "query" ],
+                "additionalProperties" : false
               }
             }
           }
@@ -64715,6 +65010,13 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
+                  "git-sync-transforms" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
                   "git-sync-branch" : {
                     "anyOf" : [ {
                       "type" : "string"
@@ -64740,6 +65042,13 @@
                     "anyOf" : [ {
                       "type" : "string",
                       "enum" : [ "read-only", "read-write" ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "remote-sync-transforms" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
                     }, {
                       "type" : "null"
                     } ]
@@ -67138,6 +67447,68 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/metabase-enterprise.serialization.v2.schema.lint-report"
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "file" : {
+                    "description" : ".tgz with serialization data",
+                    "type" : "object",
+                    "properties" : {
+                      "content-type" : {
+                        "type" : "string"
+                      },
+                      "filename" : {
+                        "type" : "string"
+                      },
+                      "size" : {
+                        "type" : "integer"
+                      },
+                      "tempfile" : {
+                        "type" : "string",
+                        "format" : "binary"
+                      }
+                    },
+                    "required" : [ "content-type", "filename", "size", "tempfile" ],
+                    "additionalProperties" : false
+                  }
+                },
+                "required" : [ "file" ],
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/ee/serialization" ]
+      }
+    },
+    "/api/ee/serialization/normalize" : {
+      "post" : {
+        "operationId" : "post-api-ee-serialization-normalize",
+        "summary" : "POST /api/ee/serialization/normalize",
+        "description" : "Normalize a serialization archive without importing it.\n\n  Outputs a `.tar.gz` file with the files of the archive, each entity file as /export writes it: decoded by the schema of\n  its model, which drops the keys the schema does not declare and normalizes queries, and without the values an export\n  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read or does not match the\n  schema of its model.\n\n  Parameters:\n  - `file`: archive encoded as `multipart/form-data` (required).",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "binary"
                 }
               }
             }
@@ -90484,6 +90855,9 @@
                         "minimum" : 1
                       }
                     },
+                    "can_write" : {
+                      "type" : "boolean"
+                    },
                     "can_run" : {
                       "type" : "boolean"
                     },
@@ -90747,6 +91121,9 @@
                           "minimum" : 1
                         }
                       },
+                      "can_write" : {
+                        "type" : "boolean"
+                      },
                       "can_run" : {
                         "type" : "boolean"
                       },
@@ -90972,6 +91349,9 @@
                         "type" : "integer",
                         "minimum" : 1
                       }
+                    },
+                    "can_write" : {
+                      "type" : "boolean"
                     },
                     "can_run" : {
                       "type" : "boolean"
@@ -91213,6 +91593,9 @@
                         "type" : "integer",
                         "minimum" : 1
                       }
+                    },
+                    "can_write" : {
+                      "type" : "boolean"
                     },
                     "can_run" : {
                       "type" : "boolean"
@@ -91877,6 +92260,9 @@
                     "can_run" : {
                       "type" : "boolean"
                     },
+                    "can_write" : {
+                      "type" : "boolean"
+                    },
                     "created_at" : { },
                     "entity_id" : {
                       "anyOf" : [ {
@@ -91958,6 +92344,9 @@
                       "can_run" : {
                         "type" : "boolean"
                       },
+                      "can_write" : {
+                        "type" : "boolean"
+                      },
                       "created_at" : { },
                       "entity_id" : {
                         "anyOf" : [ {
@@ -92029,6 +92418,9 @@
                       } ]
                     },
                     "can_run" : {
+                      "type" : "boolean"
+                    },
+                    "can_write" : {
                       "type" : "boolean"
                     },
                     "created_at" : { },

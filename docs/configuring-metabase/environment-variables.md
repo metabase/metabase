@@ -981,6 +981,16 @@ How long, in seconds, git integration waits for the git repository to respond.
 
 An access token for the git repository, such as a personal access token.
 
+### `MB_GIT_SYNC_TRANSFORMS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-transforms`
+
+Whether git integration syncs transforms, with their folders, tags and tests, and Python libraries.
+
 ### `MB_GIT_SYNC_TYPE`
 
 > Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
