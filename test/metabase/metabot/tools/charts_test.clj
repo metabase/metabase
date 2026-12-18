@@ -191,22 +191,6 @@
   {:title "Orders by month" :description "Monthly count of orders."})
 
 (deftest chart-tools-say-that-the-chart-is-not-saved-test
-  (let [state {:queries {"q-1" count-by-category}
-               :charts  {"c-1" {:chart_id               "c-1"
-                                :query_id               "q-1"
-                                :queries                [count-by-category]
-                                :visualization_settings {:chart_type :bar}}}}]
-    (doseq [[tool-name args] [["create_chart" (assoc chart-args
-                                                     :data_source  {:query_id "q-1"}
-                                                     :viz_settings {:chart_type "bar"})]
-                              ["edit_chart" (assoc chart-args
-                                                   :chart_id         "c-1"
-                                                   :new_viz_settings {:chart_type "pie"})]]]
-      (testing tool-name
-        (is (str/includes? (:output (invoke tool-name args state))
-                           instructions/not-saved-instruction))))))
-
-(deftest chart-tools-give-no-link-format-test
   (testing "the system prompt gives the link format, so a chart result keeps only its chart ID and the save rule"
     (let [state {:queries {"q-1" count-by-category}
                  :charts  {"c-1" {:chart_id               "c-1"
