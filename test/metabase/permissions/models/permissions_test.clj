@@ -9,6 +9,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.path :as permissions.path]
    [metabase.permissions.util :as perms.u]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -178,6 +179,23 @@
                           (perms/grant-collection-read-permissions! tenant-group-id coll-id)))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Tenant groups cannot have write access to any collections\."
                           (perms/grant-collection-readwrite-permissions! tenant-group-id coll-id)))))
+
+(deftest tenant-group-reads-data-actions-collections-test
+  (mt/with-temp [:model/PermissionsGroup {tenant-group-id :id} {:is_tenant_group true}
+                 :model/Collection       {folder-id :id}       {:namespace "data-actions"}]
+    (let [actions-root (assoc collection/root-collection :namespace "data-actions")
+          granted?     #(t2/exists? :model/Permissions
+                                    :group_id tenant-group-id
+                                    :object (permissions.path/collection-read-path %))]
+      (testing "a tenant group may read a data actions folder, so the data apps that list its actions run them"
+        (perms/grant-collection-read-permissions! tenant-group-id folder-id)
+        (is (granted? folder-id)))
+      (testing "and the data actions root"
+        (perms/grant-collection-read-permissions! tenant-group-id actions-root)
+        (is (granted? actions-root)))
+      (testing "but never write there"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Tenant groups cannot have write access to any collections\."
+                              (perms/grant-collection-readwrite-permissions! tenant-group-id folder-id)))))))
 
 (deftest tenant-group-rows-insert-test
   (mt/with-temp [:model/PermissionsGroup {tenant-group-id :id} {:is_tenant_group true}
