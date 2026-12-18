@@ -20,6 +20,8 @@ export type SuggestOptions = {
   hasCodeAssistance?: boolean;
   /** Only used with `hasCodeAssistance`. */
   openExpressionList?: OpenExpressionList;
+  /** Only used with `hasCodeAssistance`. */
+  getColumnValues?: GetColumnValues;
 };
 
 import { getSupportedClauses } from "../clause";
@@ -41,6 +43,7 @@ import { inSections } from "./sections";
 import { suggestSegments } from "./segments";
 import type { SyncCompletionSource } from "./types";
 import { hasLettersInOrder } from "./util";
+import { type GetColumnValues, suggestColumnValues } from "./values";
 
 export function suggestions(options: SuggestOptions): Extension {
   if (options.hasCodeAssistance) {
@@ -85,6 +88,8 @@ function assistedSuggestions(options: SuggestOptions): Extension {
   const completion = autocompletion({
     ...AUTOCOMPLETION_CONFIG,
     override: [
+      // values load in their own source, so the other suggestions don't wait for them
+      suggestColumnValues(options),
       options.openExpressionList !== undefined
         ? withExpressionListOption(
             complete,
@@ -92,7 +97,7 @@ function assistedSuggestions(options: SuggestOptions): Extension {
             options.expressionMode,
           )
         : complete,
-    ],
+    ].filter(isNotNull),
   });
 
   const clauses = getSupportedClauses(options);

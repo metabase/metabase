@@ -8,4 +8,5 @@ export {
   type OpenExpressionList,
 } from "./expression-list";
 export { insertSnippet } from "./placeholders";
+export { type GetColumnValues } from "./values";
 export { functionMatcher } from "./function-matcher";
