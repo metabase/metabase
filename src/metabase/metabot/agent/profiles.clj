@@ -207,7 +207,7 @@
 
 (register-profile!
  {:name            :internal
-  :prompt-template "internal.selmer"
+  :prompt-template "internal_v2.selmer"
   :max-iterations  20
   :tools           internal-tools})
 

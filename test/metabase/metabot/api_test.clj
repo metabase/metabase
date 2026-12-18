@@ -708,7 +708,7 @@
                  "finalize-assistant-turn! was called even though the client disconnected")
              (is (false? (:finished? stored-kwargs))
                  "the finalized turn is marked :finished? false — the cancel was detected")
-             (is (=? {:prompt-template          "internal.selmer"
+             (is (=? {:prompt-template          "internal_v2.selmer"
                       :prompt-template-hash     #"[0-9a-f]{64}"
                       :custom-instructions-hash nil
                       :tools-hash               #"[0-9a-f]{64}"}
@@ -2053,7 +2053,7 @@
                                     (agent-request conversation-id "hello"))
               (let [[user assistant] (fingerprint-rows conversation-id)]
                 (is (=? {:role                     :assistant
-                         :prompt_template          "internal.selmer"
+                         :prompt_template          "internal_v2.selmer"
                          :prompt_template_hash     #"[0-9a-f]{64}"
                          :custom_instructions_hash (prompt-fingerprint/sha256-hex "Answer in French.")
                          :tools_hash               #"[0-9a-f]{64}"}

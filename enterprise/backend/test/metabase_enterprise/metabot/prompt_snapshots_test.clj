@@ -244,7 +244,7 @@
              (is (true? (:finished message)))
              (is (nil? (:error message))))
            (testing "the assistant row holds the hashes"
-             (is (=? {:prompt_template          "internal.selmer"
+             (is (=? {:prompt_template          "internal_v2.selmer"
                       :prompt_template_hash     #"[0-9a-f]{64}"
                       :system_prompt_hash       #"[0-9a-f]{64}"
                       :tools_hash               #"[0-9a-f]{64}"
@@ -398,7 +398,7 @@
    (fn [turn!]
      (testing "the internal profile: base template, shared snippets, skill catalog"
        (let [turn (turn! {:profile-id "internal"})]
-         (is (= "internal.selmer" (:prompt_template (:message turn))))
+         (is (= "internal_v2.selmer" (:prompt_template (:message turn))))
          (is (str/includes? (:system (:request turn)) "load_skill"))
          (replays? turn nil)))
      (testing "the sql profile: always-on skill bodies"
