@@ -135,7 +135,7 @@ function isNativeDatasetQuery(datasetQuery: unknown): boolean {
   if (datasetQuery.type === "native") {
     return true;
   }
-  const firstStage = Array.isArray(datasetQuery.stages)
+  const firstStage: unknown = Array.isArray(datasetQuery.stages)
     ? datasetQuery.stages[0]
     : undefined;
   return isObject(firstStage) && firstStage["lib/type"] === "mbql.stage/native";

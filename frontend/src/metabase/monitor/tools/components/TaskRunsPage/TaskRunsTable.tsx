@@ -3,7 +3,7 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop, useSortingStateChange } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -14,7 +14,6 @@ import {
   Text,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -86,9 +85,10 @@ export const TaskRunsTable = ({
 
   return (
     <MonitorTableCard aria-busy={isFetching} data-testid="task-runs-table">
-      <SkeletonSwap
+      <TreeTableSkeletonSwap
         loading={isLoading}
-        skeleton={<TreeTableSkeleton columnWidths={COLUMN_WIDTHS} />}
+        rowCount={treeTableInstance.rows.length}
+        columnWidths={COLUMN_WIDTHS}
       >
         <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
         <TreeTable
@@ -99,7 +99,7 @@ export const TaskRunsTable = ({
           getRowProps={() => ({ "data-testid": "task-run" })}
           onRowClick={handleRowActivate}
         />
-      </SkeletonSwap>
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };

@@ -18,11 +18,6 @@ import {
   useListCollectionItemsQuery,
 } from "metabase/api";
 import {
-  toCollectionSketchItems,
-  updateCollectionSketch,
-  useCollectionSketch,
-} from "metabase/collections/collection-sketch";
-import {
   ALL_MODELS,
   COLLECTION_PAGE_SIZE,
   type CollectionContentTableColumn,
@@ -39,11 +34,11 @@ import { isRootTrashCollection } from "metabase/common/collections/utils";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ItemsTable } from "metabase/common/components/ItemsTable";
 import { getVisibleColumnsMap } from "metabase/common/components/ItemsTable/utils";
-import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
+import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import {
-  LoadingSkeleton,
   MeasuredSkeleton,
+  SkeletonSwap,
 } from "metabase/common/components/Skeletons";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import { usePagination } from "metabase/common/hooks/use-pagination";
@@ -62,9 +57,9 @@ import type {
   SortingOptions,
 } from "metabase-types/api";
 
-import { getCollectionSample } from "./CollectionContentSample";
 import { CollectionItemsToolbar } from "./CollectionItemsToolbar";
-import { getCollectionItemsScope } from "./utils";
+import { useCollectionItemSketches } from "./hooks";
+import { getCollectionItemsScope, getCollectionSampleItems } from "./utils";
 
 const shouldDebounceSearchText = (
   _lastSearchText: string,
@@ -380,13 +375,10 @@ const CollectionItemsTableContent = ({
   onSelectedFiltersChange,
   onItemsSortingChange,
 }: CollectionItemsTableContentProps) => {
-  const { data, isFetching, isLoading, error } =
+  const { data, currentData, isFetching, isLoading, error } =
     useListCollectionItemsQuery(itemsQuery);
 
-  const sketch = useCollectionSketch(collectionId);
-  const items = isLoading
-    ? getCollectionSample(sketch).items
-    : (data?.data ?? []);
+  const items = data?.data ?? [];
   const totalMatchingItems = data?.total;
   const visibleColumnsMap = useMemo(
     () => getVisibleColumnsMap(visibleColumns),
@@ -415,6 +407,7 @@ const CollectionItemsTableContent = ({
   const isEmpty = hasNoItems && !hasActiveFilters;
 
   const showNoResults = hasNoItems && hasActiveFilters;
+  const showTable = !isEmpty && !showNoResults;
   // Shared by the skeleton and the loaded table, so both render the same header and columns.
   const sharedTableProps = {
     collection,
@@ -423,16 +416,22 @@ const CollectionItemsTableContent = ({
     visibleColumnsMap,
   };
 
-  // The first page as shown unfiltered, for the next visit's skeleton
-  const loadedItems = data?.data;
+  const { itemSketches, rememberItems } =
+    useCollectionItemSketches(collectionId);
+  const sampleItems = useMemo(
+    () => getCollectionSampleItems(itemSketches),
+    [itemSketches],
+  );
+
+  // `data` is still the previous page or search while another one loads, so
+  // only `currentData` is known to be the first page, unfiltered
+  const currentItems = currentData?.data;
   const isFirstUnfilteredPage = page === 0 && !hasActiveFilters;
   useEffect(() => {
-    if (collectionId != null && loadedItems && isFirstUnfilteredPage) {
-      updateCollectionSketch(collectionId, {
-        items: toCollectionSketchItems(loadedItems),
-      });
+    if (currentItems && isFirstUnfilteredPage) {
+      rememberItems(currentItems);
     }
-  }, [collectionId, loadedItems, isFirstUnfilteredPage]);
+  }, [currentItems, isFirstUnfilteredPage, rememberItems]);
 
   return (
     <>
@@ -446,41 +445,40 @@ const CollectionItemsTableContent = ({
           isSearching={isSearching}
         />
       )}
-      <MeasuredSkeleton
+      <SkeletonSwap
         loading={isLoading}
-        alwaysFromSample
-        classic={
-          <LoadingSkeleton>
-            <ItemsTable withSkeleton items={[]} {...sharedTableProps} />
-          </LoadingSkeleton>
+        skeleton={
+          <MeasuredSkeleton>
+            <ItemsTable {...sharedTableProps} items={sampleItems} />
+          </MeasuredSkeleton>
         }
       >
-        {error ? (
-          <DelayedLoadingAndErrorWrapper error={error} loading={false} />
-        ) : isEmpty ? (
-          <EmptyContentComponent collection={collection} />
-        ) : showNoResults ? (
-          <CollectionNoResults hasSearchText={hasSearchText} />
-        ) : (
+        {isEmpty && <EmptyContentComponent collection={collection} />}
+        {showNoResults && <CollectionNoResults hasSearchText={hasSearchText} />}
+        {showTable && (
           <Box data-testid="collection-table">
-            <ItemsTable
-              {...sharedTableProps}
-              databases={databases}
-              bookmarks={bookmarks}
-              createBookmark={createBookmark}
-              deleteBookmark={deleteBookmark}
-              items={items}
-              onSortingOptionsChange={onItemsSortingChange}
-              selectedItems={selected}
-              hasUnselected={hasUnselected}
-              getIsSelected={getIsSelected}
-              onDrop={clear}
-              onMove={handleMove}
-              onCopy={handleCopy}
-              onSelectAll={handleSelectAll}
-              onSelectNone={clear}
-              onClick={onClick}
-            />
+            {error ? (
+              <LoadingAndErrorWrapper error={error} />
+            ) : (
+              <ItemsTable
+                {...sharedTableProps}
+                databases={databases}
+                bookmarks={bookmarks}
+                createBookmark={createBookmark}
+                deleteBookmark={deleteBookmark}
+                items={items}
+                onSortingOptionsChange={onItemsSortingChange}
+                selectedItems={selected}
+                hasUnselected={hasUnselected}
+                getIsSelected={getIsSelected}
+                onDrop={clear}
+                onMove={handleMove}
+                onCopy={handleCopy}
+                onSelectAll={handleSelectAll}
+                onSelectNone={clear}
+                onClick={onClick}
+              />
+            )}
             <div
               className={cx(
                 CS.flex,
@@ -503,7 +501,7 @@ const CollectionItemsTableContent = ({
             </div>
           </Box>
         )}
-      </MeasuredSkeleton>
+      </SkeletonSwap>
     </>
   );
 };

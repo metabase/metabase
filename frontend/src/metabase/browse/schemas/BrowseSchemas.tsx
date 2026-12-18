@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
 import { t } from "ttag";
 
@@ -15,8 +14,8 @@ import { BrowserCrumbs } from "metabase/common/components/BrowserCrumbs";
 import { NotFound } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import {
-  LoadingSkeleton,
   MeasuredSkeleton,
+  SkeletonSwap,
 } from "metabase/common/components/Skeletons";
 import { findDatabaseByName } from "metabase/common/utils/database";
 import CS from "metabase/css/core/index.css";
@@ -27,16 +26,13 @@ import type { DatabaseId } from "metabase-types/api";
 
 import S from "../components/BrowseContainer.module.css";
 import { BrowseDataHeader } from "../components/BrowseDataHeader";
-import {
-  BrowseCardsSkeleton,
-  BrowsePageSkeleton,
-} from "../components/BrowseSkeletons";
+import { BrowsePageSkeleton } from "../components/BrowseSkeletons";
 import { DatabaseQuickLinksMenu } from "../components/DatabaseQuickLinksMenu";
 
 type Schema = { id: string; name: string };
 
-// Typical schema names, so a first visit's skeleton has realistic line
-// lengths. Later visits draw the grid's shape as last shown.
+// Typical names, so the skeleton has realistic line lengths
+const SAMPLE_DATABASE_NAME = "Production warehouse";
 const SAMPLE_SCHEMAS: Schema[] = [
   "public",
   "analytics",
@@ -46,20 +42,58 @@ const SAMPLE_SCHEMAS: Schema[] = [
   "product_events",
 ].map((name) => ({ id: name, name }));
 
-const BrowseSchemasContainer = ({
-  schemas,
-  isLoading,
-  dbId,
-  params,
-}: {
+type SchemaListProps = {
   schemas: Schema[];
-  isLoading: boolean;
+  databaseName: string;
+  dbId: DatabaseId;
+  slug: string;
+};
+
+const SchemaList = ({ schemas, databaseName, dbId, slug }: SchemaListProps) => (
+  <>
+    <Flex align="center" justify="space-between" pt="lg" pr="sm" pb="sm">
+      <BrowserCrumbs
+        crumbs={[
+          { title: t`Databases`, to: "/browse/databases" },
+          { title: databaseName },
+        ]}
+      />
+      <DatabaseQuickLinksMenu databaseId={dbId} />
+    </Flex>
+    {schemas.length === 0 ? (
+      <h2
+        className={cx(CS.full, CS.textCentered, CS.textMedium)}
+      >{t`This database doesn't have any tables.`}</h2>
+    ) : (
+      <BrowseGrid pt="xl">
+        {schemas.map((schema) => (
+          <BrowseCard
+            key={schema.id}
+            title={schema.name}
+            icon="folder"
+            to={Urls.browseSchemaBySlug(slug, schema.name)}
+          />
+        ))}
+      </BrowseGrid>
+    )}
+  </>
+);
+
+type BrowseSchemasContainerProps = {
+  /** Not there until loaded. */
+  schemas: Schema[] | undefined;
   dbId: DatabaseId;
   params: { slug: string };
-}) => {
-  const isSingleSchema = !isLoading && schemas.length === 1;
+};
+
+const BrowseSchemasContainer = ({
+  schemas,
+  dbId,
+  params,
+}: BrowseSchemasContainerProps) => {
+  const singleSchema = schemas?.length === 1 ? schemas[0] : undefined;
   const { data: database } = useGetDatabaseQuery(
-    isSingleSchema ? skipToken : { id: dbId },
+    singleSchema ? skipToken : { id: dbId },
   );
 
   return (
@@ -74,59 +108,37 @@ const BrowseSchemasContainer = ({
       <BrowseDataHeader />
       <Flex className={S.browseMain} direction="column" wrap="nowrap" flex={1}>
         <Flex maw="64rem" mx="auto" w="100%" direction="column">
-          <MeasuredSkeleton
-            loading={isLoading}
-            id={`browse-schemas-${dbId}`}
-            classic={
-              <LoadingSkeleton>
-                <BrowseCardsSkeleton cards={SAMPLE_SCHEMAS.length} withCrumbs />
-              </LoadingSkeleton>
+          <SkeletonSwap
+            loading={schemas == null}
+            skeleton={
+              <MeasuredSkeleton>
+                <SchemaList
+                  schemas={SAMPLE_SCHEMAS}
+                  databaseName={SAMPLE_DATABASE_NAME}
+                  dbId={dbId}
+                  slug={params.slug}
+                />
+              </MeasuredSkeleton>
             }
           >
-            {isSingleSchema ? (
+            {singleSchema && (
               <TableBrowser
                 params={params}
                 dbId={dbId}
-                schemaName={schemas[0].name}
+                schemaName={singleSchema.name}
                 // hide the schema since there's only one
                 showSchemaInHeader={false}
               />
-            ) : (
-              <>
-                <Flex
-                  align="center"
-                  justify="space-between"
-                  pt="lg"
-                  pr="sm"
-                  pb="sm"
-                >
-                  <BrowserCrumbs
-                    crumbs={[
-                      { title: t`Databases`, to: "/browse/databases" },
-                      { title: database?.name ?? "" },
-                    ]}
-                  />
-                  <DatabaseQuickLinksMenu databaseId={dbId} />
-                </Flex>
-                {schemas.length === 0 ? (
-                  <h2
-                    className={cx(CS.full, CS.textCentered, CS.textMedium)}
-                  >{t`This database doesn't have any tables.`}</h2>
-                ) : (
-                  <BrowseGrid pt="xl">
-                    {schemas.map((schema) => (
-                      <BrowseCard
-                        key={schema.id}
-                        title={schema.name}
-                        icon="folder"
-                        to={Urls.browseSchemaBySlug(params.slug, schema.name)}
-                      />
-                    ))}
-                  </BrowseGrid>
-                )}
-              </>
             )}
-          </MeasuredSkeleton>
+            {schemas && !singleSchema && (
+              <SchemaList
+                schemas={schemas}
+                databaseName={database?.name ?? ""}
+                dbId={dbId}
+                slug={params.slug}
+              />
+            )}
+          </SkeletonSwap>
         </Flex>
       </Flex>
     </Flex>
@@ -183,16 +195,11 @@ const BrowseSchemasForDatabase = ({
     return <LoadingAndErrorWrapper error={error} />;
   }
 
-  const schemas: Schema[] = isLoading
-    ? SAMPLE_SCHEMAS
+  const schemas: Schema[] | undefined = isLoading
+    ? undefined
     : (data ?? []).map((name) => ({ id: name, name }));
 
   return (
-    <BrowseSchemasContainer
-      schemas={schemas}
-      isLoading={isLoading}
-      dbId={dbId}
-      params={params}
-    />
+    <BrowseSchemasContainer schemas={schemas} dbId={dbId} params={params} />
   );
 };

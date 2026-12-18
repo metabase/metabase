@@ -1,69 +1,115 @@
-import { useMemo } from "react";
+import * as Yup from "yup";
 
-import { toSkeletonFiller } from "metabase/common/components/Skeletons/remembered-skeletons";
-import { isHeadingDashCard, isTextDashCard } from "metabase/dashboard/utils";
-import { REMEMBERED_SKELETON_KEY_PREFIX } from "metabase/ui/utils/remembered-skeletons";
+import type { SkeletonMemoryStore } from "metabase/common/components/Skeletons/types";
+import { toSkeletonFiller } from "metabase/common/components/Skeletons/utils";
+import {
+  isDashcardInlineParameter,
+  isHeadingDashCard,
+  isTextDashCard,
+} from "metabase/dashboard/utils";
 import type {
-  CardDisplayType,
   Dashboard,
   DashboardCard,
-  DashboardId,
-  Parameter,
+  DashboardTab,
+  DashboardTabId,
 } from "metabase-types/api";
-import { isCardDisplayType } from "metabase-types/api";
 
-/*
- * PROTOTYPE: a dashboard's layout as last shown, kept in localStorage so its
- * loading skeleton can draw the real layout on any later visit, including
- * after a reload. It keeps layout, never content: every title, name and line
- * of text is stored as filler of the same length and letter case.
- *
- * Skullet's own remembered shapes can't do this for dashboards: it stores the
- * content's whole markup, and gives up on anything over 20,000 characters,
- * which nearly every dashboard is once its charts render.
- */
-
-type SketchCardPlacement = {
+export type DashboardSketchCard = {
+  tabId: DashboardTabId | null;
   col: number;
   row: number;
   size_x: number;
   size_y: number;
+  kind: "chart" | "heading" | "text";
+  /** A chart card's visualization type. */
+  display?: string;
+  /** Filler for a chart card's title, or for each line of a text card. */
+  lines: string[];
 };
 
-export type DashboardSketchCard = SketchCardPlacement &
-  (
-    | { kind: "chart"; display: CardDisplayType | undefined; title: string }
-    | { kind: "text"; isHeading: boolean; lines: string[] }
-  );
-
-export type DashboardSketchParameter = {
-  id: string;
-  slug: string;
-  name: string;
-};
-
+/**
+ * A dashboard's layout, without any of its content: every title, name and
+ * line of text is filler of the same length. It's what the dashboard's loading
+ * skeleton is drawn from.
+ */
 export type DashboardSketch = {
   title: string;
   isFixedWidth: boolean;
   hasLastEditInfo: boolean;
-  tabs: { id: number; name: string }[];
-  /** The filters in the dashboard header, excluding inline ones. */
-  parameters: DashboardSketchParameter[];
-  /** Cards per tab id, under `NO_TAB` for a dashboard without tabs. */
-  cardsByTab: Record<string, DashboardSketchCard[]>;
+  tabs: { id: DashboardTabId; name: string }[];
+  /** The filters in the dashboard's header, which excludes inline ones. */
+  parameters: { id: string; slug: string; name: string }[];
+  cards: DashboardSketchCard[];
 };
 
-const STORAGE_KEY = `${REMEMBERED_SKELETON_KEY_PREFIX}dashboards`;
-const MAX_SKETCHES = 50;
 const MAX_TEXT_LINES = 12;
-const MAX_TEXT_LINE_CHARS = 40;
-const NO_TAB = "none";
+const MAX_TEXT_LINE_LENGTH = 40;
 
-const getTabKey = (tabId: number | null | undefined) =>
-  tabId == null ? NO_TAB : String(tabId);
+const dashboardSketchSchema = Yup.object({
+  title: Yup.string().defined(),
+  isFixedWidth: Yup.boolean().required(),
+  hasLastEditInfo: Yup.boolean().required(),
+  tabs: Yup.array()
+    .of(
+      Yup.object({
+        id: Yup.number().required(),
+        name: Yup.string().defined(),
+      }),
+    )
+    .required(),
+  parameters: Yup.array()
+    .of(
+      Yup.object({
+        id: Yup.string().required(),
+        slug: Yup.string().defined(),
+        name: Yup.string().defined(),
+      }),
+    )
+    .required(),
+  cards: Yup.array()
+    .of(
+      Yup.object({
+        tabId: Yup.number().nullable().defined(),
+        col: Yup.number().required(),
+        row: Yup.number().required(),
+        size_x: Yup.number().required(),
+        size_y: Yup.number().required(),
+        kind: Yup.mixed<DashboardSketchCard["kind"]>()
+          .oneOf(["chart", "heading", "text"])
+          .required(),
+        display: Yup.string().optional(),
+        lines: Yup.array().of(Yup.string().defined()).required(),
+      }),
+    )
+    .required(),
+});
 
-const getSketchCard = (dashcard: DashboardCard): DashboardSketchCard => {
+/** Remembers each dashboard's sketch by dashboard id. */
+export const DASHBOARD_SKETCH_MEMORY: SkeletonMemoryStore<DashboardSketch> = {
+  name: "dashboards",
+  maxEntries: 50,
+  schema: dashboardSketchSchema,
+};
+
+function getTextLines(text: string): string[] {
+  return text
+    .split("\n")
+    .slice(0, MAX_TEXT_LINES)
+    .map((line) =>
+      toSkeletonFiller(line.trim().slice(0, MAX_TEXT_LINE_LENGTH)),
+    );
+}
+
+function getChartTitle(dashcard: DashboardCard): string {
+  const title: unknown =
+    dashcard.visualization_settings?.["card.title"] ?? dashcard.card?.name;
+
+  return typeof title === "string" ? title : "";
+}
+
+function getSketchCard(dashcard: DashboardCard): DashboardSketchCard {
   const placement = {
+    tabId: dashcard.dashboard_tab_id ?? null,
     col: dashcard.col,
     row: dashcard.row,
     size_x: dashcard.size_x,
@@ -73,114 +119,62 @@ const getSketchCard = (dashcard: DashboardCard): DashboardSketchCard => {
   if (isHeadingDashCard(dashcard) || isTextDashCard(dashcard)) {
     return {
       ...placement,
-      kind: "text",
-      isHeading: isHeadingDashCard(dashcard),
-      lines: (dashcard.visualization_settings.text ?? "")
-        .split("\n")
-        .slice(0, MAX_TEXT_LINES)
-        .map((line) =>
-          toSkeletonFiller(line.trim().slice(0, MAX_TEXT_LINE_CHARS)),
-        ),
+      kind: isHeadingDashCard(dashcard) ? "heading" : "text",
+      lines: getTextLines(dashcard.visualization_settings.text ?? ""),
     };
   }
 
-  const title =
-    dashcard.visualization_settings?.["card.title"] ?? dashcard.card?.name;
+  const title = getChartTitle(dashcard);
+
   return {
     ...placement,
     kind: "chart",
-    display: isCardDisplayType(dashcard.card?.display)
-      ? dashcard.card.display
-      : undefined,
-    title: toSkeletonFiller(typeof title === "string" ? title : ""),
+    display: dashcard.card?.display,
+    lines: title ? [toSkeletonFiller(title)] : [],
   };
+}
+
+type SketchSource = Pick<
+  Dashboard,
+  "name" | "width" | "last-edit-info" | "parameters"
+> & {
+  tabs?: Pick<DashboardTab, "id" | "name">[];
+  dashcards: DashboardCard[];
 };
 
-const readSketches = (): Record<string, DashboardSketch> => {
-  try {
-    // Written only by `saveDashboardSketch`, so it has this shape
-    return JSON.parse(
-      window.localStorage.getItem(STORAGE_KEY) ?? "{}",
-    ) as Record<string, DashboardSketch>;
-  } catch {
-    return {};
-  }
-};
+export function buildDashboardSketch({
+  name,
+  width,
+  parameters,
+  tabs = [],
+  dashcards,
+  "last-edit-info": lastEditInfo,
+}: SketchSource): DashboardSketch {
+  const headerParameters = (parameters ?? []).filter(
+    (parameter) => !isDashcardInlineParameter(parameter.id, dashcards),
+  );
 
-export const loadDashboardSketch = (
-  dashboardId: DashboardId | null,
-): DashboardSketch | null =>
-  dashboardId == null ? null : (readSketches()[String(dashboardId)] ?? null);
-
-/**
- * Remembers the dashboard as shown: its header, filters and the cards of the
- * tab on screen. Other tabs keep the cards they had when last shown.
- */
-export const saveDashboardSketch = ({
-  dashboard,
-  selectedTabId,
-  tabDashcards,
-  headerParameters,
-}: {
-  dashboard: Pick<Dashboard, "id" | "name" | "width" | "last-edit-info"> & {
-    tabs?: { id: number; name: string; isRemoved?: boolean }[];
-  };
-  selectedTabId: number | null;
-  tabDashcards: DashboardCard[];
-  headerParameters: Parameter[];
-}) => {
-  const sketches = readSketches();
-  const key = String(dashboard.id);
-  const previous = sketches[key];
-
-  const sketch: DashboardSketch = {
-    title: toSkeletonFiller(dashboard.name),
-    isFixedWidth: (dashboard.width ?? "fixed") === "fixed",
-    hasLastEditInfo: dashboard["last-edit-info"] != null,
-    tabs: (dashboard.tabs ?? [])
-      .filter((tab) => !tab.isRemoved)
-      .map((tab) => ({ id: tab.id, name: toSkeletonFiller(tab.name) })),
-    parameters: headerParameters.map((parameter) => ({
-      id: parameter.id,
-      slug: parameter.slug,
-      name: toSkeletonFiller(parameter.name),
+  return {
+    title: toSkeletonFiller(name),
+    // Fixed is the default width for dashboards
+    isFixedWidth: (width ?? "fixed") === "fixed",
+    hasLastEditInfo: lastEditInfo != null,
+    tabs: tabs.map(({ id, name }) => ({ id, name: toSkeletonFiller(name) })),
+    parameters: headerParameters.map(({ id, slug, name }) => ({
+      id,
+      slug,
+      name: toSkeletonFiller(name),
     })),
-    cardsByTab: {
-      ...previous?.cardsByTab,
-      [getTabKey(selectedTabId)]: tabDashcards.map(getSketchCard),
-    },
+    cards: dashcards.map(getSketchCard),
   };
+}
 
-  // Most recently shown last, so the oldest are the first to go
-  delete sketches[key];
-  sketches[key] = sketch;
-  const keys = Object.keys(sketches);
-  for (const staleKey of keys.slice(0, keys.length - MAX_SKETCHES)) {
-    delete sketches[staleKey];
-  }
-
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sketches));
-  } catch {
-    // Storage full or unavailable: the next load draws the generic skeleton
-  }
-};
-
-/**
- * The cards of the tab the dashboard will open on: the URL's `tab` when the
- * sketch has it, else the first tab, as `getInitialSelectedTabId` picks.
- */
-export const getSketchLandingCards = (
+/** The cards on a tab, or all of them for a dashboard without tabs. */
+export function getSketchTabCards(
   sketch: DashboardSketch,
-): DashboardSketchCard[] => {
-  const tabParam = new URLSearchParams(window.location.search).get("tab");
-  const urlTabId = tabParam ? parseInt(tabParam, 10) : null;
-  const tabId = sketch.tabs.some((tab) => tab.id === urlTabId)
-    ? urlTabId
-    : (sketch.tabs[0]?.id ?? null);
-  return sketch.cardsByTab[getTabKey(tabId)] ?? [];
-};
-
-/** The sketch of the dashboard as last shown, read once per dashboard. */
-export const useDashboardSketch = (dashboardId: DashboardId | null) =>
-  useMemo(() => loadDashboardSketch(dashboardId), [dashboardId]);
+  tabId: DashboardTabId | null,
+): DashboardSketchCard[] {
+  return tabId == null
+    ? sketch.cards
+    : sketch.cards.filter((card) => card.tabId === tabId);
+}

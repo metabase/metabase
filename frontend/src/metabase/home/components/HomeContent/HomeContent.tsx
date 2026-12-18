@@ -7,7 +7,10 @@ import {
   useListRecentsQuery,
 } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { MeasuredSkeleton } from "metabase/common/components/Skeletons";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { getUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
@@ -30,11 +33,9 @@ import {
   HomeRecentSection,
   recentsFilter,
 } from "../HomeRecentSection";
-import { HomeSectionSkeleton } from "../HomeSectionSkeleton";
 import { HomeXraySection } from "../HomeXraySection";
 
-// Typical titles, so a first visit's skeleton has realistic line lengths.
-// Later visits draw the section's shape as last shown.
+// Typical titles, so the skeleton has realistic line lengths
 const SAMPLE_RECENT_CARDS: HomeRecentCard[] = [
   "Quarterly revenue by region",
   "Weekly signups",
@@ -76,19 +77,16 @@ export const HomeContent = (): JSX.Element | null => {
     return <LoadingAndErrorWrapper error={error} />;
   }
 
-  // `!user` is implied by `!isContentReady`, and repeating it narrows the
-  // type for the section below.
-  const isSectionLoading = !isContentReady || !user;
-
   return (
-    <MeasuredSkeleton
-      loading={isSectionLoading}
-      id="home-content"
-      classic={<HomeSectionSkeleton />}
+    <SkeletonSwap
+      loading={!isContentReady}
+      skeleton={
+        <MeasuredSkeleton>
+          <HomeRecentItems cards={SAMPLE_RECENT_CARDS} />
+        </MeasuredSkeleton>
+      }
     >
-      {isSectionLoading ? (
-        <HomeRecentItems cards={SAMPLE_RECENT_CARDS} />
-      ) : (
+      {isContentReady && user && (
         <HomeSection
           user={user}
           databases={databases}
@@ -98,7 +96,7 @@ export const HomeContent = (): JSX.Element | null => {
           isXrayEnabled={isXrayEnabled}
         />
       )}
-    </MeasuredSkeleton>
+    </SkeletonSwap>
   );
 };
 

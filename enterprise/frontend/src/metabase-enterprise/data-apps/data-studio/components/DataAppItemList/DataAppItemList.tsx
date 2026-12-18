@@ -4,7 +4,7 @@ import { t } from "ttag";
 import { useListCollectionItemsQuery } from "metabase/api";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useNavigate } from "metabase/router";
 import {
   Card,
@@ -13,7 +13,6 @@ import {
   Stack,
   TextInput,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import type { CollectionItem, DataApp } from "metabase-types/api";
@@ -74,9 +73,10 @@ export function DataAppItemList({
       />
       <Flex direction="column" flex={1} mih={0}>
         <Card withBorder p={0}>
-          <SkeletonSwap
+          <TreeTableSkeletonSwap
             loading={isLoading}
-            skeleton={<TreeTableSkeleton columnWidths={[1]} />}
+            rowCount={treeTableInstance.rows.length}
+            columnWidths={[1]}
           >
             <TreeTable
               instance={treeTableInstance}
@@ -87,7 +87,7 @@ export function DataAppItemList({
               }
               onRowClick={handleRowActivate}
             />
-          </SkeletonSwap>
+          </TreeTableSkeletonSwap>
         </Card>
       </Flex>
     </Stack>

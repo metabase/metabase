@@ -7,9 +7,8 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { SAMPLE_SEARCH_RESULTS } from "metabase/common/components/SearchResult/sample-search-results";
 import {
-  LoadingSkeleton,
   MeasuredSkeleton,
-  getSkeletonLineWidth,
+  SkeletonSwap,
 } from "metabase/common/components/Skeletons";
 import { NoObjectError } from "metabase/common/components/errors/NoObjectError";
 import {
@@ -27,21 +26,10 @@ import {
   getPageFromLocation,
   getSearchAppQuery,
 } from "metabase/search/search-app-query";
-import {
-  Box,
-  Flex,
-  Group,
-  Paper,
-  Skeleton,
-  Stack,
-  Text,
-  rem,
-} from "metabase/ui";
+import { Box, Flex, Group, Paper, Stack, Text } from "metabase/ui";
 import type { SearchResult } from "metabase-types/api";
 
 import S from "./SearchApp.module.css";
-
-const SEARCH_RESULTS_SKELETON_ROWS = 8;
 
 export function SearchApp() {
   const location = useLocation();
@@ -122,32 +110,31 @@ export function SearchApp() {
           )}
 
           {!error && (isLoading || list.length > 0) && (
-            <MeasuredSkeleton
+            <SkeletonSwap
               loading={isLoading}
-              id="search-page"
-              classic={<SearchResultSectionSkeleton />}
+              skeleton={
+                <MeasuredSkeleton>
+                  <SearchResultsPage
+                    results={SAMPLE_SEARCH_RESULTS}
+                    total={SAMPLE_SEARCH_RESULTS.length}
+                    isTotalCapped={false}
+                    page={0}
+                  />
+                </MeasuredSkeleton>
+              }
             >
-              {isLoading ? (
-                <SearchResultsPage
-                  results={SAMPLE_SEARCH_RESULTS}
-                  total={SAMPLE_SEARCH_RESULTS.length}
-                  isTotalCapped={false}
-                  page={0}
-                />
-              ) : (
-                <SearchResultsPage
-                  results={list}
-                  isTotalCapped={data?.total_capped ?? false}
-                  total={data?.total ?? 0}
-                  searchEngine={data?.engine}
-                  searchRequestId={requestId}
-                  searchTerm={searchText}
-                  page={page}
-                  onNextPage={() => advancePage(1)}
-                  onPreviousPage={() => advancePage(-1)}
-                />
-              )}
-            </MeasuredSkeleton>
+              <SearchResultsPage
+                results={list}
+                isTotalCapped={data?.total_capped ?? false}
+                total={data?.total ?? 0}
+                searchEngine={data?.engine}
+                searchRequestId={requestId}
+                searchTerm={searchText}
+                page={page}
+                onNextPage={() => advancePage(1)}
+                onPreviousPage={() => advancePage(-1)}
+              />
+            </SkeletonSwap>
           )}
         </Box>
       </Flex>
@@ -202,21 +189,4 @@ const SearchResultsPage = ({
       />
     </Group>
   </Box>
-);
-
-const SearchResultSectionSkeleton = () => (
-  <Paper px="sm" py="lg">
-    <LoadingSkeleton gap="sm">
-      <Skeleton h={12} w={80} ml="sm" mb="sm" radius="xs" />
-      {Array.from({ length: SEARCH_RESULTS_SKELETON_ROWS }, (_, index) => (
-        <Flex key={index} align="flex-start" gap="0.75rem" p="sm">
-          <Skeleton h={rem(32)} w={rem(32)} radius="xs" flex="none" />
-          <Stack gap="sm" flex={1} pt="xs">
-            <Skeleton h={14} w={getSkeletonLineWidth(index)} radius="xs" />
-            <Skeleton h={10} w={getSkeletonLineWidth(index + 3)} radius="xs" />
-          </Stack>
-        </Flex>
-      ))}
-    </LoadingSkeleton>
-  </Paper>
 );

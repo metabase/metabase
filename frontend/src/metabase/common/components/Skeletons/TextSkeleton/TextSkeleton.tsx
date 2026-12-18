@@ -3,7 +3,7 @@ import { Skeleton, Stack, type StackProps } from "metabase/ui";
 const FULL_LINE_WIDTHS = ["100%", "95%", "90%"];
 const LAST_LINE_WIDTH = "60%";
 
-export type TextSkeletonProps = Omit<StackProps, "children"> & {
+type TextSkeletonProps = Omit<StackProps, "children"> & {
   lines?: number;
   lineHeight?: number;
   /** Adds a heading-sized line above the paragraph. */

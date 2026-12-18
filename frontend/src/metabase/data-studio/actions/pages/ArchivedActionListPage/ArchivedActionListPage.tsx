@@ -5,24 +5,13 @@ import { useUpdateActionMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import {
-  LoadingSkeleton,
-  SkeletonSwap,
-} from "metabase/common/components/Skeletons";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { SectionLayout } from "metabase/data-studio/app/components/SectionLayout";
 import { useSelector } from "metabase/redux";
-import {
-  Card,
-  Center,
-  Icon,
-  Stack,
-  TextInput,
-  TreeTableSkeleton,
-} from "metabase/ui";
+import { Card, Center, Icon, Stack, TextInput } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { useBuildActionTree } from "../../hooks/use-build-action-tree";
@@ -83,22 +72,14 @@ export function ArchivedActionListPage() {
           onChange={(event) => setSearchQuery(event.target.value)}
         />
         <Card withBorder p={0}>
-          <SkeletonSwap
-            loading={isLoading}
-            skeleton={
-              <LoadingSkeleton>
-                <TreeTableSkeleton columnWidths={[0.9, 0.05]} />
-              </LoadingSkeleton>
-            }
-          >
-            <ArchivedActionTable
-              tree={tree}
-              searchQuery={searchQuery}
-              readOnly={remoteSyncReadOnly}
-              onSearchQueryChange={setSearchQuery}
-              onUnarchive={handleUnarchive}
-            />
-          </SkeletonSwap>
+          <ArchivedActionTable
+            tree={tree}
+            isLoading={isLoading}
+            searchQuery={searchQuery}
+            readOnly={remoteSyncReadOnly}
+            onSearchQueryChange={setSearchQuery}
+            onUnarchive={handleUnarchive}
+          />
         </Card>
       </Stack>
     </SectionLayout>

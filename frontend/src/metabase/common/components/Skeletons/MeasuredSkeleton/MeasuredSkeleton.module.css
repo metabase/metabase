@@ -1,0 +1,58 @@
+.root {
+  position: relative;
+}
+
+/* The sample is laid out as if it weren't wrapped, so it takes the room and
+   the position the real content will. It's `inert`; ignoring the pointer as
+   well keeps hover styles off it. */
+.sample {
+  display: contents;
+  pointer-events: none;
+}
+
+/* Text is drawn as bars, so its own ink is hidden. `!important` because the
+   sample's own color rules, inline ones included, are more specific. */
+.sample,
+.sample *:not([data-skeleton="keep"], [data-skeleton="keep"] *) {
+  color: transparent !important;
+  text-decoration-color: transparent !important;
+  text-shadow: none !important;
+  user-select: none;
+}
+
+/* Drawn as blocks, or not at all. Clipped rather than hidden, so `visibility`
+   and `opacity` still say whether the sample itself hides the element. */
+.sample
+  :is(
+    canvas,
+    iframe,
+    img,
+    input,
+    meter,
+    picture,
+    progress,
+    select,
+    svg,
+    textarea,
+    video,
+    [data-skeleton="block"],
+    [data-skeleton="ignore"],
+    [data-skeleton-covered]
+  ):not([data-skeleton="keep"] *) {
+  clip-path: inset(50%);
+}
+
+/* Shown as is, so it needs the text color its ancestors gave up */
+.sample [data-skeleton="keep"] {
+  color: var(--mb-color-text-primary);
+}
+
+.bones {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.bone {
+  position: absolute;
+}

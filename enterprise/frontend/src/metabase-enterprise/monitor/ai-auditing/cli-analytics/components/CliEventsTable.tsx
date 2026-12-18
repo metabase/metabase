@@ -4,7 +4,7 @@ import { t } from "ttag";
 import { DateTime } from "metabase/common/components/DateTime";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop, useSortingStateChange } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -17,7 +17,6 @@ import {
   Stack,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -306,9 +305,10 @@ function CliEventsTableInner({
             <LoadingAndErrorWrapper loading={false} error={error} />
           </Flex>
         ) : (
-          <SkeletonSwap
+          <TreeTableSkeletonSwap
             loading={!data}
-            skeleton={<TreeTableSkeleton columnWidths={skeletonColumnWidths} />}
+            rowCount={treeTableInstance.rows.length}
+            columnWidths={skeletonColumnWidths}
           >
             <LoadingOverlay
               visible={isFetching}
@@ -322,7 +322,7 @@ function CliEventsTableInner({
               emptyState={<MonitorEmptyState label={t`No calls found`} />}
               getRowProps={() => ({ "data-testid": "cli-event" })}
             />
-          </SkeletonSwap>
+          </TreeTableSkeletonSwap>
         )}
       </MonitorTableCard>
 

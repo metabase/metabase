@@ -10,7 +10,7 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useAbortableQuery } from "metabase/common/hooks/use-abortable-query";
 import { usePagination } from "metabase/common/hooks/use-pagination";
 import { dayjs } from "metabase/dayjs";
@@ -31,7 +31,6 @@ import {
   Tooltip,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -96,9 +95,10 @@ export function ModelPersistenceLogJobs() {
         aria-busy={isFetching}
         data-testid="model-persistence-log-jobs"
       >
-        <SkeletonSwap
+        <TreeTableSkeletonSwap
           loading={isLoading}
-          skeleton={<TreeTableSkeleton columnWidths={COLUMN_WIDTHS} />}
+          rowCount={treeTableInstance.rows.length}
+          columnWidths={COLUMN_WIDTHS}
         >
           <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
           <TreeTable
@@ -111,7 +111,7 @@ export function ModelPersistenceLogJobs() {
             })}
             onRowClick={handleRowActivate}
           />
-        </SkeletonSwap>
+        </TreeTableSkeletonSwap>
       </MonitorTableCard>
 
       {!isLoading && hasPagination && (

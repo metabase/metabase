@@ -6,7 +6,10 @@ import ApiKeysEmptyIllustration from "assets/img/api-keys-empty.svg?component";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
-import { MeasuredSkeleton } from "metabase/common/components/Skeletons";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { SettingsPageWrapper } from "metabase/settings-components";
 import {
   ActionIcon,
@@ -40,8 +43,7 @@ type Modal = null | "create" | "edit" | "delete";
 
 const getNodeId = (apiKey: ApiKey) => String(apiKey.id);
 
-// Typical keys, so a first visit's skeleton has realistic line lengths.
-// Later visits draw the table's shape as last shown.
+// Typical keys, so the skeleton has realistic line lengths
 const SAMPLE_API_KEYS: ApiKey[] = [
   { name: "Production ETL", group: "Administrators", author: "Maria Chen" },
   { name: "Slack reporting bot", group: "Marketing", author: "James Okafor" },
@@ -282,18 +284,21 @@ export const ManageApiKeys = () => {
             <DelayedLoadingAndErrorWrapper loading={false} error={error} />
           </Box>
         ) : (
-          <MeasuredSkeleton
+          <SkeletonSwap
             loading={isLoading}
-            id="admin-api-keys"
-            classic={
-              <Box p="xxl" mih="20rem">
-                <DelayedLoadingAndErrorWrapper loading error={null} />
-              </Box>
+            skeleton={
+              <MeasuredSkeleton>
+                <ApiKeysTable
+                  apiKeys={SAMPLE_API_KEYS}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                />
+              </MeasuredSkeleton>
             }
           >
-            {isLoading || hasKeys ? (
+            {hasKeys ? (
               <ApiKeysTable
-                apiKeys={isLoading ? SAMPLE_API_KEYS : sortedApiKeys}
+                apiKeys={sortedApiKeys}
                 onEdit={handleEdit}
                 onDelete={handleDelete}
               />
@@ -310,7 +315,7 @@ export const ManageApiKeys = () => {
                 />
               </Center>
             )}
-          </MeasuredSkeleton>
+          </SkeletonSwap>
         )}
       </Card>
     </SettingsPageWrapper>

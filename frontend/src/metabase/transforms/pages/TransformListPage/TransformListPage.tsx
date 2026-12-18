@@ -14,7 +14,7 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useHasTokenFeature } from "metabase/common/hooks";
@@ -46,7 +46,6 @@ import {
   TextInput,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
@@ -334,11 +333,12 @@ export const TransformListPage = () => {
   const hasNoData = treeData.length === 0;
   const hasNoResults = !hasNoData && treeTableInstance.rows.length === 0;
 
-  const emptyMessage = hasNoData
-    ? t`No transforms yet`
-    : hasNoResults && searchQuery
-      ? t`No transforms found`
-      : null;
+  let emptyMessage = null;
+  if (hasNoData) {
+    emptyMessage = t`No transforms yet`;
+  } else if (hasNoResults && searchQuery) {
+    emptyMessage = t`No transforms found`;
+  }
 
   return (
     <PageContainer data-testid="transforms-list" gap={0}>
@@ -363,11 +363,10 @@ export const TransformListPage = () => {
         </Flex>
 
         <Card withBorder p={0}>
-          <SkeletonSwap
+          <TreeTableSkeletonSwap
             loading={isLoading}
-            skeleton={
-              <TreeTableSkeleton columnWidths={[0.35, 0.15, 0.15, 0.2, 0.05]} />
-            }
+            rowCount={treeTableInstance.rows.length}
+            columnWidths={[0.35, 0.15, 0.15, 0.2, 0.05]}
           >
             <TreeTable
               instance={treeTableInstance}
@@ -379,7 +378,7 @@ export const TransformListPage = () => {
               renderRowLink={renderRowLink}
               classNames={{ rowDisabled: S.rowDisabled }}
             />
-          </SkeletonSwap>
+          </TreeTableSkeletonSwap>
         </Card>
       </Stack>
       {collectionModal?.type === "delete" ? (

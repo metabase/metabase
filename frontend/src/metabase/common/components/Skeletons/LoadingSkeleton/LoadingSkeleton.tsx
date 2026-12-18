@@ -4,8 +4,9 @@ import { t } from "ttag";
 import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
 import { Stack, type StackProps } from "metabase/ui";
 
-export type LoadingSkeletonProps = StackProps & {
-  children: ReactNode;
+type LoadingSkeletonProps = StackProps & {
+  /** The skeleton's layout. Leave it out to hold room without drawing any. */
+  children?: ReactNode;
   "data-testid"?: string;
 };
 

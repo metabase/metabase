@@ -7,14 +7,12 @@ import {
 
 import S from "./DashCardCrossfade.module.css";
 
-// Skullet paints an element with this attribute as is, rather than drawing a
-// skeleton over it
-const SKULLET_OWN = { "skullet-own": "" };
-
 type DashCardCrossfadeProps = {
   /** Only dashboard cards are revealed whole; elsewhere they show as is. */
   enabled: boolean;
   loading: boolean;
+  /** Whether the card's query is taking longer than a query usually does. */
+  isSlow: boolean;
   /** The card's title row, if it has one. */
   header: ReactNode;
   /** The chart-shaped skeleton the card shows while its query runs. */
@@ -25,16 +23,18 @@ type DashCardCrossfadeProps = {
 
 /**
  * Reveals a dashboard card as one unit once its query is done and its chart
- * has drawn: until then its title is a skeleton bar measured from the real
- * title, over the chart-shaped loading view.
+ * has drawn. Until then its title is a skeleton bar as long as the real
+ * title, over the chart-shaped loading view. A card that's slow to load gets
+ * its real title back, so its link and menu can be used during the wait.
  */
-export const DashCardCrossfade = ({
+export function DashCardCrossfade({
   enabled,
   loading,
+  isSlow,
   header,
   loadingView,
   children,
-}: DashCardCrossfadeProps) => {
+}: DashCardCrossfadeProps) {
   if (!enabled) {
     return (
       <>
@@ -44,33 +44,25 @@ export const DashCardCrossfade = ({
     );
   }
 
+  const isHeaderMeasured = header != null && !isSlow;
+
   return (
     <SkeletonSwap
       loading={loading}
       className={S.root}
-      classic={
-        <>
-          {header}
-          {loadingView}
-        </>
-      }
       skeleton={
-        <MeasuredSkeleton
-          loading
-          alwaysFromSample
-          className={S.skullet}
-          classic={null}
-        >
-          {header}
-          {/* Painted as is, in the shape of the card's chart */}
-          <div {...SKULLET_OWN} className={S.chart}>
-            {loadingView}
-          </div>
-        </MeasuredSkeleton>
+        <>
+          {isHeaderMeasured ? (
+            <MeasuredSkeleton className={S.header}>{header}</MeasuredSkeleton>
+          ) : (
+            header
+          )}
+          <div className={S.chart}>{loadingView}</div>
+        </>
       }
     >
       {header}
       {children}
     </SkeletonSwap>
   );
-};
+}

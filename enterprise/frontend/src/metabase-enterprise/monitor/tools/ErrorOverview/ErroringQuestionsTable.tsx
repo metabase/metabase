@@ -10,7 +10,7 @@ import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -21,7 +21,6 @@ import {
   type RenderRowLink,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -134,11 +133,11 @@ export const ErroringQuestionsTable = ({
       aria-busy={isFetching}
       data-testid="erroring-questions-table"
     >
-      <SkeletonSwap
+      <TreeTableSkeletonSwap
         loading={isLoading}
-        skeleton={
-          <TreeTableSkeleton showCheckboxes columnWidths={COLUMN_WIDTHS} />
-        }
+        rowCount={treeTableInstance.rows.length}
+        showCheckboxes
+        columnWidths={COLUMN_WIDTHS}
       >
         <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
         <TreeTable
@@ -156,7 +155,7 @@ export const ErroringQuestionsTable = ({
           renderRowLink={renderRowLink}
           onRowClick={handleRowClick}
         />
-      </SkeletonSwap>
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };

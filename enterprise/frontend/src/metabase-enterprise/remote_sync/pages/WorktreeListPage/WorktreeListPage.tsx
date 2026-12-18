@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { NotFound } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
@@ -12,7 +13,7 @@ import {
   getIsSyncUiVisible,
 } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
-import { Button, Icon, Stack, TreeTableSkeleton } from "metabase/ui";
+import { Button, Icon, Stack } from "metabase/ui";
 import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
 
@@ -85,16 +86,18 @@ function WorktreeList() {
               >{t`New`}</Button>
             }
           >
-            {isLoading ? (
-              <TreeTableSkeleton columnWidths={[0.3, 0.2, 0.2, 0.25, 0.05]} />
-            ) : (
+            <TreeTableSkeletonSwap
+              loading={isLoading}
+              rowCount={nonDefaultWorktrees.length}
+              columnWidths={[0.3, 0.2, 0.2, 0.25, 0.05]}
+            >
               <WorktreeTable
                 worktrees={nonDefaultWorktrees}
                 currentWorktreeId={currentWorktree?.id ?? null}
                 onCheckout={handleCheckout}
                 onDelete={setWorktreeToDelete}
               />
-            )}
+            </TreeTableSkeletonSwap>
           </TitleSection>
         </Stack>
       )}

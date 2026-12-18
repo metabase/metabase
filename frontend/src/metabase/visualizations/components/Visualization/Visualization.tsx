@@ -913,6 +913,7 @@ class Visualization extends PureComponent<
           <DashCardCrossfade
             enabled={!!isDashboard}
             loading={isLoadingViewShown}
+            isSlow={!!isSlow}
             header={header}
             loadingView={renderLoadingView({
               expectedDuration,

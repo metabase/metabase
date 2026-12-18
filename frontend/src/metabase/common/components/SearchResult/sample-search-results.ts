@@ -6,8 +6,8 @@ type SampleSearchResult = Pick<SearchResult, "name" | "model"> & {
   description?: string;
 };
 
-// Typical names, collections and models, so a first visit's skeleton has
-// realistic line lengths. Later visits draw the results as last shown.
+// Typical names, collections and models, so the skeleton measured from them
+// has realistic line lengths.
 const SAMPLE_ROWS: SampleSearchResult[] = [
   {
     name: "Revenue by product category",
@@ -52,6 +52,10 @@ const SAMPLE_ROWS: SampleSearchResult[] = [
   },
 ];
 
+/**
+ * Search results for a skeleton to measure while the real ones load. Their ids
+ * match nothing, so they're only fit for rendering.
+ */
 export const SAMPLE_SEARCH_RESULTS: SearchResult[] = SAMPLE_ROWS.map(
   ({ name, model, collectionName, description }, index) => {
     const id = -(index + 1);

@@ -3,15 +3,9 @@ import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useSetting } from "metabase/settings";
-import {
-  Card,
-  Flex,
-  TreeTable,
-  TreeTableSkeleton,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { Card, Flex, TreeTable, useTreeTableInstance } from "metabase/ui";
 import { useGetDataAppGroupsQuery } from "metabase-enterprise/api";
 import type { DataApp, GroupId } from "metabase-types/api";
 
@@ -55,16 +49,13 @@ export function DataAppGroupList({
   return (
     <Flex direction="column" flex={1} mih={0}>
       <Card withBorder p={0}>
-        <SkeletonSwap
+        <TreeTableSkeletonSwap
           loading={isLoading}
-          skeleton={
-            <TreeTableSkeleton
-              columnWidths={
-                isTenantsEnabled
-                  ? [0.35, 0.2, 0.3, 0.1, 0.05]
-                  : [0.4, 0.2, 0.35, 0.05]
-              }
-            />
+          rowCount={treeTableInstance.rows.length}
+          columnWidths={
+            isTenantsEnabled
+              ? [0.35, 0.2, 0.3, 0.1, 0.05]
+              : [0.4, 0.2, 0.35, 0.05]
           }
         >
           <TreeTable
@@ -76,7 +67,7 @@ export function DataAppGroupList({
               />
             }
           />
-        </SkeletonSwap>
+        </TreeTableSkeletonSwap>
       </Card>
     </Flex>
   );

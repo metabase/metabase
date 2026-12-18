@@ -5,11 +5,10 @@ import {
   useGetDatabaseMetadataQuery,
   useListDatabaseSchemaTablesQuery,
 } from "metabase/api";
-import { BrowseCardsSkeleton } from "metabase/browse/components/BrowseSkeletons";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import {
-  LoadingSkeleton,
   MeasuredSkeleton,
+  SkeletonSwap,
 } from "metabase/common/components/Skeletons";
 import { useSelector } from "metabase/redux";
 import { getSetting } from "metabase/settings";
@@ -38,8 +37,7 @@ const EMPTY_TABLES: Table[] = [];
 
 export const TABLE_CARDS_SKELETON_COUNT = 12;
 
-// Typical table names, so a first visit's skeleton has realistic line lengths.
-// Later visits draw the grid's shape as last shown.
+// Typical table names, so the skeleton has realistic line lengths
 const SAMPLE_TABLES: TableBrowserTable[] = [
   "Orders",
   "Products",
@@ -127,22 +125,27 @@ export const TableBrowser = (props: TableBrowserContainerProps) => {
   }
 
   return (
-    <MeasuredSkeleton
+    <SkeletonSwap
       loading={isLoading}
-      id={`browse-tables-${dbId}-${schemaName ?? ""}`}
-      classic={
-        <LoadingSkeleton>
-          <BrowseCardsSkeleton cards={TABLE_CARDS_SKELETON_COUNT} withCrumbs />
-        </LoadingSkeleton>
+      skeleton={
+        <MeasuredSkeleton>
+          <TableBrowserInner
+            tables={SAMPLE_TABLES}
+            dbId={dbId}
+            schemaName={schemaName}
+            xraysEnabled={xraysEnabled}
+            showSchemaInHeader={showSchemaInHeader}
+          />
+        </MeasuredSkeleton>
       }
     >
       <TableBrowserInner
-        tables={isLoading ? SAMPLE_TABLES : tables}
+        tables={tables}
         dbId={dbId}
         schemaName={schemaName}
         xraysEnabled={xraysEnabled}
         showSchemaInHeader={showSchemaInHeader}
       />
-    </MeasuredSkeleton>
+    </SkeletonSwap>
   );
 };

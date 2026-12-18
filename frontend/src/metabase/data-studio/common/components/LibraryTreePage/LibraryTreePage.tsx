@@ -3,7 +3,7 @@ import { type ReactNode, useEffect } from "react";
 import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
@@ -17,15 +17,7 @@ import type {
   TreeItem,
 } from "metabase/data-studio/common/types";
 import { useSelector } from "metabase/redux";
-import {
-  Card,
-  Flex,
-  Icon,
-  Stack,
-  TextInput,
-  TreeTable,
-  TreeTableSkeleton,
-} from "metabase/ui";
+import { Card, Flex, Icon, Stack, TextInput, TreeTable } from "metabase/ui";
 import type { CollectionId } from "metabase-types/api";
 
 import { LibraryBulkActions } from "./LibraryBulkActions";
@@ -144,11 +136,10 @@ export function LibraryTreePage({
                 {pageMenu && <LibraryPageMenu {...pageMenu} />}
               </Flex>
               <Card withBorder p={0}>
-                <SkeletonSwap
+                <TreeTableSkeletonSwap
                   loading={isLoading}
-                  skeleton={
-                    <TreeTableSkeleton columnWidths={[0.6, 0.2, 0.05]} />
-                  }
+                  rowCount={listEmptyState ? 0 : treeTableInstance.rows.length}
+                  columnWidths={[0.6, 0.2, 0.05]}
                 >
                   {listEmptyState || (
                     <TreeTable
@@ -172,7 +163,7 @@ export function LibraryTreePage({
                       isChildrenLoading={isChildrenLoading}
                     />
                   )}
-                </SkeletonSwap>
+                </TreeTableSkeletonSwap>
               </Card>
             </>
           )}

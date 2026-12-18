@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -25,7 +25,6 @@ import {
   Text,
   Tooltip,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -53,6 +52,8 @@ type Props = {
 };
 
 const getNodeId = (notification: AdminNotification) => String(notification.id);
+
+const SKELETON_COLUMN_WIDTHS = [0.06, 0.28, 0.18, 0.16, 0.16, 0.16];
 
 export const NotificationsTable = ({
   notifications,
@@ -252,14 +253,11 @@ export const NotificationsTable = ({
       aria-busy={isFetching}
       data-testid="notifications-admin-table"
     >
-      <SkeletonSwap
+      <TreeTableSkeletonSwap
         loading={isLoading}
-        skeleton={
-          <TreeTableSkeleton
-            showCheckboxes
-            columnWidths={[0.06, 0.28, 0.18, 0.16, 0.16, 0.16]}
-          />
-        }
+        rowCount={instance.rows.length}
+        showCheckboxes
+        columnWidths={SKELETON_COLUMN_WIDTHS}
       >
         <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
         <TreeTable
@@ -273,7 +271,7 @@ export const NotificationsTable = ({
           getRowProps={getRowProps}
           emptyState={<MonitorEmptyState label={t`No alerts`} />}
         />
-      </SkeletonSwap>
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };

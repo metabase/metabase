@@ -1,21 +1,22 @@
-import { type ReactNode, useMemo } from "react";
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import { useListApiKeysQuery } from "metabase/admin/settings/api/api-key";
 import { DateTime } from "metabase/common/components/DateTime";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { MeasuredSkeleton } from "metabase/common/components/Skeletons";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import {
   Box,
   Card,
   Ellipsified,
   Flex,
-  Skeleton,
   Text,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -50,34 +51,9 @@ export function compareByLastUsedAtDesc(
   return b.last_used_at.localeCompare(a.last_used_at);
 }
 
-type DataSources = {
-  provider: MetadataProvider | null;
-  table: TableMetadata | CardMetadata | null;
-  groupMembersTable: TableMetadata | CardMetadata | null;
-};
-
-type Props = DataSources &
-  ApiKeyUsageFilters & {
-    title: string;
-    h?: number;
-  };
-
-type InnerProps = ApiKeyUsageFilters & {
-  provider: MetadataProvider;
-  table: TableMetadata | CardMetadata;
-  groupMembersTable: TableMetadata | CardMetadata;
-  title: string;
-  h: number;
-};
-
 const TABLE_HEIGHT = 500;
 
-const SKELETON_ID = "monitor-api-key-activity";
-
-const CLASSIC_SKELETON_COLUMN_WIDTHS = [1 / 3, 1 / 3, 1 / 3];
-
-// Typical keys, so a first visit's skeleton has realistic line lengths.
-// Later visits draw the table's shape as last shown.
+// Typical keys, so the skeleton has realistic line lengths
 const SAMPLE_ROWS: ApiKeyActivityRow[] = [
   {
     name: "Production ETL",
@@ -107,6 +83,14 @@ const SAMPLE_ROWS: ApiKeyActivityRow[] = [
   last_used_at: lastUsedAt,
 }));
 
+type ApiKeyActivityTableProps = ApiKeyUsageFilters & {
+  provider: MetadataProvider | null;
+  table: TableMetadata | CardMetadata | null;
+  groupMembersTable: TableMetadata | CardMetadata | null;
+  title: string;
+  h?: number;
+};
+
 /**
  * Per-key activity table: name, group, and most recent activity for every API key matching the
  * page's API key/user/group filters, most recently active first. Which keys appear is decided by
@@ -119,57 +103,34 @@ export function ApiKeyActivityTable({
   provider,
   table,
   groupMembersTable,
-  h = TABLE_HEIGHT,
-  ...filters
-}: Props) {
-  if (!provider || !table || !groupMembersTable) {
-    return (
-      <MeasuredSkeleton loading id={SKELETON_ID} classic={<Skeleton h={h} />}>
-        <ApiKeyActivityCard title={filters.title} h={h} isLoading>
-          <ApiKeyActivityTreeTable rows={SAMPLE_ROWS} />
-        </ApiKeyActivityCard>
-      </MeasuredSkeleton>
-    );
-  }
-  return (
-    <ApiKeyActivityTableInner
-      provider={provider}
-      table={table}
-      groupMembersTable={groupMembersTable}
-      h={h}
-      {...filters}
-    />
-  );
-}
-
-function ApiKeyActivityTableInner({
-  provider,
-  table,
-  groupMembersTable,
   dateFilter,
   apiKeyId,
   userId,
   groupId,
   title,
-  h,
-}: InnerProps) {
+  h = TABLE_HEIGHT,
+}: ApiKeyActivityTableProps) {
   const {
     data: apiKeys,
     isLoading: isLoadingKeys,
     error: keysError,
   } = useListApiKeysQuery();
 
+  // Null until the metadata has loaded. That and the activity query are one
+  // loading state here, so a single skeleton spans both.
   const activityQuery = useMemo(
     () =>
-      buildKeyActivityQuery({
-        provider,
-        table,
-        groupMembersTable,
-        dateFilter,
-        apiKeyId,
-        userId,
-        groupId,
-      }),
+      provider && table && groupMembersTable
+        ? buildKeyActivityQuery({
+            provider,
+            table,
+            groupMembersTable,
+            dateFilter,
+            apiKeyId,
+            userId,
+            groupId,
+          })
+        : null,
     [provider, table, groupMembersTable, dateFilter, apiKeyId, userId, groupId],
   );
   const {
@@ -214,45 +175,10 @@ function ApiKeyActivityTableInner({
     [apiKeys, apiKeyId, userId, groupId, lastActivityByKeyId],
   );
 
-  const isLoading = isLoadingKeys || (isFetchingActivity && !activityData);
   const error = keysError ?? activityError;
+  const isLoading =
+    isLoadingKeys || !activityQuery || (isFetchingActivity && !activityData);
 
-  return (
-    <MeasuredSkeleton
-      loading={isLoading && !error}
-      id={SKELETON_ID}
-      classic={
-        <ApiKeyActivityCard title={title} h={h} isLoading>
-          <TreeTableSkeleton columnWidths={CLASSIC_SKELETON_COLUMN_WIDTHS} />
-        </ApiKeyActivityCard>
-      }
-    >
-      <ApiKeyActivityCard title={title} h={h} isLoading={isLoading}>
-        {error ? (
-          <Flex mih="60%" align="center" justify="center">
-            <LoadingAndErrorWrapper loading={false} error={error} />
-          </Flex>
-        ) : (
-          <ApiKeyActivityTreeTable
-            rows={isLoading ? SAMPLE_ROWS : (rows ?? [])}
-          />
-        )}
-      </ApiKeyActivityCard>
-    </MeasuredSkeleton>
-  );
-}
-
-function ApiKeyActivityCard({
-  title,
-  h,
-  isLoading,
-  children,
-}: {
-  title: string;
-  h: number;
-  isLoading: boolean;
-  children: ReactNode;
-}) {
   return (
     <Card withBorder shadow="none" px="xl" pt="lg" pb="lg" h={h}>
       <Text fw="bold" mb="lg">
@@ -262,9 +188,23 @@ function ApiKeyActivityCard({
         h="calc(100% - 2rem)"
         style={{ overflow: "auto" }}
         data-testid="api-key-activity-table"
-        aria-busy={isLoading}
       >
-        {children}
+        {error ? (
+          <Flex mih="60%" align="center" justify="center">
+            <LoadingAndErrorWrapper loading={false} error={error} />
+          </Flex>
+        ) : (
+          <SkeletonSwap
+            loading={isLoading}
+            skeleton={
+              <MeasuredSkeleton>
+                <ApiKeyActivityTreeTable rows={SAMPLE_ROWS} />
+              </MeasuredSkeleton>
+            }
+          >
+            <ApiKeyActivityTreeTable rows={rows ?? []} />
+          </SkeletonSwap>
+        )}
       </Box>
     </Card>
   );

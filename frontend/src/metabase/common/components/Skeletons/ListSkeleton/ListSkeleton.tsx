@@ -1,8 +1,8 @@
 import { Flex, Skeleton, Stack, type StackProps } from "metabase/ui";
 
-import { getSkeletonLineWidth } from "./widths";
+import { getSkeletonLineWidth } from "../utils";
 
-export type ListSkeletonProps = Omit<StackProps, "children"> & {
+type ListSkeletonProps = Omit<StackProps, "children"> & {
   rows?: number;
   /** Size of the square icon placeholder at the start of each row; `0` hides it. */
   iconSize?: number;

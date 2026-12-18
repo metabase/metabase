@@ -2,7 +2,7 @@ import type { OnChangeFn, Row, RowSelectionState } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop } from "metabase/common/hooks";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
@@ -10,7 +10,6 @@ import {
   Card,
   LoadingOverlay,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import type { Sorting } from "metabase/utils/sorting";
@@ -92,14 +91,11 @@ export function SlowContentTable({
       withBorder
       data-testid="slow-content-list"
     >
-      <SkeletonSwap
-        loading={!!isLoading}
-        skeleton={
-          <TreeTableSkeleton
-            showCheckboxes
-            columnWidths={SKELETON_COLUMN_WIDTHS}
-          />
-        }
+      <TreeTableSkeletonSwap
+        loading={isLoading}
+        rowCount={treeTableInstance.rows.length}
+        showCheckboxes
+        columnWidths={SKELETON_COLUMN_WIDTHS}
       >
         <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
         <TreeTable
@@ -112,7 +108,7 @@ export function SlowContentTable({
           emptyState={<MonitorEmptyState label={t`No slow content found`} />}
           onRowClick={handleRowActivate}
         />
-      </SkeletonSwap>
+      </TreeTableSkeletonSwap>
     </Card>
   );
 }

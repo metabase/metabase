@@ -1,12 +1,8 @@
 import type { Row } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
-import {
-  TreeTable,
-  TreeTableSkeleton,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
+import { TreeTable, useTreeTableInstance } from "metabase/ui";
 import type { SearchResult } from "metabase-types/api";
 
 import { getColumnWidths, getColumns } from "./utils";
@@ -37,11 +33,12 @@ export function ModelTable({
   });
 
   return (
-    <SkeletonSwap
+    <TreeTableSkeletonSwap
       loading={isLoading}
-      skeleton={<TreeTableSkeleton columnWidths={getColumnWidths()} />}
+      rowCount={treeTableInstance.rows.length}
+      columnWidths={getColumnWidths()}
     >
       <TreeTable instance={treeTableInstance} onRowClick={handleRowActivate} />
-    </SkeletonSwap>
+    </TreeTableSkeletonSwap>
   );
 }

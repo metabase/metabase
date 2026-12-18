@@ -1,8 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { t } from "ttag";
 
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
-import { TreeTableSkeleton } from "metabase/ui";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 
 import { useSelection } from "../../contexts/SelectionContext";
 import { TablePickerTreeTable } from "../TablePickerTreeTable";
@@ -189,14 +188,11 @@ export function Tree({
   ]);
 
   return (
-    <SkeletonSwap
+    <TreeTableSkeletonSwap
       loading={isLoading}
-      skeleton={
-        <TreeTableSkeleton
-          showCheckboxes
-          columnWidths={[0.5, 0.15, 0.1, 0.1]}
-        />
-      }
+      rowCount={tree.children.length}
+      showCheckboxes
+      columnWidths={[0.5, 0.15, 0.1, 0.1]}
     >
       {tree.children.length === 0 ? (
         <EmptyState title={t`No data to show`} />
@@ -211,6 +207,6 @@ export function Tree({
           reload={reload}
         />
       )}
-    </SkeletonSwap>
+    </TreeTableSkeletonSwap>
   );
 }

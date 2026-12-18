@@ -1,10 +1,10 @@
 import { Flex, Skeleton, Stack, type StackProps } from "metabase/ui";
 
-import { getSkeletonLineWidth } from "./widths";
+import { getSkeletonLineWidth } from "../utils";
 
 const INPUT_HEIGHT = 40;
 
-export type FormSkeletonProps = Omit<StackProps, "children"> & {
+type FormSkeletonProps = Omit<StackProps, "children"> & {
   fields?: number;
   /** Adds a right-aligned submit button placeholder below the fields. */
   withSubmit?: boolean;

@@ -1,63 +1,31 @@
-import {
-  LoadingSkeleton,
-  getSkeletonLineWidth,
-} from "metabase/common/components/Skeletons";
-import { Box, Flex, Skeleton } from "metabase/ui";
+import { MeasuredSkeleton } from "metabase/common/components/Skeletons";
+import type { CollectionId } from "metabase-types/api";
 
-const HEADER_ACTIONS_COUNT = 4;
-const ITEM_ROWS_COUNT = 8;
-const ROW_HEIGHT = "3.5rem";
+import S from "./CollectionContent.module.css";
+import { CollectionContentSample } from "./CollectionContentSample";
+import { useCollectionHeaderSketch, useCollectionItemSketches } from "./hooks";
 
-/** The collection items table while its items load. */
-export const CollectionItemsTableSkeleton = () => (
-  <Box
-    bd="1px solid var(--mb-color-border-neutral)"
-    bdrs="0.5rem"
-    bg="background_page-primary"
-  >
-    <Flex align="center" gap="lg" h="2.75rem" px="md">
-      <Skeleton h={10} w="20%" radius="xs" />
-      <Skeleton h={10} w="10%" radius="xs" ml="auto" />
-      <Skeleton h={10} w="15%" radius="xs" />
-    </Flex>
-    {Array.from({ length: ITEM_ROWS_COUNT }, (_, index) => (
-      <Flex
-        key={index}
-        align="center"
-        gap="lg"
-        h={ROW_HEIGHT}
-        px="md"
-        style={{ borderTop: "1px solid var(--mb-color-border-neutral)" }}
-      >
-        <Flex align="center" gap="md" flex={1} miw={0}>
-          <Skeleton h={16} w={16} radius="xs" flex="none" />
-          <Skeleton h={12} w={getSkeletonLineWidth(index)} radius="xs" />
-        </Flex>
-        <Skeleton h={12} w="10%" radius="xs" />
-        <Skeleton h={12} w="15%" radius="xs" />
-      </Flex>
-    ))}
-  </Box>
-);
+type CollectionContentSkeletonProps = {
+  /** The collection that is loading, when it's known which one it is. */
+  collectionId?: CollectionId;
+};
 
-/** The collection page while the collection and its items load. */
-export const CollectionContentSkeleton = () => (
-  <Box h="100%" bg="background_page-secondary">
-    <LoadingSkeleton gap={0} mx="auto" px="5%" py="lg">
-      <Flex
-        justify="space-between"
-        align="center"
-        mb="xxl"
-        pt={{ base: "xxs", sm: "sm" }}
-      >
-        <Skeleton h={28} w={240} radius="xs" />
-        <Flex gap="sm">
-          {Array.from({ length: HEADER_ACTIONS_COUNT }, (_, index) => (
-            <Skeleton key={index} h={32} w={32} radius="sm" />
-          ))}
-        </Flex>
-      </Flex>
-      <CollectionItemsTableSkeleton />
-    </LoadingSkeleton>
-  </Box>
-);
+/**
+ * The collection page while the collection loads. It's drawn as this user last
+ * saw the collection, or as a typical collection if they haven't seen it.
+ */
+export const CollectionContentSkeleton = ({
+  collectionId,
+}: CollectionContentSkeletonProps) => {
+  const { headerSketch } = useCollectionHeaderSketch(collectionId);
+  const { itemSketches } = useCollectionItemSketches(collectionId);
+
+  return (
+    <MeasuredSkeleton className={S.fullHeight}>
+      <CollectionContentSample
+        headerSketch={headerSketch}
+        itemSketches={itemSketches}
+      />
+    </MeasuredSkeleton>
+  );
+};

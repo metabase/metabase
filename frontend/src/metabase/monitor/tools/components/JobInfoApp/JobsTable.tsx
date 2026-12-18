@@ -2,7 +2,7 @@ import type { Row } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
 import { useNavigate } from "metabase/router";
@@ -11,7 +11,6 @@ import {
   LoadingOverlay,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -52,9 +51,10 @@ export const JobsTable = ({ isFetching, isLoading, jobs }: JobsTableProps) => {
 
   return (
     <MonitorTableCard aria-busy={isFetching} data-testid="jobs-table">
-      <SkeletonSwap
+      <TreeTableSkeletonSwap
         loading={isLoading}
-        skeleton={<TreeTableSkeleton columnWidths={COLUMN_WIDTHS} />}
+        rowCount={treeTableInstance.rows.length}
+        columnWidths={COLUMN_WIDTHS}
       >
         <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
         <TreeTable
@@ -65,7 +65,7 @@ export const JobsTable = ({ isFetching, isLoading, jobs }: JobsTableProps) => {
           getRowProps={() => ({ "data-testid": "job" })}
           onRowClick={handleRowActivate}
         />
-      </SkeletonSwap>
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };

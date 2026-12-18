@@ -51,13 +51,13 @@ import type {
   DashboardParameterMapping,
   DashboardTabId,
   EmbeddingParameterVisibility,
-  Parameter,
   ParameterId,
   VirtualCard,
 } from "metabase-types/api";
 import { isReadableCard } from "metabase-types/guards/dashboard";
 
 import { getNewCardUrl } from "./actions/getNewCardUrl";
+import { type DashboardSketch, buildDashboardSketch } from "./dashboard-sketch";
 import {
   getDashboard,
   getDashboardBeforeEditing,
@@ -227,15 +227,10 @@ export const getDashboardById = (state: State, dashboardId: DashboardId) => {
   return dashboards[dashboardId];
 };
 
-const EMPTY_DASHCARDS: StoreDashcard[] = [];
-const EMPTY_PARAMETERS: Parameter[] = [];
-
 /**
  * The dashboard as we last saw it, looked up by id in the in-memory Redux
  * cache. Unlike `getDashboard`, it survives the reset of the active
- * `dashboardId` while a dashboard (re)loads, so a dashboard seen earlier in
- * this session can draw its real layout as a skeleton. Undefined on any fresh
- * page load.
+ * `dashboardId` while a dashboard (re)loads. Undefined on any fresh page load.
  */
 export const getLastSeenDashboard = (
   state: State,
@@ -244,78 +239,45 @@ export const getLastSeenDashboard = (
   dashboardId == null ? undefined : getDashboardById(state, dashboardId);
 
 /**
- * Whether the dashboard as last seen is fixed width. Without it in the cache,
- * assume it is, since fixed is the default width for dashboards.
+ * The layout of the dashboard as last seen in this session, for its loading
+ * skeleton to draw. Null for a dashboard not seen since the page loaded.
  */
-export const getIsLastSeenDashboardFixedWidth = (
-  state: State,
-  dashboardId: DashboardId | null,
-): boolean =>
-  (getLastSeenDashboard(state, dashboardId)?.width ?? "fixed") === "fixed";
-
-/**
- * The dashcards of the tab the user is landing on, in the dashboard as last
- * seen. The tab is chosen the way `getSelectedTabId` chooses it on load.
- */
-export const getLastSeenTabDashcards = createSelector(
-  [
-    getLastSeenDashboard,
-    getDashcards,
-    getIsWebApp,
-    (state: State) => getSetting(state, "site-url"),
-    (state: State & Partial<SdkSharedStoreState>) =>
-      state.sdk?.initialDashboardTabId,
-  ],
-  (
-    dashboard,
-    dashcardMap,
-    isWebApp,
-    siteUrl,
-    sdkInitialDashboardTabId,
-  ): StoreDashcard[] => {
+export const getLastSeenDashboardSketch = createSelector(
+  [getLastSeenDashboard, getDashcards],
+  (dashboard, dashcardMap): DashboardSketch | null => {
     if (!dashboard) {
-      return EMPTY_DASHCARDS;
+      return null;
     }
 
-    const dashboardWithVisibleTabs = {
+    return buildDashboardSketch({
       ...dashboard,
       tabs: dashboard.tabs?.filter((tab) => !tab.isRemoved),
-    };
-    const tabId = isEmbeddingSdk()
-      ? getSdkInitialDashboardTabId(
-          dashboardWithVisibleTabs,
-          sdkInitialDashboardTabId,
-        )
-      : getInitialSelectedTabId(dashboardWithVisibleTabs, siteUrl, isWebApp);
-
-    const dashcards = dashboard.dashcards
-      .map((id) => dashcardMap[id])
-      .filter((dc): dc is StoreDashcard => isNotNull(dc) && !dc.isRemoved);
-    return tabId == null
-      ? dashcards
-      : dashcards.filter((dc) => dc.dashboard_tab_id === tabId);
+      dashcards: dashboard.dashcards
+        .map((id) => dashcardMap[id])
+        .filter((dc): dc is StoreDashcard => isNotNull(dc) && !dc.isRemoved),
+    });
   },
 );
 
 /**
- * The filters shown in the header of the dashboard as last seen: its
- * parameters except those placed inline on a dashcard.
+ * The tab a dashboard's loading skeleton draws: the one the dashboard will
+ * open on, chosen the way `getSelectedTabId` chooses it once it has loaded.
  */
-export const getLastSeenDashboardHeaderParameters = createSelector(
-  [getLastSeenDashboard, getDashcards],
-  (dashboard, dashcardMap): Parameter[] => {
-    if (!dashboard?.parameters) {
-      return EMPTY_PARAMETERS;
-    }
+export const getDashboardSketchTabId = (
+  state: State & Partial<SdkSharedStoreState>,
+  dashboardId: DashboardId,
+  sketch: DashboardSketch,
+): DashboardTabId | null => {
+  const dashboard = { id: dashboardId, tabs: sketch.tabs };
 
-    const dashcards = dashboard.dashcards
-      .map((id) => dashcardMap[id])
-      .filter(isNotNull);
-    return dashboard.parameters.filter(
-      (parameter) => !isDashcardInlineParameter(parameter.id, dashcards),
-    );
-  },
-);
+  return isEmbeddingSdk()
+    ? getSdkInitialDashboardTabId(dashboard, state.sdk?.initialDashboardTabId)
+    : getInitialSelectedTabId(
+        dashboard,
+        getSetting(state, "site-url"),
+        getIsWebApp(state),
+      );
+};
 
 export const getLinkTargetEntities = (state: State) =>
   state.dashboard.linkTargets;
@@ -741,8 +703,13 @@ export const getSelectedTab = createSelector(
   },
 );
 
+type DashboardWithTabIds = {
+  id: DashboardId;
+  tabs?: { id: DashboardTabId }[];
+};
+
 function getInitialSelectedTabId(
-  dashboard: Dashboard | StoreDashboard,
+  dashboard: DashboardWithTabIds,
   siteUrl: string,
   isWebApp: boolean,
 ) {
@@ -768,7 +735,7 @@ function getInitialSelectedTabId(
 }
 
 function getSdkInitialDashboardTabId(
-  dashboard: Dashboard | StoreDashboard,
+  dashboard: DashboardWithTabIds,
   sdkInitialDashboardTabId: DashboardTabId | null | undefined,
 ) {
   const hasTab = dashboard.tabs?.some(

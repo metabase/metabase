@@ -5,10 +5,7 @@ import { useUpdateSnippetMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import {
-  LoadingSkeleton,
-  SkeletonSwap,
-} from "metabase/common/components/Skeletons";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { useMetadataToasts } from "metabase/common/hooks";
@@ -20,7 +17,6 @@ import {
   Stack,
   TextInput,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -103,13 +99,10 @@ export function ArchivedSnippetListPage() {
         />
 
         <Card withBorder p={0}>
-          <SkeletonSwap
+          <TreeTableSkeletonSwap
             loading={isLoading}
-            skeleton={
-              <LoadingSkeleton>
-                <TreeTableSkeleton columnWidths={[0.6, 0.2, 0.05]} />
-              </LoadingSkeleton>
-            }
+            rowCount={treeTableInstance.rows.length}
+            columnWidths={[0.6, 0.2, 0.05]}
           >
             <TreeTable
               instance={treeTableInstance}
@@ -139,7 +132,7 @@ export function ArchivedSnippetListPage() {
                 return props.children;
               }}
             />
-          </SkeletonSwap>
+          </TreeTableSkeletonSwap>
         </Card>
       </Stack>
     </SectionLayout>

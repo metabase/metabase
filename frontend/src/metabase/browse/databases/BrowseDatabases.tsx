@@ -11,8 +11,8 @@ import { EmptyState } from "metabase/common/components/EmptyState";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import {
-  LoadingSkeleton,
   MeasuredSkeleton,
+  SkeletonSwap,
 } from "metabase/common/components/Skeletons";
 import CS from "metabase/css/core/index.css";
 import { getUserIsAdmin } from "metabase/current-user";
@@ -25,7 +25,6 @@ import type { DatabaseId } from "metabase-types/api";
 
 import S from "../components/BrowseContainer.module.css";
 import { BrowseDataHeader } from "../components/BrowseDataHeader";
-import { BrowseCardsSkeleton } from "../components/BrowseSkeletons";
 import { DatabaseQuickLinksMenu } from "../components/DatabaseQuickLinksMenu";
 
 import DB from "./BrowseDatabases.module.css";
@@ -37,8 +36,7 @@ type DatabaseCard = {
   url: string;
 };
 
-// Typical names, so a first visit's skeleton has realistic line lengths.
-// Later visits draw the grid's shape as last shown.
+// Typical names, so the skeleton has realistic line lengths
 const SAMPLE_DATABASE_CARDS: DatabaseCard[] = [
   "Production warehouse",
   "Product analytics",
@@ -99,37 +97,41 @@ export const BrowseDatabases = () => {
       <BrowseDataHeader />
       <Flex className={S.browseMain} direction="column" wrap="nowrap" flex={1}>
         <Flex maw="64rem" mx="auto" w="100%" direction="column">
-          <MeasuredSkeleton
+          <SkeletonSwap
             loading={databaseCards == null}
-            id="browse-databases"
-            classic={
-              <LoadingSkeleton>
-                <BrowseCardsSkeleton
-                  cards={SAMPLE_DATABASE_CARDS.length}
-                  size="lg"
-                />
-              </LoadingSkeleton>
+            skeleton={
+              <MeasuredSkeleton>
+                <BrowseGrid>
+                  <DatabaseCards
+                    databaseCards={SAMPLE_DATABASE_CARDS}
+                    isAdmin={isAdmin}
+                  />
+                </BrowseGrid>
+              </MeasuredSkeleton>
             }
           >
-            <DatabaseGrid
-              databaseCards={databaseCards ?? SAMPLE_DATABASE_CARDS}
-              isAdmin={isAdmin}
-            />
-          </MeasuredSkeleton>
+            {databaseCards && (
+              <BrowseGrid data-testid="database-browser">
+                <DatabaseCards
+                  databaseCards={databaseCards}
+                  isAdmin={isAdmin}
+                />
+              </BrowseGrid>
+            )}
+          </SkeletonSwap>
         </Flex>
       </Flex>
     </Flex>
   );
 };
 
-const DatabaseGrid = ({
-  databaseCards,
-  isAdmin,
-}: {
+type DatabaseCardsProps = {
   databaseCards: DatabaseCard[];
   isAdmin: boolean;
-}) => (
-  <BrowseGrid data-testid="database-browser">
+};
+
+const DatabaseCards = ({ databaseCards, isAdmin }: DatabaseCardsProps) => (
+  <>
     {databaseCards.map((databaseCard) => (
       <BrowseCard
         to={databaseCard.url}
@@ -146,7 +148,7 @@ const DatabaseGrid = ({
       </BrowseCard>
     ))}
     {isAdmin && <AddDatabaseCard />}
-  </BrowseGrid>
+  </>
 );
 
 const CardImageWrapper = ({ database }: { database: string }) => {
