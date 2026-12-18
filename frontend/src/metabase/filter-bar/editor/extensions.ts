@@ -13,11 +13,13 @@ import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
 import { createCaret } from "./plugins/caret";
 import { createEditorContext } from "./plugins/context";
+import { createDeleteSelection } from "./plugins/delete-selection";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createParens } from "./plugins/parens";
 import { createPrompt } from "./plugins/prompt";
+import { createSelectionBounds } from "./plugins/selection";
 import { createSelectionHighlight } from "./plugins/selection-highlight";
 import { createTrailingThens } from "./plugins/trailing-thens";
 
@@ -40,6 +42,7 @@ export const createEditorExtensions = <F>({
     createEditorContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
     UndoRedo,
+    createDeleteSelection(),
     createFilterBarKeys(),
     createParens(),
     createErrorHighlight(),
@@ -49,6 +52,7 @@ export const createEditorExtensions = <F>({
     createBlankClick(),
     createCaret(caretClassName),
     createPrompt(promptClassName),
+    createSelectionBounds(),
     createDraftLifecycle(),
     createDraftTyping(),
     createDraftPlaceholders(),

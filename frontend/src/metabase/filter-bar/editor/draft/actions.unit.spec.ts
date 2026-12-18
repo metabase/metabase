@@ -6,6 +6,7 @@ import { type Token, boolOpToken, isPillToken, pillToken } from "../../model";
 import {
   MOCK_ADAPTER,
   type MockFilter,
+  clickAt,
   createTestExtensions,
   findDraft,
   getCaretDraft,
@@ -180,7 +181,7 @@ describe("draft actions", () => {
     ])("commits a pill with a changed $change", ({ edit, expected }) => {
       const { editor } = setupPill(mockFilter("subtotal", "=", "1"));
       edit(editor);
-      editor.commands.setTextSelection(0);
+      clickAt(editor, 0);
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[mockPill(expected)]]);
     });
@@ -188,7 +189,7 @@ describe("draft actions", () => {
     it("commits a new filter", () => {
       const { editor } = setup(SUBTOTAL, GREATER);
       type(editor, "10");
-      editor.commands.setTextSelection(0);
+      clickAt(editor, 0);
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", ">", "10"))],
@@ -205,7 +206,7 @@ describe("draft actions", () => {
         });
         const { editor } = setupEditor({ tokensByTree: [[pill]] });
         editPill(editor, 0);
-        editor.commands.setTextSelection(0);
+        clickAt(editor, 0);
         expect(findDraft(editor)).toBeNull();
         expect(getFirstFilter(editor)).toBe(filter);
       },

@@ -165,7 +165,6 @@ export const SuggestionList = <T,>({
     selectOption,
     resetSelectedOption,
     query,
-    groups,
     optionsRef,
     selectFirstByDefault,
   ]);

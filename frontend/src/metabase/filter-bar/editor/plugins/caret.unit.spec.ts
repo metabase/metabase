@@ -34,4 +34,16 @@ describe("caret", () => {
     editor.commands.setNodeSelection(0);
     expect(editor.view.dom.querySelector(".caret")).toBeNull();
   });
+
+  it("is not drawn when everything is selected", () => {
+    const { editor } = setup({ tokensByTree: [[A, OR, B]] });
+    editor.commands.selectAll();
+    expect(editor.view.dom.querySelector(".caret")).toBeNull();
+  });
+
+  it("is drawn when everything is selected in an empty bar", () => {
+    const { editor } = setup({ tokensByTree: [[]] });
+    editor.commands.selectAll();
+    expect(editor.view.dom.querySelector(".caret")).not.toBeNull();
+  });
 });

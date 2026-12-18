@@ -172,15 +172,17 @@ const setup = async ({
     },
   );
   const ref = createRef<FilterBarHandle<MockFilter>>();
-  renderWithProviders(
+  const adapter = createAdapter(renderValuePicker);
+  const renderBar = () => (
     <FilterBar
       ref={ref}
       defaultValue={value}
-      adapter={createAdapter(renderValuePicker)}
+      adapter={adapter}
       autoFocus={autoFocus}
       onChange={onChange}
-    />,
+    />
   );
+  const { rerender } = renderWithProviders(renderBar());
   await act(() => Promise.resolve());
   const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
@@ -188,7 +190,13 @@ const setup = async ({
     getConfig().asyncWrapper(async () =>
       getConfig().eventWrapper(() => ref.current?.focus()),
     );
-  return { onChange, sendValue, focus, renderValuePicker };
+  return {
+    onChange,
+    sendValue,
+    focus,
+    renderValuePicker,
+    rerender: () => rerender(renderBar()),
+  };
 };
 
 const getErrorElements = () =>
@@ -743,6 +751,18 @@ describe("FilterBar", () => {
       await userEvent.keyboard("{Enter}");
 
       expect(getSelectedOption()).toHaveTextContent("is between");
+    });
+
+    it("keeps the selected operator when the bar re-renders", async () => {
+      const { rerender } = await setup();
+      await focusBar();
+      await typeText("sub");
+      await userEvent.keyboard("{Enter}{ArrowDown}{ArrowDown}");
+      expect(getSelectedOption()).toHaveTextContent("is not");
+
+      rerender();
+
+      expect(getSelectedOption()).toHaveTextContent("is not");
     });
 
     it.each(["{Enter}", "{Tab}"])(

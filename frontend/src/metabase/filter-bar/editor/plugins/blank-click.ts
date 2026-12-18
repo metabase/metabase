@@ -5,6 +5,8 @@ import type { EditorView } from "@tiptap/pm/view";
 
 import { findDraftAt } from "../draft/read";
 
+import { POINTER_META } from "./selection";
+
 // A blank click should never edit a draft, so move past the end of it if needed
 const getPosOutsideDraft = (view: EditorView, pos: number) => {
   const draft = findDraftAt(view.state.doc.resolve(pos));
@@ -30,12 +32,14 @@ const placeCaretFromBlank = (view: EditorView, event: MouseEvent) => {
   event.preventDefault();
   view.focus();
   view.dispatch(
-    view.state.tr.setSelection(
-      TextSelection.create(
-        view.state.doc,
-        getPosOutsideDraft(view, result.pos),
-      ),
-    ),
+    view.state.tr
+      .setSelection(
+        TextSelection.create(
+          view.state.doc,
+          getPosOutsideDraft(view, result.pos),
+        ),
+      )
+      .setMeta(POINTER_META, true),
   );
   return true;
 };
