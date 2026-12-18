@@ -1,10 +1,11 @@
 // --------
-// Compile-time contracts of HTTP action declarations and `useDataAppAction`.
+// Compile-time contracts of HTTP action declarations, `useDataAppAction` and `useActionQuery`.
 //
 // Enforced by the TypeScript compiler: an `@ts-expect-error` fails the check when its line compiles.
 // These fixtures never run.
 // --------
 
+import { useActionQuery } from "../../use-action-query/use-action-query";
 import { defineHttpAction } from "../define-http-action";
 import type {
   HttpActionParameters,
@@ -125,6 +126,16 @@ export type ExecuteContractStatus = Expect<
   Equal<ReturnType<typeof ExecuteContract>, "approved" | "pending" | undefined>
 >;
 
+const useEveryTypeRead = () =>
+  useActionQuery(EVERY_TYPE, { deal_id: 1, priority: "low" });
+
+export type EveryTypeRead = Expect<
+  Equal<
+    ReturnType<typeof useEveryTypeRead>["data"],
+    HttpActionResult<typeof EVERY_TYPE> | null
+  >
+>;
+
 function SdkTypeContract() {
   // @ts-expect-error only a data app runs an HTTP action
   return useAction(EVERY_TYPE);
@@ -132,4 +143,5 @@ function SdkTypeContract() {
 
 void useEveryType;
 void ExecuteContract;
+void useEveryTypeRead;
 void SdkTypeContract;
