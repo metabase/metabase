@@ -3,6 +3,7 @@
   (:require
    [metabase.actions.actions]
    [metabase.actions.args]
+   [metabase.actions.audit]
    [metabase.actions.db]
    [metabase.actions.error]
    [metabase.actions.events]
@@ -43,6 +44,8 @@
   action-arg-map-schema
   normalize-action-arg-map
   validate-inputs!]
+ [metabase.actions.audit
+  with-audited-execution]
  [metabase.actions.db
   http-actions]
  [metabase.actions.error

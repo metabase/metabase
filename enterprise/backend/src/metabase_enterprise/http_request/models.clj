@@ -1,7 +1,7 @@
 (ns metabase-enterprise.http-request.models
   "The HttpService model, a service that HTTP actions call, with the setup they share; the HttpRequestSecret model, a
   named secret of a service that HTTP requests send only to its allowed hosts, whose value only
-  the sender of HTTP requests reads; and the HttpRequestVariable model, a named value of a
+  [[metabase-enterprise.http-request.core/secret-values]] reads; and the HttpRequestVariable model, a named value of a
   service that HTTP requests can use anywhere, such as its base URL, readable and bound to no host."
   (:require
    [metabase-enterprise.http-request.db :as http-request.db]

@@ -66,13 +66,16 @@
                                      [:id                ms/PositiveInt]
                                      [:name              :string]
                                      [:service_entity_id ms/NanoIdString]]]
-  "Each row of `model` that has a value and whose service and name are exactly one of `pairs`, `[service-eid name]`. No
-  statement runs for no pairs."
-  [model :- Model
-   pairs :- [:sequential [:tuple ms/NanoIdString :string]]]
+  "Each row of `model` that has a value and whose service and name are exactly one of `pairs`, `[service-eid name]`,
+  with its value and a secret's allowed hosts when `values?`. No statement runs for no pairs."
+  [model             :- Model
+   pairs             :- [:sequential [:tuple ms/NanoIdString :string]]
+   {:keys [values?]} :- [:map [:values? {:optional true} :boolean]]]
   (let [wanted  (set pairs)
         eids    (into [] (comp (map first) (distinct)) wanted)
-        columns [model :id :name :service_entity_id]]
+        columns (cond-> [model :id :name :service_entity_id]
+                  values?                                          (conj :value)
+                  (and values? (= model :model/HttpRequestSecret)) (conj :allowed_hosts))]
     ;; filtered here, as the app DB may compare names ignoring case (MySQL does)
     (filterv (comp wanted (juxt :service_entity_id :name))
              (mdb/select-batched #(t2/select columns {:where [:and

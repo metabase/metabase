@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.models :as models]
    [metabase-enterprise.http-request.test-util :refer [thrown]]
    [metabase.app-db.core :as mdb]
@@ -40,7 +41,10 @@
       (let [[{:keys [id]}] (models/create-http-request-secrets! [(secret-row "crm_api_token")])]
         (testing "the stored value is not the plaintext"
           (is (not= "token-123" (raw-value id)))
-          (is (encryption/decryptable-string? (raw-value id))))))))
+          (is (encryption/decryptable-string? (raw-value id))))
+        (testing "the sender reads the plaintext"
+          (is (= {"crm_api_token" {:value "token-123" :allowed_hosts ["https://api.example.com"]}}
+                 (http-request/secret-values service-eid ["crm_api_token"]))))))))
 
 (deftest secret-stored-before-a-key-is-encrypted-test
   ;; Isolated app DB: an encryption key is set, so nothing here may touch the shared test DB.
@@ -58,6 +62,31 @@
 (def ^:private other-eid
   "The entity id of a second service."
   "otherservice000000001")
+
+(deftest exact-names-test
+  (mt/with-temp [:model/HttpRequestSecret   _ (secret-row "crm_api_token")
+                 :model/HttpRequestSecret   _ (assoc (secret-row "other_token") :value "token-456")
+                 :model/HttpRequestSecret   _ (assoc (secret-row "unset_token") :value nil)
+                 :model/HttpRequestSecret   _ (assoc (secret-row "crm_api_token")
+                                                     :value "b" :service_entity_id other-eid)
+                 :model/HttpRequestVariable _ (variable-row "crm_base_url" "https://crm.example.com")
+                 :model/HttpRequestVariable _ (variable-row "other_url" "https://other.example.com")
+                 :model/HttpRequestVariable _ (variable-row "unset_url" nil)
+                 :model/HttpRequestVariable _ (assoc (variable-row "crm_base_url" "https://b.example")
+                                                     :service_entity_id other-eid)]
+    (testing "only the names asked for, exactly, that are set, each service reading its own value of a name"
+      (doseq [[f eid names expected]
+              [[http-request/secret-values service-eid ["crm_api_token" "CRM_API_TOKEN" "missing_token" "unset_token"]
+                {"crm_api_token" {:value "token-123" :allowed_hosts ["https://api.example.com"]}}]
+               [http-request/secret-values other-eid ["crm_api_token"]
+                {"crm_api_token" {:value "b" :allowed_hosts ["https://api.example.com"]}}]
+               [http-request/secret-values service-eid [] {}]
+               [http-request/variable-values service-eid #{"crm_base_url" "CRM_BASE_URL" "missing_url" "unset_url"}
+                {"crm_base_url" "https://crm.example.com"}]
+               [http-request/variable-values other-eid ["crm_base_url"] {"crm_base_url" "https://b.example"}]
+               [http-request/variable-values service-eid [] {}]]]
+        (testing [f eid names]
+          (is (= expected (f eid names))))))))
 
 (deftest names-unique-per-service-test
   (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]

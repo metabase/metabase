@@ -57,11 +57,13 @@
   (http-request/services-by-entity-id
    (into #{} (comp (map #(get-in % [:http_action :service])) (filter #(mr/validate ms/NanoIdString %))) actions)))
 
+(defn- variable-defaults
+  "The default of each variable of `service` that lists one, by name."
+  [service]
+  (into {} (keep (fn [{variable-name :name default :default}] (when default [variable-name default]))) (:variables service)))
+
 (defn- resolved
-  "What the HTTP `action` resolves to given `services`, the services by entity id: a map whose `:definition` is its
-  definition merged with its service's. Throws a 400 `not-configured`, its `:definition-errors` by path, for an action without a
-  valid definition, which an import without the data apps feature can store, and for an action whose service is
-  missing (`:missing-service`)."
+  "What the HTTP `action` resolves to given `services`, the services by entity id, as [[resolve-action]] answers."
   [action services]
   (let [definition (:http_action action)
         path       [:http_action]
@@ -77,14 +79,23 @@
           merged  (merge-definition service definition)]
       (when-let [errors (not-empty (http-request/problem-errors (definition/effective-problems path merged)))]
         (throw (invalid errors)))
-      {:definition merged})))
+      {:definition merged :variable-defaults (variable-defaults service)})))
+
+(defn resolve-action
+  "What the HTTP `action` resolves to, `{:definition :variable-defaults}`: its definition merged with its service's, and the
+  default of each variable its service lists one for. Throws a 400 `not-configured`, its `:definition-errors` by
+  path, for an action without a valid definition, which an import without the data apps feature can store, and for an
+  action whose service is missing (`:missing-service`)."
+  [action]
+  (resolved action (services-of [action])))
 
 ;;; ------------------------------------------------- Validation ---------------------------------------------------
 
 (defn- action-errors
   "The errors of the HTTP action `action`, by the key of their path, given `services`, the services by entity id. A
-  missing service is none: a save, which only an import makes, stores the action broken until its service comes."
-  [action services]
+  missing service is one for a `draft?` only: a save, which only an import makes, stores the action broken until its
+  service comes."
+  [action services draft?]
   (merge
    (http-request/problem-errors (definition/column-problems action))
    (try
@@ -93,9 +104,9 @@
      (catch ExceptionInfo e
        (let [{:keys [definition-errors missing-service]} (ex-data e)]
          (cond
-           (nil? definition-errors) (throw e)
-           missing-service          nil
-           :else                    definition-errors))))))
+           (nil? definition-errors)      (throw e)
+           (and missing-service (not draft?)) nil
+           :else                         definition-errors))))))
 
 (defn refusals
   "For each of the HTTP `actions`, about to be written, in order, a 400 whose `:errors` map the path of each wrong part
@@ -104,7 +115,7 @@
   [actions]
   (let [services (services-of actions)]
     (mapv (fn [action]
-            (when-let [errors (not-empty (action-errors action services))]
+            (when-let [errors (not-empty (action-errors action services false))]
               (http-request/refusal (tru "The HTTP action {0} is invalid:" (pr-str (:name action))) errors)))
           actions)))
 
@@ -114,6 +125,13 @@
   [actions]
   (when-let [refusal (some identity (refusals actions))]
     (throw refusal)))
+
+(defn check-draft
+  "Throws what [[validate!]] throws for `draft`, an HTTP action that isn't saved, but for its name, which a draft
+  needn't have, and for a missing service, which a save stores but a draft's run needs."
+  [draft]
+  (when-let [errors (not-empty (dissoc (action-errors draft (services-of [draft]) true) :name))]
+    (throw (http-request/refusal (tru "The HTTP action is invalid:") errors))))
 
 (defenterprise without-unknown-keys
   "`definition`, the `http_action` of an HTTP action, without the keys its schema doesn't declare, which an import drops

@@ -71,7 +71,7 @@
 
 (mr/def ::secret
   "An HttpRequestSecret as selected from the app DB: every column but the value, which only
-  the sender of HTTP requests reads."
+  [[metabase-enterprise.http-request.core/secret-values]] reads."
   (of-service (mut/dissoc ::secret.update :value)))
 
 (mr/def ::variable
