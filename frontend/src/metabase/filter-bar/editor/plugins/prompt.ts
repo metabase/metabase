@@ -4,6 +4,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { jt, t } from "ttag";
 
 import { getContext } from "../context";
+import { findLooseTextAt } from "../draft/read";
 
 type PromptKind = "long" | "short";
 
@@ -39,7 +40,9 @@ const getPromptKind = (state: EditorState): PromptKind | null => {
   if (isEmptyBar(state)) {
     return "long";
   }
-  return isCaretAtEnd(state) ? "short" : null;
+  return isCaretAtEnd(state) && !findLooseTextAt(state.selection.$head)
+    ? "short"
+    : null;
 };
 
 /** Adds hint text at the end of the Bar (like an input's placeholder) */
