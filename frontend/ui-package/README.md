@@ -93,7 +93,7 @@ From the repository root: `bun run build-ui-package` builds `dist/`, and `bun ru
 ## Releasing
 
 1. Run [UI Package Version Bump PR](https://github.com/metabase/metabase/actions/workflows/ui-package-version-bump-pr.yml) from `master`. Select the bump. In `0.x`, a patch must be compatible. Breaking changes and Mantine upgrades need at least a minor bump.
-2. Enter a changelog note to open a PR ready for review. Leave the note blank to open a draft. Replace the draft placeholder in `CHANGELOG.md` before marking the PR ready for review. If Agents Platform comments with suggested notes, check their source links before using them. You can write the notes without waiting for a comment.
+2. Enter a changelog note to open a PR ready for review. Leave the note blank to open a draft. In a draft, replace the placeholder in `CHANGELOG.md` with release notes before marking the PR ready for review.
 3. Check the version and changelog. Merge the approved PR with `ui-release-trigger`. **Release UI Package** smoke-tests the tarball, publishes it to npm, and tags the merge commit.
 
 Manual **Release UI Package** dispatches still support dry runs or publishing a version already committed on `master`. Stable versions publish to `latest`. Manually prepared canaries publish to `canary`.
@@ -107,10 +107,6 @@ A dry run resolves the version, checks that the `ui-v<version>` tag and the npm 
 The tested archive is uploaded as the `metabase-ui-<version>-<sha7>-attempt-<n>` artifact, also on dry runs, and kept for 90 days. A real run builds and tests again, publishes the archive its own smoke job tested, then pushes the `ui-v<version>` tag on the released commit. It doesn't reuse an earlier dry run's archive.
 
 To retry a failed automatic release, use **Re-run failed jobs** on the original run. If npm accepted the tarball but the publish job reported failure, do not retry the publish. Compare `npm view @metabase/ui@<version> dist.integrity` with the SHA-512 integrity of the tested tarball (`sha512-` followed by the base64-encoded digest). Only if they match, and the tag is absent, create the tag on the commit recorded in that run's summary.
-
-### Enable suggested changelog notes
-
-Keep the [trigger](../../bin/ui-package/agents/trigger.yaml) disabled in production until the platform owner tests it in a separate repository with publishing and tag creation disabled. Create the `ui-changelog` label, configure `pull_request` webhook delivery, and grant the repository to the rehearsal namespace. Check that the [task](../../bin/ui-package/agents/task.yaml) comments only on the labeled draft PR and cannot write repository contents. After the rehearsal, set up the label, event delivery, and repository grant for the production `ui-release` namespace before enabling the trigger.
 
 ### Manual first publish
 
