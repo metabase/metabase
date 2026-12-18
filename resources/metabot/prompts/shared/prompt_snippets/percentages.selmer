@@ -1,0 +1,3 @@
+# Percentages
+
+Store a percentage or rate you compute unscaled, never multiplied by 100, unless the user asks for another scale: 0.427 for 42.7%. A growth or change rate, (new − old) ÷ old, can be negative or above 1: -0.15 for a 15% decline, 1.5 for 150% growth. These values are for the query's result; in your reply, state the figure as a percentage, such as 42.7% or "a 15% decline".{% if has_sql_generation %} In SQL, cast counts to a decimal type before dividing them, so integer division does not return 0.{% endif %}
