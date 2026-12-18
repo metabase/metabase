@@ -16,6 +16,8 @@
    [potemkin :as p]))
 
 (p/import-vars
+ [metabase-enterprise.http-request.identity
+  identity-setup-errors]
  [metabase-enterprise.http-request.mask
   mask]
  [metabase-enterprise.http-request.models
@@ -32,7 +34,10 @@
  [metabase-enterprise.http-request.send
   error
   request-headers]
+ [metabase-enterprise.http-request.service
+  setup-reasons]
  [metabase-enterprise.http-request.usages
+  set-names
   usages])
 
 (def ^:private default-timeout-ms 10000)
