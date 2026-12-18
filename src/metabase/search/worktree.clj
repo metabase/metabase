@@ -49,12 +49,24 @@
 ;; The ids of the worktrees whose indexes this node is building, under `:building`, and under `:retry-at` the time, as
 ;; of `System/nanoTime`, before which it requests no build of each worktree whose last build failed or found the lock
 ;; held. Without the delay, every search in such a worktree would request the build again.
+;; Under `:failures`, the number of builds of each worktree that have failed in a row, which double its delay, so a
+;; failure that lasts costs a few builds an hour rather than one each 30 seconds. `:retry-at` can't hold the count,
+;; since a claim clears it.
 ;; Under `:rebuild-queued`, the ids of the worktrees whose rebuild this node has queued and not yet started. Another
 ;; request then adds nothing, so the queue holds at most one rebuild of each worktree, however long a round takes.
 (def ^:private builds-component
-  (system/mutable-component-handle ::builds (constantly {:building #{}, :retry-at {}, :rebuild-queued #{}})))
+  (system/mutable-component-handle ::builds (constantly {:building #{}, :retry-at {}, :failures {}, :rebuild-queued #{}})))
 
 (def ^:private build-retry-delay-ns (long (* 30 #_seconds 1e9)))
+
+(def ^:private max-build-retry-delay-ns (long (* 60 #_minutes 60 #_seconds 1e9)))
+
+(defn- failed-build-delay-ns
+  "The delay before the next build of a worktree whose last `failures` builds failed: 30 seconds after the first,
+  doubling with each further one, up to an hour."
+  [failures]
+  (min max-build-retry-delay-ns
+       (* build-retry-delay-ns (bit-shift-left 1 (min (dec failures) 16)))))
 
 (def ^:private build-lock ::index-build-lock)
 
@@ -131,11 +143,25 @@
   (mc/swap! builds-component update :rebuild-queued disj worktree-id))
 
 (defn- release-build!
-  "Release the claim on the build of the worktree with `worktree-id`, delaying the next one when this one `failed?`."
-  [worktree-id failed?]
+  "Release the claim on the build of the worktree with `worktree-id`, which ended with `outcome`:
+  - `:built`: it left the worktree served, so the next build waits for no delay.
+  - `:failed`: it threw, or left the worktree unserved, so the next one waits a delay that doubles with each failure
+    in a row.
+  - `:lock-held`: another build held the lock, so the next one waits 30 seconds.
+  - `:not-run`: its task never ran, so the next one may start at once."
+  [worktree-id outcome]
   (mc/swap! builds-component
-            #(cond-> (update % :building disj worktree-id)
-               failed? (assoc-in [:retry-at worktree-id] (+ (System/nanoTime) build-retry-delay-ns)))))
+            (fn [builds]
+              (let [builds   (update builds :building disj worktree-id)
+                    failures (inc (get-in builds [:failures worktree-id] 0))
+                    retry-at #(assoc-in %1 [:retry-at worktree-id] (+ (System/nanoTime) %2))]
+                (case outcome
+                  :built     (update builds :failures dissoc worktree-id)
+                  :failed    (-> builds
+                                 (assoc-in [:failures worktree-id] failures)
+                                 (retry-at (failed-build-delay-ns failures)))
+                  :lock-held (retry-at builds build-retry-delay-ns)
+                  :not-run   builds)))))
 
 (defn request-index-build!
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
@@ -158,7 +184,7 @@
            (fn []
              (when rebuild?
                (unqueue-rebuild! worktree-id))
-             (let [failed? (volatile! true)]
+             (let [outcome (volatile! :failed)]
                (try
                  (do-with-build-lock rebuild?
                                      (fn []
@@ -171,20 +197,22 @@
                                          (build-worktree-index!))))
                  ;; A build that leaves the worktree unserved, as when no active engine indexes worktrees, waits as a
                  ;; failed one does, or each search would request another.
-                 (vreset! failed? (not (served?)))
+                 (when (served?)
+                   (vreset! outcome :built))
                  (catch Exception e
                    (if (and (not rebuild?) (:lock-names (ex-data e)))
-                     (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
+                     (do (vreset! outcome :lock-held)
+                         (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id))
                      (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
                  (finally
                    (when-not rebuild?
-                     (release-build! worktree-id @failed?)))))))
+                     (release-build! worktree-id @outcome)))))))
           (catch Exception e
             ;; The task never ran, so its `finally` cannot release the claim. A failed submission, as when the executor
             ;; has shut down, says nothing of the build, so the next request may claim it at once.
             (if rebuild?
               (unqueue-rebuild! worktree-id)
-              (release-build! worktree-id false))
+              (release-build! worktree-id :not-run))
             ;; Callers request a build on the way to other work, such as a search or the creation of the worktree, which
             ;; must not fail with it.
             (log/errorf e "Failed to submit the build of the search index of worktree %d" worktree-id)
