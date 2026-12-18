@@ -9,7 +9,7 @@
    [metabase.util.quick-task :as quick-task])
   (:import
    (metabase.sync.task.sync_database SyncDatabase)
-   (org.quartz Job JobDataMap JobDetail JobExecutionContext SimpleTrigger Trigger)))
+   (org.quartz JobDataMap JobDetail JobExecutionContext SimpleTrigger Trigger)))
 
 (set! *warn-on-reflection* true)
 
@@ -64,11 +64,11 @@
 
 (deftest sync-database-job-test
   (is (= [[:sync (mt/id)] [:analyze (mt/id)]]
-         (sync-calls! #(.execute ^Job (SyncDatabase.) (job-context (mt/id))))))
+         (sync-calls! #(.execute (SyncDatabase.) (job-context (mt/id))))))
   (testing "thrown exception is rethrown"
     (mt/with-dynamic-fn-redefs [sync-metadata/sync-db-metadata-explicit! (fn [_] (throw (ex-info "no connection" {})))]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no connection"
-                            (.execute ^Job (SyncDatabase.) (job-context (mt/id)))))))
+                            (.execute (SyncDatabase.) (job-context (mt/id)))))))
   (testing "sync is interrupted at timeout"
     (let [interrupted (promise)]
       (mt/with-dynamic-fn-redefs [quick-task/task-timeout-ms               (constantly 2000)
@@ -77,5 +77,5 @@
                                                                                (Thread/sleep 60000)
                                                                                (catch InterruptedException _
                                                                                  (deliver interrupted true))))]
-        (.execute ^Job (SyncDatabase.) (job-context (mt/id))))
+        (.execute (SyncDatabase.) (job-context (mt/id))))
       (is (true? (deref interrupted 5000 :not-interrupted))))))

@@ -361,9 +361,6 @@
                                                                           :id          card-id
                                                                           :revision_id first-revision-id})
                 (is (= changed (t2/select-one-fn :dataset_query :model/Card :id card-id))))))
-          (testing "PUT /api/agent/v1/question/:id"
-            (mt/user-http-request :rasta :put 403 (str "agent/v1/question/" card-id) {:archived true})
-            (is (false? (t2/select-one-fn :archived :model/Card :id card-id))))
           (testing "the question_write MCP tool"
             (mt/with-test-user :rasta
               (let [{:keys [result error]} (registry/call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"
@@ -1042,7 +1039,7 @@
   (mt/with-premium-features #{:sandboxes}
     (mt/with-temp [:model/PermissionsGroup   {group-id :id}    {}
                    :model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Card {card-id :id} {}]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A sandbox can only use a Card of the default worktree"
                                 (sandboxes/create-sandboxes! [{:group_id group-id

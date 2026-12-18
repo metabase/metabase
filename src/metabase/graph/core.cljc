@@ -12,7 +12,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr])
-  #?@(:clj ((:import java.util.LinkedHashSet))))
+  #?@(:clj ((:import (java.util LinkedHashSet)))))
 
 #?(:clj (set! *warn-on-reflection* true))
 

@@ -110,6 +110,11 @@
   (derive :metabase/model)
   (derive :hook/timestamped?))
 
+(defmethod mi/non-timestamped-fields :model/FieldValues
+  ;; a read stamps `last_used_at`, which is no change of the values
+  [_]
+  #{:last_used_at})
+
 (t2/deftransforms :model/FieldValues
   {:human_readable_values mi/transform-json-no-keywordization
    :values                mi/transform-json
@@ -333,6 +338,11 @@
     (map vector values human_readable_values)
     (map vector values)))
 
+(mu/defn scan-time :- ms/TemporalInstant
+  "The application database's current time, to pass to [[record-scans!]]."
+  []
+  (warehouse-schema.db/app-db-now))
+
 ;;; ---------------------------------------------- Advanced FieldValues ----------------------------------------------
 
 (defn advanced-field-values-expired?
@@ -367,8 +377,8 @@
 
 ;;; ------------------------------------------------------ CRUD ------------------------------------------------------
 
-(declare create-field-values! delete-field-values! ids-of-fields find-or-create-full-field-values! touch-field-values!
-         update-field-values!)
+(declare create-field-values! delete-field-values! ids-of-fields find-or-create-full-field-values! record-scans!
+         touch-field-values! update-field-values!)
 
 (defn limit-values
   "Dedup, sort, and apply the `*total-max-length*` character cap to a sequence of scalar `values`.
@@ -475,7 +485,8 @@
   "What persisting `raw-values`, the raw distinct values of one Field from the warehouse, changes against
   `existing-fv`, its full FieldValues or nil: `{:result r}` with `r` one of `::fv-skipped`, `::fv-updated`,
   `::fv-created` or `::fv-deleted`, and the `:delete` Field id, `:create` row or `:update` row that
-  [[save-field-values-changes!]] writes."
+  [[save-field-values-changes!]] writes. A change that keeps a list also says with `:too-large?` whether the Field
+  has more values than the list holds."
   [field existing-fv raw-values]
   (let [field-name      (or (:name field) (:id field))
         row-cap-hit?    (>= (count raw-values) *distinct-limit*)
@@ -490,7 +501,8 @@
       (nil? existing-fv)
       (do
         (log/debugf "Storing FieldValues for Field %s..." field-name)
-        {:result ::fv-created
+        {:result     ::fv-created
+         :too-large? has-more-values
          :create {:field_id              (u/the-id field)
                   :type                  :full
                   :has_more_values       has-more-values
@@ -501,12 +513,13 @@
            (= (:has_more_values existing-fv) has-more-values))
       (do
         (log/debugf "FieldValues for Field %s remain unchanged. Skipping..." field-name)
-        {:result ::fv-skipped})
+        {:result ::fv-skipped, :too-large? has-more-values})
 
       :else
       (do
         (log/debugf "Storing updated FieldValues for Field %s..." field-name)
-        {:result ::fv-updated
+        {:result     ::fv-updated
+         :too-large? has-more-values
          :update (assoc (m/remove-vals nil?
                                        {:has_more_values       has-more-values
                                         :values                values
@@ -556,20 +569,23 @@
 (defn create-or-update-full-field-values!
   "Create or update the full FieldValues object for `field`. If the FieldValues object already
   exists, then update values for it; otherwise create a new FieldValues object with the newly
-  fetched values. Returns whether the field values were created / updated / deleted as a result
-  of this call, or `::fv-fetch-failed` if the warehouse scan failed and nothing was changed.
+  fetched values, and record the read with [[record-scans!]]. Returns whether the field values were created /
+  updated / deleted as a result of this call, or `::fv-fetch-failed` if the warehouse scan failed and nothing was
+  changed.
 
   Note that if the full FieldValues are create / updated / deleted, it'll delete all the
   Advanced FieldValues of the same `field`."
   [field & {:keys [field-values]}]
   (if (field-should-have-field-values? field)
-    (let [existing-fv (or field-values (get-latest-full-field-values (u/the-id field)))]
+    (let [existing-fv (or field-values (get-latest-full-field-values (u/the-id field)))
+          scanned-at  (scan-time)]
       ;; `distinct-values` returns nil when the warehouse scan failed, which is not the same as a
       ;; field that genuinely has no values: persisting it would read as "empty" and delete the
       ;; values we already have. Leave whatever is cached in place instead.
       (if-let [{rows :values} (database-routing/with-anonymous-router-access (distinct-values field))]
         ;; rows are 1-tuples — unwrap for storage.
-        (persist-field-values! field existing-fv (seq (map first rows)))
+        (u/prog1 (persist-field-values! field existing-fv (seq (map first rows)))
+          (record-scans! [(u/the-id field)] scanned-at))
         ::fv-fetch-failed))
     (do
       (delete-field-values! (ids-of-fields [(u/the-id field)]))
@@ -734,6 +750,16 @@
           existing)))))
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
+
+(mu/defn record-scans! :- :nil
+  "Set `last_scanned_at` to `scanned-at` on the full FieldValues of the Fields with `field-ids`, to record that a scan
+  read their values from the warehouse. Pass a `scanned-at` from [[scan-time]] taken before the read, so that a use of
+  a list during the read is later than its `last_scanned_at`. Changes neither the values nor `updated_at`, and
+  publishes no update event."
+  [field-ids  :- [:sequential ::lib.schema.id/field]
+   scanned-at :- ms/TemporalInstant]
+  (warehouse-schema.db/stamp-full-field-values-scanned! field-ids scanned-at)
+  nil)
 
 (mu/defn delete-field-values! :- :nil
   "Delete the FieldValues with `ids` in one transaction, publishing their delete event."
@@ -933,14 +959,15 @@
   {:skip? false})
 
 (defmethod serialization/spec :model/FieldValues [_]
-  {:schema        ::warehouse-schema.schema/external-field-values
-   :identity      [:field_id :type]
-   :copy          [:type :values :human_readable_values :has_more_values :hash_key]
-   :skip          [:last_used_at]
-   :transform     {:field_id serialization/field-transform}
-   :defaults      {:has_more_values false}
-   :storage-paths warehouse-schema.serialization/field-values-storage-paths
-   :insert!       create-field-values!
-   :update!       #(do (update-field-values! %) %)
-   :delete!       delete-field-values!
-   :rows-by-refs  serialization/field-values-rows-by-refs})
+  {:schema              ::warehouse-schema.schema/external-field-values
+   :identity            [:field_id :type]
+   :copy                [:type :values :human_readable_values :has_more_values :hash_key]
+   :skip                [:last_used_at :last_scanned_at]
+   :transform           {:field_id serialization/field-transform}
+   :defaults            {:has_more_values false}
+   :storage-paths       warehouse-schema.serialization/field-values-storage-paths
+   :import-dependencies warehouse-schema.serialization/field-values-import-dependencies
+   :insert!             create-field-values!
+   :update!             #(do (update-field-values! %) %)
+   :delete!             delete-field-values!
+   :rows-by-refs        serialization/field-values-rows-by-refs})

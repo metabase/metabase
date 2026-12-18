@@ -8,7 +8,6 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
-   [metabase.driver :as driver]
    [metabase.notification.db :as notification.db]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.task.core :as task]
@@ -22,12 +21,6 @@
 (def send-notification-job-key
   "Key of the Quartz job that sends a notification when a subscription's trigger fires."
   (jobs/key "metabase.task.notification.send.job"))
-
-(defn- send-notification-timezone
-  []
-  (or (driver/report-timezone)
-      (qp.timezone/system-timezone-id)
-      "UTC"))
 
 (defn- send-notification-trigger-key
   ^TriggerKey [subscription-id]
@@ -51,7 +44,7 @@
    (triggers/with-schedule
     (cron/schedule
      (cron/cron-schedule cron-schedule)
-     (cron/in-time-zone (TimeZone/getTimeZone ^String (send-notification-timezone)))
+     (cron/in-time-zone (TimeZone/getTimeZone (qp.timezone/schedule-timezone-id)))
      ;; We want to fire the trigger once even if the previous triggers  missed
      (cron/with-misfire-handling-instruction-fire-and-proceed)))
    ;; higher than sync
@@ -108,7 +101,7 @@
   "Update the timezone of all SendNotification triggers if the report timezone changes."
   []
   (let [triggers              (-> send-notification-job-key task/job-info :triggers)
-        new-timezone          (send-notification-timezone)
+        new-timezone          (qp.timezone/schedule-timezone-id)
         subscription-id->cron (update-vals (active-cron-subscription-id->subscription) :cron_schedule)]
     (doseq [trigger triggers
             :when (not= new-timezone (:timezone trigger))] ; skip if timezone is the same
@@ -127,8 +120,7 @@
   (assert (task/scheduler) "Scheduler must be started before initializing SendNotification triggers")
 
   ;; Get all existing triggers and subscription IDs
-  (let [existing-triggers                  (remove #(get-in % [:data "worktree-id"])
-                                                   (:triggers (task/job-info send-notification-job-key)))
+  (let [existing-triggers                  (:triggers (task/job-info send-notification-job-key))
         existing-triggers-subscription-ids (map #(get-in % [:data "subscription-id"]) existing-triggers)
         subscription-id->subscription      (active-cron-subscription-id->subscription)
         db-subscription-ids                (keys subscription-id->subscription)

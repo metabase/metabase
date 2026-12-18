@@ -23,10 +23,11 @@
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
-   [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.match :as match]
@@ -89,6 +90,7 @@
                               :jdbc/set-max-rows                false
                               :metadata/table-existence-check   true
                               :nested-field-columns             false
+                              :percentile-aggregations/discrete true
                               :regex/lookaheads-and-lookbehinds false
                               :rename                           true
                               ;; Redshift fails when it selects a numeric aggregate again from a CTE.
@@ -282,6 +284,17 @@
                       {}
                       e)))))
 
+(defn- primary-key-filter [schema-names table-names]
+  (let [primary-key [:= :tc.constraint_type [:inline "PRIMARY KEY"]]]
+    (if (= 1 (count schema-names) (count table-names))
+      ;; Redshift can use these filters to rule out keys on other tables during a single-table sync.
+      (let [schema (u/lower-case-en (first schema-names))
+            table  (u/lower-case-en (first table-names))]
+        [:and primary-key
+         [:= :tc.table_schema schema] [:= :tc.table_name table]
+         [:= :kc.table_schema schema] [:= :kc.table_name table]])
+      primary-key)))
+
 (defmethod sql-jdbc.sync/describe-fields-sql :redshift
   ;; The implementation is based on `getColumns` in https://github.com/aws/amazon-redshift-jdbc-driver/blob/master/src/main/java/com/amazon/redshift/jdbc/RedshiftDatabaseMetaData.java
   ;; The `database-is-auto-increment` and `database-required` columns are currently missing because they are only
@@ -305,7 +318,7 @@
                                      [:= :tc.constraint_name :kc.constraint_name]
                                      [:= :tc.table_schema :kc.table_schema]
                                      [:= :tc.table_name :kc.table_name]]]
-                             :where [:= :tc.constraint_type [:inline "PRIMARY KEY"]]}
+                             :where (primary-key-filter schema-names table-names)}
                             :pk]
                            [:and
                             [:= :c.table_schema :pk.table_schema]
@@ -613,6 +626,16 @@
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc) driver database f))
 
+;; Not the Postgres impls, which set `standard_conforming_strings` before each statement. Redshift has no such
+;; parameter and refuses the `SET`.
+(defmethod driver/execute-on-connection! :redshift
+  [driver conn query]
+  ((get-method driver/execute-on-connection! :sql-jdbc) driver conn query))
+
+(defmethod driver/query-on-connection :redshift
+  [driver conn query opts]
+  ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts))
+
 (defn- prepare-statement ^PreparedStatement [^Connection conn sql]
   (.prepareStatement conn
                      sql
@@ -672,6 +695,46 @@
 (defmethod sql.qp/->honeysql [:redshift :avg]
   [driver [_ _opts field]]
   [:avg [:cast (sql.qp/->honeysql driver field) :float]])
+
+;; Redshift has `PERCENTILE_DISC` only as a window function; the only discrete percentile aggregate is the approximate
+;; one. It still returns an actual value from the column, which is what a discrete percentile promises. Continuous
+;; percentiles use the inherited `PERCENTILE_CONT`, and the inherited `:median` passes its options through to this.
+;;
+;; Redshift limits the number of groups a query with `APPROXIMATE PERCENTILE_DISC` can have. The limit depends on the
+;; cluster, and a breakout with more values than that fails; see [[rethrowing-percentile-disc-group-limit-error]].
+(defmethod sql.qp/->honeysql [:redshift :percentile]
+  [driver [_ _opts field p :as clause]]
+  (case (lib/percentile-type clause)
+    :discrete   [::h2x/percentile-within-group
+                 "APPROXIMATE PERCENTILE_DISC"
+                 (sql.qp/->honeysql driver field)
+                 (sql.qp/->honeysql driver p)]
+    :continuous ((get-method sql.qp/->honeysql [:postgres :percentile]) driver clause)))
+
+(defn- rethrowing-percentile-disc-group-limit-error
+  "Call `thunk`, which runs a query. If Redshift fails it with \"GROUP BY limit for approximate percentile_disc
+  exceeded\", throw an error that says what to change in the query instead."
+  [driver thunk]
+  (try
+    (thunk)
+    (catch Throwable e
+      (throw (if (some->> (ex-message e) (re-find #"(?i)GROUP BY limit for approximate percentile_disc exceeded"))
+               (ex-info (tru "Redshift limits the number of groups a discrete median or percentile can have, and this query has more. Use fewer groups, or a median or percentile without the discrete option.")
+                        {:driver driver}
+                        e)
+               e)))))
+
+(defmethod sql-jdbc.execute/execute-prepared-statement! :redshift
+  [driver stmt]
+  (rethrowing-percentile-disc-group-limit-error
+   driver
+   #((get-method sql-jdbc.execute/execute-prepared-statement! :postgres) driver stmt)))
+
+(defmethod sql-jdbc.execute/execute-statement! :redshift
+  [driver stmt sql]
+  (rethrowing-percentile-disc-group-limit-error
+   driver
+   #((get-method sql-jdbc.execute/execute-statement! :postgres) driver stmt sql)))
 
 (defmethod sql.qp/->integer :redshift
   [driver value]
@@ -792,7 +855,8 @@
     {:classname                     "com.amazon.redshift.jdbc42.Driver"
      ;; https://docs.aws.amazon.com/redshift/latest/mgmt/jdbc20-configure-authentication-ssl.html#jdbc20-configure-iam-authentication
      :subprotocol                   (if (and (string? auth-mode)
-                                             (re-find #"^iam" auth-mode))
+                                             (re-find #"^iam" auth-mode)
+                                             (not (driver-api/is-hosted?)))
                                       "redshift:iam"
                                       "redshift")
      :subname                       (str "//" host ":" port "/" (or db dbname))
@@ -1589,6 +1653,57 @@
            "WHERE  d.defaclobjtype = 'r' "
            "  AND (',' || array_to_string(d.defaclacl, ',')) LIKE ? ESCAPE '|'")
       (str "%," esc "=%")])))
+
+(defn- revoke-read-access-sqls
+  "The statements that revoke every grant `username` holds in `schemas`, from its schema, table and column grants and
+  its default privileges. A schema without a grant, or one that no longer exists, gets none."
+  [conn username schemas]
+  (let [quoted-user (quote-field username)]
+    (concat
+     (for [{:keys [grantor schema]} (default-acl-grants-for-user conn username)
+           :when (contains? schemas schema)]
+       (format "ALTER DEFAULT PRIVILEGES FOR USER %s IN SCHEMA %s REVOKE ALL ON TABLES FROM %s"
+               (quote-field grantor) (quote-schema schema) quoted-user))
+     (for [schema (schemas-with-user-grants conn username)
+           :when  (contains? schemas schema)
+           fmt    ["REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA %s FROM %s"
+                   "REVOKE ALL PRIVILEGES ON SCHEMA %s FROM %s"]]
+       (format fmt (quote-schema schema) quoted-user))
+     ;; column privileges are listed apart from relation privileges, and a REVOKE on a table may not reach them
+     (for [{:keys [namespace_name relation_name column_name privilege_type]}
+           (jdbc/query conn [(str "SELECT namespace_name, relation_name, column_name, privilege_type "
+                                  "FROM svv_column_privileges WHERE identity_name = ? AND identity_type = 'user'")
+                             username])
+           :when (contains? schemas namespace_name)]
+       (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege_type (quote-field column_name)
+               (quote-schema namespace_name) (quote-field relation_name) quoted-user)))))
+
+(defmethod driver/revoke-workspace-read-access! :redshift
+  [_driver database workspace schemas]
+  (let [username (-> workspace :database_details :user)
+        schemas  (set schemas)
+        spec     (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database (:id database)))]
+    (jdbc/with-db-transaction [t-conn spec]
+      (start-workspace-transaction! t-conn)
+      (with-open [^Statement stmt (.createStatement ^Connection (:connection t-conn))]
+        (doseq [sql (revoke-read-access-sqls t-conn username schemas)]
+          (.addBatch stmt ^String sql))
+        (try
+          (.executeBatch stmt)
+          (catch Throwable t
+            (throw (driver.u/batch-exception t))))))
+    ;; read back after the commit, so the check does not depend on what the svv_ views show of an open transaction. A
+    ;; grant that survived its REVOKE, such as one another user made, throws rather than report a schema removed that the
+    ;; user can still read.
+    (when-let [left (seq (jdbc/with-db-transaction [t-conn spec]
+                           (start-workspace-transaction! t-conn)
+                           (doall (revoke-read-access-sqls t-conn username schemas))))]
+      (throw (ex-info (format (str "Workspace user %s keeps privileges that other users granted, and this login cannot "
+                                   "revoke them. The privileges this login could revoke are revoked. Have each "
+                                   "grantor run its statement, then retry: %s")
+                              (quote-field username) (str/join "; " left))
+                      {:status-code 412, :user username})))
+    nil))
 
 (defmethod driver/destroy-workspace-isolation! :redshift
   [_driver database workspace]

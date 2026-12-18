@@ -163,7 +163,7 @@ export const SdkIframeEmbedSetupProvider = ({
 
   const {
     signedTokenForSnippet: guestEmbedSignedTokenForSnippet,
-    signedTokenForPreview: guestEmbedSignedTokenForPreview,
+    unsignedPreviewToken: guestEmbedUnsignedPreviewToken,
   } = useGetGuestEmbedSignedToken({
     settings,
     experience,
@@ -235,7 +235,7 @@ export const SdkIframeEmbedSetupProvider = ({
     embeddingParameters,
     onEmbeddingParametersChange,
     guestEmbedSignedTokenForSnippet,
-    guestEmbedSignedTokenForPreview,
+    guestEmbedUnsignedPreviewToken,
     onClose,
   };
 

@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.db :as mdb.db]
    [metabase.app-db.encryption :as mdb.encryption]
    [metabase.notification.core :as notification]
    [metabase.test :as mt]
@@ -67,3 +68,20 @@
         (let [before (recipient-details)]
           (mdb/encrypt-plaintext-columns!)
           (is (= before (recipient-details))))))))
+
+(deftest encryption-reads-every-worktree-test
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (mdb/setup-db! :create-sample-content? false)
+    (encryption-test/with-secret-key "ABCDEFGH12345678"
+      (let [scopes (atom #{})]
+        (mt/with-dynamic-fn-redefs [mdb.db/reducible-column-values (fn [& _] (swap! scopes conj (mdb/worktree-scope)) [])]
+          (testing "startup encryption of plaintext columns run from main app reads every worktree"
+            (reset! scopes #{})
+            (mdb/with-default-worktree-scope
+              (mdb/encrypt-plaintext-columns!))
+            (is (= #{{:type :all}} @scopes)))
+          (testing "key rotation run from main app reads every worktree"
+            (reset! scopes #{})
+            (mdb/with-default-worktree-scope
+              (mdb.encryption/encrypt-db (mdb/db-type) (mdb/data-source) "ABCDEFGH12345679"))
+            (is (= #{{:type :all}} @scopes))))))))

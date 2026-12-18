@@ -1,34 +1,44 @@
 (ns metabase.explorations.schema
   "Malli schemas for the explorations module."
   (:require
-   [malli.util :as mut]
    [metabase.interestingness.chart.types :as chart.types]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.metrics.core :as metrics]
    [metabase.query-permissions.core :as query-perms]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
+(def ^:private exploration-properties
+  "The schema of each property of an Exploration."
+  {:id                  ms/PositiveInt
+   :name                :string
+   :description         :string
+   :creator_id          ::lib.schema.id/user
+   :collection_id       ::lib.schema.id/collection
+   :archived            :boolean
+   :archived_directly   :boolean
+   :collection_position :int
+   :entity_id           ms/NanoIdString
+   :created_at          ms/TemporalInstant
+   :updated_at          ms/TemporalInstant})
+
 (mr/def ::exploration.update
   "An Exploration by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:name                {:optional true} [:maybe :string]]
-   [:description         {:optional true} [:maybe :string]]
-   [:creator_id          {:optional true} [:maybe ::lib.schema.id/user]]
-   [:collection_id       {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:archived            {:optional true} [:maybe :boolean]]
-   [:archived_directly   {:optional true} [:maybe :boolean]]
-   [:collection_position {:optional true} [:maybe :int]]
-   [:entity_id           {:optional true} [:maybe :string]]
-   [:created_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at          {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   exploration-properties
+   {:required [:id]
+    :optional [:name :description :creator_id :collection_id :archived :archived_directly :collection_position
+               :entity_id :created_at :updated_at]}))
 
 (mr/def ::exploration.create
   "What a caller gives to create an Exploration: the columns of an update without the `:id`."
-  (mut/dissoc ::exploration.update :id))
+  (mu/map-of
+   exploration-properties
+   {:optional [:name :description :creator_id :collection_id :archived :archived_directly :collection_position
+               :entity_id :created_at :updated_at]}))
 
 (mr/def ::exploration
   "An Exploration as selected from the app DB: every column of `:exploration`."
@@ -36,7 +46,9 @@
 
 (mr/def ::exploration.revision
   "An Exploration as a Revision stores it: its tracked columns."
-  [:select-keys ::exploration [:name :description :collection_id :archived]])
+  (mu/map-of
+   exploration-properties
+   {:optional [:name :description :collection_id :archived]}))
 
 (mr/def ::exploration-block.metric.explore-filter
   "One entry of a block metric selection's `:explore_filters` vector, decoded."
@@ -70,43 +82,61 @@
    [:effective-type {:optional true} [:maybe :string]]
    [:semantic-type  {:optional true} [:maybe :string]]])
 
+(def ^:private exploration-block-properties
+  "The schema of each property of an ExplorationBlock."
+  {:id                    ms/PositiveInt
+   :exploration_thread_id ms/PositiveInt
+   :metrics               [:sequential ::exploration-block.metric]
+   :dimensions            [:sequential ::exploration-block.dimension]
+   :position              :int
+   :created_at            ms/TemporalInstant
+   :updated_at            ms/TemporalInstant})
+
 (mr/def ::exploration-block.update
   "An ExplorationBlock by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:exploration_thread_id {:optional true} [:maybe ms/PositiveInt]]
-   [:metrics               {:optional true} [:maybe [:sequential ::exploration-block.metric]]]
-   [:dimensions            {:optional true} [:maybe [:sequential ::exploration-block.dimension]]]
-   [:position              {:optional true} [:maybe :int]]
-   [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   exploration-block-properties
+   {:required [:id]
+    :optional [:exploration_thread_id :metrics :dimensions :position :created_at :updated_at]}))
 
 (mr/def ::exploration-block.create
   "What a caller gives to create an ExplorationBlock: the columns of an update without the `:id`."
-  (mut/dissoc ::exploration-block.update :id))
+  (mu/map-of
+   exploration-block-properties
+   {:optional [:exploration_thread_id :metrics :dimensions :position :created_at :updated_at]}))
 
 (mr/def ::exploration-block
   "An ExplorationBlock as selected from the app DB: every column of `:exploration_block`."
   ::exploration-block.update)
 
+(def ^:private exploration-page-properties
+  "The schema of each property of an ExplorationPage."
+  {:id                   ms/PositiveInt
+   :entity_id            ms/NanoIdString
+   :exploration_block_id ms/PositiveInt
+   :card_id              ::lib.schema.id/card
+   :dimension_id         :string
+   :query_type           [:or :keyword :string]
+   :position             :int
+   :starred              :boolean
+   :hidden               :boolean
+   :created_at           ms/TemporalInstant
+   :updated_at           ms/TemporalInstant})
+
 (mr/def ::exploration-page.update
   "An ExplorationPage by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:entity_id            {:optional true} [:maybe :string]]
-   [:exploration_block_id {:optional true} [:maybe ms/PositiveInt]]
-   [:card_id              {:optional true} [:maybe ::lib.schema.id/card]]
-   [:dimension_id         {:optional true} [:maybe :string]]
-   [:query_type           {:optional true} [:maybe [:or :keyword :string]]]
-   [:position             {:optional true} [:maybe :int]]
-   [:starred              {:optional true} [:maybe :boolean]]
-   [:hidden               {:optional true} [:maybe :boolean]]
-   [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at           {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   exploration-page-properties
+   {:required [:id]
+    :optional [:entity_id :exploration_block_id :card_id :dimension_id :query_type :position :starred :hidden
+               :created_at :updated_at]}))
 
 (mr/def ::exploration-page.create
   "What a caller gives to create an ExplorationPage: the columns of an update without the `:id`."
-  (mut/dissoc ::exploration-page.update :id))
+  (mu/map-of
+   exploration-page-properties
+   {:optional [:entity_id :exploration_block_id :card_id :dimension_id :query_type :position :starred :hidden
+               :created_at :updated_at]}))
 
 (mr/def ::exploration-page
   "An ExplorationPage as selected from the app DB: every column of `:exploration_page`."
@@ -147,22 +177,32 @@
   "The `:chart_stats` column of an ExplorationQueryResult, decoded."
   ::chart.types/chart-stats)
 
+(def ^:private exploration-query-result-properties
+  "The schema of each property of an ExplorationQueryResult."
+  {:id                               ms/PositiveInt
+   :exploration_query_id             ms/PositiveInt
+   :stored_result_id                 ms/PositiveInt
+   :created_at                       ms/TemporalInstant
+   :interestingness_score            number?
+   :contextual_interestingness_score number?
+   :chart_stats                      ::exploration-query-result.chart-stats
+   :metric_description               :string
+   :chart_description                :string})
+
 (mr/def ::exploration-query-result.update
   "An ExplorationQueryResult by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:exploration_query_id             {:optional true} [:maybe ms/PositiveInt]]
-   [:stored_result_id                 {:optional true} [:maybe ms/PositiveInt]]
-   [:created_at                       {:optional true} [:maybe ms/TemporalInstant]]
-   [:interestingness_score            {:optional true} [:maybe number?]]
-   [:contextual_interestingness_score {:optional true} [:maybe number?]]
-   [:chart_stats                      {:optional true} [:maybe ::exploration-query-result.chart-stats]]
-   [:metric_description               {:optional true} [:maybe :string]]
-   [:chart_description                {:optional true} [:maybe :string]]])
+  (mu/map-of
+   exploration-query-result-properties
+   {:required [:id]
+    :optional [:exploration_query_id :stored_result_id :created_at :interestingness_score
+               :contextual_interestingness_score :chart_stats :metric_description :chart_description]}))
 
 (mr/def ::exploration-query-result.create
   "What a caller gives to create an ExplorationQueryResult: the columns of an update without the `:id`."
-  (mut/dissoc ::exploration-query-result.update :id))
+  (mu/map-of
+   exploration-query-result-properties
+   {:optional [:exploration_query_id :stored_result_id :created_at :interestingness_score
+               :contextual_interestingness_score :chart_stats :metric_description :chart_description]}))
 
 (mr/def ::exploration-query-result
   "An ExplorationQueryResult as selected from the app DB: every column of `:exploration_query_result`."
@@ -229,83 +269,115 @@
   "The `:resolved_source_ids` column of an ExplorationThread, decoded."
   query-perms/ResolvedSourceIds)
 
+(def ^:private exploration-thread-properties
+  "The schema of each property of an ExplorationThread."
+  {:id                    ms/PositiveInt
+   :exploration_id        ms/PositiveInt
+   :name                  :string
+   :prompt                :string
+   :position              :int
+   :source_page_id        ms/PositiveInt
+   :started_at            ms/TemporalInstant
+   :entity_id             ms/NanoIdString
+   :created_at            ms/TemporalInstant
+   :updated_at            ms/TemporalInstant
+   :completed_at          ms/TemporalInstant
+   :analysis_started_at   ms/TemporalInstant
+   :query_plan_started_at ms/TemporalInstant
+   :query_plan_transcript ::exploration-thread.query-plan-transcript
+   :canceled_at           ms/TemporalInstant
+   :data_access_token     ::exploration-thread.data-access-token
+   :resolved_source_ids   ::exploration-thread.resolved-source-ids})
+
 (mr/def ::exploration-thread.update
   "An ExplorationThread by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:exploration_id        {:optional true} [:maybe ms/PositiveInt]]
-   [:name                  {:optional true} [:maybe :string]]
-   [:prompt                {:optional true} [:maybe :string]]
-   [:position              {:optional true} [:maybe :int]]
-   [:source_page_id        {:optional true} [:maybe ms/PositiveInt]]
-   [:started_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:entity_id             {:optional true} [:maybe :string]]
-   [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:completed_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:analysis_started_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:query_plan_started_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:query_plan_transcript {:optional true} [:maybe ::exploration-thread.query-plan-transcript]]
-   [:canceled_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:data_access_token     {:optional true} [:maybe ::exploration-thread.data-access-token]]
-   [:resolved_source_ids   {:optional true} [:maybe ::exploration-thread.resolved-source-ids]]])
+  (mu/map-of
+   exploration-thread-properties
+   {:required [:id]
+    :optional [:exploration_id :name :prompt :position :source_page_id :started_at :entity_id :created_at
+               :updated_at :completed_at :analysis_started_at :query_plan_started_at :query_plan_transcript
+               :canceled_at :data_access_token :resolved_source_ids]}))
 
 (mr/def ::exploration-thread.create
   "What a caller gives to create an ExplorationThread: the columns of an update without the `:id`."
-  (mut/dissoc ::exploration-thread.update :id))
+  (mu/map-of
+   exploration-thread-properties
+   {:optional [:exploration_id :name :prompt :position :source_page_id :started_at :entity_id :created_at
+               :updated_at :completed_at :analysis_started_at :query_plan_started_at :query_plan_transcript
+               :canceled_at :data_access_token :resolved_source_ids]}))
 
 (mr/def ::exploration-thread
   "An ExplorationThread as selected from the app DB: every column of `:exploration_thread`."
   ::exploration-thread.update)
 
+(def ^:private exploration-query-properties
+  "The schema of each property of an ExplorationQuery."
+  {:id                     ms/PositiveInt
+   :exploration_thread_id  ms/PositiveInt
+   :page_id                ms/PositiveInt
+   :name                   :string
+   :card_id                ::lib.schema.id/card
+   :database_id            ::lib.schema.id/database
+   :segment_id             ::lib.schema.id/segment
+   :dimension_id           :string
+   :query_type             [:or :keyword :string]
+   :display                [:or :keyword :string]
+   :visualization_settings ::exploration-query.visualization-settings
+   :dataset_query          ::exploration-query.dataset-query
+   :params                 ::exploration-query.params
+   :position               :int
+   :status                 [:or :keyword :string]
+   :error_message          :string
+   :started_at             ms/TemporalInstant
+   :finished_at            ms/TemporalInstant
+   :entity_id              ms/NanoIdString
+   :created_at             ms/TemporalInstant
+   :updated_at             ms/TemporalInstant
+   :data_access_token      ::exploration-query.data-access-token
+   :resolved_source_ids    ::exploration-query.resolved-source-ids})
+
 (mr/def ::exploration-query.update
   "An ExplorationQuery by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:exploration_thread_id  {:optional true} [:maybe ms/PositiveInt]]
-   [:page_id                {:optional true} [:maybe ms/PositiveInt]]
-   [:name                   {:optional true} [:maybe :string]]
-   [:card_id                {:optional true} [:maybe ::lib.schema.id/card]]
-   [:database_id            {:optional true} [:maybe ::lib.schema.id/database]]
-   [:segment_id             {:optional true} [:maybe ::lib.schema.id/segment]]
-   [:dimension_id           {:optional true} [:maybe :string]]
-   [:query_type             {:optional true} [:maybe [:or :keyword :string]]]
-   [:display                {:optional true} [:maybe [:or :keyword :string]]]
-   [:visualization_settings {:optional true} [:maybe ::exploration-query.visualization-settings]]
-   [:dataset_query          {:optional true} [:maybe ::exploration-query.dataset-query]]
-   [:params                 {:optional true} [:maybe ::exploration-query.params]]
-   [:position               {:optional true} [:maybe :int]]
-   [:status                 {:optional true} [:maybe [:or :keyword :string]]]
-   [:error_message          {:optional true} [:maybe :string]]
-   [:started_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:entity_id              {:optional true} [:maybe :string]]
-   [:created_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at             {:optional true} [:maybe ms/TemporalInstant]]
-   [:data_access_token      {:optional true} [:maybe ::exploration-query.data-access-token]]
-   [:resolved_source_ids    {:optional true} [:maybe ::exploration-query.resolved-source-ids]]])
+  (mu/map-of
+   exploration-query-properties
+   {:required [:id]
+    :optional [:exploration_thread_id :page_id :name :card_id :database_id :segment_id :dimension_id :query_type
+               :display :visualization_settings :dataset_query :params :position :status :error_message
+               :started_at :finished_at :entity_id :created_at :updated_at :data_access_token :resolved_source_ids]}))
 
 (mr/def ::exploration-query.create
   "What a caller gives to create an ExplorationQuery: the columns of an update without the `:id`."
-  (mut/dissoc ::exploration-query.update :id))
+  (mu/map-of
+   exploration-query-properties
+   {:optional [:exploration_thread_id :page_id :name :card_id :database_id :segment_id :dimension_id :query_type
+               :display :visualization_settings :dataset_query :params :position :status :error_message
+               :started_at :finished_at :entity_id :created_at :updated_at :data_access_token :resolved_source_ids]}))
 
 (mr/def ::exploration-query
   "An ExplorationQuery as selected from the app DB: every column of `:exploration_query`."
   ::exploration-query.update)
 
+(def ^:private exploration-thread-timeline-properties
+  "The schema of each property of an ExplorationThreadTimeline."
+  {:id                    ms/PositiveInt
+   :exploration_thread_id ms/PositiveInt
+   :timeline_id           ms/PositiveInt
+   :position              :int
+   :created_at            ms/TemporalInstant
+   :updated_at            ms/TemporalInstant})
+
 (mr/def ::exploration-thread-timeline.update
   "An ExplorationThreadTimeline by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:exploration_thread_id {:optional true} [:maybe ms/PositiveInt]]
-   [:timeline_id           {:optional true} [:maybe ms/PositiveInt]]
-   [:position              {:optional true} [:maybe :int]]
-   [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   exploration-thread-timeline-properties
+   {:required [:id]
+    :optional [:exploration_thread_id :timeline_id :position :created_at :updated_at]}))
 
 (mr/def ::exploration-thread-timeline.create
   "What a caller gives to create an ExplorationThreadTimeline: the columns of an update without the `:id`."
-  (mut/dissoc ::exploration-thread-timeline.update :id))
+  (mu/map-of
+   exploration-thread-timeline-properties
+   {:optional [:exploration_thread_id :timeline_id :position :created_at :updated_at]}))
 
 (mr/def ::exploration-thread-timeline
   "An ExplorationThreadTimeline as selected from the app DB: every column of `:exploration_thread_timeline`."

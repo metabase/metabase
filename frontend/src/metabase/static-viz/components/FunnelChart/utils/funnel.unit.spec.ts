@@ -180,4 +180,22 @@ describe("reorderData", () => {
       ["funnel step 3", 0],
     ]);
   });
+
+  it("appends steps missing from `funnel.rows` after ordered steps", () => {
+    const reorderedData = reorderData(
+      data,
+      deepMerge(settings, {
+        visualization_settings: {
+          "funnel.rows": [
+            { enabled: true, key: "funnel step 3", name: "funnel step 3" },
+            { enabled: false, key: "funnel step 2", name: "funnel step 2" },
+          ],
+        },
+      }),
+    );
+    expect(reorderedData).toEqual([
+      ["funnel step 3", 0],
+      ["funnel step 1", 100],
+    ]);
+  });
 });

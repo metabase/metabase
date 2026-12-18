@@ -1,6 +1,6 @@
 (ns metabase-enterprise.data-apps.checks-test
   "The checks on the requests through which a data app runs queries and actions: a dev preview builds on no card, and an
-  app builds only on the cards and runs only the actions in its collection."
+  app builds only on the cards in its collection, and runs only the actions in it and those it opts in to."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -56,7 +56,8 @@
 (defn- action-error
   "The error message for a data app's run of the action with `action-id`."
   [action-id]
-  (format "A data app can run only the actions in its own collection, not the action %d." action-id))
+  (format "A data app can run only the actions in its own collection or listed in its data_app.yaml, not the action %d."
+          action-id))
 
 (defn- run-query
   "The response to a data app's request to run `query` through `POST /api/dataset`, expecting `status`."
@@ -133,6 +134,21 @@
        (mt/user-http-request :crowberto :put 200 "ee/apps/birds" {:enabled false})
        (is (= "Not found." (mt/user-http-request :rasta :post 404 "dataset" as-data-app (card-query card-id))))
        (is (= "completed" (:status (run-query 202 (card-query card-id)))))))))
+
+(deftest preview-needs-superuser-test
+  (do-with-app-card!
+   (fn [card-id _collection-id]
+     (let [preview-of (fn [app-name] (assoc-in (as-app app-name) [:request-options :headers "x-metabase-data-app-dev"] "true"))
+           venues     (-> (table-query :venues) (lib/limit 1))]
+       (testing "non-superuser's preview request is checked as its app's"
+         (is (= "Not found." (mt/user-http-request :rasta :post 404 "dataset" (preview-of "no-such-app") venues)))
+         (is (= "You don't have permissions to do that."
+                (mt/user-http-request :rasta :post 403 "dataset" (preview-of "birds") venues)))
+         (group-access/add-groups! (t2/select-one :model/DataApp :slug "birds") [(:id (perms/all-users-group))])
+         (is (= (error-message :tables (mt/id :venues))
+                (mt/user-http-request :rasta :post 400 "dataset" (preview-of "birds") venues)))
+         (is (= "completed" (:status (mt/user-http-request :rasta :post 202 "dataset" (preview-of "birds")
+                                                           (card-query card-id))))))))))
 
 (deftest foreign-keys-are-followed-test
   (do-with-app-card!
@@ -527,6 +543,34 @@
               (is (= {:rows-updated 1}
                      (mt/user-http-request :crowberto :post 200 (format "action/%d/execute" elsewhere-id)
                                            {:parameters category-parameters})))))))))))
+
+(deftest action-endpoints-run-opted-in-actions-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (do-with-app-collection
+     (fn [collection-id]
+       (mt/with-temp [:model/Collection {actions-collection-id :id} {:namespace :data-actions}
+                      :model/Collection {wasps-id :id}              {:namespace :data-apps}
+                      :model/DataApp    _                           {:slug "wasps" :resource_collection_id wasps-id}]
+         (do-with-rename-action!
+          actions-collection-id
+          (fn [action-id]
+            (let [app-id   (t2/select-one-pk :model/DataApp :resource_collection_id collection-id)
+                  execute! (fn [user status options]
+                             (mt/user-http-request user :post status (format "action/%d/execute" action-id) options
+                                                   {:parameters category-parameters}))]
+              (mt/with-temp [:model/DataAppAction _ {:data_app_id app-id :action_id action-id}]
+                (testing "an app runs an action it opts in to, and its values endpoint answers"
+                  (is (= {:rows-updated 1} (execute! :crowberto 200 as-data-app)))
+                  (is (= category-parameters
+                         (mt/user-http-request :crowberto :post 200 (format "action/%d/execute/values" action-id)
+                                               as-data-app {:parameters category-parameters}))))
+                (testing "another app doesn't"
+                  (is (= (action-error action-id) (execute! :crowberto 400 (as-app "wasps")))))
+                (testing "a user who reads the app runs it only when they read the action's collection"
+                  (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
+                  (is (= "You don't have permissions to do that." (execute! :rasta 403 as-data-app)))
+                  (perms/grant-collection-read-permissions! (perms/all-users-group) actions-collection-id)
+                  (is (= {:rows-updated 1} (execute! :rasta 200 as-data-app)))))))))))))
 
 (deftest preview-runs-only-adhoc-implicit-actions-test
   (mt/with-actions-test-data-and-actions-enabled

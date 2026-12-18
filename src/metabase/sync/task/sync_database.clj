@@ -27,7 +27,8 @@
   "Sync and analyze one Database under the timeout of quick tasks, and throw what the sync throws so that Quartz records
   a failed run."
   {:saved-class "metabase.sync.task.sync_database.SyncDatabase"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [job-context]
   (let [database-id (get (qc/from-job-data job-context) "id")]
     (some-> (quick-task/run-with-timeout! #(try

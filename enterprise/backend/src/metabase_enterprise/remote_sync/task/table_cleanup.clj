@@ -39,9 +39,10 @@
   (trim-remote-sync-tasks!))
 
 (task/defjob RemoteSyncTableCleanup
-  "Clean up old records from remote_sync_task table"
-  {:saved-class "metabase_enterprise.remote_sync.task.table_cleanup.RemoteSyncTableCleanup"
-   :concurrent? false}
+  "Clean up old records from remote_sync_task table, in each remote sync worktree."
+  {:saved-class    "metabase_enterprise.remote_sync.task.table_cleanup.RemoteSyncTableCleanup"
+   :concurrent?    false
+   :worktree-scope :each}
   [_ctx]
   (trim-tables!))
 

@@ -71,6 +71,19 @@ describe("Admin Settings Routing - OSS", () => {
     );
   });
 
+  it("redirects old remote-sync route to git-sync route", async () => {
+    const { router: maybeRouter } = await setup({
+      isAdmin: true,
+      initialRoute: "/remote-sync",
+    });
+    const router = checkNotNull(maybeRouter);
+
+    expect(
+      await screen.findByText(/Manage your Metabase content in Git/i),
+    ).toBeInTheDocument();
+    expect(router.location.pathname).toBe("/admin/settings/git-sync");
+  });
+
   describe("should show an upsell on the $name route", () => {
     it.each(upsells)(
       "should show an upsell on the $name route",
@@ -90,6 +103,17 @@ describe("Admin Settings Routing - OSS", () => {
         await screen.findByText("Explore our paid plans"),
       ).toBeInTheDocument();
       expect(screen.queryByText(/Billing/)).not.toBeInTheDocument();
+    });
+
+    it("shows the authentication page on the user provisioning route", async () => {
+      await setup({
+        isAdmin: true,
+        initialRoute: "/authentication/user-provisioning",
+      });
+      expect(
+        await screen.findByText(/Sign in with Google/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("User provisioning")).not.toBeInTheDocument();
     });
 
     it.each(notFoundRoutes)(

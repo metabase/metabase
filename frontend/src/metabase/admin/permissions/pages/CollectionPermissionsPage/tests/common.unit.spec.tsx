@@ -1,11 +1,122 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { screen, within } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
+import type { CollectionPermissionsGraph, GroupInfo } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { defaultCollections, defaultPermissionsGraph, setup } from "./setup";
+
+// Three levels deep, as the toggle affects every descendant
+const THIRD_COLLECTION = createMockCollection({
+  id: 12,
+  name: "Third collection",
+  location: "/10/11/",
+  children: [],
+});
+const SECOND_COLLECTION = createMockCollection({
+  id: 11,
+  name: "Second collection",
+  location: "/10/",
+  children: [THIRD_COLLECTION],
+});
+const FIRST_COLLECTION = createMockCollection({
+  id: 10,
+  name: "First collection",
+  location: "/",
+  children: [SECOND_COLLECTION],
+});
+const NESTED_ROOT_COLLECTION = createMockCollection({
+  id: "root",
+  name: "Our analytics",
+  children: [FIRST_COLLECTION],
+});
+
+const NESTED_GROUPS: GroupInfo[] = [
+  {
+    id: 1,
+    name: "All Users",
+    member_count: 5,
+    magic_group_type: "all-internal-users",
+  },
+  { id: 2, name: "Administrators", member_count: 1, magic_group_type: "admin" },
+  { id: 3, name: "collection", member_count: 1, magic_group_type: null },
+  { id: 4, name: "data", member_count: 1, magic_group_type: null },
+  { id: 5, name: "nosql", member_count: 1, magic_group_type: null },
+  { id: 6, name: "readonly", member_count: 1, magic_group_type: null },
+];
+
+const NESTED_GROUP_VALUES = {
+  1: "none",
+  2: "write",
+  3: "write",
+  4: "none",
+  5: "none",
+  6: "read",
+} as const;
+
+const NESTED_PERMISSIONS_GRAPH: CollectionPermissionsGraph = {
+  revision: 5,
+  groups: Object.fromEntries(
+    Object.entries(NESTED_GROUP_VALUES).map(([groupId, value]) => [
+      groupId,
+      { root: value, 10: value, 11: value, 12: value },
+    ]),
+  ),
+};
+
+const setupNested = () =>
+  setup({
+    collections: [FIRST_COLLECTION],
+    rootCollection: NESTED_ROOT_COLLECTION,
+    permissionGroups: NESTED_GROUPS,
+    permissionsGraph: NESTED_PERMISSIONS_GRAPH,
+    initialRoute: `/admin/permissions/collections/${SECOND_COLLECTION.id}`,
+  });
+
+const getSidebarItems = () =>
+  screen.getAllByRole("menuitem").map((item) => item.textContent);
+
+const selectSidebarItem = async (name: string) =>
+  userEvent.click(await screen.findByRole("menuitem", { name }));
+
+const getPermissionTableRows = () =>
+  within(screen.getByTestId("permission-table"))
+    .getAllByRole("row")
+    .slice(1) // header row
+    .map((row) => [
+      within(row).getAllByRole("cell")[0].textContent,
+      within(row).getByTestId("permissions-select").textContent,
+    ]);
+
+const expectAllUsersValue = async (collectionName: string, value: string) => {
+  expect(
+    await screen.findByText(`Permissions for ${collectionName}`),
+  ).toBeInTheDocument();
+  // The rows wait for the permissions graph
+  await waitFor(() =>
+    expect(getPermissionTableRows()).toEqual([
+      ["Administrators", "Curate"],
+      ["All Users", value],
+      ["collection", "Curate"],
+      ["data", "No access"],
+      ["nosql", "No access"],
+      ["readonly", "View"],
+    ]),
+  );
+};
+
+const openAllUsersSelect = async () => {
+  const row = screen.getByRole("row", { name: /All Users/ });
+  await userEvent.click(within(row).getByTestId("permissions-select"));
+  return screen.findByRole("dialog");
+};
+
+const getOptionNames = (popover: HTMLElement) =>
+  within(popover)
+    .getAllByRole("option")
+    .map((option) => option.textContent);
 
 describe("Admin > CollectionPermissionsPage", () => {
   describe("CollectionPermissionsPage", () => {
@@ -249,8 +360,121 @@ describe("Admin > CollectionPermissionsPage", () => {
     });
   });
 
+  describe("sub-collections toggle (metabase#30494)", () => {
+    it("lists the collection tree and the options of each collection", async () => {
+      await setup({
+        collections: [FIRST_COLLECTION],
+        rootCollection: NESTED_ROOT_COLLECTION,
+        permissionGroups: NESTED_GROUPS,
+        permissionsGraph: NESTED_PERMISSIONS_GRAPH,
+      });
+
+      expect(await screen.findByText("Our analytics")).toBeInTheDocument();
+      expect(getSidebarItems()).toEqual(["Our analytics", "First collection"]);
+
+      await selectSidebarItem("First collection");
+      expect(getSidebarItems()).toEqual([
+        "Our analytics",
+        "First collection",
+        "Second collection",
+      ]);
+
+      await selectSidebarItem("Second collection");
+      await expectAllUsersValue("Second collection", "No access");
+
+      // A collection with children lists its current value, so the toggle can
+      // apply it to the children
+      expect(getOptionNames(await openAllUsersSelect())).toEqual([
+        "Curate",
+        "View",
+        "No access",
+      ]);
+
+      await selectSidebarItem("Third collection");
+      await expectAllUsersValue("Third collection", "No access");
+      expect(getOptionNames(await openAllUsersSelect())).toEqual([
+        "Curate",
+        "View",
+      ]);
+    });
+
+    it("does not propagate a change to sub-collections after the toggle is turned off", async () => {
+      await setupNested();
+      await expectAllUsersValue("Second collection", "No access");
+
+      let popover = await openAllUsersSelect();
+      await userEvent.click(within(popover).getByRole("switch"));
+      await userEvent.click(within(popover).getByText("View"));
+
+      popover = await openAllUsersSelect();
+      expect(within(popover).getByRole("switch")).toBeChecked();
+      await userEvent.click(within(popover).getByRole("switch"));
+      expect(within(popover).getByRole("switch")).not.toBeChecked();
+
+      await selectSidebarItem("Third collection");
+      await expectAllUsersValue("Third collection", "No access");
+
+      await selectSidebarItem("Second collection");
+      await expectAllUsersValue("Second collection", "View");
+    });
+
+    it("propagates a change only down to sub-collections and saves it", async () => {
+      await setupNested();
+      await expectAllUsersValue("Second collection", "No access");
+
+      let popover = await openAllUsersSelect();
+      await userEvent.click(within(popover).getByRole("switch"));
+      await userEvent.click(within(popover).getByText("View"));
+
+      await selectSidebarItem("Third collection");
+      await expectAllUsersValue("Third collection", "View");
+
+      await selectSidebarItem("First collection");
+      await expectAllUsersValue("First collection", "No access");
+
+      popover = await openAllUsersSelect();
+      expect(within(popover).getByRole("switch")).not.toBeChecked();
+      await userEvent.click(within(popover).getByText("Curate"));
+
+      await selectSidebarItem("Second collection");
+      await expectAllUsersValue("Second collection", "View");
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save changes" }),
+      );
+      const modal = await screen.findByRole("dialog", {
+        name: "Save permissions?",
+      });
+      expect(
+        within(modal).getByText("Are you sure you want to do this?"),
+      ).toBeInTheDocument();
+      await userEvent.click(within(modal).getByRole("button", { name: "Yes" }));
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Save changes" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(
+        screen.queryByText("You've made changes to permissions."),
+      ).not.toBeInTheDocument();
+      await expectAllUsersValue("Second collection", "View");
+
+      const putCall = fetchMock.callHistory.lastCall(
+        "path:/api/collection/graph",
+        { method: "PUT" },
+      );
+      expect(JSON.parse(String(putCall?.options?.body))).toEqual({
+        revision: NESTED_PERMISSIONS_GRAPH.revision,
+        groups: {
+          1: { root: "none", 10: "write", 11: "read", 12: "read" },
+        },
+      });
+    });
+  });
+
   it("hides the tenant collections tab when tenants feature is not available", async () => {
-    setup();
+    await setup();
 
     expect(
       screen.queryByRole("tab", { name: "Shared collections" }),

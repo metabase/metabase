@@ -160,7 +160,8 @@
                     (is (not @appdb-called?) "AppDB search should not be called when overridden")))))))))))
 
 (def ^:private search-context
-  {:search-string "test" :search-engine :search.engine/semantic})
+  {:search-string "test"
+   :search-engine :search.engine/semantic})
 
 (defn- with-search-engine-mocks!
   "Sets up search engine mocks for the semantic & appdb backends for testing fallback behavior.
@@ -225,7 +226,9 @@
                                                                     :metabase-search/semantic-results-before-fallback
                                                                     + cnt))
                                                            nil)]
-            (with-search-engine-mocks! [semantic-result] fallback-results
+            (with-search-engine-mocks! [semantic-result] (fn [ctx]
+                                                           (is (= :search.engine/semantic (:telemetry-engine ctx)))
+                                                           fallback-results)
               (fn []
                 (let [results (semantic.core/results search-ctx)]
                   (testing "semantic result comes first"
@@ -237,6 +240,18 @@
                     (is (= 4 (:metabase-search/semantic-fallback-results-usage @metrics)))
                     (is (= 1 (:metabase-search/semantic-fallback-triggered @metrics)))
                     (is (= 1 (:metabase-search/semantic-results-before-fallback @metrics)))))))))))))
+
+(deftest metabot-search-is-not-topped-up-test
+  (testing "a Metabot search that finds fewer results than the threshold returns only what semantic search found"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temporary-setting-values [semantic-search-min-results-threshold 3]
+        (let [semantic-result (make-card-result 1 "semantic-card" :score 0.9)]
+          (with-search-engine-mocks! [semantic-result] [(make-card-result 2 "fallback-card")]
+            (fn []
+              (is (= [semantic-result]
+                     (vec (semantic.core/results (assoc search-context :context :metabot)))))
+              (testing "other searches are still topped up"
+                (is (= 2 (count (semantic.core/results search-context))))))))))))
 
 (deftest fallback-results-zero-semantic-distance-test
   (testing "fallback results record :semantic-distance as 0 in their score breakdown, leaving other scores intact"
@@ -306,6 +321,18 @@
                     (is (= 4 (count remaining)))
                     (is (every? #(contains? (set fallback-results) %) remaining))))))))))))
 
+(deftest test-semantic-search-no-fallback-when-nothing-matches
+  (testing "a non-blank query that matches nothing in the index returns nothing, without asking the fallback engine"
+    (mt/with-premium-features #{:semantic-search}
+      (let [fallback-called? (atom false)]
+        (with-search-engine-mocks! {:results [] :raw-count 0}
+          (fn [_ctx]
+            (reset! fallback-called? true)
+            [(make-card-result 1 "fallback-card-1")])
+          (fn []
+            (is (empty? (semantic.core/results search-context)))
+            (is (not @fallback-called?))))))))
+
 (deftest test-semantic-search-fallback-empty-or-nil-search-string
   (testing "fallback to backup search engine if :search-string is empty or nil"
     (mt/with-premium-features #{:semantic-search}
@@ -322,21 +349,55 @@
                 (is (= fallback-results results))))))))))
 
 (deftest test-semantic-search-error-fallback
-  (testing "semantic search falls back to appdb when it throws an error"
+  (testing "a failed semantic search records both engine attempts and returns the keyword results"
     (mt/with-premium-features #{:semantic-search}
       (let [fallback-results [(make-card-result 1 "fallback-card-1")
                               (make-card-result 2 "fallback-card-2")]
-            search-ctx       search-context
+            engines          (atom [])
             metrics          (atom {})]
-        (with-redefs [semantic.pgvector-api/query (fn [& _]
-                                                    (throw (ex-info "Semantic search unavailable" {})))
-                      search.engine/results       (fn [ctx]
-                                                    (case (:search-engine ctx)
-                                                      :search.engine/semantic (semantic.core/results ctx)
-                                                      fallback-results))
-                      analytics/inc!              (fn [metric & _args]
-                                                    (swap! metrics update metric (fnil inc 0)))]
-          (let [results (semantic.core/results search-ctx)]
+        (mt/with-dynamic-fn-redefs
+          [semantic.pgvector-api/query          (fn [& _] (throw (ex-info "Semantic search unavailable" {})))
+           search.engine/fallback-engine        (constantly :search.engine/in-place)
+           search.db/in-place-search-reducible  (fn [ctx]
+                                                  (is (= :search.engine/semantic (:telemetry-engine ctx)))
+                                                  fallback-results)
+           analytics/inc!                       (fn [metric & _] (swap! metrics update metric (fnil inc 0)))]
+          (let [results (search.engine/results (assoc search-context :on-engine #(swap! engines conj %)))]
+            (is (= [:search.engine/semantic :search.engine/in-place] @engines))
             (is (= fallback-results results))
             (is (= 1 (:metabase-search/semantic-error-fallback @metrics))
                 "Should increment semantic-error-fallback metric on error")))))))
+
+(deftest model-counts-include-fallback-results-test
+  (testing "the type filter counts the semantic results and the fallback results that top them up, like the search"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temporary-setting-values [search.settings/search-engine           "semantic"
+                                         semantic-search-min-results-threshold 5]
+        (with-open [_ (semantic.tu/open-temp-index!)]
+          (mt/with-temp [:model/Card      {card-1 :id} {:name "Counted card one"}
+                         :model/Card      {card-2 :id} {:name "Counted card two"}
+                         :model/Dashboard {dash-id :id} {:name "Counted dashboard"}]
+            (let [row (fn [model id] {:id id :name (str model id) :model model :collection_id nil :score 0})]
+              (mt/with-dynamic-fn-redefs [semantic.embedding/get-configured-model (constantly semantic.tu/mock-embedding-model)
+                                          semantic.pgvector-api/query             (fn [& _]
+                                                                                    {:results   [(row "card" card-1)]
+                                                                                     :raw-count 1})
+                                          appdb/results                           (fn [_]
+                                                                                    [(row "card" card-1)
+                                                                                     (row "card" card-2)
+                                                                                     (row "dashboard" dash-id)])]
+                (let [search  (mt/user-http-request :crowberto :get 200 "search" :q "counted" :include_model_counts true)
+                      ;; `calculate_available_models` must not swap in the types query, which ignores the search text here.
+                      filter* (mt/user-http-request :crowberto :get 200 "search" :q "counted" :context "type-filter"
+                                                    :calculate_available_models true)]
+                  (is (=? {:engine       "search.engine/semantic"
+                           :model_counts {:card 2 :dashboard 1}
+                           :total        3}
+                          search))
+                  (is (= (frequencies (map :model (:data search)))
+                         (update-keys (:model_counts search) name)))
+                  (is (=? {:data             []
+                           :total            3
+                           :model_counts     {:card 2 :dashboard 1}
+                           :available_models #(= #{"card" "dashboard"} (set %))}
+                          filter*)))))))))))

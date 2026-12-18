@@ -20,6 +20,8 @@ import { getDataSourceParts } from "./utils";
 const MULTI_SCHEMA_DB_ID = 2;
 const MULTI_SCHEMA_TABLE1_ID = 100;
 const MULTI_SCHEMA_TABLE2_ID = 101;
+const MONGO_DB_ID = 3;
+const MONGO_TABLE_ID = 200;
 
 function getMetadata() {
   return createMockMetadata({
@@ -40,6 +42,19 @@ function getMetadata() {
           }),
         ],
       }),
+      createMockDatabase({
+        id: MONGO_DB_ID,
+        engine: "mongo",
+        features: ["native-requires-specified-collection"],
+        tables: [
+          createMockTable({
+            id: MONGO_TABLE_ID,
+            db_id: MONGO_DB_ID,
+            name: "orders",
+            display_name: "Orders",
+          }),
+        ],
+      }),
     ],
   });
 }
@@ -54,6 +69,21 @@ const createMockQuestion = (opts?: Partial<Card>) => {
       ),
       ...opts,
     }),
+    metadata,
+  );
+};
+
+const createMockMongoQuestion = (collection: string) => {
+  const metadata = getMetadata();
+  const query = Lib.withNativeExtras(
+    Lib.createTestNativeQuery(
+      createMetadataProvider({ databaseId: MONGO_DB_ID, metadata }),
+      { query: "[]" },
+    ),
+    { collection },
+  );
+  return new Question(
+    createMockCard({ dataset_query: Lib.toJsQuery(query) }),
     metadata,
   );
 };
@@ -103,5 +133,30 @@ describe("getDataSourceParts", () => {
       model: "database",
     });
     expect(isValidElement(partsArray[1])).toBe(true);
+  });
+
+  it("returns collection table display name with link for mongo native question", () => {
+    const parts = getDataSourceParts({
+      question: createMockMongoQuestion("orders"),
+      subHead: true,
+      formatTableAsComponent: false,
+    });
+    expect(parts).toEqual([
+      {
+        name: "Orders",
+        href: expect.stringMatching(/^\/question#[a-zA-Z0-9]{50}/),
+      },
+    ]);
+  });
+
+  it("returns database part for mongo native question with unknown collection", () => {
+    const parts = getDataSourceParts({
+      question: createMockMongoQuestion("missing"),
+      subHead: true,
+      formatTableAsComponent: false,
+    });
+    expect(parts).toEqual([
+      expect.objectContaining({ name: "Database", model: "database" }),
+    ]);
   });
 });

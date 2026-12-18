@@ -1,6 +1,7 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+import type { Action, ThunkDispatch } from "@reduxjs/toolkit";
 import _ from "underscore";
 
+import { cardApi } from "metabase/api";
 import { getVariableTemplateTags } from "metabase/querying/native";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
@@ -9,6 +10,7 @@ import type {
   Dispatch,
   GetState,
   QueryBuilderMode,
+  State,
 } from "metabase/redux/store";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -66,8 +68,10 @@ function shouldTemplateTagEditorBeVisible({
 }
 
 export type UpdateQuestionOpts = {
+  isInPlaceColumnChange?: boolean;
   run?: boolean;
   shouldUpdateUrl?: boolean;
+  replaceState?: boolean;
   shouldStartAdHocQuestion?: boolean;
 };
 
@@ -78,8 +82,10 @@ export const updateQuestion = (
   newQuestion: Question,
   {
     run = false,
+    isInPlaceColumnChange,
     shouldStartAdHocQuestion = true,
     shouldUpdateUrl = false,
+    replaceState,
   }: UpdateQuestionOpts = {},
 ) => {
   return async (dispatch: Dispatch, getState: GetState) => {
@@ -89,6 +95,7 @@ export const updateQuestion = (
     newQuestion = getAdHocQuestionWithVizSettings({
       question: newQuestion,
       currentQuestion,
+      isInPlaceColumnChange,
       onCloseQuestionInfo: () => dispatch(onCloseQuestionInfo()),
       shouldStartAdHocQuestion:
         shouldStartAdHocQuestion && queryBuilderMode !== "dataset",
@@ -146,7 +153,7 @@ export const updateQuestion = (
     });
 
     if (shouldUpdateUrl) {
-      dispatch(updateUrl(null, { dirty: true }));
+      dispatch(updateUrl(null, { dirty: true, replaceState }));
     }
 
     const isCurrentQuestionNative =
@@ -192,20 +199,40 @@ export const updateQuestion = (
 export const SET_ARCHIVED_QUESTION = "metabase/question/SET_ARCHIVED_QUESTION";
 export const setArchivedQuestion = createThunkAction(
   SET_ARCHIVED_QUESTION,
-  function (question, archived = true) {
-    return async function (dispatch) {
+  function (question: Question, archived: boolean = true) {
+    return async function (dispatch: ThunkDispatch<State, unknown, Action>) {
+      const card = await dispatch(
+        cardApi.endpoints.getCard.initiate(
+          { id: question.id() },
+          { forceRefetch: true, subscribe: false },
+        ),
+      ).unwrap();
       await dispatch(
-        updateQuestion(question.setArchived(archived), {
-          shouldUpdateUrl: false,
-          shouldStartAdHocQuestion: false,
-          // results can change after entering/leaving the trash
-          // due to references to questions in the trash or, so rerun after change
-          run: true,
-        }),
+        updateQuestion(
+          question.setCard({
+            ...question.card(),
+            archived,
+            can_write: card.can_write,
+            can_restore: card.can_restore,
+            can_delete: card.can_delete,
+          }),
+          {
+            shouldUpdateUrl: false,
+            shouldStartAdHocQuestion: false,
+            // results can change after entering/leaving the trash
+            // due to references to questions in the trash or, so rerun after change
+            run: true,
+          },
+        ),
       );
 
       if (archived) {
-        dispatch(setUIControls({ isNativeEditorOpen: false }));
+        dispatch(
+          setUIControls({
+            isNativeEditorOpen: false,
+            isShowingSummarySidebar: false,
+          }),
+        );
       }
     };
   },

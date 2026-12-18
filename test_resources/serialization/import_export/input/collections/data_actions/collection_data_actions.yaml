@@ -1,0 +1,6 @@
+name: Collection data actions
+entity_id: dataactions_000000000
+slug: collection_data_actions
+namespace: data-actions
+serdes/meta:
+- model: Collection

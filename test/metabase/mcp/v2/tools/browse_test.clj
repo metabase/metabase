@@ -978,6 +978,21 @@
             (is (re-find #"continue with `offset: 2`\." line))
             (is (not (str/includes? line "narrow with \"search\"")))))))))
 
+(deftest list-tables-detailed-format-shows-hidden-tables-test
+  (testing "detailed list_tables with include_hidden tells hidden tables apart"
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table    _ {:db_id db-id :schema "public" :name "shown" :data_layer :internal}
+                   :model/Table    _ {:db_id db-id :schema "public" :name "concealed" :data_layer :hidden}]
+      (mt/with-full-data-perms-for-all-users!
+        (mt/with-test-user :rasta
+          (let [[envelope] (call! {:action          "list_tables" :database_id db-id :schema "public"
+                                   :include_hidden  true          :response_format "detailed"})]
+            (is (= {"shown" "internal" "concealed" "hidden"}
+                   (into {} (map (juxt :name :data_layer)) (:data envelope))))))))
+    (testing "catalog names data_layer, not removed visibility_type"
+      (is (some #{"data_layer"} (projections/catalog :table)))
+      (is (not-any? #{"visibility_type"} (projections/catalog :table))))))
+
 (deftest list-models-test
   (testing "GHY-4138: list_models returns the database's models and nothing else"
     (mt/with-temp [:model/Database   {db-id :id} {}

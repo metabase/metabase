@@ -3,6 +3,7 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { canAccessDataModel, useUserKeyValue } from "metabase/current-user";
 import {
   PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
   PLUGIN_DEPENDENCIES,
   PLUGIN_LIBRARY,
   PLUGIN_REMOTE_SYNC,
@@ -112,7 +113,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           <Route path="guide" element={<GuidePage />} />
           <Route path="data" element={<CanAccessDataModel />}>
             <Route lazy={dataSectionLayout}>
-              {getDataStudioMetadataRoutes(IsAdmin)}
+              {getDataStudioMetadataRoutes()}
             </Route>
           </Route>
           <Route path="transforms" lazy={transformsSectionLayout}>
@@ -120,6 +121,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           </Route>
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
+          {PLUGIN_DATA_TESTING.getDataStudioTestFixtureRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
           {PLUGIN_DATA_APPS.isEnabled ? (
             PLUGIN_DATA_APPS.getDataStudioRoutes(IsAdmin)
@@ -130,7 +132,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           )}
           {getDataStudioSettingsRoutes()}
           {PLUGIN_LIBRARY.isEnabled ? (
-            PLUGIN_LIBRARY.getDataStudioLibraryRoutes(IsAdmin)
+            PLUGIN_LIBRARY.getDataStudioLibraryRoutes()
           ) : (
             <Route path="library" lazy={libraryUpsellPage} />
           )}
