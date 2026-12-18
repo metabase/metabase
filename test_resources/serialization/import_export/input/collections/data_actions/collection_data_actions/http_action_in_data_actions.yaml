@@ -1,0 +1,22 @@
+collection_id: dataactions_000000000
+description: An HTTP action in a data actions folder
+entity_id: action_00000000000013
+http_action:
+  parameters:
+  - slug: query
+    type: string
+  request:
+    method: GET
+    path: /deals
+    query:
+      q: '{{params.query}}'
+  response:
+    result:
+      deals:
+        path: data
+        type: json
+  service: service_0000000000001
+name: http_action_in_data_actions
+type: http_action
+serdes/meta:
+- model: Action

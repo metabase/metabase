@@ -1,0 +1,10 @@
+entity_id: denormalized_00000105
+http_action:
+  request:
+    method: GET
+    path: /deals
+  service: denormalized_00000104
+name: http_action_nils_and_unknown_keys
+type: http_action
+serdes/meta:
+- model: Action

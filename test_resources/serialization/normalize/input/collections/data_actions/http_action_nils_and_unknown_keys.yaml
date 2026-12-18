@@ -1,0 +1,15 @@
+name: http_action_nils_and_unknown_keys
+type: http_action
+entity_id: denormalized_00000105
+archived: null
+description: null
+http_action:
+  service: denormalized_00000104
+  request:
+    method: GET
+    path: /deals
+query: []
+implicit: []
+unexpected: true
+serdes/meta:
+- model: Action

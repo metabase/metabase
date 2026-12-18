@@ -1,0 +1,28 @@
+description: An HTTP action of the corpus service
+entity_id: action_00000000000012
+http_action:
+  parameters:
+  - required: true
+    slug: deal_id
+    type: integer
+  - default: normal
+    slug: priority
+    type: enum
+    values:
+    - low
+    - normal
+  request:
+    body:
+      content:
+        priority: '{{params.priority}}'
+      type: json
+    method: POST
+    path: /deals/{{params.deal_id}}
+  response:
+    result:
+      status: string
+  service: service_0000000000001
+name: http_action_in_data_actions_root
+type: http_action
+serdes/meta:
+- model: Action

@@ -7,6 +7,7 @@
    [metabase.actions.events]
    [metabase.actions.execution]
    [metabase.actions.hierarchy]
+   [metabase.actions.http-action]
    [metabase.actions.models]
    [metabase.actions.row-actions]
    [metabase.actions.scope]
@@ -50,6 +51,10 @@
   violate-unique-constraint]
  [metabase.actions.hierarchy
   derive!]
+ [metabase.actions.http-action
+  check-enabled
+  errors-summary
+  http-type?]
  [metabase.actions.execution
   execute-action!
   execute-dashcard!

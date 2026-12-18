@@ -1,6 +1,7 @@
 (ns metabase-enterprise.http-request.render
-  "The request template an HTTP action runs, filled in from a context, in a single pass: each value goes in as data,
-  encoded for its position, and is never parsed again. Also what a save refuses in a template."
+  "The request template an HTTP action runs, its own merged with its service's, filled in from a context, in a single
+  pass: each value goes in as data, encoded for its position, and is never parsed again. Also what a save refuses in a
+  template."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -421,9 +422,10 @@
       (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type)))))))
 
 (mu/defn render-request
-  "`request-template`, the request an HTTP action runs, filled in from `ctx`, the values by namespace and name, as
-  `{:method :url :headers :body-bytes :content-type :secret-names}`. Throws a 400 `invalid-parameters` for what it
-  can't render or send, and a 400 `not-configured` for a variable or secret `ctx` lacks."
+  "`request-template`, the request an HTTP action runs, its own merged with its service's, filled in from `ctx`, the
+  values by namespace and name, as `{:method :url :headers :body-bytes :content-type :secret-names}`. Throws a 400
+  `invalid-parameters` for what it can't render or send, and a 400 `not-configured` for a variable or secret `ctx`
+  lacks."
   [{:keys [method url headers query body] :as request-template} :- ::http-request.schema/request-template
    ctx                                                          :- ::http-request.schema/render-context]
   (let [body-type (body-type-key body)]

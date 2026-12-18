@@ -101,9 +101,9 @@
                   (constantly false)]]])
 
 (mr/def ::request-template
-  "The request an HTTP action runs: its method and URL, and its optional headers, query, body, timeout in milliseconds
-  and whether it sends the user's identity. The `url`, header and query values, and the strings of the body are
-  templates, which the renderer fills in."
+  "The request an HTTP action runs, its own merged with its service's: its method and URL, and its optional headers,
+  query, body, timeout in milliseconds and whether it sends the user's identity. The `url`, header and query values,
+  and the strings of the body are templates, which the renderer fills in."
   [:map {:closed true}
    [:method        [:enum "GET" "POST" "PUT" "PATCH" "DELETE"]]
    [:url           ms/NonBlankString]
