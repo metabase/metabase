@@ -375,11 +375,6 @@
   (u/prog1 (mdb/insert-returning-instances! :model/NotificationRecipient recipients)
     (change-log/log-changes! :model/NotificationRecipient :insert <>)))
 
-(mu/defn recipient
-  "The NotificationRecipient with `recipient-id`, or nil."
-  [recipient-id :- ms/PositiveInt]
-  (t2/select-one :model/NotificationRecipient :id recipient-id))
-
 (mu/defn delete-handlers!
   "Delete the NotificationHandlers with `handler-ids` with their NotificationRecipients, returning the number of
   NotificationHandlers deleted."

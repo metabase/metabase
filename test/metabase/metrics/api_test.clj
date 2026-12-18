@@ -526,7 +526,8 @@
         ;; A curated dimension whose column is gone, so that the read has a status to report.
         (metrics.tu/orphan-first-dimension! metric-id)
         (t2/update! :model/Card :id metric-id {:updated_at #t "2000-01-01T00:00:00Z"})
-        (let [row    #(t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings :updated_at]
+        (let [row    #(t2/query-one {:select [:curated_dimensions :dimensions_for_downgrade
+                                              :dimension_mappings_for_downgrade :updated_at]
                                      :from   [(t2/table-name :model/Card)]
                                      :where  [:= :id metric-id]})
               before (row)]
@@ -534,38 +535,6 @@
                  (-> (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id) :include-orphaned true)
                      :dimensions first :status)))
           (is (= before (row))))))))
-
-(deftest get-unconverted-metric-writes-nothing-test
-  (testing "reading a metric that stores its dimension list in the earlier format writes nothing to it"
-    (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query (metrics.tu/count-metric-query :orders)}]
-      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-every-reachable-dimension! metric-id)
-            ;; The column of TOTAL exists, so a read that refreshes the stored status has something to write.
-            stale-dimensions (mapv #(cond-> % (= "TOTAL" (:name %)) (assoc :status :status/orphaned)) dimensions)
-            reset-row!       #(t2/update! :model/Card :id metric-id {:dimensions         stale-dimensions
-                                                                     :dimension_mappings dimension_mappings
-                                                                     :updated_at         #t "2000-01-01T00:00:00Z"})
-            row              #(t2/query-one {:select [:curated_dimensions :dimensions :dimension_mappings :updated_at]
-                                             :from   [(t2/table-name :model/Card)]
-                                             :where  [:= :id metric-id]})]
-        (doseq [[reader read!] [["GET /api/metric/:id"
-                                 #(mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))]
-                                ["GET /api/metric/:id with include-orphaned"
-                                 #(mt/user-http-request :crowberto :get 200 (str "metric/" metric-id)
-                                                        :include-orphaned true)]
-                                ["GET /api/metric/:id/dimension"
-                                 #(mt/user-http-request :crowberto :get 200 (str "metric/" metric-id "/dimension")
-                                                        :with-addable true)]]]
-          (testing reader
-            (reset-row!)
-            (let [before (row)]
-              (testing "premise: the row stores a stale status and no curated list"
-                (is (nil? (:curated_dimensions before)))
-                (is (= #{:status/orphaned}
-                       (into #{}
-                             (comp (filter (comp #{"TOTAL"} :name)) (map :status))
-                             (t2/select-one-fn :dimensions :model/Card :id metric-id)))))
-              (read!)
-              (is (= before (row))))))))))
 
 (deftest remove-metric-dimension-changes-updated-at-test
   (testing "POST /api/metric/:id/dimension/remove changes updated_at of metric"

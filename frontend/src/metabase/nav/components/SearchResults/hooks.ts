@@ -41,6 +41,7 @@ export function useDebouncedSearch({
   return {
     results: response?.data ?? [],
     total: response?.total ?? 0,
+    isTotalCapped: response?.total_capped ?? false,
     isLoading: isLoading || searchText !== debouncedSearchText,
   };
 }

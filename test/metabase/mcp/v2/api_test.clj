@@ -1553,6 +1553,32 @@
                (is (str/includes? (get-in response [:headers "WWW-Authenticate"] "")
                                   "error=\"invalid_token\""))))))))))
 
+(deftest removed-agent-api-scopes-reach-nothing-test
+  (testing "BOT-2656: a stored OAuth client or token can still hold a scope that an endpoint of the Agent API declared.
+            The API was removed in 0.67. No REST endpoint declares one of these scopes and the MCP surface accepts
+            none, so such a scope gives no access.
+            These names are never used again for a new scope: a stored token that still holds the name would get the
+            access of the new scope without a new consent. If this test fails, give the new scope another name."
+    (require 'metabase.api-routes.routes)
+    (when config/ee-available?
+      (require 'metabase-enterprise.api-routes.routes))
+    (let [endpoint-scopes (into (sorted-set)
+                                (for [nmspace            (all-ns)
+                                      [_ {:keys [form]}] (api.macros/ns-routes nmspace)
+                                      :let               [scope (get-in form [:metadata :scope])]
+                                      :when              (string? scope)]
+                                  scope))]
+      (is (seq endpoint-scopes))
+      (doseq [scope ["agent:collection:create" "agent:dashboard:create" "agent:dashboard:update" "agent:metric:create"
+                     "agent:metric:update" "agent:query" "agent:query:construct" "agent:query:execute"
+                     "agent:question:create" "agent:question:execute" "agent:question:update" "agent:resource:read"
+                     "agent:search" "agent:sql:construct" "agent:sql:execute"]]
+        (testing scope
+          (is (= [] (filterv #(api-scope/scope-matches? #{scope} %) endpoint-scopes))
+              "no REST endpoint declares a scope this one satisfies")
+          (is (not (contains? v2.tu/all-scopes scope))
+              "the MCP surface does not accept it"))))))
+
 (deftest baseline-token-reads-the-fields-catalog-test
   (testing "GHY-4543, GHY-4939: the locked baseline carries agent:content:read, so a client that unticked everything
             else still reads the fields catalog without stepping up"

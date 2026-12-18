@@ -1,0 +1,23 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- MISSING_306
+hash_key: text
+human_readable_values:
+- Value 0
+- Value 1
+- Value 2
+- Value 3
+- Value 4
+- Value 5
+type: full
+values:
+- text
+- 1
+- 1.5
+- false
+- true
+- 00000000-0000-4000-8000-000000000001
+serdes/meta:
+- model: FieldValues

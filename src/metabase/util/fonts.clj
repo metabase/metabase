@@ -7,8 +7,7 @@
    [metabase.util.files :as u.files]
    [metabase.util.json :as json])
   (:import
-   (java.net URI URL)
-   (java.nio.file FileSystem Path)
+   (java.nio.file Path)
    (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
@@ -79,30 +78,15 @@
                 (mapv #(str (.getFileName ^Path %)) (u.files/files-seq family-path))]))
         (u.files/files-seq dir-path)))
 
-(defn- jar-holding
-  "Filesystem path of the jar a `jar:file:/...app.jar!/...` resource lives in, or nil for a real file."
-  ^String [^URL url]
-  (let [path (.getFile url)]
-    (when-let [separator (str/index-of path "!/")]
-      (u.files/code-location->path (URI. (subs path 0 separator))))))
-
 (defn- read-emitted-filenames
   "Filenames under `resource-dir`, as a map of family directory to the names of the files in it."
   [resource-dir]
-  (when-let [url (io/resource resource-dir)]
-    (if-let [jar (jar-holding url)]
-      ;; Open the jar through a Path rather than the jar: URL. The URL route goes through NIO's
-      ;; URI-keyed cache, which hands every caller one shared filesystem, so closing it here would
-      ;; close it under anything else reading the same jar. [[u.files/nio-fs]] gives this its own.
-      (with-open [^FileSystem fs (u.files/nio-fs jar)]
-        (filenames-by-directory (.getPath fs (str "/" resource-dir) (u/varargs String))))
-      (u.files/with-open-path-to-resource [dir-path resource-dir]
-        (filenames-by-directory dir-path)))))
+  (when (io/resource resource-dir)
+    (u.files/with-open-path-to-resource [dir-path resource-dir]
+      (filenames-by-directory dir-path))))
 
 (def ^:private emitted-filenames
-  "Read once, behind a delay. NIO keys jar filesystems by URI and hands every caller the same
-  instance, so two threads listing this directory at once would have the first close it while the
-  second is still reading. A delay lets exactly one thread do the read, and the rest wait for it."
+  "Read once, behind a delay: one thread lists the directory, and the rest wait for it."
   (delay (read-emitted-filenames bundled-fonts-resource)))
 
 (def ^:private unicode-ranges-resource
