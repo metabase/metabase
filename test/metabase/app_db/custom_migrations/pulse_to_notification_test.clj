@@ -115,7 +115,7 @@
 
 (defn- create-pulse!
   [pulse pulse-cards pcs+recipients]
-  (let [pulse-id (t2/insert-returning-pk! :pulse (assoc (add-timestamp pulse) :entity_id (u/generate-nano-id)))]
+  (let [pulse-id (t2/insert-returning-pk! :pulse (assoc (add-timestamp pulse) :entity_id (u/generate-nano-id) :worktree_id (mdb/worktree-id)))]
     (t2/insert! :pulse_card (map #(assoc % :pulse_id pulse-id :entity_id (u/generate-nano-id)) pulse-cards))
     (doseq [pcr pcs+recipients]
       (let [pc    (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp)
