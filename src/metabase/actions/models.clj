@@ -140,7 +140,8 @@
 
 (defn- check-http-action-collection
   "Throws a 400 unless `action`, when it is an HTTP action, is in the data actions namespace: in a data actions
-  Collection or, with no `collection`, in its root."
+  Collection or, with no `collection`, in its root. A data app runs one that it lists in `allowed_actions`, which takes
+  data actions alone."
   [action collection]
   (when (and (actions.http-action/http-type? action)
              (some? collection)
@@ -316,6 +317,17 @@
                           (model-less-root? action)               @root-readable
                           :else                                   (contains? readable (:collection_id action)))]
           (vary-meta action assoc :can_read (boolean readable?)))))))
+
+(mu/defn actions-in-readable-collections :- [:sequential :map]
+  "The `actions` whose Collection the current user reads as content, a nil `:collection_id` naming the data actions
+  root."
+  [actions :- [:sequential [:map [:collection_id [:maybe ms/PositiveInt]]]]]
+  (if (empty? actions)
+    []
+    (let [readable (collection/content-readable-collection-ids (distinct (map :collection_id actions))
+                                                               {:root-namespace collection/data-actions-ns
+                                                                :audit-rules?   false})]
+      (filterv #(contains? readable (:collection_id %)) actions))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Action :can_write]
   "Whether the current user writes each of `actions`: a superuser, writing its Collection's content, or, for an Action
