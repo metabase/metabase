@@ -5,11 +5,6 @@ import { Api } from "./api";
 import { provideSearchItemListTags } from "./tags";
 import { handleQueryFulfilled } from "./utils/lifecycle";
 
-// A remote sync worktree whose search index is not built yet answers 503 until
-// it is. The client's default retries would keep a search waiting for about
-// 17 minutes; these ride out a brief outage, about 7 seconds.
-const SEARCH_MAX_RETRIES = 3;
-
 export const searchApi = Api.injectEndpoints({
   endpoints: (builder) => ({
     search: builder.query<SearchResponse, SearchRequest>({
@@ -18,7 +13,9 @@ export const searchApi = Api.injectEndpoints({
         url: "/api/search",
         params,
       }),
-      extraOptions: { maxRetries: SEARCH_MAX_RETRIES },
+      // A remote sync worktree answers 503 until its search index is built, and
+      // the client's retries of a 503 would keep a search waiting for minutes.
+      extraOptions: { retry: false },
       providesTags: (response, error, { models }) =>
         provideSearchItemListTags(response?.data ?? [], models),
       onQueryStarted: (args, { queryFulfilled, requestId }) => {

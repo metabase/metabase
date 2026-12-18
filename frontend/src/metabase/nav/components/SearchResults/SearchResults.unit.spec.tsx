@@ -55,7 +55,7 @@ const setup = async ({
   setupUserRecipientsEndpoint({ users: [createMockUser()] });
   setupSearchEndpoints(searchResults);
   if (searchErrorMessage !== undefined) {
-    setupSearchErrorEndpoint({ status: 500, message: searchErrorMessage });
+    setupSearchErrorEndpoint({ message: searchErrorMessage });
   }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection()],

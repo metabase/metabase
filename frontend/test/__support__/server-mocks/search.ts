@@ -132,11 +132,7 @@ export function setupSearchErrorEndpoint({
 } = {}) {
   const name = "search";
   fetchMock.removeRoute(name);
-  fetchMock.get(
-    "path:/api/search",
-    message === undefined ? { status } : { status, body: message },
-    { name },
-  );
+  fetchMock.get("path:/api/search", { status, body: message }, { name });
 }
 
 export function setupEmbeddingDataPickerDecisionEndpoints(

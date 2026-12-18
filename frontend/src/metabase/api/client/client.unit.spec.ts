@@ -244,30 +244,6 @@ describe("api", () => {
       ).rejects.toMatchObject({ name: "AbortError" });
     });
 
-    it("retries a 503 at most maxRetries times", async () => {
-      jest.useFakeTimers();
-      try {
-        fetchMock.get("path:/api/card/1/query", { status: 503, body: {} });
-
-        const promise = apiInstance
-          .request({
-            method: "GET",
-            url: "/api/card/:cardId/query",
-            params: { cardId: 1 },
-            retry: true,
-            maxRetries: 2,
-          })
-          .catch((error: unknown) => error);
-
-        await jest.runAllTimersAsync();
-
-        expect(await promise).toMatchObject({ status: 503 });
-        expect(fetchMock.callHistory.calls()).toHaveLength(3);
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
     // The retry path surfaces the signal's AbortError when a backoff is cut
     // short via `signal.throwIfAborted()`, which the client lets propagate
     // unchanged — same standard web shape as a mid-fetch abort.

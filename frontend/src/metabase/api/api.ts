@@ -56,7 +56,6 @@ function stripRtkCacheKey<T extends { params?: unknown; body?: unknown }>(
 }
 
 type ApiRequestArgs = Parameters<typeof api.request>[0];
-type BaseQueryExtraOptions = Pick<ApiRequestArgs, "retry" | "maxRetries">;
 type BaseQueryArgs =
   | string
   | (Omit<ApiRequestArgs, "method" | "params" | "url"> & {
@@ -69,12 +68,11 @@ type BaseQueryArgs =
 // abort signal off the query lifecycle context and turn the client's
 // resolve/throw into RTK's `{ data } | { error }` shape. All request-shaping and
 // validation lives in the client itself.
-export const baseQuery: BaseQueryFn<
-  BaseQueryArgs,
-  unknown,
-  unknown,
-  BaseQueryExtraOptions
-> = async (args, ctx, extraOptions) => {
+export const baseQuery: BaseQueryFn<BaseQueryArgs, unknown, unknown> = async (
+  args,
+  ctx,
+  extraOptions,
+) => {
   const requestArgs = stripRtkCacheKey(
     typeof args === "string" ? { url: args } : args,
   );
