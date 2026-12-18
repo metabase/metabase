@@ -464,6 +464,18 @@
   concurrently."
   10)
 
+(defn- remove-native-models-without-metadata
+  "`ranked-lists` with the native model hits that have no stored result metadata removed: their columns are unknown.
+  One batched app-DB query covers all the lists."
+  [ranked-lists]
+  (let [model-ids (into #{} (comp cat (filter #(= "dataset" (:model %))) (map :id)) ranked-lists)
+        dead-ids  (when (seq model-ids)
+                    (metabot.db/native-model-ids-without-result-metadata model-ids))
+        dead?     #(and (= "dataset" (:model %)) (contains? dead-ids (:id %)))]
+    (if (seq dead-ids)
+      (mapv #(remove dead? %) ranked-lists)
+      ranked-lists)))
+
 (defn search
   "Search for data sources (tables, models, cards, dashboards, metrics, measures, segments, transforms) in Metabase.
   Abstracted from the API endpoint logic.
@@ -475,6 +487,8 @@
   `partial-results?` keeps the other queries' results when a query's search fails, unless every
   search failed; without it, any failure fails the call.
   `vector-selection` overrides the configured vector selection rule for this caller.
+  `skip-native-models-without-metadata?` drops native models with no stored result metadata before the fused
+  ranking is paged and counted.
 
   Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
   fused ranking is paginated (`offset`/`limit`) exactly once (`search-results`) — so paging a
@@ -485,7 +499,7 @@
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
            created-by archived collection-id offset filters-only? partial-results? vector-selection debug?
-           telemetry-caller]}]
+           telemetry-caller skip-native-models-without-metadata?]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -623,6 +637,9 @@
         strong-ids      (into #{} (map search-result-id) strong)
         ;; A hit strong for another query is left out before fusing, so it takes no place in the weak ranking.
         weak            (fuse #(and (:weak_match %) (not (strong-ids (search-result-id %)))))
+        ;; Filter before paging and counting, so a page still fills and `:total` counts only hits that are kept.
+        [strong weak]   (cond-> [strong weak]
+                          skip-native-models-without-metadata? remove-native-models-without-metadata)
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
@@ -1127,9 +1144,11 @@
 
 (def document-search-tool
   "The `search` tool of the document profile. It finds metrics and models in the Metabot's collection, or
-  in the whole instance when the Metabot has no collection."
+  in the whole instance when the Metabot has no collection. It leaves out native models with no stored result
+  metadata, because their columns are unknown."
   (->SearchTool
    (str "Find the metrics and models to chart, by topic. Results are ranked by relevance. Read the columns of a hit "
         "with `read_resource` on its `uri`, then chart it.")
-   document-search-schema document-entity-types {:profile-id "document-generate-content"}
+   document-search-schema document-entity-types {:profile-id                           "document-generate-content"
+                                                 :skip-native-models-without-metadata? true}
    instructions/document-search-result-instructions))

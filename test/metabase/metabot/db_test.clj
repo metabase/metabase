@@ -109,3 +109,38 @@
     (is (= single (partition-reads)))
     (is (< (t2/with-call-count [calls] (read-all) (calls))
            (t2/with-call-count [calls] (partition-reads) (calls))))))
+
+(deftest native-model-ids-without-result-metadata-test
+  (testing "returns the native models whose stored result metadata is NULL, the text [] or the text null"
+    ;; Reached through `requiring-resolve`, so this namespace also compiles where the function does not exist.
+    (let [ids-without-metadata (requiring-resolve 'metabase.metabot.db/native-model-ids-without-result-metadata)
+          native               (lib/native-query (mt/metadata-provider) "SELECT 42 AS QUOKKA")
+          card                 (fn [card-type query result-metadata]
+                                 {:type            card-type
+                                  :database_id     (mt/id)
+                                  :dataset_query   query
+                                  :result_metadata result-metadata})
+          metadata             [{:name "QUOKKA" :display_name "QUOKKA" :base_type :type/Integer}]
+          mp                   (mt/metadata-provider)]
+      (is (some? ids-without-metadata) "the function exists")
+      (mt/with-temp [:model/Card {nil-model :id} (card :model native nil)
+                     :model/Card {empty-model :id} (card :model native [])
+                     :model/Card {null-model :id} (card :model native nil)
+                     :model/Card {live-model :id} (card :model native metadata)
+                     :model/Card {mbql-model :id} (card :model (lib/query mp (lib.metadata/table mp (mt/id :venues))) nil)
+                     :model/Card {nil-question :id} (card :question native nil)
+                     :model/Card {no-query-model :id} {:type :model :database_id (mt/id) :dataset_query {}}]
+        (t2/query {:update (t2/table-name :model/Card) :set {:result_metadata "null"} :where [:= :id null-model]})
+        (let [ids [nil-model empty-model null-model live-model mbql-model nil-question no-query-model]]
+          (testing "the fixture holds the forms under test"
+            (is (= [nil "[]" "null"]
+                   (map #(t2/select-one-fn :result_metadata (t2/table-name :model/Card) :id %)
+                        [nil-model empty-model null-model])))
+            (is (nil? (t2/select-one-fn :query_type (t2/table-name :model/Card) :id no-query-model))))
+          (when ids-without-metadata
+            (is (= #{nil-model empty-model null-model} (ids-without-metadata ids)))
+            (testing "in partitions"
+              (is (= #{nil-model empty-model null-model}
+                     (mt/with-partition-size 2 (ids-without-metadata ids)))))
+            (testing "as a set"
+              (is (= #{nil-model empty-model null-model} (ids-without-metadata (set ids)))))))))))

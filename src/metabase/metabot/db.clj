@@ -1235,6 +1235,21 @@
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched-set #(t2/select-fn-set :id :model/Card :id [:in %] :archived true) ids))
 
+(mu/defn native-model-ids-without-result-metadata
+  "The subset of `ids` that are native models with no stored result metadata, so their columns are unknown. SQL NULL,
+  the text `[]` and the text `null` count as no metadata."
+  [ids :- [:or [:set ::lib.schema.id/card] [:sequential ::lib.schema.id/card]]]
+  ;; Read the table, not the model, so the Card transforms leave the `result_metadata` text as stored.
+  (mdb/select-batched-set #(t2/select-fn-set :id [(t2/table-name :model/Card) :id]
+                                             {:where [:and
+                                                      [:in :id %]
+                                                      [:= :type "model"]
+                                                      [:= :query_type "native"]
+                                                      [:or
+                                                       [:= :result_metadata nil]
+                                                       [:in :result_metadata ["[]" "null"]]]]})
+                          ids))
+
 (mu/defn card-database-ids
   "A map of Card ID to Database ID for the Cards with `ids`."
   [ids :- [:sequential ms/PositiveInt]]

@@ -2369,6 +2369,20 @@
           (is (str/includes? (:error item) listing-uri))
           (is (not (str/includes? (:error item) "Call `search`"))))))))
 
+(deftest read-resource-native-model-without-metadata-test
+  (testing "/fields on a native model without stored result metadata returns an item with an error and no content"
+    (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                               :database_id   (mt/id)
+                                               :dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                "SELECT 42 AS QUOKKA")}]
+      (let [uri   (str "metabase://model/" model-id "/fields")
+            items (:resources (mt/user-http-request :crowberto :post 200 "agent/v1/read-resource" {:uris [uri]}))
+            item  (first items)]
+        (is (= 1 (count items)))
+        (is (= uri (:uri item)))
+        (is (str/includes? (str (:error item)) "has no column metadata"))
+        (is (not (contains? item :content)))))))
+
 (deftest read-resource-tool-description-test
   (let [endpoint    (some (fn [[_ endpoint]]
                             (when (= "read_resource" (get-in endpoint [:form :metadata :tool :name]))

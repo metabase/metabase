@@ -616,6 +616,52 @@
               (is (=? {:id model-id :fields []} (get-in resource [:content :structured-output])))
               (no-columns? output))))))))
 
+(deftest read-resource-model-without-column-metadata-test
+  (testing "/fields on a native model without stored result metadata is a recoverable error, not a dead end"
+    (let [query  (lib/native-query (mt/metadata-provider) "SELECT 42 AS QUOKKA")
+          card   (fn [card-type result-metadata]
+                   {:type            card-type
+                    :name            "Quokka card"
+                    :collection_id   nil
+                    :database_id     (mt/id)
+                    :dataset_query   query
+                    :result_metadata result-metadata})
+          read-1 (fn [uri]
+                   (let [{[resource] :resources :keys [output]} (read-uris {:uris [uri]})]
+                     [resource output]))]
+      (mt/with-temp [:model/Card {nil-model :id} (card :model nil)
+                     :model/Card {empty-model :id} (card :model [])
+                     :model/Card {live-model :id} (card :model [{:name         "QUOKKA"
+                                                                 :display_name "QUOKKA"
+                                                                 :base_type    :type/Integer}])
+                     :model/Card {null-model :id} (card :model nil)
+                     :model/Card {nil-question :id} (card :question nil)]
+        (t2/query {:update (t2/table-name :model/Card)
+                   :set    {:result_metadata "null"}
+                   :where  [:= :id null-model]})
+        (mt/with-test-user :crowberto
+          (testing "the stored forms are SQL NULL, the text [] and the text null"
+            (is (= [nil "[]" "null"]
+                   (map #(t2/select-one-fn :result_metadata (t2/table-name :model/Card) :id %)
+                        [nil-model empty-model null-model]))))
+          (doseq [model-id [nil-model empty-model null-model]]
+            (testing (str "model " model-id)
+              (let [[resource output] (read-1 (str "metabase://model/" model-id "/fields"))]
+                (is (str/includes? (str (:error resource))
+                                   (str "Model " model-id " has no column metadata, so its columns are unknown.")))
+                (is (str/includes? (str (:error resource)) "Choose another metric or model"))
+                (is (not (str/includes? (str output) "/fields/{field_id}"))))))
+          (testing "a native model with metadata lists its columns"
+            (let [[resource] (read-1 (str "metabase://model/" live-model "/fields"))]
+              (is (nil? (:error resource)))
+              (is (=? {:fields [{:name "QUOKKA"}]} (get-in resource [:content :structured-output])))))
+          (testing "the base read of a native model without metadata is not an error"
+            (let [[resource] (read-1 (str "metabase://model/" nil-model))]
+              (is (nil? (:error resource)))))
+          (testing "/fields on a native question without metadata is not an error"
+            (let [[resource] (read-1 (str "metabase://question/" nil-question "/fields"))]
+              (is (nil? (:error resource))))))))))
+
 (deftest read-resource-metric-dimensions-join-block-test
   (testing "the dimensions of a metric with a join that has no foreign key hold the join to add"
     (let [mp (mt/metadata-provider)]
