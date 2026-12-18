@@ -104,6 +104,15 @@ export const LegendCaption = ({
     isHoveredRef.current = false;
   }, []);
 
+  // A title that mounts under a resting pointer may never get a mouseenter,
+  // so the first movement over it builds the href instead
+  const handleMouseMove = useCallback(() => {
+    if (href === HREF_PLACEHOLDER) {
+      isHoveredRef.current = true;
+      updateHref();
+    }
+  }, [href, updateHref]);
+
   const hasTitleMenuItems =
     titleMenuItems && React.Children.count(titleMenuItems) > 1;
 
@@ -124,6 +133,7 @@ export const LegendCaption = ({
       onBlur={handleBlur}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onMouseMove={handleMouseMove}
     >
       <Ellipsified
         data-testid="legend-caption-title"

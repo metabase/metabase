@@ -27,6 +27,7 @@ interface Props {
   onBlur?: FocusEventHandler;
   onMouseEnter: MouseEventHandler;
   onMouseLeave?: MouseEventHandler;
+  onMouseMove?: MouseEventHandler;
   onMouseDown?: MouseEventHandler;
   onTouchStart?: TouchEventHandler;
 }
@@ -43,6 +44,7 @@ export const LegendLabel = forwardRef(
       onBlur,
       onMouseEnter,
       onMouseLeave,
+      onMouseMove,
       onMouseDown,
       onTouchStart,
     }: Props,
@@ -74,6 +76,7 @@ export const LegendLabel = forwardRef(
           onBlur={onBlur}
           onMouseEnter={onMouseEnter}
           onMouseLeave={onMouseLeave}
+          onMouseMove={onMouseMove}
           onMouseDown={onMouseDown}
           onTouchStart={onTouchStart}
           data-testid="legend-label"
@@ -96,6 +99,7 @@ export const LegendLabel = forwardRef(
           onBlur={onBlur}
           onMouseEnter={onMouseEnter}
           onMouseLeave={onMouseLeave}
+          onMouseMove={onMouseMove}
           onMouseDown={onMouseDown}
           onTouchStart={onTouchStart}
           data-testid="legend-label"
@@ -116,6 +120,7 @@ export const LegendLabel = forwardRef(
         onBlur={onBlur}
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
+        onMouseMove={onMouseMove}
         onMouseDown={onMouseDown}
         onTouchStart={onTouchStart}
         data-testid="legend-label"
