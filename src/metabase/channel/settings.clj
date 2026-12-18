@@ -1,5 +1,6 @@
 (ns metabase.channel.settings
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase.config.core :as config]
@@ -8,6 +9,7 @@
    [metabase.startup.core :as startup]
    [metabase.util.http :as u.http]
    [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.string :as u.str]))
@@ -179,6 +181,53 @@
                 (if (validate-reply-to-addresses new-value)
                   (setting/set-value-of-type! :json :email-reply-to new-value)
                   (throw (ex-info "Invalid reply-to address" {:value new-value})))))
+
+(def smtp-setting-keys
+  "Site-wide SMTP settings and their corresponding connection fields."
+  {:email-smtp-host     :host
+   :email-smtp-username :user
+   :email-smtp-password :pass
+   :email-smtp-port     :port
+   :email-smtp-security :security})
+
+(def smtp-override-setting-keys
+  "Cloud custom SMTP settings and their corresponding connection fields."
+  {:email-smtp-host-override     :host
+   :email-smtp-username-override :user
+   :email-smtp-password-override :pass
+   :email-smtp-port-override     :port
+   :email-smtp-security-override :security})
+
+(mu/defn- smtp-destination-changed? :- :boolean
+  [settings :- :map, fields :- :map]
+  (boolean
+   (some (fn [[k field]]
+           (when (and (not= field :pass) (contains? settings k))
+             (let [value (get settings k)]
+               (not= (setting/get k)
+                     (case field
+                       :security (keyword value)
+                       :port     (if (string? value) (parse-long value) value)
+                       :user     (when-not (= value "") value)
+                       value)))))
+         fields)))
+
+(mu/defn check-smtp-settings :- :nil
+  "A change of SMTP destination must replace or clear the effective password."
+  [settings :- :map]
+  (doseq [fields [smtp-setting-keys smtp-override-setting-keys]
+          :when (smtp-destination-changed? settings fields)
+          :let [k        (:pass (set/map-invert fields))
+                password (get settings k)
+                managed? (some? (setting/env-var-value k))]
+          ;; The settings writer ignores masks, and environment variables take precedence over database writes.
+          :when (or managed?
+                    (and (not (contains? settings k)) (setting/get k))
+                    (and (string? password) (setting/obfuscated-value? password)))]
+    (throw (ex-info (if managed?
+                      (tru "The SMTP password is set by an environment variable. Update the connection in your deployment.")
+                      (tru "Enter the SMTP password again when changing the server, port, security or username."))
+                    {:status-code 400 :error-code :smtp-destination-changed}))))
 
 (defsetting email-smtp-host
   (deferred-tru "The address of the SMTP server that handles your emails.")
