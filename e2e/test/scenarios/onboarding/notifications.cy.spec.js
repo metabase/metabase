@@ -72,8 +72,8 @@ describe("scenarios > account > notifications", () => {
     });
 
     it("should be able to delete an alert when the user created it and he is a single recipient", () => {
-      // the alert from beforeEach also goes to the admin, so a creator who is
-      // offered delete after unsubscribing needs an alert of their own
+      // the alert from beforeEach also goes to the admin, so the creator needs
+      // an alert of their own to be its only recipient
       cy.get("@user_id").then((user_id) =>
         cy.get("@card_id").then((card_id) => {
           H.createQuestionAlert({
@@ -87,9 +87,6 @@ describe("scenarios > account > notifications", () => {
       openUserNotifications();
 
       cy.intercept("GET", "/api/notification/*").as("getAlert");
-      cy.intercept("POST", "/api/notification/*/unsubscribe").as(
-        "alertUnsubscribe",
-      );
       cy.intercept("PUT", "/api/notification/*").as("alertDelete");
 
       cy.findByTestId("notifications-list")
@@ -108,18 +105,9 @@ describe("scenarios > account > notifications", () => {
 
       cy.wait("@getAlert");
 
-      cy.findByTestId("alert-unsubscribe").within(() => {
-        cy.findByText("Confirm you want to unsubscribe");
-        cy.findByText("Unsubscribe").click();
-      });
-
-      cy.wait("@alertUnsubscribe");
-      H.undoToastList()
-        .findByText("Successfully unsubscribed.")
-        .should("exist");
-
+      // a creator who is the only recipient is offered delete, not unsubscribe
       cy.findByTestId("alert-delete").within(() => {
-        cy.findByText("You’re unsubscribed. Delete this alert as well?");
+        cy.findByText("Delete this alert?");
         cy.findByText("Delete it").click();
       });
 
