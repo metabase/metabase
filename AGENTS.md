@@ -10,6 +10,20 @@ or PR description so the writers can follow up.
 Exception: engineers maintain `docs/developers-guide/`. Update it alongside code changes when needed, for
 example the driver changelog for new driver multimethods or the API changelog for breaking API changes.
 
+## Pushing and Pull Requests: Conserve CI resources
+
+Every push to a branch with an open PR starts 100+ CI jobs.
+
+- **Push only when you need CI feedback.** Batch your commits and push them together. Do not push each
+  commit as you make it, and do not push small changes every hour or so.
+- **Use the `ci:skip` label to push without CI.** With the label on the PR, a push starts no new test runs.
+  Use it to share or back up work you don't need CI on yet. Remove the label when you want CI to run.
+- **Keep the PR in draft until it is ready for review.** Human and AI reviewers review a PR once it leaves
+  draft. Mark it ready only when you want their feedback.
+- **Stack PRs with GitHub's native PR stacks, not by hand.** In a native stack, CI runs only on the bottom and
+  top PRs. A self-managed stack, where each branch targets the one below it, runs CI on every PR, and a rebase
+  cascade then pushes every branch and starts thousands of jobs.
+
 # Skills
 
 For detailed guidance on writing and reviewing code and documentation, see the skills in [.claude/skills/](.claude/skills/):
