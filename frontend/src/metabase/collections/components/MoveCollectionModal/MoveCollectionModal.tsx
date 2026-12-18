@@ -6,6 +6,7 @@ import type {
   MoveDestination,
   OnMoveWithSourceAndDestination,
 } from "metabase/common/collections/types";
+import { canMoveCollection } from "metabase/common/collections/utils";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { MoveModal } from "metabase/common/components/Pickers/MoveModal/MoveModal";
 import { useSetCollection } from "metabase/common/hooks";
@@ -74,6 +75,10 @@ export const MoveCollectionModal = ({
   // The modal renders over the collection page, which already shows its own
   // content, so there's nothing to stand in for until the modal can open.
   if (!collection) {
+    return null;
+  }
+
+  if (!canMoveCollection(collection)) {
     return null;
   }
 

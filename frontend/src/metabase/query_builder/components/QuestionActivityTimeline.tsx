@@ -7,6 +7,7 @@ import { getActivityTimelineEvents } from "metabase/common/components/RevisionHi
 import { getSkeletonLineWidth } from "metabase/common/components/Skeletons";
 import { getUser } from "metabase/current-user";
 import { useDispatch, useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Flex, Skeleton, Stack } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
@@ -35,10 +36,16 @@ export function QuestionActivityTimeline({
 
   const moderationReviews = question.getModerationReviews();
 
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const events = useMemo(
     () =>
-      getActivityTimelineEvents({ revisions, moderationReviews, currentUser }),
-    [moderationReviews, revisions, currentUser],
+      getActivityTimelineEvents({
+        revisions,
+        moderationReviews,
+        currentUser,
+        isSyncedContentOfficial,
+      }),
+    [moderationReviews, revisions, currentUser, isSyncedContentOfficial],
   );
 
   if (isLoading || error) {

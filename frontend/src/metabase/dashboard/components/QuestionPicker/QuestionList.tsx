@@ -17,12 +17,13 @@ import {
   LoadingSkeleton,
 } from "metabase/common/components/Skeletons";
 import { usePagination } from "metabase/common/hooks/use-pagination";
+import { getVisibleStatusIcon } from "metabase/common/moderation/utils";
 import { addCardWithVisualization } from "metabase/dashboard/actions";
 import { getDashboardId, getSelectedTabId } from "metabase/dashboard/selectors";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_MODERATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { ActionIcon, Box, Flex, Icon, Tooltip } from "metabase/ui";
 import { DEFAULT_SEARCH_LIMIT } from "metabase/utils/constants";
 import { VisualizerModal } from "metabase/visualizer/components/VisualizerModal";
@@ -61,6 +62,7 @@ export function QuestionList({
 
   const selectedTabId = useSelector(getSelectedTabId);
   const dashboardId = useSelector(getDashboardId);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   useEffect(() => {
     setQueryOffset(0);
@@ -159,8 +161,9 @@ export function QuestionList({
                 className: S.QuestionListItemIcon,
               }}
               onSelect={onSelect}
-              rightIcon={PLUGIN_MODERATION.getStatusIcon(
+              rightIcon={getVisibleStatusIcon(
                 item.moderated_status ?? undefined,
+                { isSyncedContentOfficial },
               )}
             />
             <Tooltip label={t`Visualize another way`}>

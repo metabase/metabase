@@ -20,7 +20,7 @@ import { loadQueryEditorWithParameters } from "metabase/parameters/components/Qu
 import { PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
 import { getInitialUiState } from "metabase/querying/editor/components/QueryEditor";
 import { useLocation, useNavigate, useParams } from "metabase/router";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
+import { useTransformSourceDatabases } from "metabase/transforms/hooks/use-transform-source-databases";
 import { Box, Center, Group, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type {
@@ -61,12 +61,10 @@ export function TransformQueryPage() {
     error: transformError,
   } = useGetTransformQuery(transformId ?? skipToken);
   const {
-    readOnly,
-    remoteSyncReadOnly,
-    transformsDatabases,
-    isLoadingDatabases,
-    databasesError,
-  } = useTransformPermissions({ transform });
+    databases,
+    isLoading: isLoadingDatabases,
+    error: databasesError,
+  } = useTransformSourceDatabases();
   const isEditorLoaded = useQueryEditorChunk();
   const isLoading = isLoadingTransform || isLoadingDatabases || !isEditorLoaded;
   const error = transformError || databasesError;
@@ -83,7 +81,7 @@ export function TransformQueryPage() {
     return <LoadingAndErrorWrapper error={error} />;
   }
 
-  if (transform == null || transformsDatabases == null) {
+  if (transform == null || databases == null) {
     return <LoadingAndErrorWrapper error={t`Transform not found.`} />;
   }
 
@@ -92,10 +90,8 @@ export function TransformQueryPage() {
       // Add key so the ui state gets reset when switching between edit and view
       key={String(isEditRoute)}
       transform={transform}
-      databases={transformsDatabases}
+      databases={databases}
       isEditRoute={isEditRoute}
-      readOnly={readOnly}
-      remoteSyncReadOnly={remoteSyncReadOnly}
     />
   );
 }
@@ -104,17 +100,14 @@ type TransformQueryPageBodyProps = {
   transform: Transform;
   databases: Database[];
   isEditRoute: boolean;
-  readOnly?: boolean;
-  remoteSyncReadOnly?: boolean;
 };
 
 function TransformQueryPageBody({
   transform,
   databases,
   isEditRoute,
-  readOnly,
-  remoteSyncReadOnly,
 }: TransformQueryPageBodyProps) {
+  const readOnly = !transform.can_write;
   const { source, isDirty, setSource } = useSourceState({
     transformId: transform.id,
     initialSource: transform.source,
@@ -147,11 +140,10 @@ function TransformQueryPageBody({
   }, [source.type, isEditMode, setSource, transform.source]);
 
   useEffect(() => {
-    if (isEditRoute && remoteSyncReadOnly) {
-      // If remote sync is set up to read-only mode, user can't edit transforms
-      navigate(Urls.transform(transform.id));
+    if (isEditRoute && readOnly) {
+      navigate(Urls.transform(transform.id), { replace: true });
     }
-  }, [remoteSyncReadOnly, isEditRoute, transform.id, navigate]);
+  }, [readOnly, isEditRoute, transform.id, navigate]);
 
   const handleSave = async (request: UpdateTransformRequest) => {
     const { error } = await updateTransform(request);
@@ -225,7 +217,6 @@ function TransformQueryPageBody({
           }
           hasMenu={!isEditMode && !isDirty}
           isEditMode={isEditMode}
-          readOnly={readOnly}
         />
         <Box
           w="100%"

@@ -1,4 +1,4 @@
-(ns metabase-enterprise.tenants.db
+(ns ^{:instrument/args true} metabase-enterprise.tenants.db
   "Application database queries for the tenants module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods, and transactions."
   (:require
@@ -17,6 +17,8 @@
 (mu/defn tenant-by-slug
   "The Tenant with `slug`, or nil."
   [slug :- :string]
+  (when-not (string? slug)
+    (throw (ex-info "slug must be a string" {:slug slug})))
   (t2/select-one :model/Tenant :slug slug))
 
 (mu/defn tenant-slug
@@ -62,6 +64,16 @@
   [tenant-id :- ms/PositiveInt]
   (t2/exists? :model/Tenant :id tenant-id :is_active true))
 
+(mu/defn tenant-names-and-states :- [:map-of ms/PositiveInt [:map {:closed true}
+                                                             [:name      :string]
+                                                             [:is_active :boolean]]]
+  "A map from the id of each Tenant with an id in `tenant-ids` to its `:name` and `:is_active`."
+  [tenant-ids :- [:set ms/PositiveInt]]
+  (mdb/select-batched-map #(t2/select-pk->fn (fn [tenant] (select-keys tenant [:name :is_active]))
+                                             [:model/Tenant :id :name :is_active]
+                                             :id [:in %])
+                          tenant-ids))
+
 (mu/defn tenant-name-or-slug-exists?
   "Whether a Tenant with one of `tenant-names` or one of `slugs` exists."
   [tenant-names :- [:sequential {:min 1} :string]
@@ -80,7 +92,7 @@
    excluded-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (let [excluded (set excluded-ids)]
     (boolean (some (comp not excluded)
-                   (mdb/select-batched #(t2/select-pks-vec :model/Tenant :name [:in [:auto/param %]])
+                   (mdb/select-batched #(t2/select-pks-vec :model/Tenant :name [:in %])
                                        (distinct tenant-names))))))
 
 (mu/defn active-member-counts

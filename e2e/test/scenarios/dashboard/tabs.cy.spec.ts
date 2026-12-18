@@ -422,8 +422,15 @@ describe("scenarios > dashboard > tabs", () => {
         clientY: 0,
       })
       // UI requires time to update, causes flakiness without the delay
-      .wait(100)
-      .trigger("mouseup");
+      .wait(100);
+
+    // After a drop, dnd-kit stops propagation of every document click until a
+    // 50ms setTimeout ends. A "Save" click in that window never reaches React.
+    // Run that timer on a fake clock so the click guard is gone before "Save".
+    cy.clock(Date.now(), ["setTimeout", "clearTimeout"]);
+    cy.findByRole("tab", { name: longName }).trigger("mouseup");
+    cy.tick(50);
+    cy.clock().invoke("restore");
 
     // After the long tab is dragged, it is now in the first position. We need
     // to assert this before saving, to make sure the dragging animation

@@ -3,6 +3,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.example-question-generator :as metabot.example-question-generator]
@@ -12,7 +13,9 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -87,8 +90,8 @@
                                   (format "metabot/metabot/%d/prompt-suggestions/regenerate" metabot-id)))
                       added-prompts (t2/select [:model/MetabotPrompt [:card.name :model_name] :prompt]
                                                :metabot_id metabot-id
-                                               {:join     [[:report_card :card] [:= :card.id :card_id]]
-                                                :order-by [:metabot_prompt.id]})]
+                                               {:join     [[(t2/table-name :model/Card) :card] [:= :card.id :card_id]]
+                                                :order-by [(u/qualified-key (t2/table-name :model/MetabotPrompt) :id)]})]
                   (is (=? {:status       "generated"
                            :prompt_count (reduce + (map count (vals prompts)))}
                           response))
@@ -274,12 +277,20 @@
                  (mt/user-http-request :crowberto :put 404
                                        (format "metabot/metabot/%d" Integer/MAX_VALUE)
                                        {:use_verified_content true}))))
-        (testing "should prevent enabling verified content without premium feature"
-          (mt/with-premium-features #{} ; no content-verification
-            (is (= "Content verification is a paid feature not currently available to your instance. Please upgrade to use it. Learn more at metabase.com/upgrade/"
-                   (:message (mt/user-http-request :crowberto :put 402
-                                                   (format "metabot/metabot/%d" metabot-id)
-                                                   {:use_verified_content true}))))))))))
+        (testing "should prevent enabling verified content without a curation feature"
+          (mt/with-premium-features #{}
+            (mt/assert-has-premium-feature-error
+             "Verified or curated content"
+             (mt/user-http-request :crowberto :put 402
+                                   (format "metabot/metabot/%d" metabot-id)
+                                   {:use_verified_content true}))))
+        (doseq [feature [:content-verification :official-collections :remote-sync :library]]
+          (testing (str "should allow enabling verified content with " feature " alone")
+            (mt/with-premium-features #{feature}
+              (mt/with-dynamic-fn-redefs [metabot.suggested-prompts/generate-sample-prompts (constantly nil)]
+                (is (true? (:use_verified_content (mt/user-http-request :crowberto :put 200
+                                                                        (format "metabot/metabot/%d" metabot-id)
+                                                                        {:use_verified_content true}))))))))))))
 
 ;; PUT now schedules a background refresh (see suggested-prompts-refresh) instead of regenerating
 ;; inline, so the managed-AI lock / TOCTOU / rollback behavior is covered in
@@ -419,3 +430,15 @@
                   (is (= 1 (:total response)))
                   (is (contains? prompts "Accessible prompt"))
                   (is (not (contains? prompts "Restricted prompt"))))))))))))
+
+(deftest update-metabot-refuses-worktree-collection-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [opts                (worktree.tu/worktree-request-options worktree-id)
+            {collection-id :id} (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree collection"})
+            {metabot-id :id
+             :as metabot}       (t2/select-one :model/Metabot)]
+        (is (= "A Metabot can only use a Collection of the default worktree."
+               (mt/user-http-request :crowberto :put 400 (format "metabot/metabot/%d" metabot-id) opts
+                                     {:collection_id collection-id})))
+        (is (= (:collection_id metabot) (t2/select-one-fn :collection_id :model/Metabot :id metabot-id)))))))

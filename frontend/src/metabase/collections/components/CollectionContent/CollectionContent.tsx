@@ -3,7 +3,6 @@ import { useEffect } from "react";
 import {
   useGetCollectionQuery,
   useListBookmarksQuery,
-  useListCollectionsTreeQuery,
   useListDatabasesQuery,
 } from "metabase/api";
 import {
@@ -35,12 +34,6 @@ export function CollectionContent({
     useListDatabasesQuery();
   const databases = databasesResponse?.data;
 
-  const { data: collections, error: collectionsError } =
-    useListCollectionsTreeQuery({
-      "exclude-other-user-collections": true,
-      "exclude-archived": true,
-    });
-
   const { data: collection, error: collectionError } = useGetCollectionQuery({
     id: collectionId,
   });
@@ -69,14 +62,13 @@ export function CollectionContent({
     }
   }, [collection, collectionId, currentUser]);
 
-  const error =
-    bookmarksError || databasesError || collectionsError || collectionError;
+  const error = bookmarksError || databasesError || collectionError;
 
   if (error) {
     return <LoadingAndErrorWrapper error={error} />;
   }
 
-  const isLoading = !bookmarks || !databases || !collections || !collection;
+  const isLoading = !bookmarks || !databases || !collection;
 
   return (
     <Box className={S.page}>

@@ -3,7 +3,6 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Outlet, useParams } from "metabase/router";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { Card, Center, Skeleton } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -19,13 +18,9 @@ export function TransformDependenciesPage() {
   const id = Urls.extractEntityId(params.transformId);
   const {
     data: transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
+    isLoading,
+    error,
   } = useGetTransformQuery(id ?? skipToken);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
-  const isLoading = isLoadingTransform || isLoadingDatabases;
-  const error = transformError || databasesError;
 
   if (isLoading) {
     return (
@@ -45,7 +40,7 @@ export function TransformDependenciesPage() {
 
   return (
     <PageContainer data-testid="transforms-dependencies-content">
-      <TransformHeader transform={transform} readOnly={readOnly} />
+      <TransformHeader transform={transform} />
       <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
         value={{
           baseUrl: Urls.transformDependencies(transform.id),

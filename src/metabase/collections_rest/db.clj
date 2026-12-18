@@ -1,4 +1,4 @@
-(ns metabase.collections-rest.db
+(ns ^{:instrument/args true} metabase.collections-rest.db
   "Application database queries for the collections REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -20,26 +20,27 @@
   "A reducible of the distinct Collection id and type of the unarchived Cards."
   []
   (t2/reducible-query {:select-distinct [:collection_id :type]
-                       :from            [:report_card]
+                       :from            [(t2/table-name :model/Card)]
                        :where           [:= :archived false]}))
 
 (mu/defn unarchived-action-collection-ids
   "The distinct `:collection_id`s of the unarchived Actions."
   []
   (t2/query {:select-distinct [:collection_id]
-             :from            [:action]
+             :from            [(t2/table-name :model/Action)]
              :where           [:and
                                [:= :archived false]
                                [:not= :collection_id nil]]}))
 
 (mu/defn published-table-collection-ids
-  "The distinct `:collection_id`s of the published, unarchived Tables."
+  "The distinct `:collection_id`s of the published, active, unarchived Tables."
   []
   (t2/query {:select-distinct [:s.collection_id]
              :from            [[(t2/table-name :model/TableUserSettings) :s]]
              :join            [[(t2/table-name :model/Table) :t] [:= :t.id :s.table_id]]
              :where           [:and
                                [:= :s.is_published true]
+                               [:= :t.active true]
                                [:= :t.archived_at nil]]}))
 
 (mu/defn top-level-cards-in-collection

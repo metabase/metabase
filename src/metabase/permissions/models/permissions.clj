@@ -233,6 +233,23 @@
           (permissions.path/collection-readwrite-path collection-or-root)])
         #{})))
 
+(mu/defn collection-read-grants :- [:set [:tuple ms/PositiveInt permissions.path/CollectionOrID]]
+  "The `[group-id collection-or-id]` pairs of `group-ids` and `collections-or-ids` in which the group holds a stored read
+  or read-write permission row for the collection, read at once. Reflects explicit grant rows only, like
+  [[collection-read-access-group-ids]]."
+  [group-ids          :- [:sequential ms/PositiveInt]
+   collections-or-ids :- [:sequential permissions.path/CollectionOrID]]
+  (if (and (seq group-ids) (seq collections-or-ids))
+    (let [object->collection (into {}
+                                   (mapcat (fn [collection-or-id]
+                                             [[(permissions.path/collection-read-path collection-or-id) collection-or-id]
+                                              [(permissions.path/collection-readwrite-path collection-or-id) collection-or-id]]))
+                                   collections-or-ids)]
+      (into #{}
+            (map (fn [[group-id object]] [group-id (object->collection object)]))
+            (permissions.db/held-permission-pairs group-ids (vec (keys object->collection)))))
+    #{}))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               ENTITY + LIFECYCLE                                               |
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -240,7 +257,6 @@
 (methodical/defmethod t2/table-name :model/Permissions [_model] :permissions)
 
 (derive :model/Permissions :metabase/model)
-
 (defn- maybe-break-out-permission-data
   "Given a `Permissions` model, add `:collection_id`, `:perm_type`, and `:perm_value` iff we know how to break that out."
   [permissions]
@@ -578,9 +594,20 @@
         (when (get group-id->tenant? group_id)
           (throw (ex-info (tenant-group-grant-error object) {:status-code 400 :group-id group_id :object object})))))))
 
+(defn- check-main-app-collections
+  "Throws a 400 unless every one of `rows` satisfies these rules:
+
+  - the Collection it grants access to is of the default worktree, since every worktree shares the Permissions"
+  [rows]
+  (when-let [collection-ids (seq (keep (comp :collection_id maybe-break-out-permission-data) rows))]
+    (when-not (permissions.db/default-worktree-collections-exist? collection-ids)
+      (throw (ex-info (tru "Permissions can only be granted on a Collection of the default worktree.")
+                      {:status-code 400})))))
+
 (defn- create-permissions-batch!
   "Check and insert `rows`, one batch of a call, returning the number inserted."
   [rows]
+  (check-main-app-collections rows)
   (check-tenant-group-grants rows)
   (run! assert-not-admin-group rows)
   (permissions.db/insert-permissions! rows))

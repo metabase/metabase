@@ -76,6 +76,7 @@ If set to 0, Metabase will keep all rows.")
   :type       :boolean
   :default    false
   :visibility :internal
+  :setter     :none
   :audit      :never
   :export?    false
   :doc        false)

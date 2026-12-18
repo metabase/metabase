@@ -1,0 +1,55 @@
+action_id: missing_0000000000301
+creator_id: user@example.com
+description: text
+entity_id: dangling_000000000005
+expectations:
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  name: text
+  rows: []
+  type: equals
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+    schema: text
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+- format: sql
+  sql: text
+  table:
+    name: text
+    schema: text
+- format: sql
+  sql: text
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  rows: []
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  rows: []
+  table:
+    name: text
+    schema: text
+name: Action test every key
+parameters:
+  text: text
+  text_1: false
+  text_2: true
+  text_3: 1
+  text_4: 1.5
+serdes/meta:
+- model: ActionTest

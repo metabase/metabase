@@ -28,6 +28,7 @@
   instance-analytics-collection-type
   library-collection
   library-collection-type
+  library-entity-id
   library-collection-types
   library-data-collection-type
   library-metrics-collection-type
@@ -38,6 +39,7 @@
   slugify
   transforms-ns
   trash-collection-id
+  ensure-trash-collection!
   data-apps-ns
   data-actions-ns
   default-allowed-namespaces]

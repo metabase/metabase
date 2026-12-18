@@ -8,13 +8,16 @@ import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { SkeletonSwap } from "metabase/common/components/Skeletons";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformBadge } from "metabase/transforms/components/TransformBadge/TransformBadge";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
+import {
+  canCreateTransformJobs,
+  canUpdateAllTransformJobs,
+} from "metabase/transforms/selectors";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
   Button,
@@ -24,6 +27,7 @@ import {
   Icon,
   Stack,
   TextInput,
+  Tooltip,
   TreeTable,
   TreeTableSkeleton,
   useTreeTableInstance,
@@ -43,7 +47,8 @@ export const JobListPage = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [jobModal, setJobModal] = useState<JobModalState>();
 
-  const isAdmin = useSelector(getUserIsAdmin);
+  const canUpdateAll = useSelector(canUpdateAllTransformJobs);
+  const canCreateJobs = useSelector(canCreateTransformJobs);
 
   const { data: jobs = [], error, isLoading } = useListTransformJobsQuery({});
 
@@ -89,20 +94,17 @@ export const JobListPage = () => {
             </TransformBadge>
           ) : null,
       },
-      ...(isAdmin
-        ? ([
-            {
-              id: "actions",
-              header: "",
-              width: 48,
-              cell: ({ row }) => (
-                <JobMoreMenu job={row.original} onOpenModal={setJobModal} />
-              ),
-            },
-          ] satisfies TreeTableColumnDef<TransformJob>[])
-        : []),
+      {
+        id: "actions",
+        header: "",
+        width: 48,
+        cell: ({ row }) =>
+          row.original.can_write ? (
+            <JobMoreMenu job={row.original} onOpenModal={setJobModal} />
+          ) : null,
+      },
     ],
-    [isMeterLocked, isAdmin],
+    [isMeterLocked],
   );
 
   const treeTableInstance = useTreeTableInstance({
@@ -139,12 +141,20 @@ export const JobListPage = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
-          <Button
-            leftSection={<Icon name="add" />}
-            component={ForwardRefLink}
-            to={Urls.newTransformJob()}
-          >{t`New`}</Button>
-          {isAdmin && jobs.length > 0 && <JobListMoreMenu jobs={jobs} />}
+          {canCreateJobs ? (
+            <Button
+              leftSection={<Icon name="add" />}
+              component={ForwardRefLink}
+              to={Urls.newTransformJob()}
+            >{t`New`}</Button>
+          ) : (
+            <Tooltip label={t`You don't have permission to create jobs`}>
+              <Button leftSection={<Icon name="add" />} disabled>
+                {t`New`}
+              </Button>
+            </Tooltip>
+          )}
+          {canUpdateAll && jobs.length > 0 && <JobListMoreMenu jobs={jobs} />}
         </Flex>
 
         <Flex direction="column" flex={1} mih={0}>

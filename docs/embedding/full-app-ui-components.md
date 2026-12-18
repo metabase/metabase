@@ -19,7 +19,7 @@ For example, you can disable Metabase's [top nav bar](#top_nav) and [side nav me
 your_embedding_url?top_nav=false&side_nav=false
 ```
 
-![Top nav and side nav disabled](./images/no-top-no-side.png)
+![Top nav and side nav disabled](https://cdn.metabase.com/docs/0541c80ac60c53e2d226007111440212e4c524369b8fce050e7beae694d2909c/no-top-no-side.png)
 
 Here's an example using the URL constructor to add parameters to the URL for the iframe:
 
@@ -61,7 +61,7 @@ To hide the action buttons such as **Filter**, **Summarize**, the query builder 
 header=false&action_buttons=false
 ```
 
-![Action buttons](./images/action-buttons.png)
+![Action buttons](https://cdn.metabase.com/docs/5d90af782588cd0210e53b1287c77081ca7d9cd37953c38a62d39f1bb537204a/action-buttons.png)
 
 ## `additional_info`
 
@@ -73,7 +73,7 @@ To hide the gray text "Edited X days ago by FirstName LastName", as well as the 
 header=false&additional_info=false
 ```
 
-![Additional info](./images/additional-info.png)
+![Additional info](https://cdn.metabase.com/docs/ed430125f88fbeff7340d6b480a625da806d8197ad1d8a169d5f5195ba7ea0b5/additional-info.png)
 
 ## `breadcrumbs`
 
@@ -87,7 +87,7 @@ breadcrumbs=false
 
 `data_picker` controls the menu for selecting data sources in questions.
 
-![Simple data picker](./images/data-picker.png)
+![Simple data picker](https://cdn.metabase.com/docs/e5f8d9c361b56b19d7565802227a2d833d8d4e9784b4649a3968de97141504bf/data-picker.png)
 
 The default behavior for the data picker is:
 
@@ -97,7 +97,7 @@ The default behavior for the data picker is:
 
 You can opt for the full data picker by setting `data_picker=staged`:
 
-![Full data picker](./images/full-data-picker.png)
+![Full data picker](https://cdn.metabase.com/docs/1dc943a580d7ec12645cdaa853afa54bc17d8611c5005f2c9f13e397f2cb488c/full-data-picker.png)
 
 The above data picker has three entity types selected:
 
@@ -115,7 +115,7 @@ entity_types=table
 
 If only tables are allowed, the sidebar won't show models:
 
-![Sidebar without models](./images/sidebar-without-models.png)
+![Sidebar without models](https://cdn.metabase.com/docs/bdcaf23a1ddc4d630df599f58ad1d6d36e8456777726dbb33137711a18430777/sidebar-without-models.png)
 
 Available entity types are:
 
@@ -188,7 +188,7 @@ To allow people to minimize the sidebar:
 top_nav=true&side_nav=true
 ```
 
-![Side nav](./images/side-nav.png)
+![Side nav](https://cdn.metabase.com/docs/4ea17444b66a72d7860e9adbc5177bb5dcd9277f207ab5c034f1fd406c2a4773/side-nav.png)
 
 ## `top_nav`
 
@@ -198,6 +198,6 @@ Shown by default. To hide the top navigation bar:
 top_nav=false
 ```
 
-![Top nav bar](./images/top-nav.png)
+![Top nav bar](https://cdn.metabase.com/docs/1c57b1268622e2ca6547095dcdc9ba6cf11e762def24d4ccc5320fe9f80f770e/top-nav.png)
 
 The `top_nav` parameter controls the visibility of the entire top navigation bar. When `top_nav` is set to `false`, all child elements (`search`, `new_button`, and `breadcrumbs`) are automatically hidden. When `top_nav` is set to `true`, you can individually control the visibility of these child elements.

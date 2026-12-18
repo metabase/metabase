@@ -1,5 +1,3 @@
-import type { ComponentType } from "react";
-
 import { Route } from "metabase/router";
 
 import { getDataStudioMetricRoutes } from "./metrics/routes";
@@ -15,11 +13,11 @@ const libraryPage = () =>
     /* webpackChunkName: "data-studio-library" */ "./pages/LibraryPage"
   ).then(({ LibraryPage }) => ({ Component: LibraryPage }));
 
-export const getDataStudioLibraryRoutes = (IsAdmin: ComponentType) => {
+export const getDataStudioLibraryRoutes = () => {
   return (
     <Route path="library" element={<LibrarySectionLayout />}>
       <Route index lazy={libraryPage} />
-      {getDataStudioTableRoutes(IsAdmin)}
+      {getDataStudioTableRoutes()}
       {getDataStudioMetricRoutes()}
     </Route>
   );

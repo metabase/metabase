@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.queries-rest.api.card-test
+(ns metabase.queries-rest.api.card-test
   "Tests for /api/card endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.queries-rest.api.card-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.queries-rest.api.card-test]}}}}}}
@@ -46,6 +46,7 @@
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.test-util :as revisions.tu]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
    [metabase.test.data.users :as test.users]
    [metabase.test.http-client :as client]
@@ -195,7 +196,7 @@
 (defmacro ^:private with-temp-native-card-with-params {:style/indent 1} [[db-binding card-binding] & body]
   `(do-with-temp-native-card-with-params (fn [~(or db-binding '_) ~(or card-binding '_)] ~@body)))
 
-(deftest blank-card-name-test
+(deftest ^:parallel blank-card-name-test
   (testing "a whitespace-only name is refused on create and update"
     (is (contains? (:errors (mt/user-http-request :crowberto :post 400 "card" {:name "   "})) :name))
     (mt/with-temp [:model/Card {:keys [id]} {}]
@@ -305,14 +306,7 @@
       (let [mp           (mt/metadata-provider)
             orders       (lib.metadata/table mp (mt/id :orders))
             created-at   (lib.metadata/field mp (mt/id :orders :created_at))
-            product-id   (lib.metadata/field mp (mt/id :orders :product_id))
-            dimension-id (str (random-uuid))
-            dimension    {:id             dimension-id
-                          :display-name   "Product ID"
-                          :effective-type :type/Integer
-                          :semantic-type  :type/FK
-                          :status         :status/active
-                          :sources        [{:type :field, :field-id (mt/id :orders :product_id)}]}]
+            dimension    {:id (str (random-uuid)), :name "PRODUCT_ID", :column "PRODUCT_ID"}]
         (mt/with-temp [:model/Card {metric-id :id}
                        {:name               "Orders metric"
                         :type               :metric
@@ -322,11 +316,7 @@
                         :dataset_query      (-> (lib/query mp orders)
                                                 (lib/aggregate (lib/count))
                                                 (lib/breakout (lib/with-temporal-bucket created-at :month)))
-                        :dimensions         [dimension]
-                        :dimension_mappings [{:type         :table
-                                              :table-id     (mt/id :orders)
-                                              :dimension-id dimension-id
-                                              :target       (lib/ref product-id)}]}
+                        :curated_dimensions [dimension]}
                        :model/Dashboard {dashboard-id :id} {}]
           (let [path            (format "card/%d/query" metric-id)
                 canonical      (mt/user-http-request :crowberto :post 202 path)
@@ -335,7 +325,7 @@
             (testing "without a curated default, dashboards keep the saved breakout"
               (is (= "CREATED_AT" (-> (mt/user-http-request :crowberto :post 202 path {:dashboard_id dashboard-id})
                                       mt/cols first :name))))
-            (t2/update! :model/Card :id metric-id {:dimensions [(assoc dimension :default true)]})
+            (t2/update! :model/Card :id metric-id {:curated_dimensions [(assoc dimension :default true)]})
             (doseq [query-path [path (format "card/pivot/%d/query" metric-id)]]
               (let [result (mt/user-http-request :crowberto :post 202 query-path {:dashboard_id dashboard-id})]
                 (is (= "PRODUCT_ID" (-> result mt/cols first :name)))
@@ -344,9 +334,10 @@
             (testing "the removed collection preview flag is ignored, so the query keeps its saved breakout"
               (is (= "CREATED_AT" (-> (mt/user-http-request :crowberto :post 202 path {:collection_preview true})
                                       mt/cols first :name))))
-            (t2/update! :model/Card :id metric-id {:dimensions [(assoc dimension
-                                                                       :default true
-                                                                       :status :status/orphaned)]})
+            ;; The default dimension names a column that Orders does not have, as after the column was dropped.
+            (t2/update! :model/Card :id metric-id {:curated_dimensions [(assoc dimension
+                                                                               :default true
+                                                                               :column  "NO_SUCH_COLUMN")]})
             (testing "an orphaned default keeps the saved dashboard breakout"
               (is (= "CREATED_AT" (-> (mt/user-http-request :crowberto :post 202 path {:dashboard_id dashboard-id})
                                       mt/cols first :name))))
@@ -990,7 +981,7 @@
       (is (=? {:parameters [{:id "new-valid-id", :type "id"}]}
               (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:parameters [{:id "new-valid-id", :type "id"}]}))))))
 
-(deftest card-timeline-selection-validation-test
+(deftest ^:parallel card-timeline-selection-validation-test
   (testing "POST and PUT /api/card refuse timeline selections that are not sequences of positive ids"
     (mt/with-temp [:model/Card {card-id :id} {}]
       (doseq [invalid-ids [false 1 "1" [0] [-1] ["1"] [nil]]
@@ -1005,6 +996,19 @@
                                                                   :display                :line
                                                                   :visualization_settings {k invalid-ids})))
                              message)))))))
+
+(deftest update-card-keeps-funnel-rows-with-numeric-keys-test
+  (testing "PUT /api/card/:id keeps funnel rows keyed by numbers in its response and in the stored card"
+    (mt/with-temp [:model/Card {card-id :id} {:display :funnel}]
+      (let [rows [{:key 2 :name 2 :enabled true}
+                  {:key 1 :name 1 :enabled false}]]
+        (is (=? {:visualization_settings {:funnel.rows rows}}
+                (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                                      {:visualization_settings {:funnel.dimension "STEP"
+                                                                :funnel.metric    "count"
+                                                                :funnel.rows      rows}})))
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
 
 (deftest create-card-refuses-native-audit-query-test
   (testing "POST /api/card refuses a native query on the audit database, whether or not the audit database is installed"
@@ -1133,6 +1137,13 @@
                                                   invalid-card))]
               (is (= "Card of type metric is invalid, cannot be saved." response)))))))))
 
+(deftest update-native-card-to-metric-is-refused-test
+  (testing "PUT /api/card/:id refuses turning native question into metric (#82218)"
+    (mt/with-temp [:model/Card card {:dataset_query (lib/native-query (mt/metadata-provider) "SELECT count(*) AS c FROM orders")}]
+      (is (= "Card of type metric is invalid, cannot be saved."
+             (mt/user-http-request :crowberto :put 400 (str "card/" (:id card)) {:type :metric})))
+      (is (= :question (t2/select-one-fn :type :model/Card :id (:id card)))))))
+
 (deftest create-card-disallow-setting-enable-embedding-test
   (testing "POST /api/card"
     (testing "Ignore values of `enable_embedding` while creating a Card (this must be done via `PUT /api/card/:id` instead)"
@@ -1197,7 +1208,7 @@
       (testing "PUT /api/card/:id refuses an empty query"
         (mt/user-http-request :crowberto :put 400 (str "card/" card-id) {:dataset_query {}}))
       (testing "a Card whose stored query is empty reads as a stored row and takes edits of its other columns"
-        (t2/query-one {:update :report_card :set {:dataset_query "{}"} :where [:= :id card-id]})
+        (t2/query-one {:update (t2/table-name :model/Card) :set {:dataset_query "{}"} :where [:= :id card-id]})
         (is (mr/validate ::queries.schema/card (t2/select-one :model/Card :id card-id)))
         (is (mr/validate ::queries.schema/card.update {:id 1 :dataset_query {}}))
         (is (=? {:name "Renamed"}
@@ -1518,7 +1529,8 @@
               (with-redefs [sql-jdbc.execute/execute-statement! (fn [driver stmt sql]
                                                                   (reset! sql-result sql)
                                                                   (orig driver stmt sql))
-                            driver/query-result-metadata        (get-method driver/query-result-metadata :default)]
+                            driver/query-result-metadata        (get-method driver/query-result-metadata :default)
+                            card.metadata/metadata-sync-wait-ms 30000]
                 (mt/user-http-request
                  :crowberto :post 200 "card"
                  (assoc (card-with-name-and-query card-name)
@@ -1666,6 +1678,37 @@
                                                    :collection_id (-> :rasta mt/user->id collection/user->personal-collection u/the-id)})))]
           (is (= "You cannot save this Question because you do not have permissions to run its query."
                  body)))))))
+
+(deftest create-card-on-readable-card-with-native-join-test
+  (testing "POST /api/card"
+    (testing "a user who may only build on Cards they read cannot save SQL joined to such a Card"
+      (mt/with-no-data-perms-for-all-users!
+        (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :no)
+        (mt/with-temp [:model/Collection {coll-id :id} {}
+                       :model/Card       {card-id :id} {:collection_id coll-id
+                                                        :dataset_query (mt/mbql-query venues)}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+          (let [personal-id  (-> :rasta mt/user->id collection/user->personal-collection u/the-id)
+                native-join  {:alias "n", :source-query {:native "SELECT 1 AS X"}, :condition [:= true false]}
+                missing-join {:alias "m", :source-table (str "card__" Integer/MAX_VALUE), :condition [:= true false]}
+                create-card! (fn [expected-status-code joins]
+                               (mt/with-model-cleanup [:model/Card]
+                                 (mt/user-http-request :rasta :post expected-status-code "card"
+                                                       (merge (mt/with-temp-defaults :model/Card)
+                                                              {:dataset_query {:database (mt/id)
+                                                                               :type     :query
+                                                                               :query    (cond-> {:source-table (str "card__" card-id)}
+                                                                                           (seq joins) (assoc :joins joins))}
+                                                               :collection_id personal-id}))))]
+            (testing "the Card alone can be saved"
+              (is (some? (create-card! 200 nil))))
+            (testing "SQL joined to the Card is refused"
+              (is (= "You cannot save this Question because you do not have permissions to run its query."
+                     (create-card! 403 [native-join]))))
+            (testing "SQL joined to the Card is refused when a join names a Card that does not exist"
+              (is (= "You cannot save this Question because you do not have permissions to run its query."
+                     (create-card! 403 [native-join missing-join]))))))))))
 
 (deftest save-card-with-sensitive-field-test
   (testing "non-admins can't save a query that references a :sensitive column (SEC-829)"
@@ -2195,14 +2238,17 @@
                (mt/user-http-request :rasta :put 400 (format "card/%d" (:id card)) {:type :model})))))))
 
 (deftest ^:parallel turn-card-to-model-change-display-test
-  (mt/with-temp [:model/Card card {:display :line}]
-    (is (=? {:display "table"}
-            (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
-                                  {:type :model}))))
-  (mt/with-temp [:model/Card card {:display :line}]
-    (is (=? {:display "table"}
-            (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
-                                  {:type "model"})))))
+  ;; Without an index worker the update writes the search index inside its transaction, which can deadlock with the
+  ;; index writes of concurrent tests on MySQL and MariaDB.
+  (binding [search.ingestion/*disable-updates* true]
+    (mt/with-temp [:model/Card card {:display :line}]
+      (is (=? {:display "table"}
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                    {:type :model}))))
+    (mt/with-temp [:model/Card card {:display :line}]
+      (is (=? {:display "table"}
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                    {:type "model"}))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        Updating the positions of stuff                                         |
@@ -3402,6 +3448,76 @@
                   (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:dashboard_id dash-id})))
           (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))
 
+(defn- do-with-restricted-goal-viz-settings!
+  "Call `f` with gauge viz settings whose goal reads a card the All Users group can't read."
+  [f]
+  (mt/with-temp [:model/Collection restricted {}
+                 :model/Card {goal-id :id} {:collection_id (:id restricted)
+                                            :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+    (perms/revoke-collection-permissions! (perms-group/all-users) restricted)
+    (f {:gauge.segments [{:min {:type "card" :id goal-id :column "count"} :max 100 :color "red"}]})))
+
+(defn- shared-dashboard-props []
+  [["public"   {:public_uuid (str (random-uuid))}]
+   ["embedded" {:enable_embedding true}]])
+
+(deftest card-with-restricted-goal-onto-dashboard-test
+  (testing "PUT /api/card/:id cannot move a card onto a dashboard when its goal reads a card the user can't read"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (do-with-restricted-goal-viz-settings!
+       (fn [viz-settings]
+         (doseq [[sharing dashboard-props] (shared-dashboard-props)]
+           (testing sharing
+             (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                       :display                :gauge
+                                                       :visualization_settings viz-settings}
+                            :model/Dashboard {dash-id :id} dashboard-props]
+               (is (= "You don't have permissions to do that."
+                      (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})))
+               (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id)))
+               (testing "a user who can read the goal source can move the card"
+                 (is (= dash-id
+                        (:dashboard_id (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                                                             {:dashboard_id dash-id}))))))))
+         (testing "private: the same user can't move the card either"
+           (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                     :display                :gauge
+                                                     :visualization_settings viz-settings}
+                          :model/Dashboard {dash-id :id} {}]
+             (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})
+             (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id))))))))))
+
+(deftest archived-card-with-restricted-goal-onto-dashboard-test
+  (testing (str "PUT /api/card/:id moving an archived card onto a dashboard unarchives and autoplaces it, so it still "
+                "needs goal read access")
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (do-with-restricted-goal-viz-settings!
+       (fn [viz-settings]
+         (doseq [[sharing dashboard-props] (shared-dashboard-props)]
+           (testing sharing
+             (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                       :display                :gauge
+                                                       :archived               true
+                                                       :visualization_settings viz-settings}
+                            :model/Dashboard {dash-id :id} dashboard-props]
+               (is (= "You don't have permissions to do that."
+                      (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})))
+               (is (=? {:archived true, :dashboard_id nil}
+                       (t2/select-one :model/Card :id card-id)))
+               (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id)))
+               (testing "a user who can read the goal source can still move it"
+                 (is (=? {:archived false, :dashboard_id dash-id}
+                         (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:dashboard_id dash-id})))
+                 (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))
+         (testing "private: the same user can't move it either"
+           (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                     :display                :gauge
+                                                     :archived               true
+                                                     :visualization_settings viz-settings}
+                          :model/Dashboard {dash-id :id} {}]
+             (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})
+             (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
+
 (deftest copy-card-onto-public-dashboard-timeline-permissions-test
   (testing "POST /api/card/:id/copy autoplaces the copy on the source's dashboard, so it needs timeline read access"
     (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -3425,6 +3541,63 @@
             (let [copy-id (:id (mt/user-http-request :crowberto :post 200 (format "card/%d/copy" card-id)))]
               (is (= #{card-id copy-id}
                      (set (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))))
+
+(deftest copy-card-onto-shared-dashboard-goal-permissions-test
+  (testing "copying a dashboard question autoplaces the copy on the source's shared dashboard, so it needs goal read access"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (do-with-restricted-goal-viz-settings!
+       (fn [viz-settings]
+         (doseq [[sharing dashboard-props] (shared-dashboard-props)]
+           (testing sharing
+             (mt/with-temp [:model/Dashboard {dash-id :id} dashboard-props
+                            :model/Card {card-id :id :as source-card} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                                       :display                :gauge
+                                                                       :dashboard_id           dash-id
+                                                                       :visualization_settings viz-settings}]
+               (mt/with-model-cleanup [:model/Card]
+                 (testing "POST /api/card/:id/copy"
+                   (is (= "You don't have permissions to do that."
+                          (mt/user-http-request :rasta :post 403 (format "card/%d/copy" card-id))))
+                   (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id))))
+                 (testing "POST /api/card with source_card_id"
+                   (is (= "You don't have permissions to do that."
+                          (mt/user-http-request :rasta :post 403 "card"
+                                                (assoc (card-with-name-and-query)
+                                                       :display                "gauge"
+                                                       :source_card_id         card-id
+                                                       :dashboard_id           dash-id
+                                                       :visualization_settings (:visualization_settings source-card)))))
+                   (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id))))
+                 (testing "a user who can read the goal source can copy it"
+                   (let [copy-id (:id (mt/user-http-request :crowberto :post 200 (format "card/%d/copy" card-id)))]
+                     (is (= [copy-id]
+                            (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
+         (testing "private: the copy goes on the dashboard too, so the same user can't copy it"
+           (mt/with-temp [:model/Dashboard {dash-id :id} {}
+                          :model/Card {card-id :id :as source-card} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                                     :display                :gauge
+                                                                     :dashboard_id           dash-id
+                                                                     :visualization_settings viz-settings}]
+             (mt/with-model-cleanup [:model/Card]
+               (mt/user-http-request :rasta :post 403 (format "card/%d/copy" card-id))
+               (mt/user-http-request :rasta :post 403 "card"
+                                     (assoc (card-with-name-and-query)
+                                            :display                "gauge"
+                                            :source_card_id         card-id
+                                            :dashboard_id           dash-id
+                                            :visualization_settings (:visualization_settings source-card)))
+               (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
+
+(deftest update-card-keeps-numeric-column-name-segment-bound-test
+  (testing "PUT /api/card/:id keeps a scalar segment bound that names a column called \"2023\" as the name, not the number"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})
+                                              :display       :scalar}]
+      (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                            {:visualization_settings {:scalar.segments [{:min 0 :max "2023" :color "red"}
+                                                                        {:min 2023 :max 3000 :color "blue"}]}})
+      (is (= [{:min 0 :max "2023" :color "red"}
+              {:min 2023 :max 3000 :color "blue"}]
+             (:scalar.segments (t2/select-one-fn :visualization_settings :model/Card :id card-id)))))))
 
 (deftest change-collection-permissions-test
   (testing "PUT /api/card/:id"
@@ -4064,7 +4237,7 @@
                  (for [card (mt/user-http-request :crowberto :get 200 "card/embeddable")]
                    (m/map-vals boolean (select-keys card [:name :id]))))))))))
 
-(deftest ^:parallel pivot-card-test
+(deftest ^:parallel ^:mb/driver-tests pivot-card-test
   (mt/test-drivers (api.pivots/applicable-drivers)
     (mt/dataset test-data
       (testing "POST /api/card/pivot/:card-id/query"
@@ -4825,66 +4998,67 @@
 (defn run-based-on-upload-test!
   "Runs tests for based-on-upload `request` is a function that takes a card and returns a map which may have {:based_on_upload <table-id>}]
   This function exists to deduplicate test logic for all API endpoints that must return `based_on_upload`,
-  including GET /api/collection/:id/items and GET /api/card/:id"
+  including GET /api/collection/:id/items and GET /api/card/:id.
+  Call it inside [[mt/test-drivers]], for the drivers that support `:uploads`."
   [request]
-  (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
-    (mt/with-discard-model-updates! [:model/Database] ; to restore any existing metabase_database.uploads_enabled=true
-      (mt/with-model-cleanup [:model/Collection]
-        (let [{collection-id :id} (first (collection/create-collections! [{:name (mt/random-name) :location "/"}]))]
-          (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
-                         :model/Database {other-db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
-                         :model/Table {table-id :id} {:db_id db-id, :is_upload true}]
-            (database/update-databases! [{:id other-db-id :uploads_enabled true}])
-            (let [card-defaults {:collection_id collection-id
-                                 :type          :model
-                                 :dataset_query {:type     :query
-                                                 :database db-id
-                                                 :query    {:source-table table-id}}}]
-              (mt/with-temp [:model/Card {card-id :id :as card} card-defaults]
-                (testing "\nCards based on uploads have based_on_upload=<table-id> if they meet all the criteria"
-                  (is (= table-id (:based_on_upload (request card)))))
-                (testing "If one of the criteria for appends is not met, based_on_upload should be nil."
-                  (testing "\nIf the card is based on another card, which is based on the table, based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults
-                                                            :dataset_query
-                                                            {:type     :query
-                                                             :database db-id
-                                                             :query    {:source-table (str "card__" card-id)}})]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf the card has a join in the query (even to itself), based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults
-                                                            :dataset_query
-                                                            {:type     :query
-                                                             :database db-id
-                                                             :query    {:source-table table-id
-                                                                        :joins [{:fields       :all
-                                                                                 :source-table table-id
-                                                                                 :condition    [:= 1 2] ; field-ids don't matter
-                                                                                 :alias        "SomeAlias"}]}})]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf the table is not based on uploads, based_on_upload should be nil"
-                    (t2/update! :model/Table :id table-id {:is_upload false})
-                    (is (nil? (:based_on_upload (request card))))
-                    (t2/update! :model/Table :id table-id {:is_upload true}))
-                  (testing "\nIf the user doesn't have data perms for the database, based_on_upload should be nil"
-                    (mt/with-temp-copy-of-db
-                      (mt/with-no-data-perms-for-all-users!
-                        (is (nil? (:based_on_upload (mt/user-http-request :rasta :get 200 (str "card/" card-id))))))))
-                  (testing "\nIf the card is not a model, based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults :type :question)]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf the card is a native query, based_on_upload should be nil"
-                    (mt/with-temp [:model/Card card' (assoc card-defaults
-                                                            :dataset_query (mt/native-query {:query "select 1"}))]
-                      (is (nil? (:based_on_upload (request card'))))))
-                  (testing "\nIf uploads are disabled on all databases, based_on_upload should be nil"
-                    (t2/update! :model/Database :id other-db-id {:uploads_enabled false})
-                    (is (nil? (:based_on_upload (request card))))))))))))))
+  (mt/with-discard-model-updates! [:model/Database] ; to restore any existing metabase_database.uploads_enabled=true
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{collection-id :id} (first (collection/create-collections! [{:name (mt/random-name) :location "/"}]))]
+        (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
+                       :model/Database {other-db-id :id} {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
+                       :model/Table {table-id :id} {:db_id db-id, :is_upload true}]
+          (database/update-databases! [{:id other-db-id :uploads_enabled true}])
+          (let [card-defaults {:collection_id collection-id
+                               :type          :model
+                               :dataset_query {:type     :query
+                                               :database db-id
+                                               :query    {:source-table table-id}}}]
+            (mt/with-temp [:model/Card {card-id :id :as card} card-defaults]
+              (testing "\nCards based on uploads have based_on_upload=<table-id> if they meet all the criteria"
+                (is (= table-id (:based_on_upload (request card)))))
+              (testing "If one of the criteria for appends is not met, based_on_upload should be nil."
+                (testing "\nIf the card is based on another card, which is based on the table, based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults
+                                                          :dataset_query
+                                                          {:type     :query
+                                                           :database db-id
+                                                           :query    {:source-table (str "card__" card-id)}})]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf the card has a join in the query (even to itself), based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults
+                                                          :dataset_query
+                                                          {:type     :query
+                                                           :database db-id
+                                                           :query    {:source-table table-id
+                                                                      :joins [{:fields       :all
+                                                                               :source-table table-id
+                                                                               :condition    [:= 1 2] ; field-ids don't matter
+                                                                               :alias        "SomeAlias"}]}})]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf the table is not based on uploads, based_on_upload should be nil"
+                  (t2/update! :model/Table :id table-id {:is_upload false})
+                  (is (nil? (:based_on_upload (request card))))
+                  (t2/update! :model/Table :id table-id {:is_upload true}))
+                (testing "\nIf the user doesn't have data perms for the database, based_on_upload should be nil"
+                  (mt/with-temp-copy-of-db
+                    (mt/with-no-data-perms-for-all-users!
+                      (is (nil? (:based_on_upload (mt/user-http-request :rasta :get 200 (str "card/" card-id))))))))
+                (testing "\nIf the card is not a model, based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults :type :question)]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf the card is a native query, based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults
+                                                          :dataset_query (mt/native-query {:query "select 1"}))]
+                    (is (nil? (:based_on_upload (request card'))))))
+                (testing "\nIf uploads are disabled on all databases, based_on_upload should be nil"
+                  (t2/update! :model/Database :id other-db-id {:uploads_enabled false})
+                  (is (nil? (:based_on_upload (request card)))))))))))))
 
-(deftest based-on-upload-test
-  (run-based-on-upload-test!
-   (fn [card]
-     (mt/user-http-request :crowberto :get 200 (str "card/" (:id card))))))
+(deftest ^:mb/driver-tests based-on-upload-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+    (run-based-on-upload-test!
+     (fn [card]
+       (mt/user-http-request :crowberto :get 200 (str "card/" (:id card)))))))
 
 (deftest save-mbql5-card-test
   (testing "POST /api/card"
@@ -6114,7 +6288,7 @@
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :no)
         (is (empty? (:databases (mt/user-http-request :rasta :get 200 (str "card/" card-id "/query_metadata")))))))))
 
-(deftest offset-card-save-and-query-test
+(deftest ^:mb/driver-tests offset-card-save-and-query-test
   (testing "POST /api/card + POST /api/card/:id/query with a saved :offset aggregation (#42323)"
     (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/offset)
       (let [mp      (mt/metadata-provider)
@@ -6534,3 +6708,16 @@
                             (call-count))))]
           (refuse! 1)
           (is (= (refuse! 2) (refuse! 6))))))))
+
+(deftest card-write-entity-id-test
+  (testing "PUT and DELETE /api/card/:id accept an entity id"
+    (mt/with-temp [:model/Card {card-id :id entity-id :entity_id} {:name "Entity id card"}]
+      (testing "PUT"
+        (is (=? {:id card-id :name "Renamed by entity id"}
+                (mt/user-http-request :crowberto :put 200 (str "card/" entity-id) {:name "Renamed by entity id"}))))
+      (testing "an unknown entity id is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :put 404 "card/aaaaaaaaaaaaaaaaaaaaa" {:name "x"}))))
+      (testing "DELETE"
+        (mt/user-http-request :crowberto :delete 204 (str "card/" entity-id))
+        (is (not (t2/exists? :model/Card :id card-id)))))))

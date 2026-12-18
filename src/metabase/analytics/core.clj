@@ -49,7 +49,8 @@
   pii-request-info
   with-auth-method!
   with-client! get-client
-  with-version! get-version]
+  with-version! get-version
+  without-embedding-client]
  [metabase.analytics.settings
   anon-tracking-enabled
   anon-tracking-enabled!

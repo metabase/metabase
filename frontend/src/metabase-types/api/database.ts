@@ -11,10 +11,12 @@ export type InitialSyncStatus = LongTaskStatus;
 export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
+  "database-enable-workspaces"?: boolean;
 };
 
 export type DatabaseFeature =
   | "actions"
+  | "actions/bulk"
   | "actions/data-editing"
   | "basic-aggregations"
   | "binning"
@@ -37,6 +39,7 @@ export type DatabaseFeature =
   | "nested-queries"
   | "standard-deviation-aggregations"
   | "percentile-aggregations"
+  | "percentile-aggregations/discrete"
   | "persist-models"
   | "persist-models-enabled"
   | "regex"

@@ -1,8 +1,9 @@
 (ns metabase-enterprise.custom-viz-plugin.cache
   "Storage layer for custom visualization plugin bundles.
 
-   Plugins are uploaded as tar+gzip archives. The raw archive bytes (and their
-   SHA-256 hash) are stored in `custom_viz_plugin.bundle` / `bundle_hash`. On the
+   Plugins are uploaded as tar+gzip archives. The archive of their served files,
+   repacked so the same files always make the same bytes, and its SHA-256 hash are
+   stored in `custom_viz_plugin.bundle` / `bundle_hash`. On the
    first read of a bundle file or static asset, the archive is lazily extracted to
    a per-instance scratch directory under the OS temp dir and files are then
    served straight from the local filesystem. When a plugin's bundle is replaced
@@ -91,55 +92,80 @@
              (catch Exception e
                (log/warnf "Failed to delete %s: %s" p (ex-message e))))))))
 
+(defn- check-manifest-icon!
+  "Throw a 400 ex-info unless `manifest`'s icon is an SVG file (or absent). Returns `manifest`."
+  [manifest]
+  (when-let [error (manifest/icon-error (:icon manifest))]
+    (throw (ex-info (str (manifest/manifest-path) " is invalid: " error)
+                    {:status-code 400})))
+  manifest)
+
 (defn validate-bundle!
-  "Extract an uploaded tar+gzip `bundle-bytes` into a scratch directory and
-   validate its contents against the expected layout. Returns
-   `{:bytes bundle-bytes :hash sha :manifest m :version-str v}` on success.
+  "Read an uploaded tar+gzip `bundle-bytes` and validate its contents against the
+   expected layout. Returns `{:bytes b :hash sha :manifest m :version-str v}` on
+   success, `b` the manifest, JS bundle and icon repacked as [[files->bundle]] packs
+   them, so the same files make the same `b` however they were archived.
    Throws ex-info with `:status-code 400` for any user-facing failure. Version
    mismatches don't fail validation; they surface as soft warnings at read time
    (see `manifest/warnings`)."
   [^bytes bundle-bytes]
   (when (or (nil? bundle-bytes) (zero? (alength bundle-bytes)))
     (throw (ex-info "Bundle is empty" {:status-code 400})))
-  (let [scratch (Files/createTempDirectory "custom-viz-validate-"
-                                           (into-array FileAttribute []))]
-    (try
-      (try
-        (u.compress/untgz bundle-bytes (.toFile scratch) untgz-opts)
-        (catch Exception e
-          (if (:status-code (ex-data e))
-            ;; tar-bomb / oversize / entry-count failures carry their own clear message — re-raise.
-            (throw e)
-            (throw (ex-info (str "Bundle is not a valid tar.gz archive: " (ex-message e))
-                            {:status-code 400}
-                            e)))))
-      (let [manifest-file (.resolve scratch ^String (manifest/manifest-path))
-            bundle-file   (.resolve scratch ^String (dist-path bundle-rel-path))
-            _             (when-not (u.files/regular-file? manifest-file)
-                            (throw (ex-info (str (manifest/manifest-path) " not found in bundle")
-                                            {:status-code 400})))
-            parsed        (or (manifest/parse-manifest (String. (Files/readAllBytes manifest-file) "UTF-8"))
-                              (throw (ex-info (str (manifest/manifest-path) " is not valid JSON")
-                                              {:status-code 400})))
-            _             (when-not (u.files/regular-file? bundle-file)
-                            (throw (ex-info (str (dist-path bundle-rel-path) " not found in bundle")
-                                            {:status-code 400})))
-            version-str   (get-in parsed [:metabase :version])]
-        (when-let [error (manifest/validation-error parsed)]
-          (throw (ex-info (format "%s is invalid: %s" (manifest/manifest-path) (pr-str error))
-                          {:status-code 400})))
-        (when (str/blank? (:name parsed))
-          (throw (ex-info (str (manifest/manifest-path) " is missing a \"name\" field")
-                          {:status-code 400})))
-        (when-let [error (manifest/identifier-error (:name parsed))]
-          (throw (ex-info (str (manifest/manifest-path) " is invalid: " error)
-                          {:status-code 400})))
-        {:bytes       bundle-bytes
-         :hash        (bytes-hash bundle-bytes)
+  ;; `untgz-files` also refuses entry paths an export can't unpack, such as `dist//index.js`
+  (let [files         (try
+                        (u.compress/untgz-files bundle-bytes untgz-opts)
+                        (catch Exception e
+                          (if (:status-code (ex-data e))
+                            ;; tar-bomb / oversize / entry-count failures carry their own clear message — re-raise.
+                            (throw e)
+                            (throw (ex-info (str "Bundle is not a valid tar.gz archive: " (ex-message e))
+                                            {:status-code 400}
+                                            e)))))
+        manifest-bytes (or (get files (manifest/manifest-path))
+                           (throw (ex-info (str (manifest/manifest-path) " not found in bundle")
+                                           {:status-code 400})))
+        parsed        (or (manifest/parse-manifest (String. ^bytes manifest-bytes "UTF-8"))
+                          (throw (ex-info (str (manifest/manifest-path) " is not valid JSON")
+                                          {:status-code 400})))
+        _             (when-not (contains? files (dist-path bundle-rel-path))
+                        (throw (ex-info (str (dist-path bundle-rel-path) " not found in bundle")
+                                        {:status-code 400})))
+        version-str   (get-in parsed [:metabase :version])]
+    (when-let [error (manifest/validation-error parsed)]
+      (throw (ex-info (format "%s is invalid: %s" (manifest/manifest-path) (pr-str error))
+                      {:status-code 400})))
+    (when (str/blank? (:name parsed))
+      (throw (ex-info (str (manifest/manifest-path) " is missing a \"name\" field")
+                      {:status-code 400})))
+    (when-let [error (manifest/identifier-error (:name parsed))]
+      (throw (ex-info (str (manifest/manifest-path) " is invalid: " error)
+                      {:status-code 400})))
+    (let [asset-paths (mapv #(manifest/normalize-path (dist-path (asset-rel-path %)))
+                            (manifest/asset-paths parsed))]
+      (doseq [path asset-paths]
+        (when-not (contains? files path)
+          (throw (ex-info (str path " not found in bundle")
+                          {:status-code 400}))))
+      ;; only the served files are kept, so an import, which repacks the files an export wrote, stores the same bytes
+      (let [served (u.compress/tgz-bytes (select-keys files (into [(manifest/manifest-path) (dist-path bundle-rel-path)]
+                                                                  asset-paths)))]
+        {:bytes       served
+         :hash        (bytes-hash served)
          :manifest    parsed
-         :version-str version-str})
-      (finally
-        (delete-recursive! scratch)))))
+         :version-str version-str}))))
+
+;;; ------------------------------------------------ Files ------------------------------------------------
+
+(defn bundle->files
+  "The files in `bundle-bytes`, a tar+gzip archive, as a map of archive path to bytes."
+  [^bytes bundle-bytes]
+  (u.compress/untgz-files bundle-bytes untgz-opts))
+
+(defn files->bundle
+  "A tar+gzip archive of `files`, a map of archive path to bytes, as [[validate-bundle!]] reads it. The archive is
+   deterministic, so the same files always make the same `bundle_hash`."
+  ^bytes [files]
+  (u.compress/tgz-bytes files))
 
 ;;; ------------------------------------------------ FS Cache ------------------------------------------------
 
@@ -226,6 +252,13 @@
 
 ;;; ------------------------------------------------ Save Bundle ------------------------------------------------
 
+(defn check-bundle-icon!
+  "Throw a 400 ex-info unless `validated`'s icon is an SVG file (or absent). Returns `validated`.
+  Upload-only, so serdes imports of older bitmap-icon plugins keep working."
+  [validated]
+  (check-manifest-icon! (:manifest validated))
+  validated)
+
 (defn check-bundle-identifier!
   "Throw a 400 ex-info unless the `name` in `validated`'s manifest equals `identifier`, the identity an existing
   plugin's questions are saved under. Returns `validated`."
@@ -236,6 +269,33 @@
                               bundle-name identifier)
                       {:status-code 400})))
     validated))
+
+(defn check-new-identifiers-free!
+  "Throws a 400 if a plugin already holds one of the new `identifiers`, ignoring case, or if two of them differ only in
+  case. Only new identifiers are checked: plugins registered before this rule may already differ only in case."
+  [identifiers]
+  ;; distinct, so an identifier listed twice isn't reported as differing in case from itself
+  (let [by-lower (group-by u/lower-case-en (distinct identifiers))]
+    (when-let [[identifier other] (some #(when (next %) %) (vals by-lower))]
+      (throw (ex-info (format "Custom viz plugins \"%s\" and \"%s\" differ only in case" identifier other)
+                      {:status-code 400})))
+    (when-let [existing (some-> (not-empty identifiers)
+                                custom-viz-plugin.db/plugin-identifiers-ignoring-case
+                                first)]
+      (let [[identifier] (get by-lower (u/lower-case-en existing))]
+        (throw (ex-info (cond
+                          (= existing identifier)
+                          (format "A custom visualization with identifier \"%s\" already exists." identifier)
+
+                          identifier
+                          (format "Custom viz plugin \"%s\" differs only in case from the existing plugin \"%s\""
+                                  identifier existing)
+
+                          ;; the app DB's collation matched more loosely than case, as MySQL's ignores trailing spaces
+                          :else
+                          (format "A new custom viz plugin identifier can't be told apart from the existing plugin \"%s\""
+                                  existing))
+                        {:status-code 400}))))))
 
 (defn derived-columns
   "DB columns derived from a validated bundle (see [[validate-bundle!]])."
@@ -394,7 +454,7 @@
       (when-let [error (manifest/validation-error parsed)]
         (throw (ex-info (format "%s is invalid: %s" (manifest/manifest-path) (pr-str error))
                         {:status-code 400})))
-      parsed)))
+      (check-manifest-icon! parsed))))
 
 (defn fetch-dev-asset
   "Fetch a static asset from a dev base URL.

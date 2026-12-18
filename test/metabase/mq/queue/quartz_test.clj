@@ -19,7 +19,8 @@
    [metabase.task.core :as task]
    [metabase.task.impl :as task.impl]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures])
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u])
   (:import
    (java.time Instant)
    (java.util Date Properties)
@@ -44,19 +45,18 @@
                     (.setProperty "org.quartz.threadPool.threadCount" (str thread-count))
                     (.setProperty "org.quartz.jobStore.class" "org.quartz.simpl.RAMJobStore"))
         scheduler (.getScheduler (StdSchedulerFactory. props))]
-    (mc/binding (task.impl/scheduler-handle) scheduler
-                (fn []
-                  (.start scheduler)
-                  (try (thunk) (finally (.shutdown scheduler true)))))))
+    (mc/with-bindings {(task.impl/scheduler-handle) scheduler}
+      (.start scheduler)
+      (try (thunk) (finally (.shutdown scheduler true))))))
 
 (defn- wait-for!
   "Polls `pred` until it returns truthy or `timeout-ms` elapses; returns the final value."
   ([pred] (wait-for! pred 5000))
   ([pred timeout-ms]
-   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+   (let [deadline (u/deadline-in timeout-ms)]
      (loop []
        (or (pred)
-           (when (< (System/currentTimeMillis) deadline)
+           (when-not (u/deadline-passed? deadline)
              (Thread/sleep 10)
              (recur)))))))
 
@@ -288,11 +288,10 @@
     ;; A nil scheduler (e.g. MB_DISABLE_SCHEDULER) must NOT be a silent no-op: the transactional
     ;; outbox relies on a thrown failure to keep the row for the recovery sweep, and the publish
     ;; buffer relies on it to retry/loudly drop rather than silently lose the message.
-    (mc/binding (task.impl/scheduler-handle) nil
-                (fn []
-                  (is (thrown-with-msg?
-                       clojure.lang.ExceptionInfo #"scheduler is not running"
-                       (publish! (keyword "queue" (str "quartz-nosched-" (random-uuid))) "x")))))))
+    (mc/with-bindings {(task.impl/scheduler-handle) nil}
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo #"scheduler is not running"
+           (publish! (keyword "queue" (str "quartz-nosched-" (random-uuid))) "x"))))))
 
 (deftest quartz-publish-with-disabled-scheduler-throws-test
   (testing "publishing while the scheduler is disabled throws instead of writing a trigger that never fires"

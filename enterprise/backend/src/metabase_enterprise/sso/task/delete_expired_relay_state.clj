@@ -16,7 +16,8 @@
 (task/defjob DeleteExpiredSsoRelayState
   "Delete expired SAML SSO RelayState entries"
   {:saved-class "metabase_enterprise.sso.task.delete_expired_relay_state.DeleteExpiredSsoRelayState"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (let [deleted (relay-state/delete-sso-relay-states-for-cleanup! (t/offset-date-time))]
     (when (pos? deleted)

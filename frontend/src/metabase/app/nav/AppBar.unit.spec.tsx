@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
@@ -7,6 +7,7 @@ import {
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
   setupDashboardEndpoints,
+  setupDatabasesEndpoints,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -401,7 +402,7 @@ describe("AppBar official collection breadcrumbs", () => {
         embedOptions: { breadcrumbs: true },
         collections: [FOO_COLLECTION, OFFICIAL_COLLECTION],
         tokenFeatures: { official_collections: true },
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       const officialBreadcrumb = await getCollectionBreadcrumb(
@@ -441,7 +442,7 @@ describe("AppBar official collection breadcrumbs", () => {
         embedOptions: { breadcrumbs: true },
         collections: [FOO_COLLECTION, OFFICIAL_COLLECTION],
         tokenFeatures: {},
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       const breadcrumb = await getCollectionBreadcrumb(
@@ -453,6 +454,152 @@ describe("AppBar official collection breadcrumbs", () => {
       expect(queryIcon("official_collection")).not.toBeInTheDocument();
     },
   );
+});
+
+const ROOT_COLLECTION = createMockCollection({
+  id: "root",
+  name: "Our analytics",
+});
+
+const CARD_IN_ROOT = createMockCard({ id: 6, collection_id: null });
+
+const CARD_IN_ROOT_DASHBOARD = createMockCard({
+  id: 7,
+  collection_id: null,
+  dashboard_id: 4,
+  dashboard: BAR_DASHBOARD,
+});
+
+describe("AppBar saved question breadcrumbs", () => {
+  const matchMediaSpy = jest.spyOn(window, "matchMedia");
+
+  beforeEach(() => {
+    matchMediaSpy.mockReturnValue(getMediaQuery({ matches: false }));
+  });
+
+  afterEach(() => {
+    matchMediaSpy.mockReset();
+  });
+
+  function getAppBar() {
+    return screen.getByTestId("app-bar");
+  }
+
+  it("links a question in the root collection to the root collection", async () => {
+    const { router } = setup({
+      card: CARD_IN_ROOT,
+      initialRoute: `/question/${CARD_IN_ROOT.id}`,
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+      withKBar: true,
+    });
+
+    const rootLink = await within(getAppBar()).findByRole("link", {
+      name: /Our analytics/,
+    });
+
+    await userEvent.click(rootLink);
+    expect(router?.location.pathname).toBe("/collection/root");
+  });
+
+  it("links a question in a non-root collection to its collection", async () => {
+    const { router } = setup({
+      card: CARD_IN_COLLECTION,
+      initialRoute: `/question/${CARD_IN_COLLECTION.id}`,
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+      withKBar: true,
+    });
+
+    const collectionLink = await within(getAppBar()).findByRole("link", {
+      name: new RegExp(FOO_COLLECTION.name),
+    });
+
+    await userEvent.click(collectionLink);
+    expect(router?.location.pathname).toBe("/collection/3-foo-collection");
+  });
+
+  it("links a question in a dashboard to its dashboard, and drops the dashboard once you leave the question", async () => {
+    const { router } = setup({
+      card: CARD_IN_ROOT_DASHBOARD,
+      initialRoute: `/question/${CARD_IN_ROOT_DASHBOARD.id}`,
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+      withKBar: true,
+    });
+
+    const dashboardLink = await within(getAppBar()).findByRole("link", {
+      name: new RegExp(BAR_DASHBOARD.name),
+    });
+    expect(
+      within(getAppBar()).getByRole("link", { name: /Our analytics/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(dashboardLink);
+
+    expect(router?.location.pathname).toBe("/dashboard/4-bar-dashboard");
+    await waitFor(() =>
+      expect(
+        within(getAppBar()).queryByText(BAR_DASHBOARD.name),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      within(getAppBar()).getByRole("link", { name: /Our analytics/ }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("AppBar question lineage", () => {
+  const matchMediaSpy = jest.spyOn(window, "matchMedia");
+
+  beforeEach(() => {
+    matchMediaSpy.mockReturnValue(getMediaQuery({ matches: false }));
+  });
+
+  afterEach(() => {
+    matchMediaSpy.mockReset();
+  });
+
+  it("links a changed saved question to the question it started from", async () => {
+    const originalCard = createMockCard({ id: 5, name: "Cypress Pivot Table" });
+    // The query builder keeps a changed question in `qb.card` without an id,
+    // while the store type declares a saved card
+    const changedCard = {
+      ...createMockCard({
+        display: "table",
+        dataset_query: originalCard.dataset_query,
+        original_card_id: originalCard.id,
+      }),
+      id: undefined,
+    } as unknown as Card;
+    setup({
+      card: changedCard,
+      originalCard,
+      initialRoute: "/question",
+      withKBar: true,
+    });
+
+    const appBar = screen.getByTestId("app-bar");
+    expect(await within(appBar).findByText(/Started from/)).toBeInTheDocument();
+    expect(
+      within(appBar).getByRole("link", { name: "Cypress Pivot Table" }),
+    ).toHaveAttribute("href", "/question/5-cypress-pivot-table");
+  });
+
+  it("shows no lineage for an unchanged saved question", async () => {
+    const card = createMockCard({ id: 5, name: "Cypress Pivot Table" });
+    setup({
+      card,
+      originalCard: card,
+      initialRoute: "/question/5",
+      withKBar: true,
+    });
+
+    // The lineage comes from the store alone, so it shows on the first render
+    const appBar = screen.getByTestId("app-bar");
+    expect(within(appBar).queryByText(/Started from/)).not.toBeInTheDocument();
+    // The collection path shows in its place
+    expect(
+      await within(appBar).findByRole("link", { name: /Our analytics/ }),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("getSearchResultSelection", () => {
@@ -497,19 +644,23 @@ describe("getSearchResultSelection", () => {
 function setup({
   embedOptions,
   card = createMockCard(),
+  originalCard,
   dashboardState,
   initialRoute = "/question/1",
   collections = [FOO_COLLECTION],
   tokenFeatures,
   enterprisePlugins,
+  withKBar = false,
 }: {
   embedOptions?: Partial<InteractiveEmbeddingOptions>;
   card?: Card;
+  originalCard?: Card;
   dashboardState?: { dashboard: DashboardState };
   initialRoute?: string;
   collections?: Collection[];
   tokenFeatures?: Partial<TokenFeatures>;
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
+  withKBar?: boolean;
 }) {
   const settings = tokenFeatures
     ? mockSettings({
@@ -526,9 +677,12 @@ function setup({
   setupCollectionByIdEndpoint({ collections });
   setupCardEndpoints(card);
   setupDashboardEndpoints(BAR_DASHBOARD);
+  // the "New" button lists databases, and only shows outside embedding
+  setupDatabasesEndpoints([]);
 
   return renderWithProviders(<Route path="*" element={<AppBarContainer />} />, {
     withRouter: true,
+    withKBar,
     initialRoute,
     storeInitialState: {
       app: createMockAppState({ isNavbarOpen: false }),
@@ -540,6 +694,7 @@ function setup({
       }),
       qb: createMockQueryBuilderState({
         card,
+        originalCard,
       }),
       ...dashboardState,
       ...(settings ? { settings } : {}),

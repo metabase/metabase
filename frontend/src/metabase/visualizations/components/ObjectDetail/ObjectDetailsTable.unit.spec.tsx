@@ -2,8 +2,9 @@ import { fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { testDataset } from "__support__/testDataset";
-import { render, screen } from "__support__/ui";
+import { render, renderWithProviders, screen } from "__support__/ui";
 import { DetailsTable } from "metabase/visualizations/components/ObjectDetail/ObjectDetailsTable";
+import { registerJsxFormatting } from "metabase/visualizations/lib/register-jsx-formatting";
 import { TYPE } from "metabase-lib/v1/types/constants";
 import {
   createMockColumn,
@@ -223,6 +224,42 @@ describe("ObjectDetailsTable", () => {
       setupDescriptionCard();
 
       expect(screen.getAllByRole("img", { name: "info icon" })).toHaveLength(1);
+    });
+  });
+
+  describe("link cells (metabase#87195)", () => {
+    beforeAll(() => {
+      registerJsxFormatting();
+    });
+
+    const linkColumn = createMockColumn({
+      name: "ID",
+      display_name: "ID",
+      base_type: TYPE.Integer,
+      semantic_type: TYPE.PK,
+      effective_type: TYPE.Integer,
+    });
+
+    it("should open same-site link instead of running cell click actions", async () => {
+      const onVisualizationClick = jest.fn();
+      const { router } = renderWithProviders(
+        <DetailsTable
+          columns={[linkColumn]}
+          zoomedRow={[42]}
+          onVisualizationClick={onVisualizationClick}
+          visualizationIsClickable={() => true}
+          settings={{
+            column: () => ({ view_as: "link", link_url: "/question/{{ID}}" }),
+          }}
+          isDashboard={false}
+        />,
+        { withRouter: true },
+      );
+
+      await userEvent.click(screen.getByRole("link", { name: "42" }));
+
+      expect(router?.location.pathname).toBe("/question/42");
+      expect(onVisualizationClick).not.toHaveBeenCalled();
     });
   });
 

@@ -17,7 +17,8 @@
 (task/defjob ExpireSupportAccessGrants
   "Revoke support access once its grant has ended"
   {:saved-class "metabase_enterprise.support_access_grants.task.expire_grants.ExpireSupportAccessGrants"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (grants/expire-ended-grants!))
 

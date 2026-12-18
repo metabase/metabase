@@ -34,7 +34,8 @@
 
 (task/defjob EmailRemoveLegacyPulse
   "Send email to admins and warn about removal of Pulse in 49, This job will only run once."
-  {:saved-class "metabase.pulse.task.email_remove_legacy_pulse.EmailRemoveLegacyPulse"}
+  {:saved-class "metabase.pulse.task.email_remove_legacy_pulse.EmailRemoveLegacyPulse"
+   :worktree-scope :main}
   [_ctx]
   (email-remove-legacy-pulse))
 

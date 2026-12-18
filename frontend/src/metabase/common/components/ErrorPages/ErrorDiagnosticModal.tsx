@@ -1,5 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { c, t } from "ttag";
 import _ from "underscore";
 
@@ -9,9 +8,7 @@ import { MetabotLogo } from "metabase/common/components/MetabotLogo";
 import { LoadingSkeleton } from "metabase/common/components/Skeletons";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import { useDispatch, useSelector } from "metabase/redux";
-import { closeDiagnostics } from "metabase/redux/app";
 import { addUndo } from "metabase/redux/undo";
-import { getIsErrorDiagnosticModalOpen } from "metabase/selectors/app";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { useSetting } from "metabase/settings";
 import { Button, Icon, Modal, Skeleton, Stack, Text } from "metabase/ui";
@@ -20,10 +17,7 @@ import { isWithinIframe } from "metabase/utils/iframe";
 
 import { BugReportModal } from "./BugReportModal";
 import { DownloadDiagnosticModal } from "./DownloadDiagnosticModal";
-import {
-  trackErrorDiagnosticModalOpened,
-  trackErrorDiagnosticModalSubmitted,
-} from "./analytics";
+import { trackErrorDiagnosticModalSubmitted } from "./analytics";
 import type { ErrorPayload } from "./types";
 import { useErrorInfo } from "./use-error-info";
 import { hasQueryData } from "./utils";
@@ -90,7 +84,9 @@ export const ErrorDiagnosticModal = ({
     onClose();
   };
 
-  const handleSlackSubmit = async (values: Record<string, any>) => {
+  const handleSlackSubmit = async (
+    values: Record<string, boolean | string>,
+  ) => {
     setIsSlackSending(true);
     // attribution is the backend's job; the form only says whether the report should name the reporter
     const { description, reporter, ...diagnosticSelections } = values;
@@ -100,7 +96,7 @@ export const ErrorDiagnosticModal = ({
     );
     const selectedInfo = {
       ..._.pick(errorInfo, ...selectedKeys),
-      description,
+      description: typeof description === "string" ? description : undefined,
       reporter: Boolean(reporter),
     };
 
@@ -299,40 +295,5 @@ export const ErrorExplanationModal = ({
         </Button>
       </Modal.Footer>
     </Modal>
-  );
-};
-
-export const KeyboardTriggeredErrorModal = () => {
-  const dispatch = useDispatch();
-  const isShowingDiagnosticModal = useSelector(getIsErrorDiagnosticModalOpen);
-
-  useEffect(() => {
-    if (isShowingDiagnosticModal) {
-      trackErrorDiagnosticModalOpened("command-palette");
-    }
-  }, [isShowingDiagnosticModal]);
-
-  const handleCloseModal = () => {
-    dispatch(closeDiagnostics());
-  };
-
-  const {
-    value: errorInfo,
-    loading,
-    error,
-  } = useErrorInfo({ enabled: isShowingDiagnosticModal });
-
-  if (!isShowingDiagnosticModal || error) {
-    return null;
-  }
-
-  return (
-    <ErrorBoundary>
-      <ErrorDiagnosticModal
-        loading={loading}
-        errorInfo={errorInfo}
-        onClose={handleCloseModal}
-      />
-    </ErrorBoundary>
   );
 };

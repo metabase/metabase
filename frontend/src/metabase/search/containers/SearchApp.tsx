@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
 import { jt, t } from "ttag";
-import _ from "underscore";
 
 import { useSearchQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
@@ -14,21 +13,20 @@ import {
 } from "metabase/common/components/Skeletons";
 import { NoObjectError } from "metabase/common/components/errors/NoObjectError";
 import {
-  filterEnabledSearchTypes,
   getFiltersFromLocation,
   getSearchTextFromLocation,
 } from "metabase/common/search";
-import {
-  SearchContextTypes,
-  SearchFilterKeys,
-} from "metabase/common/search/constants";
 import type { URLSearchFilterQueryParams } from "metabase/common/search/types";
 import { usePageTitle } from "metabase/hooks/use-page-title";
-import type { Location, To } from "metabase/router";
+import type { To } from "metabase/router";
 import { queryToSearch, useLocation, useNavigate } from "metabase/router";
 import { SearchSidebar } from "metabase/search/components/SearchSidebar";
 import { SearchResultSection } from "metabase/search/containers/SearchResultSection";
 import { PAGE_SIZE } from "metabase/search/containers/constants";
+import {
+  getPageFromLocation,
+  getSearchAppQuery,
+} from "metabase/search/search-app-query";
 import {
   Box,
   Flex,
@@ -39,17 +37,11 @@ import {
   Text,
   rem,
 } from "metabase/ui";
-import type { SearchRequest, SearchResult } from "metabase-types/api";
+import type { SearchResult } from "metabase-types/api";
 
 import S from "./SearchApp.module.css";
 
 const SEARCH_RESULTS_SKELETON_ROWS = 8;
-
-const getPageFromLocation = (location: Location) => {
-  const page = new URLSearchParams(location.search).get("page");
-  const maybePage = page ? parseInt(page, 10) : 0;
-  return maybePage || 0;
-};
 
 export function SearchApp() {
   const location = useLocation();
@@ -68,20 +60,7 @@ export function SearchApp() {
     () => getFiltersFromLocation(location),
     [location],
   );
-  const models = searchFilters[SearchFilterKeys.Type];
-
-  // Unjustified type cast. FIXME
-  const query = {
-    q: searchText,
-    ..._.omit(searchFilters, SearchFilterKeys.Type),
-    models: !models
-      ? undefined
-      : filterEnabledSearchTypes(Array.isArray(models) ? models : [models]),
-    limit: PAGE_SIZE,
-    offset: PAGE_SIZE * page,
-    context: SearchContextTypes.SEARCH_APP,
-    include_dashboard_questions: true,
-  } as SearchRequest;
+  const query = useMemo(() => getSearchAppQuery(location), [location]);
 
   const onChangeLocation = useCallback(
     (nextLocation: To) => navigate(nextLocation),
@@ -152,11 +131,13 @@ export function SearchApp() {
                 <SearchResultsPage
                   results={SAMPLE_SEARCH_RESULTS}
                   total={SAMPLE_SEARCH_RESULTS.length}
+                  isTotalCapped={false}
                   page={0}
                 />
               ) : (
                 <SearchResultsPage
                   results={list}
+                  isTotalCapped={data?.total_capped ?? false}
                   total={data?.total ?? 0}
                   searchEngine={data?.engine}
                   searchRequestId={requestId}
@@ -177,6 +158,7 @@ export function SearchApp() {
 type SearchResultsPageProps = {
   results: SearchResult[];
   total: number;
+  isTotalCapped: boolean;
   searchEngine?: string;
   searchRequestId?: string;
   searchTerm?: string;
@@ -189,6 +171,7 @@ type SearchResultsPageProps = {
 const SearchResultsPage = ({
   results,
   total,
+  isTotalCapped,
   searchEngine,
   searchRequestId,
   searchTerm,
@@ -199,6 +182,7 @@ const SearchResultsPage = ({
   <Box>
     <SearchResultSection
       totalResults={total}
+      isTotalCapped={isTotalCapped}
       results={results}
       searchEngine={searchEngine}
       searchRequestId={searchRequestId}
@@ -208,7 +192,7 @@ const SearchResultsPage = ({
     />
     <Group justify="flex-end" align="center" my="1rem">
       <PaginationControls
-        showTotal
+        showTotal={!isTotalCapped}
         pageSize={PAGE_SIZE}
         page={page}
         itemsLength={results.length}

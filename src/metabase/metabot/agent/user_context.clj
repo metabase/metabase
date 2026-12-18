@@ -119,12 +119,20 @@
     (str database_schema "." name)
     name))
 
+(defn- one-line-name
+  "`s` on one line that can't close the `<context>` element around it.
+  Line breaks and invisible characters become `\\uXXXX` escapes; anything else stays as written, since the model
+  copies table and column names into SQL."
+  [s]
+  (some-> s str llm-shape/escape-xml-content (quoting/escape-code-points quoting/invisible-code-point?)))
+
 (defn- format-simple-entity
+  "One entity from its name and description, which other users or the warehouse can write."
   [entity]
   (te/lines
-   (te/field (:type entity) (str (fully-qualified-name entity) " (ID: " (or (:id entity) "-") ")"))
-   (te/field "Description" (:description entity))
-   (te/field "Fields" (some->> (:fields entity) (map :name) (str/join ", ")))))
+   (te/field (:type entity) (str (one-line-name (fully-qualified-name entity)) " (ID: " (or (:id entity) "-") ")"))
+   (te/field "Description" (llm-shape/quoted-description (:description entity)))
+   (te/field "Fields" (some->> (:fields entity) (keep (comp one-line-name :name)) seq (str/join ", ")))))
 
 (defn- dispatch-format-entity [entity] (effective-context-type entity))
 (defmulti format-entity "Format an entity for LLM representation." {:arglists '([entity])} dispatch-format-entity)
@@ -274,13 +282,42 @@
     (assoc details :open_tab tab)
     details))
 
+(defn- with-current-filter-values
+  "The dashboard `details` with each filter's value on the user's screen as `:current_value`, from `filter-values`,
+  the `{:id :value}` maps the frontend sent.
+  A filter the frontend sent no value for, or sent without a `:value`, keeps no `:current_value`, so its value is
+  unknown.
+  A value for a filter the dashboard doesn't have is dropped."
+  [details filter-values]
+  (let [id->value (into {}
+                        (comp (filter #(contains? % :value))
+                              (map (juxt :id :value)))
+                        filter-values)]
+    (update details :parameters (fn [parameters]
+                                  (for [{:keys [id] :as parameter} parameters]
+                                    (cond-> parameter
+                                      (contains? id->value id) (assoc :current_value (get id->value id))))))))
+
+(defn- dashboard-preamble
+  "The line above a viewed dashboard, saying what its filters' values mean when the frontend sent them."
+  [{filter-values :parameters}]
+  (te/lines "The user is currently looking at the details of a dashboard:"
+            (if (some? filter-values)
+              (str "Each filter's `current_value` is the value applied to the cards on the user's screen, and a filter"
+                   " marked `cleared` has no value applied. A filter with neither has an unknown value on screen."
+                   " A value is the one the filter runs with, which can be an ID where the filter shows the user a"
+                   " name.")
+              "The filter values on the user's screen are unknown.")))
+
 (defmethod format-entity "dashboard"
   [entity]
   (fetch-and-format entity
-                    "The user is currently looking at the details of a dashboard:"
+                    (dashboard-preamble entity)
                     #(update (entity-details/get-dashboard-details {:dashboard-id (:id entity)})
                              :structured-output
-                             (fn [details] (some-> details (with-open-tab (:tab_id entity)))))
+                             (fn [details] (some-> details
+                                                   (with-open-tab (:tab_id entity))
+                                                   (with-current-filter-values (:parameters entity)))))
                     llm-shape/dashboard->xml))
 
 ;;; Viewing Context Formatting
@@ -345,20 +382,6 @@
       [:join join-alias]
       [:source])))
 
-(defn- fair-shares
-  "How many lines each group keeps, for groups of `sizes` that share `limit` lines.
-
-    (fair-shares [150 150 3] 100) ;=> [49 48 3]
-
-  A group smaller than an equal share keeps all its lines, and its unused lines go to the other groups. The
-  lines that do not divide evenly go to the first groups that are still cut."
-  [sizes limit]
-  (let [used        (fn [level] (reduce + (map #(min % level) sizes)))
-        level       (last (take-while #(<= (used %) limit) (range (inc limit))))
-        spare       (- limit (used level))
-        extra-line? (set (take spare (keep-indexed (fn [i size] (when (> size level) i)) sizes)))]
-    (into [] (map-indexed (fn [i size] (if (extra-line? i) (inc level) (min size level)))) sizes)))
-
 (defn- hidden-count-line
   "The line that counts the `hidden` columns of a cut group.
 
@@ -388,7 +411,7 @@
           one-group? (= 1 (count groups))
           shares     (if (<= (count columns) max-listed-columns)
                        (map count groups)
-                       (fair-shares (map count groups) max-listed-columns))]
+                       (metabot.u/fair-shares (map count groups) max-listed-columns))]
       (te/lines (map (fn [group share]
                        (let [hidden (- (count group) share)]
                          [(map #(column-line query %) (take share group))

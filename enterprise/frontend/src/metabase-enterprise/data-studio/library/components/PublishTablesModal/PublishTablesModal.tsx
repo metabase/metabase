@@ -2,6 +2,7 @@ import { jt, t } from "ttag";
 
 import { useGetTableSelectionInfoQuery } from "metabase/api";
 import FormCollectionPicker from "metabase/common/collections/containers/FormCollectionPicker";
+import { useGetLibraryChildCollectionByType } from "metabase/common/collections/hooks";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { FormSkeleton } from "metabase/common/components/Skeletons";
 import { trackDataStudioTablePublished } from "metabase/common/data-studio/analytics";
@@ -12,7 +13,7 @@ import {
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
-import { PLUGIN_LIBRARY, type PublishTablesModalProps } from "metabase/plugins";
+import type { PublishTablesModalProps } from "metabase/plugins";
 import { useNavigate } from "metabase/router";
 import {
   Button,
@@ -112,7 +113,7 @@ function ModalBody({
   const { sendSuccessToast } = useMetadataToasts();
   const navigate = useNavigate();
   const { data: dataCollection, isLoading: isLoadingDataCollection } =
-    PLUGIN_LIBRARY.useGetLibraryChildCollectionByType({
+    useGetLibraryChildCollectionByType({
       type: "library-data",
     });
 

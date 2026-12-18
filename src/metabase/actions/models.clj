@@ -21,6 +21,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.parameters.core :as parameters]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.public-sharing.core :as public-sharing]
    [metabase.queries.models.query :as query]
    [metabase.remote-sync.core :as remote-sync]
@@ -48,21 +49,26 @@
 
 (doto :model/Action
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/entity-id)
   (derive :hook/timestamped?))
 
 (doseq [model action-sub-models]
-  (derive model :metabase/model))
+  (doto model
+    (derive :metabase/model)
+    (derive :hook/worktree-id)))
 
 (methodical/defmethod t2/primary-keys :model/QueryAction    [_model] [:action_id])
 (methodical/defmethod t2/primary-keys :model/ImplicitAction [_model] [:action_id])
 
+(defn- with-string-field-keys
+  "`viz-settings` with the keys of its `:fields`, which are parameter ids, as strings."
+  [viz-settings]
+  (m/update-existing viz-settings :fields update-keys u/qualified-name))
+
 (def ^:private transform-action-visualization-settings
   {:in  mi/json-in
-   :out (comp (fn [viz-settings]
-                ;; the keys of :fields should be strings, not keywords
-                (m/update-existing viz-settings :fields update-keys u/qualified-name))
-              mi/json-out-with-keywordization)})
+   :out (comp with-string-field-keys mi/json-out-with-keywordization)})
 
 (def ^:private transform-action-parameters
   "Like `parameters/transform-parameters`, but normalizes against `::actions.schema/action.parameters`: an implicit
@@ -227,10 +233,10 @@
   (and (nil? model-id) (nil? collection-id)))
 
 (defn- collection-writable-fn
-  "A function from one of `actions` to whether the current user can write the Collection it goes in: its own or its
-  model's, the default root for an Action of a model outside one, and otherwise the data actions root, whose Actions
-  remote sync keeps read-only on a read-only instance, with the models and Collections of `actions` read once, when
-  first asked, and a missing one answered with a 404."
+  "A function from one of `actions` to whether the current user can write the Collection the Action goes in: its own
+  Collection or its model's; the root of the default namespace for an Action whose model is in no Collection; and
+  otherwise the root of the data actions namespace, which is read-only where synced content is read-only. Reads the
+  models and Collections of `actions` once, when first asked, and throws a 404 for a missing one."
   [actions]
   (let [loaded       (delay
                        (let [model-ids   (into [] (comp (keep :model_id) (distinct)) actions)
@@ -246,8 +252,7 @@
                           :writable    (into #{} (comp (filter mi/can-write?) (map :id))
                                              (t2/hydrate (vec (vals collections)) :can_write))}))
         default-root (delay (collection/can-write-collection-or-root? nil {:root-namespace nil}))
-        actions-root (delay (and (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns})
-                                 (not (remote-sync/read-only?))))]
+        actions-root (delay (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns}))]
     (fn [{model-id :model_id, own-collection-id :collection_id}]
       (let [{:keys [models collections writable]} @loaded
             collection-id (if model-id
@@ -291,7 +296,7 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/Action :can_write]
   "Whether the current user writes each of `actions`: a superuser, writing its Collection's content, or, for an Action
-  with neither a model nor a Collection, the data actions root on an instance remote sync doesn't keep read-only."
+  with neither a model nor a Collection, the data actions root unless synced content is read-only here."
   [_model _k actions]
   (run! #(when % (check-can-read-keys %)) actions)
   (let [rows          (remove nil? actions)
@@ -300,10 +305,9 @@
                         (collection/content-writable-collection-ids (map :collection_id (remove model-less-root? rows))
                                                                     {:root-namespace nil, :audit-rules? false})
                         #{})
-        root-writable (delay (and (not (remote-sync/read-only?))
-                                  (contains? (collection/content-writable-collection-ids
-                                              [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
-                                             nil)))]
+        root-writable (delay (contains? (collection/content-writable-collection-ids
+                                         [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
+                                        nil))]
     (for [action actions]
       (when action
         (assoc action :can_write (boolean (and superuser?
@@ -339,14 +343,18 @@
   [table]
   (remove #(#{:sensitive :retired} (keyword (:visibility_type %))) (:fields table)))
 
-(defn check-implicit-action-table-pk
-  "Throws a 400 when `action` is an implicit action without a model whose Table lacks exactly one usable primary key,
-  which the API checks rather than a hook as a load can bring the table's fields after the action."
-  [{model-id :model_id, table-id :table_id, :as action}]
-  (when (and (implicit? action) (nil? model-id) table-id)
-    (let [fields (table-action-fields (first (actions.db/tables-with-fields [table-id])))]
-      (when-not (= 1 (count (filter #(isa? (:semantic_type %) :type/PK) fields)))
-        (throw (ex-info (tru "An implicit action needs a table with exactly one primary key.") {:status-code 400}))))))
+(defn check-implicit-actions-table-pk
+  "Throws a 400 naming the first of `actions` that is an implicit action without a model whose Table lacks exactly one
+  usable primary key, which the API checks rather than a hook as a load can bring the table's fields after the action."
+  [actions]
+  (let [table-actions (filter #(and (implicit? %) (nil? (:model_id %)) (:table_id %)) actions)
+        table-ids     (into [] (comp (map :table_id) (distinct)) table-actions)
+        pk-counts     (into {}
+                            (for [table (when (seq table-ids) (actions.db/tables-with-fields table-ids))]
+                              [(:id table) (count (filter #(isa? (:semantic_type %) :type/PK) (table-action-fields table)))]))]
+    (when-let [{action-name :name} (m/find-first #(not= 1 (pk-counts (:table_id %))) table-actions)]
+      (throw (ex-info (tru "The action {0} needs a table with exactly one primary key." action-name)
+                      {:status-code 400})))))
 
 (defn- action-database-ids
   "The ids of the Databases `action` runs against: its query's, or for an implicit action its model's or its table's."
@@ -478,6 +486,11 @@
                 (remove unwritable-field?)
                 (map field-implicit-parameter))])))
 
+(defn row-key-parameter?
+  "Whether the implicit action parameter `parameter` writes its Table's primary key, which identifies the row."
+  [parameter]
+  (boolean (::pk? parameter)))
+
 (defn- select-actions-implicit-params [action implicit-parameters]
   (let [saved-params (m/index-by :id (:parameters action))
         action-kind  (keyword (:kind action))]
@@ -579,17 +592,19 @@
           (enrich-implicit-action action (table-id->db-id table-id) (table-id->params table-id) field-id->viz))
         action))))
 
-(mu/defn adhoc-action :- ::actions.schema/action.for-insert
-  "The ad-hoc `action`, built without saving it: an implicit one with its parameters derived from its Table, and a query
-  one writing to the database of its query. It has the `:collection_id` and `:model_id` its checks read, nil when not
-  given."
-  [action :- ::actions.schema/action.adhoc]
-  (let [action (merge {:collection_id nil, :model_id nil} action)]
-    (t2/instance :model/Action
-                 (if (= :implicit (keyword (:type action)))
-                   (first (enrich-actions-with-implicit-params
-                           [(merge {:visualization_settings {}} action)]))
-                   (assoc action :database_id (get-in action [:dataset_query :database]))))))
+(mu/defn adhoc-actions :- [:sequential ::actions.schema/action.create]
+  "The `actions`, built without saving them: an implicit one with its parameters derived from its Table, and a query one
+  writing to the database of its query. Each has the `:collection_id` and `:model_id` its checks read, nil when not
+  given, and the `:fields` of its form settings keyed by parameter id strings, as a saved Action's are."
+  [actions :- [:sequential ::actions.schema/action.adhoc]]
+  (mapv (partial t2/instance :model/Action)
+        (enrich-actions-with-implicit-params
+         (for [action actions
+               :let   [action (-> (merge {:collection_id nil, :model_id nil} action)
+                                  (m/update-existing :visualization_settings with-string-field-keys))]]
+           (if (implicit? action)
+             (merge {:visualization_settings {}} action)
+             (assoc action :database_id (get-in action [:dataset_query :database])))))))
 
 (mu/defn select-actions :- [:maybe [:sequential ::actions.schema/action]]
   "Find actions with given options and generate implicit parameters for execution. Also adds the `:database_id` of the
@@ -750,15 +765,15 @@
   nil)
 
 (def ^:private detail-columns
-  "The columns of an Action's QueryAction or ImplicitAction that a row of the Action carries with it."
-  [:dataset_query :database_id :legacy_query :kind :table_id])
+  "The columns of the QueryAction or ImplicitAction that an Action row includes, by the type of the Action."
+  {:query    [:dataset_query :database_id :legacy_query]
+   :implicit [:kind :table_id]})
 
 (defn- details-row
   "The columns of the details of an Action of `action-type` with `action-id` that `row`, the Action's columns with its
   details, holds."
   [row action-id action-type]
-  (cond-> (assoc (select-keys row detail-columns) :action_id action-id)
-    (= :implicit action-type) (dissoc :database_id)))
+  (assoc (select-keys row (detail-columns action-type)) :action_id action-id))
 
 (defn- create-details!
   "Insert the QueryActions and the ImplicitActions of `details`, each `{:type :query or :implicit, :row details-row}`."
@@ -980,7 +995,7 @@
   "Checks and writes the Actions of `batch`, up to one partition of the call, and returns what the event needs."
   [batch opts]
   (let [stored   (actions.db/actions-by-ids (mapv :id batch))
-        details  (when (some #(seq (select-keys % detail-columns)) batch)
+        details  (when (some #(seq (select-keys % (mapcat val detail-columns))) batch)
                    (into {} (map (juxt :action_id identity))
                          (concat (actions.db/query-actions (mapv :id batch))
                                  (actions.db/implicit-actions (mapv :id batch)))))
@@ -1015,12 +1030,23 @@
   (update-actions! [(assoc changes :id id)] opts)
   nil)
 
+(defenterprise delete-action-tests-for-actions!
+  "Delete the tests of the actions with `action-ids`. No-op in OSS."
+  metabase-enterprise.data-testing.models.action-test
+  [_action-ids]
+  nil)
+
 (mu/defn delete-actions! :- :nil
-  "Delete the Actions with `ids`, and their QueryActions and ImplicitActions with them, in one transaction, publishing
-  their delete event right before the first statement."
+  "Delete the Actions with `ids`, and their QueryActions, ImplicitActions and tests with them, in one transaction,
+  publishing their delete event right before the first statement."
   [ids :- [:sequential ::lib.schema.id/action]]
   (mdb/delete-batched! :model/Action ids
-                       {:before-delete #(events/publish-event! :event/action-delete (events/delete-event %))}))
+                       {:before-delete (fn [actions]
+                                         (events/publish-event! :event/action-delete (events/delete-event actions))
+                                         ;; The `action_test.action_id` foreign key cascades, but a cascade neither
+                                         ;; sets the test id of the tests' runs to null nor takes the tests out of
+                                         ;; their suites.
+                                         (delete-action-tests-for-actions! (mapv :id actions)))}))
 
 (mu/defn update-actions-for-models!
   "Move the Actions of the model Cards, the keys of `model-id->collection-id`, to the Collection each maps to, nil for
@@ -1047,6 +1073,11 @@
   Actions that write to one of their Tables."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (actions.db/action-ids-of-databases database-ids))
+
+(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (actions.db/model-implicit-action-ids-of-databases database-ids))
 
 (defmethod database/delete-for-databases! :model/Action
   [_model databases]

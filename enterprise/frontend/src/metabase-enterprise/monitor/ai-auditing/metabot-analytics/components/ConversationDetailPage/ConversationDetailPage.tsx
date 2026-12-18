@@ -1,5 +1,5 @@
 import { useElementSize } from "@mantine/hooks";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -48,25 +48,43 @@ import {
   Stack,
   Text,
   Title,
-  Tooltip,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { question as ML_getUrl } from "metabase/urls/questions";
 import { formatNumber } from "metabase/utils/formatting";
+import { formatDurationLong } from "metabase/utils/formatting/duration";
 import { checkNotNull } from "metabase/utils/types";
 import { getUserName } from "metabase/utils/user";
 import { useGetMetabotAnalyticsConversationQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/api";
+import { InfoTooltip } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/InfoTooltip";
 import type {
   ConversationDetail,
   ConversationFeedback,
   GeneratedQuery,
+  LlmCallTiming,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 import * as Lib from "metabase-lib";
 import type { DatasetQuery, VisualizationDisplay } from "metabase-types/api";
 
+import { ConversationDownloadButton } from "./ConversationDownloadButton";
 import { ConversationHeader } from "./ConversationHeader";
+import {
+  LlmCallRow,
+  TimelineEntry,
+  ToolCallRowTiming,
+} from "./ConversationTimeline";
+import TimelineS from "./ConversationTimeline.module.css";
 import { ForkBoundary } from "./ForkBoundary";
 import { ToolCallDetailsSidebar } from "./ToolCallDetailsSidebar";
+import {
+  type TimelineRow,
+  getLlmCallRowKey,
+  getLlmCallsByRowKey,
+  getReplyEndRowKey,
+  getTimelinePassRow,
+  getTimelineRowKey,
+  getTimelineRows,
+} from "./timeline";
 
 const SLACK_PROFILE_IDS = ["slackbot", "slack"];
 
@@ -127,6 +145,34 @@ export function ConversationDetailPage() {
   const { messages, getExtraActions } =
     useBranchableMessages(conversationMessages);
 
+  const timings = conversation?.timings;
+  const toolCallTimingByCallId = useMemo(
+    () =>
+      new Map(
+        timings
+          ?.flatMap((timing) => timing.tool_calls)
+          .map((toolCall) => [toolCall.call_id, toolCall]),
+      ),
+    [timings],
+  );
+  const selectedToolCallTiming = selectedToolCall
+    ? toolCallTimingByCallId.get(selectedToolCall.id)
+    : undefined;
+  const timelineRows = useMemo(
+    () =>
+      conversation
+        ? getTimelineRows(messages, conversation)
+        : new Map<string, TimelineRow>(),
+    [messages, conversation],
+  );
+  const llmCallsByRowKey = useMemo(
+    () =>
+      conversation
+        ? getLlmCallsByRowKey(messages, conversation)
+        : new Map<string, LlmCallTiming[]>(),
+    [messages, conversation],
+  );
+
   if (isLoading) {
     return (
       <MonitorMain>
@@ -151,6 +197,7 @@ export function ConversationDetailPage() {
     uncached_tokens,
     cache_read_tokens,
     message_count,
+    duration_ms,
     search_count,
     query_count,
     queries,
@@ -174,7 +221,14 @@ export function ConversationDetailPage() {
       <MonitorMain>
         <Box w="100%" maw={800} mx="auto">
           <Stack gap="xxl">
-            <ConversationHeader conversation={conversation} />
+            <ConversationHeader
+              conversation={conversation}
+              actions={
+                <ConversationDownloadButton
+                  conversationId={conversation.conversation_id}
+                />
+              }
+            />
 
             <SimpleGrid cols={3}>
               <StatCard
@@ -199,6 +253,13 @@ export function ConversationDetailPage() {
                 tooltip={t`Cached input tokens. Not part of Tokens.`}
                 value={formatNumber(cache_read_tokens)}
               />
+              {duration_ms != null && (
+                <StatCard
+                  label={t`Time worked`}
+                  tooltip={t`Time the server worked on the replies of this conversation.`}
+                  value={formatDurationLong(duration_ms)}
+                />
+              )}
             </SimpleGrid>
 
             {feedback.length > 0 && (
@@ -226,7 +287,13 @@ export function ConversationDetailPage() {
                   </ExternalLink>
                 )}
               </Flex>
-              <Card withBorder shadow="none" p="xxl">
+              <Card
+                withBorder
+                shadow="none"
+                p="xxl"
+                className={TimelineS.transcript}
+                data-testid="conversation-transcript"
+              >
                 <Messages
                   messages={messages}
                   size="md"
@@ -236,11 +303,57 @@ export function ConversationDetailPage() {
                   readonly
                   conversationId={convoId}
                   onToolCallSelect={handleToolCallSelect}
-                  renderAfterMessage={(message) =>
-                    message === forkBoundaryMessage ? (
-                      <ForkBoundary href={forkBoundaryHref} />
-                    ) : null
-                  }
+                  renderPartAside={(message, part) => {
+                    const rowKey = getTimelineRowKey(message.id, part?.id);
+                    const row = timelineRows.get(rowKey);
+                    return (
+                      <>
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={llmCallsByRowKey.get(rowKey)}
+                          timelineRows={timelineRows}
+                        />
+                        {row && <TimelineEntry row={row} />}
+                      </>
+                    );
+                  }}
+                  renderToolCallRightSection={(part) => {
+                    const timing = toolCallTimingByCallId.get(part.id);
+                    return timing && <ToolCallRowTiming timing={timing} />;
+                  }}
+                  renderAfterMessage={(message) => {
+                    const endCalls = llmCallsByRowKey.get(
+                      getReplyEndRowKey(message.id),
+                    );
+                    const lastEndCall = endCalls?.at(-1);
+                    // The last row of the message, the one before the boundary.
+                    const lastRow = timelineRows.get(
+                      lastEndCall
+                        ? getLlmCallRowKey(message.id, lastEndCall.id)
+                        : getTimelineRowKey(message.id),
+                    );
+                    return (
+                      <>
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={endCalls}
+                          timelineRows={timelineRows}
+                        />
+                        {message === forkBoundaryMessage && (
+                          <>
+                            {lastRow && (
+                              <TimelineEntry
+                                row={getTimelinePassRow(lastRow)}
+                              />
+                            )}
+                            <Box className={TimelineS.content}>
+                              <ForkBoundary href={forkBoundaryHref} />
+                            </Box>
+                          </>
+                        )}
+                      </>
+                    );
+                  }}
                 />
               </Card>
             </Stack>
@@ -265,12 +378,34 @@ export function ConversationDetailPage() {
         <Sidebar containerWidth={containerWidth}>
           <ToolCallDetailsSidebar
             message={selectedToolCall}
+            timing={selectedToolCallTiming}
             onClose={handleSidebarClose}
           />
         </Sidebar>
       )}
     </Flex>
   );
+}
+
+interface LlmCallRowsProps {
+  messageId: string;
+  calls: LlmCallTiming[] | undefined;
+  timelineRows: Map<string, TimelineRow>;
+}
+
+/** The timeline entry and the content cell of each LLM call attempt. */
+function LlmCallRows({ messageId, calls, timelineRows }: LlmCallRowsProps) {
+  return calls?.map((call) => {
+    const llmCallRow = timelineRows.get(getLlmCallRowKey(messageId, call.id));
+    return (
+      <Fragment key={call.id}>
+        {llmCallRow && <TimelineEntry row={llmCallRow} />}
+        <Box className={TimelineS.content}>
+          <LlmCallRow call={call} />
+        </Box>
+      </Fragment>
+    );
+  });
 }
 
 /** A labelled stat. Without a `value`, shows a placeholder in its place. */
@@ -285,18 +420,17 @@ function StatCard({
 }) {
   return (
     <Card withBorder shadow="none" p="lg">
-      <Tooltip label={tooltip} disabled={!tooltip}>
-        <Text size="sm" c="text-secondary" display="inline-block">
-          {label}
-        </Text>
-      </Tooltip>
-      {value != null ? (
-        <Title order={2} mt="xxs">
-          {value}
-        </Title>
-      ) : (
-        <Skeleton h={28} w={64} mt="xxs" radius="xs" />
-      )}
+      <Text size="sm" c="text-secondary">
+        {label}
+      </Text>
+      <Flex align="center" gap="sm" mt="xxs">
+        {value != null ? (
+          <Title order={2}>{value}</Title>
+        ) : (
+          <Skeleton h={28} w={64} radius="xs" />
+        )}
+        {tooltip && <InfoTooltip label={tooltip} size={16} />}
+      </Flex>
     </Card>
   );
 }

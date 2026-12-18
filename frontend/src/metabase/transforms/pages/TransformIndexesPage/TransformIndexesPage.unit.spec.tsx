@@ -1,6 +1,5 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
@@ -9,8 +8,6 @@ import {
   setupUserMetabotPermissionsEndpoint,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
-import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -32,9 +29,9 @@ import {
   createMockCollection,
   createMockDatabase,
   createMockRequestableIndexes,
+  createMockTable,
   createMockTableIndexEntry,
   createMockTableIndexRequest,
-  createMockTokenFeatures,
   createMockTransform,
   createMockUserListResult,
 } from "metabase-types/api/mocks";
@@ -50,7 +47,6 @@ type SetupOpts = {
   transform?: Transform;
   indexes?: TableIndexEntry[];
   users?: UserListResult[];
-  remoteSyncReadOnly?: boolean;
   warehouseError?: string | null;
 };
 
@@ -59,10 +55,10 @@ function setup({
     id: 1,
     name: "Test Transform",
     source: QUERY_SOURCE,
+    requestable_indexes: createMockRequestableIndexes(),
   }),
   indexes = [],
   users = [],
-  remoteSyncReadOnly = false,
   warehouseError = null,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -78,19 +74,6 @@ function setup({
   setupGetTransformEndpoint(transform);
   setupListTableIndexesEndpoint(transform.id, indexes, warehouseError);
 
-  const storeInitialState = createMockState({
-    settings: mockSettings({
-      "remote-sync-type": remoteSyncReadOnly ? "read-only" : undefined,
-      "remote-sync-enabled": remoteSyncReadOnly,
-      "token-features": createMockTokenFeatures({
-        remote_sync: remoteSyncReadOnly,
-      }),
-    }),
-  });
-  if (remoteSyncReadOnly) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
-
   const initialRoute = Urls.transformIndexes(transform.id);
   const path = initialRoute.replace(`/${transform.id}/`, "/:transformId/");
 
@@ -99,7 +82,6 @@ function setup({
     {
       withRouter: true,
       initialRoute,
-      storeInitialState,
     },
   );
 
@@ -260,7 +242,7 @@ describe("TransformIndexesPage", () => {
     await waitForLoaderToBeRemoved();
 
     expect(screen.getByText("idx_city_country")).toBeInTheDocument();
-    expect(screen.getByText("btree")).toBeInTheDocument();
+    expect(screen.getByText("B-Tree")).toBeInTheDocument();
     expect(screen.getByText("City name, Country")).toBeInTheDocument();
     expect(screen.getByText("Managed")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
@@ -304,12 +286,45 @@ describe("TransformIndexesPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides the create index button when remote sync is read-only", async () => {
-    setup({ remoteSyncReadOnly: true });
+  it("hides create index button when user cannot edit transform", async () => {
+    setup({
+      transform: createMockTransform({
+        id: 1,
+        source: QUERY_SOURCE,
+        requestable_indexes: createMockRequestableIndexes(),
+        can_write: false,
+      }),
+    });
     await waitForLoaderToBeRemoved();
 
     expect(
       screen.queryByRole("button", { name: "Create index" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says database does not support indexes instead of offering to create one", async () => {
+    setup({
+      transform: createMockTransform({
+        id: 1,
+        source: QUERY_SOURCE,
+        table: createMockTable(),
+        requestable_indexes: null,
+      }),
+    });
+    await waitForLoaderToBeRemoved();
+
+    expect(
+      screen.getByText(
+        "This database doesn't support indexes on transform tables.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Create index" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Index the key columns of your transforms to make them faster and more efficient.",
+      ),
     ).not.toBeInTheDocument();
   });
 

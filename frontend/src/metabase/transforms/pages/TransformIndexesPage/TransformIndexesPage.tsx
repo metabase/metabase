@@ -18,7 +18,6 @@ import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { trackTransformIndexDeleted } from "metabase/transforms/analytics";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { Alert, Center, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { isNullOrUndefined } from "metabase/utils/types";
@@ -45,13 +44,9 @@ export function TransformIndexesPage() {
   const transformId = Urls.extractEntityId(params.transformId);
   const {
     data: transform,
-    isLoading: isLoadingTransform,
-    error: transformError,
+    isLoading,
+    error,
   } = useGetTransformQuery(transformId ?? skipToken);
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
-  const isLoading = isLoadingTransform || isLoadingDatabases;
-  const error = transformError || databasesError;
 
   if (isLoading) {
     return (
@@ -71,8 +66,11 @@ export function TransformIndexesPage() {
 
   return (
     <PageContainer data-testid="transforms-indexes-content">
-      <TransformHeader transform={transform} readOnly={readOnly} />
-      <TransformIndexesContent transform={transform} readOnly={readOnly} />
+      <TransformHeader transform={transform} />
+      <TransformIndexesContent
+        transform={transform}
+        readOnly={!transform.can_write}
+      />
     </PageContainer>
   );
 }
@@ -93,9 +91,9 @@ function TransformIndexesContent({
   const warehouseError = indexList?.warehouseError ?? null;
   const { deleteIndex, confirmationModal } = useDeleteIndex();
   const targetTableExists = transform.table != null;
-  const hasRequestableIndexes =
+  const indexesSupported =
     Object.keys(transform.requestable_indexes ?? {}).length > 0;
-  const canCreate = targetTableExists && hasRequestableIndexes && !readOnly;
+  const canCreate = targetTableExists && !readOnly;
   const hasIndexes = indexes.length > 0;
   // An unreadable warehouse means we don't know the table is empty, so don't say so.
   const showEmptyState = !hasIndexes && warehouseError == null;
@@ -129,12 +127,14 @@ function TransformIndexesContent({
       )}
       <TitleSection
         actions={
-          <IndexPageActions
-            readOnly={readOnly}
-            targetTableExists={targetTableExists}
-            handleCreate={handleCreate}
-            canCreate={canCreate}
-          />
+          indexesSupported && (
+            <IndexPageActions
+              readOnly={readOnly}
+              targetTableExists={targetTableExists}
+              handleCreate={handleCreate}
+              canCreate={canCreate}
+            />
+          )
         }
       >
         {hasIndexes && (
@@ -146,7 +146,7 @@ function TransformIndexesContent({
             onDelete={deleteIndex}
           />
         )}
-        {showEmptyState && <NoIndexes />}
+        {showEmptyState && <NoIndexes indexesSupported={indexesSupported} />}
       </TitleSection>
       {editorState != null && (
         <IndexEditorModal

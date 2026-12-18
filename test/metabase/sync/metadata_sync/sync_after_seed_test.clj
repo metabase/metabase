@@ -25,16 +25,17 @@
   Both are in one app DB here, where two Databases cannot have one name, so the request is sent with the sender's name
   and the answer gets the name of the request back."
   [sender-name receiver-id]
-  (loop [after nil rounds 1]
-    (let [request  (receive/request receiver-id after)
-          response (-> (send/changes-response (through-json (assoc request :database sender-name)))
+  (loop [rounds 1]
+    (let [request  (receive/request! receiver-id)
+          response (-> (send/changes-response! (through-json (assoc request :database sender-name)))
                        (assoc :database (:database request))
                        through-json)
-          {:keys [next]} (receive/apply-response! receiver-id response)]
+          {:keys [more progress]} (receive/apply-response! receiver-id response)]
       (cond
-        (nil? next)    nil
-        (> rounds 100) (throw (ex-info "the seed does not end" {:rounds rounds}))
-        :else          (recur next (inc rounds))))))
+        (not more)     nil
+        (not progress) (throw (ex-info "the copy makes no progress" {:rounds rounds}))
+        (> rounds 100) (throw (ex-info "the copy does not end" {:rounds rounds}))
+        :else          (recur (inc rounds))))))
 
 (defn- field-state
   "The active Fields of the Database with `db-id`, by `[table-name field-name]`, with what a sync could change."
@@ -63,7 +64,7 @@
   counts, and the receiver's sync then sets them. `is_writable` depends on the login, so a seed does not copy it."
   [db-id]
   (into {}
-        (map (juxt :name #(select-keys % [:description :database_require_filter :visibility_type
+        (map (juxt :name #(select-keys % [:description :database_require_filter :data_layer
                                           :initial_sync_status])))
         (t2/select :model/Table :db_id db-id :active true)))
 

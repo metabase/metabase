@@ -15,7 +15,6 @@ export interface TreeNodeProps<TData = unknown> {
   hasChildren: boolean;
   isExpanded: boolean;
   isSelected: boolean;
-  rightSection?: (item: ITreeNodeItem<TData>) => React.ReactNode;
   onSelect?: () => void;
   onToggleExpand: () => void;
   className?: string;

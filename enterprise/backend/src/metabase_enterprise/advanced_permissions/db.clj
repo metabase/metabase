@@ -1,10 +1,9 @@
-(ns metabase-enterprise.advanced-permissions.db
+(ns ^{:instrument/args true} metabase-enterprise.advanced-permissions.db
   "Application database queries for the advanced-permissions module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -98,7 +97,7 @@
   (t2/select :model/Permissions
              {:where [:or
                       [:= :object "/"]
-                      [:like :object (h2x/literal "/application/%")]]}))
+                      [:like :object [:literal "/application/%"]]]}))
 
 (mu/defn user-group-memberships
   "The group ID (as `:id`) and manager flag of the memberships of the User with `user-id`."

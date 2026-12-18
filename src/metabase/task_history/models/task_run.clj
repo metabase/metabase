@@ -21,7 +21,8 @@
 (methodical/defmethod t2/table-name :model/TaskRun [_model] :task_run)
 
 (doto :model/TaskRun
-  (derive :metabase/model))
+  (derive :metabase/model)
+  (derive :hook/worktree-id))
 
 ;;; Permissions to read or write TaskRun. Same as TaskHistory - requires superusers or monitoring permission.
 (defn- can-access?
@@ -42,13 +43,23 @@
   [_model k rows]
   (mi/assoc-each rows k (boolean (can-access?))))
 
-(def run-types
-  "Valid run types."
-  #{:subscription :alert :sync :fingerprint})
+(def ^:private entity-type->names-fn
+  {:database  task-history.db/database-names-by-id
+   :card      task-history.db/card-names-by-id
+   :dashboard task-history.db/dashboard-names-by-id})
 
-(def entity-types
-  "Valid entity types for task runs."
-  #{:database :card :dashboard})
+(mu/defn with-entity-names :- [:sequential :map]
+  "`rows` with `:entity_type` as a keyword and the `:entity_name` of their TaskRun entity, by `:entity_type` and
+  `:entity_id`. The name is nil when the row has no entity or the entity is gone."
+  [rows :- [:sequential :map]]
+  (let [rows  (mapv #(update % :entity_type keyword) rows)
+        names (into {}
+                    (mapcat (fn [[entity-type rows]]
+                              (when-let [names-fn (entity-type->names-fn entity-type)]
+                                (for [[id entity-name] (names-fn (into [] (comp (keep :entity_id) (distinct)) rows))]
+                                  [[entity-type id] entity-name]))))
+                    (group-by :entity_type rows))]
+    (mapv #(assoc % :entity_name (get names [(:entity_type %) (:entity_id %)])) rows)))
 
 (t2/define-before-insert :model/TaskRun
   [task-run]
@@ -212,7 +223,7 @@
    max-duration-hours :- ms/PositiveInt]
   (rt/reap-rows! {:model         :model/TaskRun
                   :active        [:status "started"]
-                  :set-terminal! #(task-history.db/set-started-task-runs-terminal! % {:status "abandoned" :ended_at :%now})
+                  :set-terminal! #(task-history.db/set-started-task-runs-terminal! % {:status "abandoned" :ended_at [:now]})
                   :stale         [{:column :updated_at :age heartbeat-hours :unit :hour}
                                   {:column :started_at :age max-duration-hours :unit :hour}]}))
 

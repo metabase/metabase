@@ -11,6 +11,7 @@
    [metabase.sync.updates :as sync.updates]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
@@ -31,7 +32,7 @@
                                                         :fallback-type nil}]]
     (testing (format "Field with unknown %s in DB should fall back to %s" column fallback-type)
       (mt/with-temp [:model/Field field]
-        (t2/query-one {:update :metabase_field
+        (t2/query-one {:update (t2/table-name :model/Field)
                        :set    {column (u/qualified-name unknown-type)}
                        :where  [:= :id (u/the-id field)]})
         (is (= fallback-type
@@ -308,7 +309,7 @@
                                                                             :effective_type :type/Text
                                                                             :database_type "TEXT" :position 0 :database_position 0})))))
             counted (fn [ids]
-                      (t2/update! :metabase_field :id [:in (vec (take-nth 2 ids))] {:effective_type "type/Integer"})
+                      (t2/update! (t2/table-name :model/Field) :id [:in (vec (take-nth 2 ids))] {:effective_type "type/Integer"})
                       (events.tu/statement-count! #(field/update-fields! (for [id ids] {:id id :description "x"}))))
             six     (fields 6)]
         (counted (fields 1))
@@ -316,15 +317,62 @@
         (testing "every Field without a coercion has its base type as effective type"
           (is (= #{:type/Text} (t2/select-fn-set :effective_type :model/Field :id [:in six]))))))))
 
+(deftest update-fields-changing-a-nested-field-twice-test
+  (testing "a Field that its JSON Field's unfolding wakes and that the same call also changes is changed twice"
+    (mt/with-temp [:model/Database {db-id :id}     {}
+                   :model/Table    {table-id :id}  {:db_id db-id}
+                   :model/Field    {json-id :id}   {:table_id table-id :name "payload" :base_type :type/JSON
+                                                    :json_unfolding false}
+                   :model/Field    {nested-id :id} {:table_id table-id :name "kind" :base_type :type/Text
+                                                    :effective_type :type/Text :nfc_path ["payload" "kind"]
+                                                    :active false}]
+      (field/update-fields! [{:id json-id :json_unfolding true}
+                             {:id nested-id :base_type :type/Integer :active true}])
+      (is (=? {:active true :base_type :type/Integer :effective_type :type/Integer}
+              (t2/select-one :model/Field :id nested-id))))))
+
 (deftest data-sensitivity-transform-round-trip-test
   (testing "data_sensitivity is stored as the enum string and read back as a keyword"
     (mt/with-temp [:model/Field {field-id :id} {:data_sensitivity :PII}]
-      (is (= "PII" (t2/select-one-fn :data_sensitivity :metabase_field :id field-id)))
+      (is (= "PII" (t2/select-one-fn :data_sensitivity (t2/table-name :model/Field) :id field-id)))
       (is (= :PII (t2/select-one-fn :data_sensitivity :model/Field :id field-id)))))
   (testing "a field with no label reads nil and has no user-settings row"
     (mt/with-temp [:model/Field {field-id :id}]
       (is (nil? (t2/select-one-fn :data_sensitivity :model/Field :id field-id)))
       (is (not (t2/exists? :model/FieldUserSettings :field_id field-id))))))
+
+(deftest fingerprint-origin-test
+  (let [origin {:source :sample, :method :unspecified, :row-count 7, :collected-at "2026-01-02T03:04:05Z"}
+        store! (fn [field-id stored]
+                 (t2/update! (t2/table-name :model/Field) :id field-id {:fingerprint_origin stored}))]
+    (mt/with-temp [:model/Field {a :id} {:name "a"}
+                   :model/Field {b :id} {:name "b", :fingerprint_origin origin}]
+      (testing "the origin is stored as JSON"
+        (is (= {:source "sample", :method "unspecified", :row-count 7, :collected-at "2026-01-02T03:04:05Z"}
+               (json/decode+kw (t2/select-one-fn :fingerprint_origin (t2/table-name :model/Field) :id b)))))
+      (testing "the Field model does not return the origin"
+        (is (not (contains? (t2/select-one :model/Field :id b) :fingerprint_origin))))
+      (testing "fingerprint-origins reads it back with keywords, and has no entry for a Field with no origin"
+        (is (= {b origin} (field/fingerprint-origins [a b]))))
+      (testing "a key that this version does not name is dropped, whatever its value, and nothing is logged"
+        (doseq [extra ["1" "\"x\"" "null" "{\"raw\":\"1=1\"}" "[\"raw\",\"1=1\"]" "[{\"k\":1}]"]
+                :let  [stored (str "{\"source\":\"sample\",\"row-count\":7,\"later-key\":" extra "}")]]
+          (store! a stored)
+          (mt/with-log-messages-for-level [messages [metabase.warehouse-schema.models.field :warn]]
+            (is (= {a {:source :sample, :row-count 7}, b origin} (field/fingerprint-origins [a b])) stored)
+            (is (empty? (messages)) stored))))
+      (testing "an origin that is not JSON, or whose named keys have values of the wrong kind, reads as unknown"
+        (doseq [stored ["{not json"
+                        "{\"source\":\"sample\",\"row-count\":\"many\"}"
+                        "{\"source\":\"sample\",\"runs\":{\"raw\":\"1=1\"}}"
+                        "{\"source\":5}"
+                        "{\"method\":\"unspecified\"}"
+                        "[1,2]"
+                        "\"sample\""]]
+          (store! a stored)
+          (is (= {b origin} (field/fingerprint-origins [a b])) stored)))
+      (testing "a write of an origin with a key that this version does not name is refused"
+        (is (thrown? Exception (t2/update! :model/Field :id a {:fingerprint_origin (assoc origin :later-key 1)})))))))
 
 (deftest data-sensitivity-user-setting-test
   (testing "user-set label is written to Field and recorded in its settings"
@@ -469,11 +517,11 @@
   (testing "settings another writer inserts between the read and the insert are updated, not duplicated"
     (mt/with-temp [:model/Field {field-id :id :as field} {}]
       (t2/insert! :model/FieldUserSettings {:field_id field-id :description "Other Writer"})
-      (let [reads (atom 0)
-            read  (mt/original-fn #'warehouse-schema.db/field-user-settings)]
+      (let [reads    (atom 0)
+            original (mt/original-fn #'warehouse-schema.db/field-user-settings)]
         (mt/with-dynamic-fn-redefs [warehouse-schema.db/field-user-settings (fn [id]
                                                                               (when (> (swap! reads inc) 1)
-                                                                                (read id)))]
+                                                                                (original id)))]
           (field-user-settings/upsert-field-user-settings! field {:display_name "User Name"})))
       (is (=? [{:description "Other Writer" :display_name "User Name"}]
               (t2/select :model/FieldUserSettings :field_id field-id)))

@@ -1,5 +1,5 @@
 import type { Row, SortingState, Updater } from "@tanstack/react-table";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
 import { SkeletonSwap } from "metabase/common/components/Skeletons";
 import { useScrollToTop } from "metabase/common/hooks";
@@ -28,6 +28,7 @@ import { getColumnWidths, getColumns, getNotFoundMessage } from "./utils";
 
 type DiagnosticsTableProps = {
   nodes: DependencyNode[];
+  selectedNode: DependencyNode | undefined;
   mode: DependencyDiagnosticsMode;
   page: number;
   sortOptions: DependencySortOptions | undefined;
@@ -39,6 +40,7 @@ type DiagnosticsTableProps = {
 
 export const DiagnosticsTable = function DiagnosticsTable({
   nodes,
+  selectedNode,
   mode,
   page,
   sortOptions,
@@ -78,6 +80,15 @@ export const DiagnosticsTable = function DiagnosticsTable({
     onRowActivate: handleRowActivate,
     onSortingChange: handleSortingChange,
   });
+
+  const selectedRowId =
+    selectedNode !== undefined
+      ? getNodeId(selectedNode.id, selectedNode.type)
+      : null;
+  const { setActiveRowId } = treeTableInstance;
+  useEffect(() => {
+    setActiveRowId(selectedRowId);
+  }, [selectedRowId, setActiveRowId]);
 
   useScrollToTop({
     ref: treeTableInstance.containerRef,

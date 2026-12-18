@@ -2,15 +2,17 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.app-db.query :as mdb.query]
    [metabase.serialization.core :as serialization]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.metadata-sync.pages :as pages]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -37,6 +39,8 @@
                                                  :database_position 1
                                                  :position          1
                                                  :fingerprint       {:global {:distinct-count 10}}
+                                                 :fingerprint_origin {:source :sample :method :unspecified :row-count 7
+                                                                      :collected-at "2026-01-02T03:04:05Z"}
                                                  :last_analyzed     #t "2026-01-01T00:00:00Z"}]
     (let [doc   (get (entries db-id) ["public" "orders"])
           field (field-named doc "total")]
@@ -50,6 +54,9 @@
                  :fingerprint   {:global {:distinct-count 10}}
                  :last_analyzed string?}
                 field)))
+      (testing "with the origin of its fingerprint, in the form JSON gives it"
+        (is (= {:source "sample" :method "unspecified" :row-count 7 :collected-at "2026-01-02T03:04:05Z"}
+               (:fingerprint_origin field))))
       (testing "nothing that belongs to one instance is in the entry"
         (is (empty? (set/intersection #{:id :db_id :table_id :created_at :updated_at :entity_id :parent_id
                                         :fk_target_field_id :is_published :collection_id :owner_user_id}
@@ -125,6 +132,17 @@
       (is (= #{["finance" "ledger"] [nil "loose"]}
              (set (keys (entries db-id {:type "exclusion" :patterns "sal*"}))))))))
 
+(deftest a-table-whose-key-no-receiver-holds-is-left-out-test
+  ;; a MySQL app DB holds no longer name
+  (when-not (= :mysql (mdb/db-type))
+    (let [of-length (fn [prefix n] (apply str prefix (repeat (- n (count prefix)) "x")))]
+      (mt/with-temp [:model/Database {db-id :id} {}
+                     :model/Table    _           {:db_id db-id :schema "public" :name (of-length "fits_" 254)}
+                     :model/Table    _           {:db_id db-id :schema "public" :name (of-length "long_" 255)}]
+        (testing "a table whose name is longer than a receiver's app DB holds is left out"
+          (is (= [["public" (of-length "fits_" 254)]]
+                 (map (juxt :schema :name) (tables/selection db-id nil)))))))))
+
 (deftest entries-of-some-tables-test
   (mt/with-temp [:model/Database {db-id :id}  {}
                  :model/Table    {orders :id} {:db_id db-id :schema "sales" :name "orders"}
@@ -177,17 +195,22 @@
                  :model/Field    _           {:table_id t-1 :name "id" :base_type :type/Integer}
                  :model/Field    _           {:table_id t-2 :name "id" :base_type :type/Integer}
                  :model/Field    _           {:table_id t-3 :name "id" :base_type :type/Integer}]
-    (let [expected (entries db-id)
-          id-lists (atom [])
-          query    (mt/original-fn #'sync.db/described-fields)]
-      (mt/with-dynamic-fn-redefs [sync.db/described-fields (fn [table-ids]
-                                                             (swap! id-lists conj table-ids)
-                                                             (query table-ids))]
-        (with-redefs [pages/query-batch-size 2]
+    (let [expected   (entries db-id)
+          statements (atom [])
+          execute    t2.pipeline/*transduce-execute*]
+      (binding [t2.pipeline/*transduce-execute* (fn [rf query-type model query]
+                                                  (swap! statements conj query)
+                                                  (execute rf query-type model query))]
+        (with-redefs [mdb.query/select-partition-size 2]
           (testing "the entries are the same as with one query for all Tables"
             (is (= expected (entries db-id))))
           (testing "the Fields are read once per batch, with no more Table ids than the batch size"
-            (is (= [1 2] (sort (map count @id-lists))))))))))
+            (is (= [1 2]
+                   (->> @statements
+                        (keep #(re-find #"(?i)from [\"`]?metabase_field[\"`]? .*table_id[\"`]? in \(([^)]*)\)"
+                                        (str (first %))))
+                        (map #(count (re-seq #"[^,\s]+" (second %))))
+                        sort)))))))))
 
 (deftest row-count-is-not-in-the-entry-test
   (mt/with-temp [:model/Database {db-id :id}  {}
@@ -203,7 +226,7 @@
                  :model/Field    _              {:table_id table-id :name "song" :base_type :type/Text}
                  :model/Field    {twin :id}     {:table_id table-id :name "song_twin" :base_type :type/Text}]
     ;; a legacy duplicate has the name of another Field; H2's unique index refuses that, so only the flag is set here
-    (t2/query-one {:update :metabase_field :set {:is_defective_duplicate true} :where [:= :id twin]})
+    (t2/query-one {:update (t2/table-name :model/Field) :set {:is_defective_duplicate true} :where [:= :id twin]})
     (testing "a Field marked as a defective duplicate is not sent, so a path is sent once"
       (is (= [["song"]] (mapv :path (:fields (get (entries db-id) ["public" "wrens"]))))))
     (testing "and it does not weigh in the Field counts"
@@ -279,6 +302,7 @@
                                                  :database_type       "INT"
                                                  :visibility_type     :sensitive
                                                  :fingerprint         {:type {:type/Number {:min 1 :max 9}}}
+                                                 :fingerprint_origin  {:source :sample}
                                                  :fingerprint_version 5
                                                  :last_analyzed       #t "2026-01-01T00:00:00Z"}
                  :model/Field    _              {:table_id            table-id
@@ -292,7 +316,8 @@
       (testing "a sensitive Field is sent, as sensitive, without its fingerprint, which holds values of its column"
         (is (=? {:visibility_type "sensitive"} (field-named doc "salary")))
         (is (= #{} (set (keys (select-keys (field-named doc "salary")
-                                           [:fingerprint :fingerprint_version :last_analyzed]))))))
+                                           [:fingerprint :fingerprint_origin :fingerprint_version
+                                            :last_analyzed]))))))
       (testing "another Field keeps its fingerprint"
         (is (=? {:fingerprint {:type {:type/Number {:min 1 :max 9}}} :fingerprint_version 5 :last_analyzed string?}
                 (field-named doc "age")))))))
@@ -312,3 +337,67 @@
         (is (not (contains? (field-named orders-entry "user_id") :user_set))))
       (testing "an FK that a user cleared is named on its Field: it has no link, and the receiver's sync must not set it"
         (is (= ["fk_target_field_id"] (:user_set (field-named orders-entry "cleared_id"))))))))
+
+(def ^:private field-entry
+  {:path          ["id"]
+   :base_type     "type/Integer"
+   :database_type "INTEGER"
+   :position      0
+   :last_analyzed "2026-01-01T00:00:00Z"
+   :fingerprint   {:global {:distinct-count 3}}})
+
+(def ^:private table-entry
+  {:schema "public" :name "orders" :fields [field-entry]})
+
+(deftest ^:parallel entry-hash-is-a-function-of-content-test
+  (testing "the order of keys does not matter"
+    (is (= (tables/entry-hash table-entry)
+           (tables/entry-hash (array-map :fields [(into (sorted-map-by #(compare %2 %1)) field-entry)]
+                                         :name "orders"
+                                         :schema "public")))))
+  (testing "keyword keys and string keys are the same, as after a round trip through JSON"
+    (is (= (tables/entry-hash table-entry)
+           (tables/entry-hash (assoc-in table-entry [:fields 0 :fingerprint] {"global" {"distinct-count" 3}})))))
+  (testing "last_analyzed is carried but not hashed: it moves when nothing else does"
+    (is (= (tables/entry-hash table-entry)
+           (tables/entry-hash (assoc-in table-entry [:fields 0 :last_analyzed] "2027-06-30T12:00:00Z")))))
+  (testing "a change of a carried value changes the hash"
+    (is (not= (tables/entry-hash table-entry)
+              (tables/entry-hash (assoc-in table-entry [:fields 0 :database_type] "BIGINT"))))
+    (is (not= (tables/entry-hash table-entry)
+              (tables/entry-hash (assoc table-entry :description "Orders")))))
+  (testing "a change of what a user set changes the hash"
+    (is (not= (tables/entry-hash (assoc table-entry :description "Orders"))
+              (tables/entry-hash (assoc table-entry :description "Orders" :user_set ["description"]))))))
+
+(deftest same-content-gives-the-same-hash-on-two-databases-test
+  (mt/with-temp [:model/Database {db-1 :id} {}
+                 :model/Database {db-2 :id} {}
+                 :model/Table    {t-1 :id}  {:db_id db-1 :schema "public" :name "orders" :description "Orders"}
+                 :model/Table    {t-2 :id}  {:db_id db-2 :schema "public" :name "orders" :description "Orders"}
+                 :model/Field    _          {:table_id t-1 :name "id" :base_type :type/Integer :database_type "INT"}
+                 :model/Field    _          {:table_id t-2 :name "id" :base_type :type/Integer :database_type "INT"}]
+    (let [hash-of (fn [db-id] (tables/entry-hash (get (entries db-id) ["public" "orders"])))]
+      (testing "two instances with different ids describe the same table with the same hash"
+        (is (= (hash-of db-1) (hash-of db-2))))
+      (testing "and a different column gives a different hash"
+        (t2/update! :model/Table :id t-2 {:description "Other"})
+        (is (not= (hash-of db-1) (hash-of db-2)))))))
+
+(deftest the-order-of-the-field-rows-does-not-change-the-entry-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table    {t :id}     {:db_id db-id :schema "public" :name "events"}
+                 :model/Field    {a :id}     {:table_id t :name "a" :base_type :type/Dictionary :database_position 0}
+                 :model/Field    {b :id}     {:table_id t :name "b" :base_type :type/Dictionary :database_position 1}
+                 :model/Field    _           {:table_id t :name "id" :base_type :type/Integer :parent_id a
+                                              :database_position 0}
+                 :model/Field    _           {:table_id t :name "id" :base_type :type/Integer :parent_id b
+                                              :database_position 0}]
+    (let [table (first (tables/selection db-id nil))
+          read  (mt/original-fn #'sync.db/described-fields)
+          entry #(first (tables/entries [table]))]
+      (testing "nested Fields with one name and position under two parents have a fixed order"
+        (is (= [["a"] ["b"] ["a" "id"] ["b" "id"]] (map :path (:fields (entry)))))
+        (is (= (tables/entry-hash (entry))
+               (mt/with-dynamic-fn-redefs [sync.db/described-fields (comp reverse read)]
+                 (tables/entry-hash (entry)))))))))

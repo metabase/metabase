@@ -18,7 +18,7 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { CodeEditorSkeleton } from "metabase/common/data-studio/components/PageSkeleton";
 import { PaneHeaderActions } from "metabase/common/data-studio/components/PaneHeader";
 import { useToast } from "metabase/common/hooks";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
 import { Alert, Card, Center, Flex, Skeleton, Stack } from "metabase/ui";
@@ -38,9 +38,7 @@ export function EditSnippetPage() {
   const params = useParams<EditSnippetPageParams>();
   const snippetId = Urls.extractEntityId(params.snippetId);
   const [sendToast] = useToast();
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const {
     data: snippet,
@@ -134,7 +132,7 @@ export function EditSnippetPage() {
             title={
               snippet?.archived
                 ? t`This snippet is archived and cannot be edited. Unarchive it to edit.`
-                : t`This snippet is not editable because Remote Sync is in read-only mode.`
+                : t`This snippet is not editable because synced content is read-only here.`
             }
             w="auto"
           />

@@ -11,9 +11,10 @@ export type TabCountState =
 type TabCountBadgeProps = {
   count: TabCountState;
   id?: string;
+  selected?: boolean;
 };
 
-export function TabCountBadge({ count, id }: TabCountBadgeProps) {
+export function TabCountBadge({ count, id, selected }: TabCountBadgeProps) {
   return match(count)
     .with({ status: "loading" }, () => (
       <Skeleton
@@ -27,10 +28,15 @@ export function TabCountBadge({ count, id }: TabCountBadgeProps) {
     .with({ status: "loaded" }, ({ value }) => (
       <Badge
         id={id}
-        variant="light"
+        variant={selected ? "filled" : "light"}
         size="xs"
-        color="neutral"
+        color={selected ? "brand" : "neutral"}
         flex="none"
+        h="1.25rem"
+        miw="1.25rem"
+        fz="0.625rem"
+        my="-0.125rem"
+        ms="xxs"
         data-testid="pill-tab-count"
       >
         {formatNumber(value)}

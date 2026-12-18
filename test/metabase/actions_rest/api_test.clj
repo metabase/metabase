@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.actions-rest.api-test
+(ns metabase.actions-rest.api-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.actions-rest.api-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.actions-rest.api-test]}}}}}}
   (:require
@@ -622,6 +622,17 @@
                        mt/rows
                        ffirst)))))))))
 
+(deftest action-update-with-id-in-body-test
+  (testing "an update whose body repeats the action's id, as the frontend sends it, moves the action"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {coll-id :id}  {:namespace "data-actions"}
+                       :model/Collection {other-id :id} {:namespace "data-actions"}]
+          (let [{action-id :id} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action coll-id))]
+            (is (=? {:id action-id :collection_id other-id}
+                    (mt/user-http-request :crowberto :put 200 (str "action/" action-id)
+                                          {:id action-id :archived false :collection_id other-id})))))))))
+
 (deftest query-action-database-is-its-query-database-test
   (testing "a query action's database is always its query's: a database_id in a create or update body is dropped"
     (mt/with-actions-test-data-and-actions-enabled
@@ -636,7 +647,8 @@
             (is (= (mt/id) (t2/select-one-fn :database_id :model/QueryAction :action_id (:id created)))))))))
   (testing "a query action needs a query"
     (mt/with-actions-test-data-and-actions-enabled
-      (is (=? {:specific-errors {:dataset_query some?}}
+      (is (=? {:errors          {:dataset_query some?}
+               :specific-errors {:dataset_query some?}}
               (mt/user-http-request :crowberto :post 400 "action"
                                     (dissoc (model-less-query-action nil) :dataset_query))))
       (testing "that is not empty"
@@ -657,7 +669,7 @@
                                            {:dataset_query {:database (mt/id)
                                                             :type     "native"
                                                             :native   {:query "UPDATE categories SET name = 'x' WHERE id = 1"}}})))
-          (t2/query-one {:update :query_action :set {:dataset_query "{}"} :where [:= :action_id id]})
+          (t2/query-one {:update (t2/table-name :model/QueryAction) :set {:dataset_query "{}"} :where [:= :action_id id]})
           (is (some? (mt/user-http-request :crowberto :get 200 path)))
           (is (=? {:name "Renamed"}
                   (mt/user-http-request :crowberto :put 200 path {:name "Renamed"}))))))))
@@ -880,11 +892,11 @@
                                             "a composite one"       composite-pk-id
                                             "only a sensitive one"  sensitive-pk-id}]
               (testing description
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Bad needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :post 400 "action"
                                              {:name "Bad" :type "implicit" :kind "row/create"
                                               :table_id table-id})))
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Good needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :put 400 (str "action/" action-id)
                                              {:table_id table-id})))))))))))
 
@@ -975,53 +987,6 @@
                                             {:visualization_settings {:successMessage "Done"}})))
               (mt/user-http-request :crowberto :put 200 path {:archived true})
               (is (true? (t2/select-one-fn :archived :model/Action :id (:id created)))))))))))
-
-(deftest remap-parameter-keys-test
-  (testing "remap-parameter-keys translates incoming parameter keys to the destination parameter's :id"
-    (let [action {:parameters [{:id "d800e41d-edde-49cb-b63b-2386aba34334"
-                                :slug "id"
-                                :name "ID"}
-                               {:id "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b"
-                                :slug "discount"
-                                :name "Discount"}]}]
-      (testing "slug-keyed input is remapped to :id"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "discount" 0.1}))))
-      (testing "already-:id-keyed input is passed through unchanged"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}))))
-      (testing "display-name keys (`:name`) are NOT accepted — they pass through unchanged"
-        (is (= {"ID" 1 "Discount" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"ID" 1 "Discount" 0.1}))))
-      (testing "unknown keys pass through unchanged so downstream validation still fires"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "bogus" 42}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "bogus" 42}))))
-      (testing "a mix of :id and :slug keys resolve together"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "discount" 0.1}))))
-      (testing "empty parameters map → empty result"
-        (is (= {}
-               (#'api.action/remap-parameter-keys action {}))))
-      (testing "implicit-action style (no :slug) — :id-keyed input still passes through"
-        (let [implicit-action {:parameters [{:id "name" :name "Name"}
-                                            {:id "email" :name "Email"}]}]
-          (is (= {"name" "Foo" "email" "foo@bar.com"}
-                 (#'api.action/remap-parameter-keys
-                  implicit-action
-                  {"name" "Foo" "email" "foo@bar.com"}))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                            PUBLIC SHARING ENDPOINTS                                            |
@@ -1188,6 +1153,28 @@
       (testing "nothing is saved"
         (is (= action-count (t2/count :model/Action)))))))
 
+(deftest execute-adhoc-action-form-settings-test
+  (mt/with-actions-test-data-tables #{"users"}
+    (mt/with-actions-test-data-and-actions-enabled
+      (let [action (fn [fields]
+                     {:name                   "Update"
+                      :type                   "implicit"
+                      :kind                   "row/update"
+                      :table_id               (mt/id :users)
+                      :visualization_settings {:fields fields}})]
+        (testing "an ad-hoc action refuses a value for a field its form settings hide"
+          (is (re-find #"^No destination parameter found for #\{\"name\"\}"
+                       (:message (mt/user-http-request :crowberto :post 400 "action/execute"
+                                                       {:action     (action {"name" {:id "name" :hidden true}})
+                                                        :parameters {:id 1 :name "Darth Vader"}})))))
+        (testing "an ad-hoc action writes the default its form settings give a field the request leaves out"
+          (mt/user-http-request :crowberto :post 200 "action/execute"
+                                {:action     (action {"last_login" {:id           "last_login"
+                                                                    :defaultValue "2023-04-01T00:00:00Z"}})
+                                 :parameters {:id 1 :name "Darth Vader"}})
+          (is (= ["Darth Vader" "2023-04-01T00:00:00Z"]
+                 (first (mt/rows (mt/run-mbql-query users {:breakout [$name $last_login] :filter [:= $id 1]}))))))))))
+
 (deftest execute-action-test-3
   (mt/with-actions-test-data-and-actions-enabled
     (mt/with-actions [{:keys [action-id]} unshared-action-opts]
@@ -1206,7 +1193,7 @@
                                        (format "action/%s/execute" action-id)
                                        {:parameters {:id 1 :name "European"}}))))))))
 
-(deftest execute-action-permission-test
+(deftest ^:mb/driver-tests execute-action-permission-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-actions [_ {:type :model :dataset_query (mt/mbql-query categories)
@@ -1284,7 +1271,7 @@
                          (:message (mt/user-http-request :crowberto :post 400 (format "action/%s/execute" action-id)
                                                          {:parameters {:name "Darth Vader"}}))))))))))
 
-(deftest implicit-update-timestamp-round-trip-test
+(deftest ^:mb/driver-tests implicit-update-timestamp-round-trip-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-test-data-tables #{"users"}
       (mt/with-actions-test-data-and-actions-enabled
@@ -1301,7 +1288,7 @@
                                     {:parameters (assoc fetched :last_login local-value)})
               (is (= last_login (:last_login (fetch!)))))))))))
 
-(deftest fetch-implicit-action-default-values-test
+(deftest ^:mb/driver-tests fetch-implicit-action-default-values-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-enabled
       (mt/with-actions [_                             {:type :model :dataset_query (mt/mbql-query venues {:fields [$id $name]})
@@ -1335,7 +1322,7 @@
 
 ;; This is just to test the flow, a comprehensive tests for error type ares in
 ;; [[metabase.driver.sql-jdbc.actions-test/action-error-handling-test]]
-(deftest action-error-handling-test
+(deftest ^:mb/driver-tests action-error-handling-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-enabled
       (mt/with-current-user (mt/user->id :crowberto)
@@ -1355,3 +1342,21 @@
         (is (contains? (:specific-errors (mt/user-http-request :crowberto :post 400 "action"
                                                                {:name "HTTP" :type "http" :model_id model-id}))
                        :type))))))
+
+(deftest action-entity-id-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (mt/with-actions [{:keys [action-id]} unshared-action-opts]
+      (let [entity-id (t2/select-one-fn :entity_id :model/Action :id action-id)]
+        (testing "GET /api/action/:action-id accepts an entity id"
+          (is (=? {:id action-id}
+                  (mt/user-http-request :crowberto :get 200 (str "action/" entity-id)))))
+        (testing "PUT /api/action/:id accepts an entity id"
+          (is (=? {:id action-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "action/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "action/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE /api/action/:action-id accepts an entity id"
+          (mt/user-http-request :crowberto :delete 204 (str "action/" entity-id))
+          (is (not (t2/exists? :model/Action :id action-id))))))))

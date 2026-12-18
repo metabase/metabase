@@ -1,7 +1,6 @@
-(ns metabase.warehouse-schema.db
-  "Application database queries for the warehouse-schema module. Every function here is a direct Toucan 2 call with
-  no additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration
-  methods, and transactions."
+(ns ^{:instrument/args true} metabase.warehouse-schema.db
+  "Application database queries for the warehouse-schema module, and the clauses they share, so that the rest of the
+  module only touches `toucan2.core` for model definitions, hydration methods, and transactions."
   (:require
    [malli.util :as mut]
    [medley.core :as m]
@@ -16,7 +15,6 @@
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.types.core :as types]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
@@ -78,10 +76,13 @@
   (into [] (comp (remove #(types/is-coercible-from? % base-type)) (map u/qualified-name))
         (cons :Coercion/* (descendants :Coercion/*))))
 
-(defn derived-types-clause
+(mu/defn derived-types-clause
   "The `:coercion_strategy` and `:effective_type` values, expressions the database evaluates against the stored row, that
   an update of `changes`, a map of Field columns, derives: a map from column to value, which may be empty."
-  [changes]
+  [changes :- [:map
+               [:coercion_strategy {:optional true} [:maybe [:or :keyword :string]]]
+               [:base_type         {:optional true} [:maybe [:or :keyword :string]]]
+               [:effective_type    {:optional true} [:maybe [:or :keyword :string]]]]]
   (let [strategy? (contains? changes :coercion_strategy)
         base?     (contains? changes :base_type)
         strategy  (some-> (:coercion_strategy changes) keyword)
@@ -116,20 +117,18 @@
 
 (def field-order-rule
   "How should we order fields."
-  [[:position :asc] [:%lower.name :asc]])
+  [[:position :asc] [[:lower :name] :asc]])
 
-(defn copy-fields-select
+(mu/defn copy-fields-select
   "The HoneySQL fragment by which copying the application database reads all fields in id order."
   []
   {:order-by [[:id :asc]]})
 
 (mu/defn synced-table-user-settings-clause :- [:fn vector?]
-  "The clause over the TableUserSettings table aliased `alias` selecting the published tables remote sync syncs."
+  "The clause over the TableUserSettings table aliased `alias` selecting the tables remote sync syncs."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   [:= (u/qualified-key alias :is_published) true]
-   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
+  (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts))
 
 (mu/defn synced-field-clause :- [:fn vector?]
   "The clause over the table aliased `alias`, with a `field_id` column, selecting the rows of synced tables' fields."
@@ -161,6 +160,17 @@
   "The ID and ::warehouse-schema.schema/table ID of the Fields with `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select [:model/Field :id :table_id] :id [:in %]) field-ids))
+
+(mu/defn fingerprint-origin-rows :- [:sequential [:map {:closed true}
+                                                  [:id                 ::lib.schema.id/field]
+                                                  [:fingerprint_origin [:maybe :string]]]]
+  "The stored `fingerprint_origin` text of each of the Fields with `field-ids` that has one. Reads the table, not the
+  model, which does not return the column."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select [(t2/table-name :model/Field) :id :fingerprint_origin]
+                                     :id [:in %]
+                                     :fingerprint_origin [:not= nil])
+                         field-ids))
 
 (mu/defn field-id-by-name
   "The ID of the ::warehouse-schema.schema/field named `field-name` under `parent-id` in the ::warehouse-schema.schema/table with `table-id`, or nil."
@@ -194,9 +204,9 @@
                      (app-db/isa :semantic_type :type/Temporal) 2
                      :else                                     3]
                     :asc]
-                   [:%lower.name :asc]]
+                   [[:lower :name] :asc]]
     :database     [[:database_position :asc]]
-    :alphabetical [[:%lower.name :asc]]))
+    :alphabetical [[[:lower :name] :asc]]))
 
 (mu/defn field-ids-for-tables-ordered
   "The id and Table id of the Fields of the Tables with `table-ids`, by Table and then per `field-order` (`:custom`,
@@ -227,10 +237,43 @@
                                                 {:from [[(t2/table-name :model/Field) :f]]})
                              table-ids))
 
+(mu/defn field-fk-target-column :- :keyword
+  "The indexed column of the Field table aliased `table-alias` holding the FK target stored on a Field's row, for a
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `field_fk_target_field_id` of the view in
+  a worktree other than the default one, and `fk_target_field_id` otherwise."
+  [table-alias :- :keyword]
+  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :field_fk_target_field_id :fk_target_field_id)))
+
+(mu/defn settings-fk-target-column :- :keyword
+  "The indexed column of the Field table aliased `table-alias` holding the FK target a user set for a Field, for a
+  lookup by FK target that also filters on the Field's `fk_target_field_id`: `settings_fk_target_field_id` of the view
+  in a worktree other than the default one, and `fk_target_field_id` otherwise."
+  [table-alias :- :keyword]
+  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
+
+(mu/defn targeting-field-ids-query :- [:fn map?]
+  "The query of the ids of the Fields whose FK target is one of `field-ids`, as one SELECT. An id can appear once for
+  each indexed FK target column."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  ;; A SELECT from a derived table, which MySQL materializes once. MySQL runs an IN over a bare UNION once for each row
+  ;; of the outer query, and refuses an UPDATE of `metabase_field_user_settings`, which the Field view reads, that
+  ;; filters on one.
+  ^:allow-subquery
+  {:select [:targeting_ids.id]
+   :from   [[^:allow-subquery
+             {:union-all (mapv (fn [column]
+                                 ^:allow-subquery {:select [:targeting.id]
+                                                   :from   [[(t2/table-name :model/Field) :targeting]]
+                                                   :where  [:and
+                                                            [:in :targeting.fk_target_field_id field-ids]
+                                                            [:in column field-ids]]})
+                               (distinct [(field-fk-target-column :targeting) (settings-fk-target-column :targeting)]))}
+             :targeting_ids]]})
+
 (mu/defn fields-targeting
   "The Fields whose foreign key targets one of the Fields with `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select :model/Field :fk_target_field_id [:in %]) field-ids))
+  (app-db/select-batched #(t2/select :model/Field :id [:in (targeting-field-ids-query %)]) field-ids))
 
 (mu/defn nested-fields-matching
   "The Fields whose Table and `nfc_path` match one of `table-id+patterns`, each a Table id and a SQL LIKE pattern."
@@ -239,7 +282,7 @@
         (m/distinct-by :id)
         (app-db/select-batched #(t2/select :model/Field {:where (into [:or]
                                                                       (map (fn [[table-id pattern]]
-                                                                             [:and [:= :table_id [:auto/param table-id]] [:like :nfc_path [:auto/param pattern]]]))
+                                                                             [:and [:= :table_id table-id] [:like :nfc_path pattern]]))
                                                                       %)})
                                table-id+patterns)))
 
@@ -248,7 +291,7 @@
   [database-id :- ::lib.schema.id/database]
   (set (t2/select-pks-set :model/Field :table_id [:in ^:allow-subquery {:select [:id]
                                                                         :from   [(t2/table-name :model/Table)]
-                                                                        :where  [:= :db_id [:auto/param database-id]]}])))
+                                                                        :where  [:= :db_id database-id]}])))
 
 (mu/defn change-fields-case!
   "Set each of `columns` of the Fields with `field-ids` to its value in `kase`, `:lower` or `:upper` case, returning the
@@ -401,13 +444,6 @@
   (t2/update! :model/FieldUserSettings {:field_id field-id, :fk_target_field_id [:not= nil]}
               {:fk_target_field_id nil, :fk_target_field_id_set false}))
 
-(defn- targeting-fields-clause
-  "The clause over FieldUserSettings selecting those of the Fields targeting one of the Fields with `field-ids`."
-  [field-ids]
-  [:in :field_id ^:allow-subquery {:select [:id]
-                                   :from   [(t2/table-name :model/Field)]
-                                   :where  [:in :fk_target_field_id field-ids]}])
-
 (mu/defn field-user-settings-targeting
   "The FieldUserSettings that name one of the Fields with `field-ids` as their FK target, or whose Field targets one
   of them with a user-set FK semantic type."
@@ -417,7 +453,9 @@
         (app-db/select-batched #(t2/select :model/FieldUserSettings
                                            {:where [:or
                                                     [:in :fk_target_field_id %]
-                                                    [:and [:= :semantic_type "type/FK"] (targeting-fields-clause %)]]})
+                                                    [:and
+                                                     [:= :semantic_type "type/FK"]
+                                                     [:in :field_id (targeting-field-ids-query %)]]]})
                                field-ids)))
 
 (mu/defn clear-user-settings-fk-targets-to-fields!
@@ -429,9 +467,7 @@
     (+ (transduce (map #(t2/update! :model/FieldUserSettings {:fk_target_field_id [:in %]} changes)) + 0 parts)
        (transduce (map #(t2/update! :model/FieldUserSettings
                                     :semantic_type :type/FK
-                                    :field_id [:in ^:allow-subquery {:select [:id]
-                                                                     :from   [(t2/table-name :model/Field)]
-                                                                     :where  [:in :fk_target_field_id %]}]
+                                    :field_id [:in (targeting-field-ids-query %)]
                                     changes))
                   + 0 parts))))
 
@@ -487,10 +523,10 @@
 
 (def ^:private table-user-settings-update-keys
   "The columns an insert or update of a TableUserSettings accepts."
-  [:table_id :created_at :updated_at :display_name :description :entity_type :visibility_type :caveats
+  [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
    :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
    :data_authority :is_published :collection_id :description_set
-   :visibility_type_set :data_layer_set :data_source_set])
+   :data_layer_set :data_source_set])
 
 (mu/defn table-user-settings
   "The TableUserSettings of the ::warehouse-schema.schema/table with `table-id`, or nil (also for a nil `table-id`,
@@ -582,11 +618,11 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (app-db/select-batched #(t2/select [:model/FieldValues :field_id :values :field.table_id]
                                      {:join  [[(t2/table-name :model/Field) :field]
-                                              [:= :metabase_fieldvalues.field_id :field.id]]
+                                              [:= (u/qualified-key (t2/table-name :model/FieldValues) :field_id) :field.id]]
                                       :where [:and
                                               [:in :field.table_id %]
                                               [:= :field.visibility_type "normal"]
-                                              [:= :metabase_fieldvalues.type "full"]]})
+                                              [:= (u/qualified-key (t2/table-name :model/FieldValues) :type) "full"]]})
                          table-ids))
 
 (mu/defn full-field-values-with-human-readable-values
@@ -611,7 +647,7 @@
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (app-db/select-batched-map
    #(t2/select-fn->fn :field_id :max-last-used-at [:model/FieldValues :field_id [[:max :last_used_at] :max-last-used-at]]
-                      {:where    [:in :field_id [:auto/param %]]
+                      {:where    [:in :field_id %]
                        :group-by [:field_id]})
    field-ids))
 
@@ -630,7 +666,7 @@
   "The `dimension-type` Dimensions of the Field with `field-id`."
   [field-id       :- ::lib.schema.id/field
    dimension-type :- ::warehouse-schema.schema/dimension.type]
-  (t2/select :model/Dimension :field_id [:auto/param field-id] :type dimension-type))
+  (t2/select :model/Dimension :field_id field-id :type dimension-type))
 
 (mu/defn dimensions-reading-fields
   "The Dimensions whose human-readable values come from the Fields with `field-ids`."
@@ -680,13 +716,13 @@
 (mu/defn full-field-values
   "The full FieldValues of the ::warehouse-schema.schema/field with `field-id`, or nil."
   [field-id :- ::lib.schema.id/field]
-  (t2/select-one :model/FieldValues :field_id [:auto/param field-id] :type :full))
+  (t2/select-one :model/FieldValues :field_id field-id :type :full))
 
 (mu/defn advanced-field-values
   "The advanced FieldValues of the ::warehouse-schema.schema/field with `field-id` and `hash-key`, or nil."
   [field-id :- ::lib.schema.id/field
    hash-key :- :string]
-  (t2/select-one :model/FieldValues :field_id [:auto/param field-id] :type :advanced :hash_key [:auto/param hash-key]))
+  (t2/select-one :model/FieldValues :field_id field-id :type :advanced :hash_key hash-key))
 
 (mu/defn insert-field-values-row! :- ::warehouse-schema.schema/field-values
   "Insert the FieldValues `row` in a savepoint, so that a duplicate key leaves the enclosing transaction usable, returning the inserted instance."
@@ -695,9 +731,27 @@
     (t2/insert-returning-instance! :model/FieldValues row)))
 
 (mu/defn touch-field-values!
-  "Stamp `last_used_at` on the FieldValues with `field-values-id`, returning the number updated."
+  "Stamp `last_used_at` on the FieldValues with `field-values-id` at the app DB's best precision, returning the number
+  updated."
   [field-values-id :- ms/PositiveInt]
-  (t2/update! :model/FieldValues :id field-values-id {:last_used_at :%now}))
+  (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:current-timestamp]}))
+
+(mu/defn app-db-now :- ms/TemporalInstant
+  "The current time according to the application database, as [[app-db/current-timestamp]] gives it."
+  []
+  (app-db/current-timestamp))
+
+(mu/defn stamp-full-field-values-scanned!
+  "Set `last_scanned_at` to `scanned-at` on the full FieldValues of the Fields with `field-ids`, and return the number
+  of rows updated. Pass a time from the application database's clock. Writes the table, not the model, so `updated_at`
+  keeps the time the values last changed."
+  [field-ids  :- [:sequential ::lib.schema.id/field]
+   scanned-at :- ms/TemporalInstant]
+  (app-db/sum-batched app-db/update-partition-size
+                      #(t2/update! (t2/table-name :model/FieldValues)
+                                   {:field_id [:in %] :type "full"}
+                                   {:last_scanned_at scanned-at})
+                      field-ids))
 
 (defn- field-values-of-fields-kvs
   "The conditions on FieldValues of the Fields with `field-ids`."
@@ -720,9 +774,9 @@
   "The conditions on FieldValues of every Field of the Database with `database-id`."
   [database-id]
   [:field_id [:in ^:allow-subquery {:select     [:f.id]
-                                    :from       [[:metabase_field :f]]
-                                    :right-join [[:metabase_table :t] [:= :f.table_id :t.id]]
-                                    :where      [:= :t.db_id [:auto/param database-id]]}]])
+                                    :from       [[(t2/table-name :model/Field) :f]]
+                                    :right-join [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
+                                    :where      [:= :t.db_id database-id]}]])
 
 (mu/defn field-values-ids-of-fields :- [:sequential ms/PositiveInt]
   "The ids of every FieldValues of the Fields with `field-ids`."
@@ -748,7 +802,7 @@
 (mu/defn field-values-ids-and-field-ids :- [:sequential [:map [:id ms/PositiveInt] [:field_id ::lib.schema.id/field]]]
   "The id and Field id of every FieldValues of the Fields with `field-ids`."
   [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select [:model/FieldValues :id :field_id] :field_id [:in [:auto/param %]]) field-ids))
+  (app-db/select-batched #(t2/select [:model/FieldValues :id :field_id] :field_id [:in %]) field-ids))
 
 (mu/defn expired-field-values-ids-of-database :- [:sequential ms/PositiveInt]
   "The ids of the FieldValues of `types` of the active, normal-visibility Fields of the synced Tables of the Database
@@ -759,19 +813,19 @@
   (vec (t2/select-pks-vec :model/FieldValues
                           :type [:in types]
                           {:where [:and
-                                   [:< :metabase_fieldvalues.created_at
-                                    (h2x/add-interval-honeysql-form (app-db/db-type) :%now (- max-age-days) :day)]
+                                   [:< (u/qualified-key (t2/table-name :model/FieldValues) :created_at)
+                                    [:date-add [:now] (- max-age-days) :day]]
                                    [:exists ^:allow-subquery
                                     {:select [[[:inline 1] :one]]
                                      :from   [[(t2/table-name :model/Field) :f]]
                                      :join   [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
                                      :where  [:and
-                                              [:= :f.id :metabase_fieldvalues.field_id]
+                                              [:= :f.id (u/qualified-key (t2/table-name :model/FieldValues) :field_id)]
                                               [:= :f.active true]
                                               [:= :f.visibility_type "normal"]
-                                              [:= :t.db_id [:auto/param database-id]]
+                                              [:= :t.db_id database-id]
                                               [:= :t.active true]
-                                              [:= :t.visibility_type nil]]}]]})))
+                                              [:not= :t.data_layer "hidden"]]}]]})))
 
 ;;; ------------------------------------------------- ::warehouse-schema.schema/table -------------------------------------------------
 
@@ -803,7 +857,7 @@
 (mu/defn table-ids-of-database :- [:set ::lib.schema.id/table]
   "The ids of the Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (set (t2/select-pks-set :model/Table :db_id [:auto/param database-id])))
+  (set (t2/select-pks-set :model/Table :db_id database-id)))
 
 (mu/defn change-tables-case!
   "Set each of `columns` of the Tables with `table-ids` to its value in `kase`, `:lower` or `:upper` case, returning the
@@ -836,40 +890,42 @@
   [table-id :- ::lib.schema.id/table]
   (t2/select-one-fn :db_id :model/Table :id table-id))
 
-(defn active-tables-for-database
+(mu/defn active-tables-for-database
   "The active Tables of the Database with `database-id`."
-  [database-id]
+  [database-id :- ::lib.schema.id/database]
   (t2/select :model/Table :db_id database-id :active true))
 
-(defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. When
-  `include-hidden?` is false, restricted to Tables with no `visibility_type` (a non-nil value means the Table is
-  hidden -- see `metabase.warehouse-schema.models.table/visibility-types`)."
-  [database-id include-hidden?]
+(mu/defn active-table-schemas
+  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
+  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
+  [database-id     :- ::lib.schema.id/database
+   include-hidden? :- [:maybe :boolean]]
   (let [clauses (cond-> []
-                  (not include-hidden?) (conj [:= :visibility_type nil]))]
+                  (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
     (t2/select-fn-set :schema :model/Table :db_id database-id :active true
-                      (merge {:order-by [[:%lower.schema :asc]]}
+                      (merge {:order-by [[[:lower :schema] :asc]]}
                              (when clauses
                                {:where (into [:and] clauses)})))))
 
-(defn active-tables-in-schema
+(mu/defn active-tables-in-schema
   "The active Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id schema]
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]]
   (t2/select :model/Table
              :db_id database-id
              :schema schema
              :active true
              {:order-by [[:display_name :asc]]}))
 
-(defn active-visible-tables-in-schema
+(mu/defn active-visible-tables-in-schema
   "The active, visible Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id schema]
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]]
   (t2/select :model/Table
              :db_id database-id
              :schema schema
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:order-by [[:display_name :asc]]}))
 
 (mu/defn unarchived-segments-for-tables
@@ -979,12 +1035,12 @@
   user queries, active or not, so that dependencies broken by a dropped or hidden table stay visible, without those of
   the sample and audit databases unless `:include-sample-databases?`, located by their database."
   [{:keys [include-sample-databases?] :as opts} :- :metabase.dependencies.items/items-opts]
-  {:select    [[:metabase_table.id :entity_id] [:metabase_table.display_name :name] [:database.name :location]]
-   :from      [:metabase_table]
-   :left-join [[:metabase_database :database] [:= :metabase_table.db_id :database.id]]
+  {:select    [[(u/qualified-key (t2/table-name :model/Table) :id) :entity_id] [(u/qualified-key (t2/table-name :model/Table) :display_name) :name] [:database.name :location]]
+   :from      [(t2/table-name :model/Table)]
+   :left-join [[(t2/table-name :model/Database) :database] [:= (u/qualified-key (t2/table-name :model/Table) :db_id) :database.id]]
    :where     (into [:and]
                     (remove nil?)
-                    [(collections.listing/visible-tables-clause :metabase_table.id opts)
+                    [(collections.listing/visible-tables-clause (u/qualified-key (t2/table-name :model/Table) :id) opts)
                      (when-not include-sample-databases?
                        [:and [:not :database.is_sample] [:not :database.is_audit]])])})
 
@@ -1004,7 +1060,7 @@
               :s.collection_id
               [:t.db_id :database_id]
               [[:!= :t.archived_at nil] :archived]
-              [(h2x/literal "table") :model]]
+              [[:literal "table"] :model]]
      :from   [[(t2/table-name :model/Table) :t]]
      :join   [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
      :where  [:and
@@ -1020,7 +1076,7 @@
               [:= :s.collection_id (:id collection)]
               (if archived?
                 [:!= :t.archived_at nil]
-                [:= :t.archived_at nil])]}))
+                [:and [:= :t.active true] [:= :t.archived_at nil]])]}))
 
 (mu/defn recent-view-tables
   "The non-hidden Tables with `table-ids` with their Database name and sync status."
@@ -1029,17 +1085,15 @@
    (app-db/select-batched
     #(t2/select :model/Table
                 {:select [:t.id :t.name :t.description
-                          :t.display_name :t.active :t.visibility_type :t.schema
+                          :t.display_name :t.active :t.data_layer :t.schema
                           [:db.name :database-name]
                           [:db.id :db_id]
                           [:db.initial_sync_status :initial-sync-status]]
                  :from [[(t2/table-name :model/Table) :t]]
                  :where [:and
-                         [:or
-                          [:= :visibility_type nil]
-                          [:!= :visibility_type "hidden"]]
+                         [:not= :t.data_layer "hidden"]
                          [:in :t.id %]]
-                 :left-join [[:metabase_database :db]
+                 :left-join [[(t2/table-name :model/Database) :db]
                              [:= :db.id :t.db_id]]})
     table-ids)
    :can_read :can_write))
@@ -1075,7 +1129,7 @@
                                                                    :parent_fields]]}]
                           [:not [:exists ^:allow-subquery {:select [1]
                                                            :from   [[(t2/table-name :model/Field) :child_field]]
-                                                           :where  [:= :child_field.parent_id :metabase_field.id]}]])]
+                                                           :where  [:= :child_field.parent_id (u/qualified-key (t2/table-name :model/Field) :id)]}]])]
     ;; Only a Database delete calls this. The change log's delete hook already logs what that delete cascades to.
     #_{:clj-kondo/ignore [:metabase/change-log-raw-write]}
     (t2/query-one {:delete-from (t2/table-name :model/Field)

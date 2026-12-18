@@ -15,13 +15,13 @@
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.schema :as notification.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]
-   [toucan2.realize :as t2.realize]))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -49,7 +49,7 @@
   "Notification schema for an update request, restricted to what an update writes. On PUT
   the URL, not the body, identifies the target (RFC 9110 §9.3.4), so a client-sent id is stripped."
   (models.notification/hydrated-notification-schema
-   (handler-api-input ::models.notification/NotificationHandler
+   (handler-api-input ::notification.schema/notification-handler
                       ::models.notification/NotificationRecipient)
    {:with-id? true :update-input? true}))
 
@@ -117,19 +117,16 @@
 (defn list-notifications
   "List notifications. See `GET /` for parameters."
   [{:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive legacy-active legacy-user-id]}]
-  (->> (notification.db/notifications-matching
-        {:creator-id               creator_id
-         :creator-or-recipient-id  creator_or_recipient_id
-         :recipient-id             recipient_id
-         :card-id                  card_id
-         :payload-type             payload_type
-         :include-inactive?        include_inactive
-         ;; legacy-active and legacy-user-id only used by alert api, will be removed soon
-         :legacy-active            legacy-active
-         :legacy-user-id           legacy-user-id})
-       (into [] (map t2.realize/realize))
-       mi/readable
-       models.notification/hydrate-notification))
+  (models.notification/readable-notifications
+   {:creator-id               creator_id
+    :creator-or-recipient-id  creator_or_recipient_id
+    :recipient-id             recipient_id
+    :card-id                  card_id
+    :payload-type             payload_type
+    :include-inactive?        include_inactive
+    ;; legacy-active and legacy-user-id only used by alert api, will be removed soon
+    :legacy-active            legacy-active
+    :legacy-user-id           legacy-user-id}))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -171,14 +168,38 @@
   (-> (get-notification id)
       api/read-check))
 
-(defn- all-email-recipients [notification]
+(defn- email-recipients
+  "The user and raw-value recipients of the email handlers of `notification`."
+  [notification]
   (->> (:handlers notification)
        (filter #(= :channel/email ((comp keyword :channel_type) %)))
        (mapcat :recipients)
-       (filter #(#{:notification-recipient/user :notification-recipient/raw-value} ((comp keyword :type) %)))
+       (filter #(#{:notification-recipient/user :notification-recipient/raw-value} ((comp keyword :type) %)))))
+
+(defn- user-recipient? [recipient]
+  (= :notification-recipient/user ((comp keyword :type) recipient)))
+
+(defn- deactivated-recipient-emails
+  "A map of user ID to email of the user recipients of `notifications` whose hydrated `:user` has no email (a
+  deactivated user), read at once."
+  [notifications]
+  (let [user-ids (into #{}
+                       (comp (mapcat email-recipients)
+                             (filter user-recipient?)
+                             (remove (comp :email :user))
+                             (keep :user_id))
+                       notifications)]
+    (when (seq user-ids)
+      (notification.db/user-emails user-ids))))
+
+(defn- all-email-recipients
+  "The email addresses of the email recipients of `notification`,
+  with `user-emails` from [[deactivated-recipient-emails]]."
+  [notification user-emails]
+  (->> (email-recipients notification)
        (map (fn [recipient]
-              (if (= :notification-recipient/user ((comp keyword :type) recipient))
-                (or (-> recipient :user :email) (notification.db/user-email (:user_id recipient)))
+              (if (user-recipient? recipient)
+                (or (-> recipient :user :email) (get user-emails (:user_id recipient)))
                 (-> recipient :details :value))))
        (remove nil?)
        set))
@@ -186,7 +207,8 @@
 (defn- send-you-were-added-card-notification-email! [notification]
   (when (channel.settings/email-configured?)
     (let [current-user? #{(:email @api/*current-user*)}]
-      (when-let [recipients-except-creator (->> (all-email-recipients notification)
+      (when-let [recipients-except-creator (->> (all-email-recipients notification
+                                                                      (deactivated-recipient-emails [notification]))
                                                 (remove current-user?)
                                                 seq)]
         (messages/send-you-were-added-card-notification-email!
@@ -216,13 +238,13 @@
 
 (defn- notify-notification-updates!
   "Send notification emails based on changes between updated and existing notification"
-  [updated-notification existing-notification]
+  [updated-notification existing-notification user-emails]
   (when (channel.settings/email-configured?)
     (let [was-active?  (:active existing-notification)
           is-active?   (:active updated-notification)
           current-user @api/*current-user*
-          old-emails   (all-email-recipients existing-notification)
-          new-emails   (all-email-recipients updated-notification)
+          old-emails   (all-email-recipients existing-notification user-emails)
+          new-emails   (all-email-recipients updated-notification user-emails)
           notification (update existing-notification :payload #(t2/hydrate % :card))]
       (cond
         ;; Notification was just archived - notify all users they were unsubscribed
@@ -245,9 +267,11 @@
   of hydrated notifications in `pairs`, then publish one `:event/notification-update` for all of them, for the PUT
   endpoint and the admin bulk endpoint alike."
   [pairs]
-  (doseq [[updated existing] pairs
-          :when (card-notification? existing)]
-    (notify-notification-updates! updated existing))
+  (let [card-pairs  (filter (comp card-notification? second) pairs)
+        user-emails (when (and (seq card-pairs) (channel.settings/email-configured?))
+                      (deactivated-recipient-emails (mapcat identity card-pairs)))]
+    (doseq [[updated existing] card-pairs]
+      (notify-notification-updates! updated existing user-emails)))
   (when (seq pairs)
     (events/publish-event! :event/notification-update
                            {:objects (mapv (fn [[updated existing]]

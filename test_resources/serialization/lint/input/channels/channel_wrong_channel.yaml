@@ -1,0 +1,7 @@
+details:
+  channel:
+    unexpected: true
+name: Malformed 95
+type: channel/slack
+serdes/meta:
+- model: Channel

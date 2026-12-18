@@ -126,7 +126,7 @@ function useLibrarySearch({
     (model) => !searchModels.includes(model),
   );
   const { data: libraryCollection, isLoading: isLibraryCollectionLoading } =
-    PLUGIN_LIBRARY.useGetLibraryCollection({
+    PLUGIN_LIBRARY.useGetLibraryQuery({
       skip:
         !entityTypes.includes("semantic-layer") || libraryModels.length === 0,
     });

@@ -29,13 +29,17 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
+   [metabase.metrics.dimension-list-cleanup :as dimension-list-cleanup]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.native-query-snippets.models.native-query-snippet :as snippet]
    [metabase.queries.models.card :as card]
    [metabase.segments.models.segment :as segment]
+   [metabase.serialization.core :as serialization]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform :as transform.model]
+   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
    (org.quartz JobKey)))
@@ -58,7 +62,7 @@
 (defn- backfill-dependencies-single-trigger!
   []
   (mt/with-premium-features #{:dependencies}
-    (#'task.dependency/update-dependencies!)))
+    (#'task.dependency/update-dependencies! {})))
 
 (defn- forget-status!
   "Delete the dependency status of an entity, so the dependency job computes its dependencies again."
@@ -236,11 +240,11 @@
 
 (defn- wait-for-condition
   [predicate timeout-ms]
-  (let [limit (+ (System/currentTimeMillis) timeout-ms)]
+  (let [limit (u/deadline-in timeout-ms)]
     (loop []
       (Thread/sleep 100)
       (or (predicate)
-          (when (< (System/currentTimeMillis) limit)
+          (when-not (u/deadline-passed? limit)
             (recur))))))
 
 (deftest ^:synchronized backfill-scheduling-test
@@ -273,7 +277,7 @@
       ;; only a root swap is visible there
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
       (with-redefs [task.dependency/update-dependencies!
-                    (fn []
+                    (fn [_]
                       (deliver job-started true)
                       (deref can-finish 1500 :timeout)
                       ;; non-nil → the job will hit the in-job self-reschedule path on exit
@@ -524,13 +528,13 @@
               {:where [:or [:> :fail_count 0] [:= :terminal true]]}))
 
 (deftest ^:synchronized app-db-reachable?-test
-  (is (true? (dependencies.db/app-db-reachable?)))
+  (is (true? (mdb/app-db-reachable?)))
   (testing "inside a transaction a failed statement aborted, the app DB still answers"
     (t2/with-transaction [^java.sql.Connection conn]
-      (is (thrown? Exception (t2/query conn ["SELECT * FROM no_such_table"])))
+      (is (thrown? Exception (t2/query conn {:select [:*] :from [:no_such_table]})))
       (when (= :postgres (mdb/db-type))
-        (is (thrown? Exception (t2/query conn ["SELECT 1"])) "test setup: the transaction is aborted"))
-      (is (true? (dependencies.db/app-db-reachable?)))
+        (is (thrown? Exception (t2/query conn {:select [[[:inline 1] :one]]})) "test setup: the transaction is aborted"))
+      (is (true? (mdb/app-db-reachable?)))
       (.rollback conn))))
 
 (deftest ^:synchronized failure-while-app-db-unreachable-counts-against-no-entity-test
@@ -539,7 +543,7 @@
     (testing "a read failing while the app DB is unreachable fails the batch, counting against no entity"
       (mt/with-temp [:model/Card {card1-id :id} {:dataset_query (mt/mbql-query orders)}
                      :model/Card {card2-id :id} {:dataset_query (mt/mbql-query products)}]
-        (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
+        (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (constantly false)]
           (with-card-reads-failing! #{card1-id card2-id} (ex-info "connection lost" {})
             #(dotimes [_ (deps.settings/dependency-max-failures)]
                (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))))
@@ -554,7 +558,7 @@
         (with-card-reads-failing! #{card1-id card2-id} (ex-info "corrupt row" {}) (ex-info "connection lost" {})
           #(dotimes [_ (deps.settings/dependency-max-failures)]
              (let [probes (atom 0)]
-               (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (fn [] (= 1 (swap! probes inc)))]
+               (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (fn [] (= 1 (swap! probes inc)))]
                  (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!)))))))
         (is (not (counted-failure? card1-id card2-id)))))
     (testing "a computation failing while the app DB is unreachable fails the batch, counting against no entity"
@@ -565,7 +569,7 @@
                                                                         (when (= bad-id (:id entity))
                                                                           (throw (ex-info "connection lost" {})))
                                                                         (calculate-deps entity-type entity))]
-            (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
+            (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (constantly false)]
               (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))
             (is (not (counted-failure? bad-id)))
             (testing "and counts against the entity while the app DB answers, without blocking the rest"
@@ -890,14 +894,16 @@
        (let [base (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                       (lib/aggregate (lib/count)))]
          (mt/with-temp [:model/Card {card-id :id} {:type :metric :dataset_query base}]
-           ;; Set the mappings after insert: a freshly-inserted metric with nil `:dimensions` counts as
-           ;; uncurated, so the after-insert dimension auto-sync would seed dimensions from the query and
-           ;; overwrite mappings passed to with-temp. A plain update sticks — the after-update hook only
-           ;; re-syncs when `:dataset_query` changes.
-           (card/update-cards! [{:id card-id :dimension_mappings [{:type         :table
-                                                                   :dimension-id "550e8400-e29b-41d4-a716-446655440000"
-                                                                   :table-id     (mt/id :categories)
-                                                                   :target       (lib/ref (lib.metadata/field mp (mt/id :categories :name)))}]}])
+           (deps.test/synchronously-run-dependency-job!)
+           (is (not (pending? :card card-id)))
+           (is (not (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
+                                :to_entity_type :table :to_entity_id (mt/id :categories))))
+           ;; `CATEGORIES.NAME` is reached through the foreign key `VENUES.CATEGORY_ID`.
+           (card/update-cards! [{:id                 card-id
+                                 :curated_dimensions [{:id     "550e8400-e29b-41d4-a716-446655440000"
+                                                       :name   "NAME"
+                                                       :column "NAME"
+                                                       :fk     "CATEGORY_ID"}]}])
            (assert-pending :card card-id)
            (deps.test/synchronously-run-dependency-job!)
            (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
@@ -906,6 +912,33 @@
            (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                            :to_entity_type :table :to_entity_id (mt/id :venues))
                "the query's own table remains a dependency")))))))
+
+(deftest metric-dimension-list-cleanup-marks-stale-and-leaves-out-foreign-key-tables-test
+  (testing "the cleanup of unedited dimension lists marks a metric that it clears stale, and its dependencies are
+            computed again, without the tables that only the cleared list reached through a foreign key"
+    (deps.test/run-with-dependencies-setup!
+     (fn [mp]
+       (let [table-dependencies (fn [card-id]
+                                  (t2/select-fn-set :to_entity_id :model/Dependency
+                                                    :from_entity_type :card :from_entity_id card-id
+                                                    :to_entity_type :table))
+             count-of-orders    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                    (lib/aggregate (lib/count)))]
+         (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query count-of-orders}]
+           (metrics.tu/store-unedited-old-default-list! card-id)
+           (deps.test/synchronously-run-dependency-job!)
+           (testing "premise: with the old default list stored, the metric depends on the tables behind its foreign
+                     keys"
+             (is (= #{(mt/id :orders) (mt/id :people) (mt/id :products)}
+                    (table-dependencies card-id)))
+             (is (not (pending? :card card-id))))
+           ;; Only this Card: the writes of this test commit, and a whole run would write the metrics of other tests.
+           (#'dimension-list-cleanup/clean-up-batch! [card-id])
+           (is (nil? (metrics.tu/curated-dimensions card-id)))
+           (assert-pending :card card-id)
+           (deps.test/synchronously-run-dependency-job!)
+           (is (= #{(mt/id :orders)}
+                  (table-dependencies card-id)))))))))
 
 (deftest snippet-marks-pending-on-create-and-stale-on-update-test
   (testing "a created snippet is pending for the dependency job, and changing its content makes it pending again"
@@ -1364,6 +1397,23 @@
                  (is (empty? (data-app-deps app-id)))
                  (is (not (t2/exists? :model/DependencyStatus :entity_type :data-app :entity_id app-id))))))))))))
 
+(deftest ^:synchronized data-app-depends-on-opted-in-actions-test
+  (deps.test/run-with-dependencies-setup!
+   (fn [_mp]
+     (mt/with-temp [:model/Collection     {own-collection-id :id} {:namespace :data-apps}
+                    :model/DataApp        {app-id :id} {:slug "birds" :resource_collection_id own-collection-id}
+                    :model/Action         {action-id :id} {:type :implicit :name "Update venue"}
+                    :model/ImplicitAction _ {:action_id action-id :kind "row/update" :table_id (mt/id :venues)}]
+       (deps.test/synchronously-run-dependency-job!)
+       (is (= #{} (set (data-app-deps app-id))))
+       (testing "an import that changes only the list of actions has the dependencies computed again"
+         (let [entity (first (serialization/export-batch :model/DataApp [(t2/select-one :model/DataApp :id app-id)]))]
+           (serialization/load :model/DataApp
+                               [(assoc entity :allowed_actions [{:action_id (t2/select-one-fn :entity_id :model/Action :id action-id)}])]))
+         (assert-pending :data-app app-id)
+         (deps.test/synchronously-run-dependency-job!)
+         (is (= #{[:action action-id]} (data-app-deps app-id))))))))
+
 (deftest ^:synchronized data-app-given-a-collection-depends-on-its-cards-test
   (testing "an app that lost its collection, given one that already holds a card, depends on that card"
     (data-apps.tu/with-published-tables! [(mt/id :venues)]
@@ -1435,7 +1485,7 @@
                                  (for [_ (range n)]
                                    (merge (mt/with-temp-defaults :model/Card) {:dataset_query query})))]
                         (try
-                          {:count (events.tu/real-statement-count! #(#'task.dependency/update-entity-batch! :card 100))
+                          {:count (events.tu/real-statement-count! #(#'task.dependency/update-entity-batch! :card 100 {}))
                            :edges (t2/count :model/Dependency :from_entity_type "card" :from_entity_id [:in ids]
                                             :to_entity_type "table" :to_entity_id (mt/id :orders))}
                           (finally
@@ -1446,3 +1496,45 @@
                 large (run! 40)]
             (is (= (:count small) (:count large)))
             (is (= [10 40] [(:edges small) (:edges large)]))))))))
+
+(deftest ^:synchronized update-entity-batch-in-parallel-test
+  (testing "computing the dependencies of a batch of cards on 4 threads stores what computing them on one thread does"
+    (backfill-all-existing-entities!)
+    (mt/with-premium-features #{:dependencies}
+      (let [mp             (mt/metadata-provider)
+            calculate-deps (mt/original-fn #'deps.calculation/calculate-deps)
+            card-ids       (fn [queries]
+                             (t2/insert-returning-pks! :model/Card
+                                                       (for [query queries]
+                                                         (merge (mt/with-temp-defaults :model/Card)
+                                                                {:dataset_query query}))))
+            source-ids     (card-ids (for [table [:orders :products :people :venues]]
+                                       (lib/query mp (lib.metadata/table mp (mt/id table)))))
+            ids            (into source-ids (card-ids (map deps.test/card-query source-ids)))
+            run!           (fn [opts]
+                             (dependencies.db/delete-dependency-statuses! :card ids)
+                             (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
+                             (let [threads (atom #{})]
+                               (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps
+                                                           (fn [entity-type entity]
+                                                             (swap! threads conj (Thread/currentThread))
+                                                             (calculate-deps entity-type entity))]
+                                 (#'task.dependency/update-entity-batch! :card 100 opts))
+                               {:threads   @threads
+                                :processed (filterv #(processed? :card %) ids)
+                                :edges     (t2/select-fn-set (juxt :from_entity_id :to_entity_type :to_entity_id)
+                                                             :model/Dependency
+                                                             :from_entity_type "card"
+                                                             :from_entity_id   [:in ids])}))]
+        (try
+          (let [serial   (run! {})
+                parallel (run! {:threads 4})]
+            (is (= #{(Thread/currentThread)} (:threads serial)))
+            (is (not (contains? (:threads parallel) (Thread/currentThread))))
+            (is (= ids (:processed serial) (:processed parallel)))
+            (is (= 8 (count (:edges serial))))
+            (is (= (:edges serial) (:edges parallel))))
+          (finally
+            (dependencies.db/delete-dependency-statuses! :card ids)
+            (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
+            (t2/delete! :model/Card :id [:in ids])))))))

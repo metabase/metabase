@@ -18,8 +18,10 @@ import { useMetadataProvider } from "metabase/metadata-store";
 import { loadQueryEditorWithParameters } from "metabase/parameters/components/QueryEditorWithParameters";
 import { PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
 import { getInitialUiState } from "metabase/querying/editor/components/QueryEditor";
+import { useSelector } from "metabase/redux";
 import { type Location, useNavigate, useParams } from "metabase/router";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
+import { useTransformSourceDatabases } from "metabase/transforms/hooks/use-transform-source-databases";
+import { canCreateTransforms } from "metabase/transforms/selectors";
 import { Box, Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
@@ -51,29 +53,9 @@ type NewTransformPageProps = {
 };
 
 function NewTransformPage({ initialSource }: NewTransformPageProps) {
-  const {
-    transformsDatabases,
-    remoteSyncReadOnly,
-    isLoadingDatabases,
-    databasesError: error,
-  } = useTransformPermissions();
+  const canCreate = useSelector(canCreateTransforms);
 
-  const isEditorLoaded = useQueryEditorChunk();
-  const isLoading = isLoadingDatabases || !isEditorLoaded;
-
-  if (isLoading) {
-    return <NewTransformPageSkeleton />;
-  }
-
-  if (error != null || transformsDatabases == null) {
-    return (
-      <Center h="100%">
-        <LoadingAndErrorWrapper error={error} />
-      </Center>
-    );
-  }
-
-  if (remoteSyncReadOnly) {
+  if (!canCreate) {
     return (
       <PageContainer pos="relative" data-testid="transform-query-editor">
         <PaneHeader
@@ -90,11 +72,33 @@ function NewTransformPage({ initialSource }: NewTransformPageProps) {
     );
   }
 
+  return <NewTransformPageLoader initialSource={initialSource} />;
+}
+
+function NewTransformPageLoader({ initialSource }: NewTransformPageProps) {
+  const {
+    databases,
+    isLoading: isLoadingDatabases,
+    error,
+  } = useTransformSourceDatabases();
+
+  const isEditorLoaded = useQueryEditorChunk();
+  const isLoading = isLoadingDatabases || !isEditorLoaded;
+
+  if (isLoading) {
+    return <NewTransformPageSkeleton />;
+  }
+
+  if (error != null || databases == null) {
+    return (
+      <Center h="100%">
+        <LoadingAndErrorWrapper error={error} />
+      </Center>
+    );
+  }
+
   return (
-    <NewTransformPageBody
-      initialSource={initialSource}
-      databases={transformsDatabases}
-    />
+    <NewTransformPageBody initialSource={initialSource} databases={databases} />
   );
 }
 

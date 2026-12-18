@@ -32,14 +32,14 @@
       (finally
         ;; Manual cleanup in reverse-FK order: wsd rows first, then workspaces, then dbs.
         (when-let [wsd-ids (seq (:workspace-dbs @ids))]
-          (try (t2/delete! :workspace_database :id [:in wsd-ids]) (catch Throwable _ nil)))
+          (try (t2/delete! (t2/table-name :model/WorkspaceDatabase) :id [:in wsd-ids]) (catch Throwable _ nil)))
         (when-let [ws-ids (seq (:workspaces @ids))]
           (try (t2/delete! :model/Workspace :id [:in ws-ids]) (catch Throwable _ nil)))
         (when-let [db-ids (seq (:dbs @ids))]
           ;; Use raw table to bypass our pre-delete hook during teardown, in case
           ;; the test left behind state the hook would refuse.
-          (try (t2/delete! :workspace_database :database_id [:in db-ids]) (catch Throwable _ nil))
-          (try (t2/delete! :metabase_database :id [:in db-ids]) (catch Throwable _ nil)))))))
+          (try (t2/delete! (t2/table-name :model/WorkspaceDatabase) :database_id [:in db-ids]) (catch Throwable _ nil))
+          (try (t2/delete! (t2/table-name :model/Database) :id [:in db-ids]) (catch Throwable _ nil)))))))
 
 (deftest pre-delete-refuses-database-with-initialized-workspace-databases-test
   (testing "deleting a Database with an :provisioned WorkspaceDatabase child raises 409 and leaves state untouched"
@@ -49,7 +49,7 @@
           (let [db-id  (t2/insert-returning-pk! :model/Database
                                                 {:name "pre-delete-refuse-initialized-db"
                                                  :engine :h2 :details {}
-                                                 :created_at :%now :updated_at :%now})
+                                                 :created_at [:now] :updated_at [:now]})
                 _      (track-db! db-id)
                 ws-id  (t2/insert-returning-pk! :model/Workspace
                                                 {:name "pre-delete-refuse-initialized-ws"})
@@ -73,6 +73,38 @@
               (is (true? (t2/exists? :model/WorkspaceDatabase :id wsd-id))
                   "WorkspaceDatabase row must still exist after the refused delete"))))))))
 
+(deftest stub-refuses-database-with-active-workspace-databases-test
+  (testing "turning a Database with a :provisioned WorkspaceDatabase into a stub raises 409 and leaves it untouched"
+    (with-tracked-ids
+      (fn [track-db! track-ws! track-wsd!]
+        (let [db-id  (t2/insert-returning-pk! :model/Database
+                                              {:name       "stub-refuse-provisioned-db"
+                                               :engine     :h2
+                                               :details    {:db "nest"}
+                                               :created_at [:now]
+                                               :updated_at [:now]})
+              _      (track-db! db-id)
+              ws-id  (t2/insert-returning-pk! :model/Workspace {:name "stub-refuse-provisioned-ws"})
+              _      (track-ws! ws-id)
+              wsd-id (t2/insert-returning-pk! :model/WorkspaceDatabase
+                                              {:workspace_id     ws-id
+                                               :database_id      db-id
+                                               :database_details {}
+                                               :output_namespace ""
+                                               :input_schemas    []
+                                               :status           :provisioned})]
+          (track-wsd! wsd-id)
+          (is (= 409 (:status-code (ex-data (try (database/stub-databases! [db-id]) nil
+                                                 (catch Throwable t t))))))
+          (is (=? {:details {:db "nest"} :is_stub false}
+                  (t2/select-one :model/Database :id db-id)))
+          (testing "an :unprovisioned row does not refuse it"
+            (t2/update! :model/WorkspaceDatabase :id wsd-id {:status :unprovisioned})
+            (database/stub-databases! [db-id])
+            (is (=? {:details {} :is_stub true}
+                    (t2/select-one :model/Database :id db-id)))
+            (is (t2/exists? :model/WorkspaceDatabase :id wsd-id))))))))
+
 (deftest pre-delete-cleans-up-uninitialized-workspace-databases-test
   (testing "deleting a Database whose only workspace_database children are :unprovisioned succeeds"
     ;; The FK is RESTRICT; the pre-delete hook must remove those rows so the delete
@@ -84,7 +116,7 @@
           (let [db-id  (t2/insert-returning-pk! :model/Database
                                                 {:name "pre-delete-cleanup-uninitialized-db"
                                                  :engine :h2 :details {}
-                                                 :created_at :%now :updated_at :%now})
+                                                 :created_at [:now] :updated_at [:now]})
                 _      (track-db! db-id)
                 ws-id  (t2/insert-returning-pk! :model/Workspace
                                                 {:name "pre-delete-cleanup-uninitialized-ws"})
@@ -105,7 +137,7 @@
 
 (deftest fk-restrict-is-defense-in-depth-test
   (testing "FK constraint blocks cascade-delete of an :provisioned workspace_database even if the app-level hook is bypassed"
-    ;; `(t2/delete! :metabase_database ...)` against the raw table name bypasses the
+    ;; `(t2/delete! (t2/table-name :model/Database) ...)` against the raw table name bypasses the
     ;; `before-delete` hook (per toucan2 docs). The FK must still refuse the delete so
     ;; the warehouse schema isn't silently orphaned by a path that doesn't know about
     ;; the workspace invariants.
@@ -115,7 +147,7 @@
           (let [db-id  (t2/insert-returning-pk! :model/Database
                                                 {:name "fk-restrict-defense-db"
                                                  :engine :h2 :details {}
-                                                 :created_at :%now :updated_at :%now})
+                                                 :created_at [:now] :updated_at [:now]})
                 _      (track-db! db-id)
                 ws-id  (t2/insert-returning-pk! :model/Workspace
                                                 {:name "fk-restrict-defense-ws"})
@@ -128,7 +160,7 @@
                                                  :input_schemas    []
                                                  :status :provisioned})]
             (track-wsd! wsd-id)
-            (let [thrown (try (t2/delete! :metabase_database :id db-id) nil
+            (let [thrown (try (t2/delete! (t2/table-name :model/Database) :id db-id) nil
                               (catch Throwable t t))]
               (is (some? thrown)
                   "raw-table delete must still throw — the FK enforces the invariant at the DB layer")

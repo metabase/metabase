@@ -49,7 +49,8 @@
   legacy MBQL because MBQL 1 used uppercase/snake_case keywords in some cases; Lib does not accept MBQL 1 as an input
   directly (it is normalized to MBQL 4 first)."
   [x]
-  (some-> x lib.schema.common/memoized-kebab-key))
+  (cond-> x
+    (or (string? x) (keyword? x)) lib.schema.common/memoized-kebab-key))
 
 (defn is-clause?
   "If `x` is an MBQL 4 clause, and an instance of clauses defined by keyword(s) `k-or-ks`?

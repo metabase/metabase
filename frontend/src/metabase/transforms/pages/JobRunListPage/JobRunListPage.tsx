@@ -13,7 +13,7 @@ import { PaginationControls } from "metabase/common/components/PaginationControl
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useLocation, useNavigate, useParams } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
-import { useJobHeaderState } from "metabase/transforms/hooks/use-job-header-state";
+import { useUpdateJobName } from "metabase/transforms/hooks/use-update-job-name";
 import { formatRunMethod, formatStatus } from "metabase/transforms/utils";
 import { Center, Flex, Group, Select, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -64,7 +64,7 @@ export function JobRunListPage() {
   const navigate = useNavigate();
 
   const { data: job } = useGetTransformJobQuery(jobId ?? skipToken);
-  const { readOnly, onNameChange } = useJobHeaderState(jobId);
+  const updateJobName = useUpdateJobName(jobId);
 
   const { data, isLoading, error } = useListTransformJobRunsQuery(
     jobId != null
@@ -170,11 +170,13 @@ export function JobRunListPage() {
           <JobHeader
             job={job}
             menu={
-              !readOnly && <JobMoreMenu job={job} onOpenModal={setJobModal} />
+              job.can_write && (
+                <JobMoreMenu job={job} onOpenModal={setJobModal} />
+              )
             }
             tabs={<JobTabs jobId={job.id} />}
-            readOnly={readOnly}
-            onNameChange={onNameChange}
+            readOnly={!job.can_write}
+            onNameChange={updateJobName}
           />
         )}
         {isLoading ? (
