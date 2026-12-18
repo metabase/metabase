@@ -3,7 +3,7 @@ import fetchMock, { type CallLog } from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 
 import { setupLastDownloadFormatEndpoints } from "__support__/server-mocks";
-import { screen, within } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";

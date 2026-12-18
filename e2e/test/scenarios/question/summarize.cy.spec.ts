@@ -510,7 +510,10 @@ describe("scenarios > question > null", () => {
 
     H.popover().contains("=").click();
     cy.wait("@dataset");
-    cy.findByTestId("filter-pill").should("contain.text", "Discount is empty");
+    H.filterPill("Discount empty").should("be.visible");
+    H.queryBuilderFiltersPanel()
+      .findAllByTestId("filter-pill")
+      .should("have.length", 1);
 
     findGridcell("39.72").should("be.visible");
     // This row ([id] 3) had the `discount` column value and should be filtered out now

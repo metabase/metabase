@@ -484,7 +484,9 @@ describe("QueryBuilder > funnel chart", () => {
     // remove the filter
     const callCount = getDatasetCalls().length;
     await userEvent.click(
-      within(screen.getByTestId("qb-filters-panel")).getByLabelText("Remove"),
+      within(screen.getByTestId("qb-filters-panel")).getByLabelText(
+        "Remove filter",
+      ),
     );
     await waitForRun(callCount);
     expect(getExcludedValue(getLastRequestBody(), PEOPLE.SOURCE)).toBeNull();
@@ -558,6 +560,7 @@ describe("QueryBuilder > funnel chart", () => {
       ]),
     );
 
+    await userEvent.click(screen.getByTestId("filters-visibility-control"));
     await addExcludeFilter("Category", "Gadget");
     expect(getExcludedValue(getLastRequestBody(), PRODUCTS.CATEGORY)).toBe(
       "Gadget",

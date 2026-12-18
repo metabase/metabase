@@ -220,9 +220,8 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
       H.cartesianChartCircleWithColor("#98D9D9").eq(0).click();
     });
     H.popover().findByText("See these Products").click();
-    cy.findByTestId("qb-filters-panel")
-      .should("contain", "Price is greater than 20")
-      .and("not.contain", "Total");
+    H.filterPill("Price > 20").should("be.visible");
+    cy.findByTestId("qb-filters-panel").should("not.contain", "Total");
   });
 
   it("should drill through a nested query", () => {
@@ -258,8 +257,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.contains("See this CA Person").click();
 
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.contains("City is Beaver Dams");
+    H.filterPill("City is Beaver Dams").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.contains("Dominique Leffler");
   });
@@ -645,9 +643,7 @@ describe("scenarios > visualizations > drillthroughs > table drills", () => {
       cy.findByText("Category").click();
       cy.findByText("Vendor").click();
     });
-    cy.findAllByTestId("filter-pill")
-      .first()
-      .should("have.text", "Products → Category is Gadget");
+    H.filterPill("Products → Category is Gadget").should("be.visible");
     cy.get("[data-testid=cell-data]")
       .contains("Barrows-Johns")
       .should("be.visible");
@@ -836,9 +832,7 @@ describe("scenarios > visualizations > drillthroughs > dashcard title click", ()
 
       H.visitDashboard(dashboard_id);
       cy.findByTestId("dashcard").findByText(QUESTION_NAME).click();
-      cy.findByTestId("qb-filters-panel")
-        .findByText("Product → Category is Doohickey")
-        .should("be.visible");
+      H.filterPill("Product → Category is Doohickey").should("be.visible");
       H.tableInteractive().findByText("177").should("be.visible"); // Doohickeys for 2025
     });
   });

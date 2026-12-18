@@ -21,6 +21,7 @@ import {
   fireEvent,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
@@ -523,8 +524,7 @@ describe("ViewTitleHeader", () => {
         });
 
         it("does not offer to modify a query when a user doesn't have data permissions", () => {
-          setup({ card, database: null });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          setup({ card, database: null, queryBuilderMode: "view" });
           expect(
             screen.queryByTestId("filters-visibility-control"),
           ).not.toBeInTheDocument();
@@ -565,7 +565,9 @@ describe("ViewTitleHeader", () => {
             card,
             queryBuilderMode: "view",
           });
-          expect(screen.getByText("Filter")).toBeInTheDocument();
+          expect(
+            screen.getByTestId("filters-visibility-control"),
+          ).toBeInTheDocument();
         });
 
         it("offers to summarize query results", () => {
@@ -598,12 +600,16 @@ describe("ViewTitleHeader", () => {
 
         it("does not offer to filter query results in notebook mode", () => {
           setup({ card, queryBuilderMode: "notebook" });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          expect(
+            screen.queryByTestId("filters-visibility-control"),
+          ).not.toBeInTheDocument();
         });
 
         it("does not offer to filter query in detail view", () => {
-          setup({ card, isObjectDetail: true });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          setup({ card, isObjectDetail: true, queryBuilderMode: "view" });
+          expect(
+            screen.queryByTestId("filters-visibility-control"),
+          ).not.toBeInTheDocument();
         });
 
         it("does not offer to summarize query results in notebook mode", () => {
@@ -649,8 +655,10 @@ describe("ViewTitleHeader", () => {
 
       describe(questionType, () => {
         it("does not offer to filter query results", () => {
-          setup({ card });
-          expect(screen.queryByText("Filter")).not.toBeInTheDocument();
+          setup({ card, queryBuilderMode: "view" });
+          expect(
+            screen.queryByTestId("filters-visibility-control"),
+          ).not.toBeInTheDocument();
         });
 
         it("does not offer to summarize query results", () => {
@@ -807,6 +815,7 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
     });
 
     it("hides filters while the formula bar is open and restores them on close", async () => {
+      const pillTexts = ["Total<50", "Taxnot empty"];
       const { viewTitleHeaderProps, storeInitialState } = buildSetup({
         card,
         queryBuilderMode: "view",
@@ -818,22 +827,17 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
         </FormulaBarSlotProvider>,
         { withRouter: true, storeInitialState },
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
 
       await userEvent.click(
         screen.getByRole("button", { name: "Open formula" }),
       );
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual([]);
 
       await userEvent.click(
         screen.getByRole("button", { name: "Close formula" }),
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
     });
 
     it("can collapse and expand filters", async () => {
@@ -859,10 +863,7 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
       expect(
         screen.queryByTestId("filters-visibility-control"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
     });
 
     it("hides the close notebook editor for brand new questions", () => {
@@ -906,10 +907,7 @@ describe("View Header | Saved GUI question", () => {
       expect(
         screen.getByTestId("filters-visibility-control"),
       ).toBeInTheDocument();
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
     });
 
     it("can collapse and expand filters", () => {
@@ -935,10 +933,7 @@ describe("View Header | Saved GUI question", () => {
       expect(
         screen.queryByTestId("filters-visibility-control"),
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
     });
 
     it("keeps custom columns that use aggregations when removing a filter from the previous stage (metabase#13857, metabase#14193)", async () => {

@@ -516,8 +516,7 @@ describe("issue 44415", () => {
     );
 
     H.getNotebookStep("filter")
-      .findAllByTestId("notebook-cell-item")
-      .first()
+      .findByTestId("filter-pill")
       .icon("close")
       .click();
 

@@ -317,8 +317,7 @@ describe("scenarios > x-rays", { tags: "@slow" }, () => {
     cy.findByText("Total transactions").click();
 
     // confirm parameter filter is applied as filter in query builder
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("User → State is GA");
+    H.filterPill("User → State is GA").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("463");
   });

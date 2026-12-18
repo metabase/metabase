@@ -8,6 +8,7 @@ import {
   getChartSurface,
   hoverChartElement,
 } from "__support__/echarts-interaction";
+import { getPillTexts } from "__support__/filter-bar";
 import {
   act,
   fireEvent,
@@ -1355,9 +1356,9 @@ describe("QueryBuilder > line chart", () => {
         YEAR_DATES.map((year, index) => [year, "Doohickey", 45 + index]),
       ),
     });
-    expect(
-      await screen.findByText("Category is Doohickey"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(getPillTexts()).toEqual(["CategoryisDoohickey"]),
+    );
     const chart = await getChart();
 
     await waitFor(() =>

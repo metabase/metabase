@@ -993,17 +993,13 @@ describe("QueryBuilder - unsaved changes warning", () => {
 
     const removeFilterInNotebookAndVisualize = async (
       router: { location: { pathname: string } },
-      filterName: string,
+      pillText: string,
     ) => {
       await userEvent.click(screen.getByTestId("notebook-button"));
       const filterStep = await screen.findByTestId("step-filter-0-0");
-      expect(within(filterStep).getByText(filterName)).toBeInTheDocument();
-      await userEvent.click(within(filterStep).getByLabelText("close icon"));
-      await waitFor(() =>
-        expect(
-          within(filterStep).queryByText(filterName),
-        ).not.toBeInTheDocument(),
-      );
+      await waitFor(() => expect(getPillTexts()).toEqual([pillText]));
+      await userEvent.click(within(filterStep).getByLabelText("Remove filter"));
+      await waitFor(() => expect(getPillTexts()).toEqual([]));
 
       const runCount = getDatasetRunCount();
       await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
@@ -1037,14 +1033,10 @@ describe("QueryBuilder - unsaved changes warning", () => {
       await userEvent.click(
         within(popover).getByRole("button", { name: "Add filter" }),
       );
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Category is Gadget",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(["CategoryisGadget"]));
       await waitForFilteredRun(runCount, "Gadget");
 
-      await removeFilterInNotebookAndVisualize(router, "Category is Gadget");
+      await removeFilterInNotebookAndVisualize(router, "CategoryisGadget");
     });
 
     it("does not show the warning after adding a filter with the filter picker", async () => {
@@ -1101,16 +1093,14 @@ describe("QueryBuilder - unsaved changes warning", () => {
       const url = `/question#${serializeCardForUrl(filteredCard)}`;
       const { router } = await setupProductsQuestion({ initialRoute: url });
 
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Title is Rustic Paper Wallet",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(getPillTexts()).toEqual(["TitleisRustic Paper Wallet"]),
+      );
       await waitForFilteredRun(0, "Rustic Paper Wallet");
 
       await removeFilterInNotebookAndVisualize(
         router,
-        "Title is Rustic Paper Wallet",
+        "TitleisRustic Paper Wallet",
       );
     });
   });

@@ -41,10 +41,8 @@ describe("detail view", () => {
       });
 
       H.queryBuilderHeader().findByText("Reviews").should("be.visible");
-      H.queryBuilderFiltersPanel().children().should("have.length", 1);
-      H.queryBuilderFiltersPanel()
-        .findByText("Product ID is 1")
-        .should("be.visible");
+      cy.findAllByTestId("filter-pill").should("have.length", 1);
+      H.filterPill("Product ID = 1").should("be.visible");
       cy.findByTestId("question-row-count")
         .should("be.visible")
         .and("have.text", "Showing 8 rows");
