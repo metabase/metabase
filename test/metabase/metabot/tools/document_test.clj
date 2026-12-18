@@ -95,7 +95,8 @@
 (deftest document-schema-collect-database-not-chosen-test
   (testing "the model is told to choose a database when it set none, or none of the several that the user mentioned"
     (doseq [[references args code text]
-            [[{} {} ::document-tools/no-database-chosen "`list_available_data_sources`"]
+            [[{} {} ::document-tools/no-database-chosen "Call `search` and retry"]
+             [{} {} ::document-tools/no-database-chosen "Read `metabase://databases` with `read_resource`"]
              [{"database:1" "Test DB 1" "database:2" "Test DB 2"} {} ::document-tools/unmentioned-database "databases 1, 2"]
              [{"database:1" "Test DB 1" "database:2" "Test DB 2"} {:database_id 3} ::document-tools/unmentioned-database
               "databases 1, 2"]]]
@@ -148,7 +149,8 @@
           (let [result (invoke-document-tool "document_schema_collect" {:database_id (mt/id)} (mentions {}))]
             (is (= {:class :recoverable :code ::document-tools/chosen-database-without-sql-access}
                    (:error result)))
-            (is (str/includes? (:output result) "`list_available_data_sources`"))))
+            (is (str/includes? (:output result) "Call `search` and retry"))
+            (is (str/includes? (:output result) "Read `metabase://databases` with `read_resource`"))))
         (testing "the user mentioned it, so the tool returns the schema"
           (is (= {:database_id (mt/id) :sql_engine :h2}
                  (:structured-output (invoke-document-tool "document_schema_collect" {}

@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
+   [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
@@ -13,6 +14,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
+   [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
@@ -41,10 +43,19 @@
 (set! *warn-on-reflection* true)
 
 (defn- invoke-search
+  "Call `search` from `tool-list`. When a tool in the list does not exist, fail an assertion and return nil."
   ([tool-list args] (invoke-search tool-list args nil nil))
   ([tool-list args metabot profile-id]
-   (binding [scope/*current-user-scope* #{scope/agent-search}]
-     ((get-in (metabot.tools/->entries tool-list (atom {}) metabot profile-id) ["search" :fn]) args))))
+   (when (is (every? some? tool-list) "every tool in the list exists")
+     (binding [scope/*current-user-scope* #{scope/agent-search}]
+       ((get-in (metabot.tools/->entries tool-list (atom {}) metabot profile-id) ["search" :fn]) args)))))
+
+(defn- document-profile-search-tool
+  "The `search` tool that the document profile offers, or nil when it offers none. It is read from the profile at run
+  time, so this namespace also loads where the tool does not exist."
+  []
+  (binding [scope/*current-user-scope* api-scope/unrestricted]
+    (get (profiles/get-tools-for-profile :document-generate-content #{}) "search")))
 
 (def ^:private missing-query-result
   {:error {:class :recoverable :code ::search/missing-query}
@@ -153,7 +164,8 @@
       (doseq [[tool-var extra-args search-opts]
               [[#'search/search-tool {} {}]
                [#'search/sql-search-tool {:database_id (mt/id)} {:database-id (mt/id)}]
-               [#'search/nlq-search-tool {} {:profile-id "nlq"}]]
+               [#'search/nlq-search-tool {} {:profile-id "nlq"}]
+               [(document-profile-search-tool) {} {:profile-id "document-generate-content"}]]
               queries [{:keyword_queries ["orders"]}
                        {:semantic_queries ["order revenue"]}]]
         (let [captured (atom nil)]
@@ -338,7 +350,7 @@
   (let [explain (fn [tool-var args metabot]
                   (let [{:keys [output structured-output]} (invoke-search [tool-var] args metabot nil)]
                     {:empty_reason (:empty_reason structured-output)
-                     :notes        (result-notes output)}))]
+                     :notes        (some-> output result-notes)}))]
     (mt/with-dynamic-fn-redefs [search/search (constantly [])]
       (testing "nothing narrowed the search"
         (is (= {:empty_reason "no_match"
@@ -361,7 +373,20 @@
                                "</no-results>"]}
                (explain #'search/nlq-search-tool
                         {:keyword_queries ["zzz"] :entity_types ["metric" "dashboard"]}
-                        {:collection_id 7 :use_verified_content true})))))
+                        {:collection_id 7 :use_verified_content true})))
+        (is (= {:empty_reason "restricted"
+                :notes        ["Total results: 0"
+                               "<no-results>"
+                               (str "Only these entity types were searched: metric. If other types could match, "
+                                    "add them to `entity_types`.")
+                               "This Metabot searches only curated content."
+                               "This Metabot searches only inside its own collection."
+                               retry-note
+                               "</no-results>"]}
+               (explain (document-profile-search-tool)
+                        {:keyword_queries ["zzz"] :entity_types ["metric"]}
+                        {:collection_id 7 :use_verified_content true}))
+            "the document search is confined to the Metabot's collection")))
     (mt/with-dynamic-fn-redefs [search/search (constantly (with-meta [] {:total 0 :failed-queries ["broken"]}))]
       (testing "a failed query comes first among the reasons"
         (is (= {:empty_reason "incomplete"
@@ -1202,6 +1227,10 @@
                     "Find the data with `read_resource` instead: read `metabase://collection/42/items`."]
                    ["a confined collection" #'search/nlq-search-tool {} {:collection_id 42} "nlq"
                     "Find the data with `read_resource` instead: read `metabase://collection/42/items`."]
+                   ["a confined collection" (document-profile-search-tool) {} {:collection_id 42}
+                    "document-generate-content"
+                    "Find the data with `read_resource` instead: read `metabase://collection/42/items`."]
+                   ["the instance" (document-profile-search-tool) {} nil "document-generate-content" instance-step]
                    ;; `read_resource` shows only verified content here too, so the browse step stays
                    ["verified content" #'search/search-tool {} {:use_verified_content true} "internal" instance-step]
                    ;; Profiles exempt from curation, where `read_resource` shows unverified content
@@ -1669,6 +1698,9 @@
             (is (= confined-id (collection-for {}))))
           (testing "an explicit collection-id elsewhere cannot escape the confinement"
             (is (= confined-id (collection-for {:collection-id elsewhere-id}))))
+          (testing "the document profile cannot escape the confinement either"
+            (is (= confined-id (collection-for {:collection-id elsewhere-id
+                                                :profile-id    "document-generate-content"}))))
           (testing "an unconfined metabot still honours an explicit collection-id"
             (mt/with-temp [:model/Metabot open-metabot {:name "open bot" :collection_id nil}]
               (is (= elsewhere-id (collection-for {:metabot       open-metabot
@@ -2054,3 +2086,309 @@
                                   search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
         (is (identical? failure (try (search/search {:term-queries ["ibis"]})
                                      (catch Exception e e))))))))
+
+;;; ---------------------------------------- Document profile search (BOT-2560) ----------------------------------------
+
+(defn- invoke-document-search
+  "Call `search` as the document profile offers it to a user with `capabilities`, for the Metabot row `metabot`.
+  When the profile does not offer `search`, fail an assertion and return nil."
+  ([args metabot] (invoke-document-search args metabot #{}))
+  ([args metabot capabilities]
+   (binding [scope/*current-user-scope* api-scope/unrestricted]
+     (let [tool-list (vals (profiles/get-tools-for-profile :document-generate-content capabilities))
+           entries   (metabot.tools/->entries tool-list (atom {}) metabot :document-generate-content)
+           search-fn (get-in entries ["search" :fn])]
+       (when (is (some? search-fn) "the document profile offers `search`")
+         (search-fn args))))))
+
+(defn- hit-ids
+  "The ids of the hits in the `search` tool `result`."
+  [result]
+  (into #{} (map :id) (get-in result [:structured-output :data])))
+
+(defn- temp-model
+  "Attributes of a model named `model-name` in the collection `collection-id`, on the table `table-key`."
+  [model-name collection-id table-key]
+  {:type          :model
+   :name          model-name
+   :collection_id collection-id
+   :database_id   (mt/id)
+   :dataset_query (let [mp (mt/metadata-provider)]
+                    (lib/query mp (lib.metadata/table mp (mt/id table-key))))})
+
+(deftest document-search-confined-to-metabot-collection-test
+  (testing "the document search stays inside the Metabot's collection and its children"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                       :model/Collection {d-id :id} {:name     "Quokka scope child"
+                                                     :location (collection/location-path c-id)}
+                       :model/Collection {e-id :id} {:name "Quokka elsewhere"}
+                       :model/Card {in-c :id} (temp-model "Quokka sales" c-id :venues)
+                       :model/Card {in-d :id} (temp-model "Quokka sales by city" d-id :venues)
+                       :model/Card {in-e :id} (temp-model "Quokka sales outside" e-id :venues)]
+          (let [found #(hit-ids (invoke-document-search {:keyword_queries ["quokka"]} %))]
+            (testing "with a collection, only the models in it and in its children come back"
+              (is (= #{in-c in-d} (found {:collection_id c-id}))))
+            (testing "with no collection, nothing is filtered, as the list did"
+              (is (every? (found {:collection_id nil}) [in-c in-d in-e])))))))))
+
+(deftest confined-collection-accepts-keyword-profile-test
+  (testing "the confinement accepts a profile id given as a keyword or a string"
+    (mt/with-test-user :crowberto
+      (mt/with-temp [:model/Collection {confined-id :id} {:name "Bot's collection"}
+                     :model/Metabot metabot {:name "keyword profile bot" :collection_id confined-id}]
+        (let [collection-for (fn [profile-id]
+                               (let [captured (atom ::unset)]
+                                 (mt/with-dynamic-fn-redefs [search-core/ranked-results
+                                                             (fn [context]
+                                                               (reset! captured
+                                                                       (get-in context [:filters :collection-id]))
+                                                               [])]
+                                   (search/search {:term-queries ["anything"]
+                                                   :entity-types ["model"]
+                                                   :profile-id   profile-id
+                                                   :metabot      metabot}))
+                                 @captured))]
+          (doseq [profile-id [:document-generate-content "document-generate-content" :nlq "nlq"]]
+            (testing (pr-str profile-id)
+              (is (= confined-id (collection-for profile-id)))))
+          (testing "a chat profile is not confined"
+            (is (nil? (collection-for :internal)))))))))
+
+(defn- quokka-sql
+  "A native query whose SQL holds the number 4242."
+  []
+  (lib/native-query (mt/metadata-provider) "SELECT 4242 AS QUOKKA"))
+
+(defn- do-with-verified-and-unverified-models
+  "Call `f` with the collection id, the verified model id and the unverified model id of two native models in a new
+  collection. Each model's SQL holds the number 4242."
+  [f]
+  (search.tu/with-legacy-search
+    (mt/with-premium-features #{:content-verification}
+      (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+        (mt/with-test-user :crowberto
+          (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                         :model/Card {verified-id :id} {:type          :model
+                                                        :name          "Quokka verified"
+                                                        :collection_id c-id
+                                                        :dataset_query (quokka-sql)}
+                         :model/Card {unverified-id :id} {:type          :model
+                                                          :name          "Quokka unverified"
+                                                          :collection_id c-id
+                                                          :dataset_query (quokka-sql)}
+                         :model/ModerationReview _ {:moderated_item_id   verified-id
+                                                    :moderated_item_type "card"
+                                                    :moderator_id        (mt/user->id :crowberto)
+                                                    :status              "verified"
+                                                    :most_recent         true}]
+            (f c-id verified-id unverified-id)))))))
+
+(deftest document-search-curated-only-test
+  (testing "with verified content only, the document search returns only curated models"
+    (do-with-verified-and-unverified-models
+     (fn [c-id verified-id _unverified-id]
+       (is (= #{verified-id}
+              (hit-ids (invoke-document-search {:keyword_queries ["quokka"]}
+                                               {:collection_id c-id :use_verified_content true}))))))))
+
+(deftest document-search-no-card-query-test
+  (testing "with verified content only, no hit holds the query of a card"
+    (do-with-verified-and-unverified-models
+     (fn [c-id verified-id _unverified-id]
+       (let [result (invoke-document-search {:keyword_queries ["quokka"]}
+                                            {:collection_id c-id :use_verified_content true})]
+         (is (= #{verified-id} (hit-ids result)))
+         (is (not (str/includes? (str (:output result)) "4242")))
+         (is (not (str/includes? (str (:output result)) "query_json"))))))))
+
+(deftest document-search-respects-collection-read-test
+  (testing "the document search returns only models in collections the user can read"
+    (search.tu/with-legacy-search
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
+                       :model/Collection {d-id :id} {:name     "Quokka private child"
+                                                     :location (collection/location-path c-id)}
+                       :model/Card {in-c :id} (temp-model "Quokka sales" c-id :venues)
+                       :model/Card {in-d :id} (temp-model "Quokka secrets" d-id :venues)]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) c)
+          (let [found #(mt/with-test-user %
+                         (hit-ids (invoke-document-search {:keyword_queries ["quokka"]} {:collection_id c-id})))]
+            (testing "rasta reads only the parent collection"
+              (is (= #{in-c} (found :rasta))))
+            (testing "crowberto reads both"
+              (is (= #{in-c in-d} (found :crowberto))))))))))
+
+(deftest document-search-model-with-no-visible-columns-test
+  (testing (str "the document search returns a model on a table the user cannot view: there is no column filter "
+                "(BOT-2560, G1 item 2). `read-resource-model-with-no-visible-columns-test` pins its column read.")
+    (search.tu/with-legacy-search
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
+                       :model/Card {orders-model :id} (temp-model "Quokka orders" c-id :orders)
+                       :model/Card {venues-model :id} (temp-model "Quokka venues" c-id :venues)]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) c)
+          (doseq [[label grant!] [["no view-data on the database" (constantly nil)]
+                                  ["view-data on VENUES only"
+                                   #(do (perms/set-table-permission! (perms-group/all-users) (mt/id :venues)
+                                                                     :perms/view-data :unrestricted)
+                                        (perms/set-table-permission! (perms-group/all-users) (mt/id :venues)
+                                                                     :perms/create-queries :query-builder))]]]
+            (testing label
+              (mt/with-no-data-perms-for-all-users!
+                (grant!)
+                (mt/with-test-user :rasta
+                  (is (= #{orders-model venues-model}
+                         (hit-ids (invoke-document-search {:keyword_queries ["quokka"]}
+                                                          {:collection_id c-id})))))))))))))
+
+(deftest search-drops-destination-database-cards-test
+  (testing "no Metabot search returns a card on a routed destination database"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Database router-db      {}
+                       :model/Database destination-db {:router_database_id (:id router-db)}
+                       :model/Card {destination-model :id} {:type          :model
+                                                            :name          "Wombat routed"
+                                                            :collection_id nil
+                                                            :database_id   (:id destination-db)}
+                       :model/Card {router-model :id}      {:type          :model
+                                                            :name          "Wombat router"
+                                                            :collection_id nil
+                                                            :database_id   (:id router-db)}]
+          (doseq [[label result] [["the general search tool"
+                                   (invoke-search [#'search/search-tool] {:keyword_queries ["wombat"]})]
+                                  ["the document search tool"
+                                   (invoke-document-search {:keyword_queries ["wombat"]} {:collection_id nil})]]]
+            (testing label
+              (let [ids (hit-ids result)]
+                (is (contains? ids router-model))
+                (is (not (contains? ids destination-model)))))))))))
+
+(deftest entity-refs->search-results-drops-destination-database-cards-test
+  (testing "the library retrieval path returns no card on a routed destination database"
+    (mt/with-test-user :crowberto
+      (mt/with-temp [:model/Database router-db      {}
+                     :model/Database destination-db {:router_database_id (:id router-db)}
+                     :model/Card {destination-model :id} {:type        :model
+                                                          :name        "Wombat routed"
+                                                          :database_id (:id destination-db)}
+                     :model/Card {router-model :id}      {:type        :model
+                                                          :name        "Wombat router"
+                                                          :database_id (:id router-db)}]
+        (let [ids (into #{} (map :id) (search/entity-refs->search-results
+                                       [{:model "model" :id destination-model}
+                                        {:model "model" :id router-model}]))]
+          (is (contains? ids router-model))
+          (is (not (contains? ids destination-model))))))))
+
+(mt/when-ee-evailable
+ (deftest document-search-skips-analytics-cards-test
+   (testing "the document search does not return a card in the `analytics` namespace, even with the audit app"
+     ;; Without the audit app, every search drops the `analytics` namespace, so the test would not reach the rule.
+     (mt/with-premium-features #{:audit-app}
+       (search.tu/with-legacy-search
+         (mt/with-test-user :crowberto
+           (mt/with-temp [:model/Collection {analytics-id :id} {:name "Quokka analytics" :namespace "analytics"}
+                          :model/Collection {c-id :id} {:name "Quokka scope"}
+                          :model/Card {audit-model :id} (temp-model "Quokka audit" analytics-id :venues)
+                          :model/Card {plain-model :id} (temp-model "Quokka plain" c-id :venues)]
+             (let [ids (hit-ids (invoke-document-search {:keyword_queries ["quokka"]} {:collection_id nil}))]
+               (is (contains? ids plain-model))
+               (is (not (contains? ids audit-model)))))))))))
+
+(deftest document-search-entity-types-test
+  (testing "the document search returns metrics and models only"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                       :model/Card {model-id :id} (temp-model "Quokka model" c-id :venues)
+                       :model/Card {question-id :id} (assoc (temp-model "Quokka question" c-id :venues)
+                                                            :type :question)]
+          (testing "a question and a table do not come back by default"
+            (let [result (invoke-document-search {:keyword_queries ["quokka" "venues"]} {:collection_id nil})
+                  types  (into #{} (map :type) (get-in result [:structured-output :data]))]
+              (is (contains? (hit-ids result) model-id))
+              (is (not (contains? (hit-ids result) question-id)))
+              (is (every? #{"metric" "model"} types))))
+          (testing "other entity types fail validation"
+            (doseq [entity-type ["table" "question" "dashboard"]]
+              (is (=? {:error {:class :validation}}
+                      (invoke-document-search {:keyword_queries ["quokka"] :entity_types [entity-type]}
+                                              {:collection_id nil}))))))))))
+
+(deftest document-search-limit-test
+  (testing "the document search returns at most 10 hits by default, and accepts a limit of 1 to 50"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}]
+          (mt/with-model-cleanup [:model/Card]
+            (doseq [i (range 12)]
+              (t2/insert! :model/Card (merge (mt/with-temp-defaults :model/Card)
+                                             (temp-model (str "Quokka model " i) c-id :venues))))
+            (let [search-c (fn [args] (invoke-document-search (merge {:keyword_queries ["quokka"]} args)
+                                                              {:collection_id c-id}))]
+              (is (= 10 (count (hit-ids (search-c {})))))
+              (is (= 12 (count (hit-ids (search-c {:limit 50})))))
+              (doseq [args [{:limit 0} {:limit 51} {:keyword_queries (mapv #(str "q" %) (range 11))}]]
+                (testing (pr-str args)
+                  (is (=? {:error {:class :validation}} (search-c args))))))))))))
+
+(deftest document-search-result-instructions-test
+  (testing "the document search tells the model to choose a hit itself, never to ask the user"
+    (mt/with-test-user :crowberto
+      (mt/with-dynamic-fn-redefs [search/search (constantly (with-meta [] {:total 0}))]
+        (let [output #(:output (invoke-document-search {:keyword_queries ["orders"]} {} %))]
+          (doseq [[label capabilities] [["without SQL" #{}]
+                                        ["with SQL" #{:permission-write-sql-queries}]]]
+            (testing label
+              (let [text (str (output capabilities))]
+                (is (str/includes? text "read_resource"))
+                (is (not (str/includes? text "ask the user to choose")))
+                (is (not (str/includes? text "construct_notebook_query"))))))
+          (testing "the SQL fallback is named only when the turn has `document_schema_collect`"
+            (is (str/includes? (str (output #{:permission-write-sql-queries})) "document_schema_collect"))
+            (is (not (str/includes? (str (output #{})) "document_schema_collect")))))
+        (testing "the general search tool keeps its chat text"
+          (is (str/includes? (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))
+                             "ask the user to choose")))))))
+
+(deftest document-search-hit-fields-test
+  (testing "a document search hit carries what the chart query needs, in the text that the model reads"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (let [mp      (mt/metadata-provider)
+              revenue (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                          (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :orders :total)))))]
+          (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                         :model/Card {model-id :id} (temp-model "Quokka model" c-id :orders)
+                         :model/Card {metric-id :id metric-eid :entity_id} {:type          :metric
+                                                                            :name          "Quokka revenue"
+                                                                            :collection_id c-id
+                                                                            :database_id   (mt/id)
+                                                                            :dataset_query revenue}]
+            (let [output     (str (:output (invoke-document-search {:keyword_queries ["quokka"]}
+                                                                   {:collection_id c-id})))
+                  ;; The model hit holds `database_id` and `portable_entity_id` too, so check the metric's own tag.
+                  metric-tag (re-find (re-pattern (str "<metric id=\"" metric-id "\"[^>]*>")) output)]
+              (testing "a metric hit"
+                (is (some? metric-tag))
+                (is (str/includes? (str metric-tag) (str " portable_entity_id=\"" metric-eid "\"")))
+                (is (str/includes? (str metric-tag) (str " database_id=\"" (mt/id) "\"")))
+                (is (str/includes? (str metric-tag) " base_table_fully_qualified_name=\"PUBLIC.ORDERS\"")))
+              (testing "a model hit"
+                (is (str/includes? output
+                                   (str "<model id=\"" model-id "\" uri=\"metabase://model/" model-id "\"")))))))))))
+
+(deftest document-search-failure-browse-step-test
+  (testing "a missing index lets the document model browse the Metabot's collection"
+    (mt/with-test-user :crowberto
+      (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search Index not found."
+                                                                        {:search/index-not-found? true})))]
+        (is (= {:error  {:class :recoverable :code ::search/search-failed}
+                :output (str "Search failed.\n"
+                             "Find the data with `read_resource` instead: read `metabase://collection/42/items`.\n"
+                             "Do not call `search` again in this turn. If you cannot find the data another "
+                             "way, tell the user that search is unavailable right now.")}
+               (invoke-document-search {:keyword_queries ["orders"]} {:collection_id 42})))))))
