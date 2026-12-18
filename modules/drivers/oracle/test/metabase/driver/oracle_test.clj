@@ -1099,6 +1099,12 @@
       (finally
         (jdbc/execute! spec [(str "DROP TABLE " qname " PURGE")])))))
 
+(deftest ^:parallel real-time-statistics-test
+  (testing "real-time statistics, and the column NOTES of ALL_TAB_STATISTICS, came with Oracle 19c"
+    (is (false? (#'oracle/real-time-statistics? {:dbms-version {:semantic-version [18 4 0 0 0]}})))
+    (is (true? (#'oracle/real-time-statistics? {:dbms-version {:semantic-version [19 3]}})))
+    (is (true? (#'oracle/real-time-statistics? {})))))
+
 (deftest table-statistics-test
   (mt/test-driver :oracle
     (is (driver.u/supports? :oracle :table-statistics (mt/db)))

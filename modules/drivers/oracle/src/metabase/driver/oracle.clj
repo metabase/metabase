@@ -23,6 +23,7 @@
    [metabase.driver.sql.query-processor.empty-string-is-null :as sql.qp.empty-string-is-null]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.util :as driver.u]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
@@ -847,6 +848,14 @@
   "The time limit of the catalog query for the statistics of a table."
   15)
 
+(defn- real-time-statistics?
+  "Whether `database` can have real-time statistics, which came with Oracle 19c, whose `ALL_TAB_STATISTICS` has the
+  column `NOTES`. True when its version is not known."
+  [database]
+  (if-let [version (-> database :dbms-version :semantic-version)]
+    (driver.u/semantic-version-gte version [19])
+    true))
+
 (defn- statistics-rows
   "The optimizer statistics of the columns of `table` with the table's row count, when they are not stale: Oracle sets
   `STALE_STATS` to `YES` when more rows changed than the table preference `STALE_PERCENT` allows (10% by default),
@@ -863,7 +872,8 @@
                     " AND c.last_analyzed >= t.last_analyzed"
                     ;; real-time statistics add a second row for the table and each column, of the changes since
                     ;; the gather
-                    " AND (t.notes IS NULL OR t.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')"
+                    (when (real-time-statistics? database)
+                      " AND (t.notes IS NULL OR t.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')")
                     " AND (c.notes IS NULL OR c.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')")
                (:schema table) (:name table)]
               {:timeout table-statistics-timeout-seconds}))
