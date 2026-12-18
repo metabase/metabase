@@ -2,7 +2,6 @@
   "Unauthenticated `/api/notification/unsubscribe` endpoints to allow non-logged-in people to unsubscribe from
   Alerts/DashboardNotifications, by notification handler or by the id of the Pulse a DashboardNotification came from."
   (:require
-   [medley.core :as m]
    [metabase.api.macros :as api.macros]
    [metabase.channel.email.messages :as messages]
    [metabase.config.core :as config]
@@ -39,13 +38,13 @@
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 (defn- unsubscribe-by-handler!
-  "Delete the raw-value recipient `email` of the handler `handler-id`, returning the ids of the handlers that lost it."
+  "Delete every raw-value recipient `email` of the handler `handler-id`, returning the ids of the handlers that lost it."
   [handler-id email]
   (t2/with-transaction [_conn]
-    (let [recipients         (notification.db/raw-value-recipients-for-handler handler-id)
-          matching-recipient (m/find-first #(= email (-> % :details :value)) recipients)]
-      (if matching-recipient
-        (models.notification/delete-notification-recipients! [(:id matching-recipient)])
+    (let [matching (filter #(= email (-> % :details :value))
+                           (notification.db/raw-value-recipients-for-handler handler-id))]
+      (if (seq matching)
+        (models.notification/delete-notification-recipients! (mapv :id matching))
         (throw (ex-info (tru "Email doesn''t exist.") {:status-code 400})))))
   [handler-id])
 

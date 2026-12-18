@@ -106,6 +106,26 @@
             (is (= "Email already exist." (undo 400 token)))
             (is (= 1 (t2/count :model/NotificationRecipient :notification_handler_id handler-id)))))))))
 
+(deftest unsubscribe-duplicate-address-test
+  (testing "unsubscribing an address a handler has twice removes both, and undo restores one"
+    (let [email "dup@metabase.com"]
+      (notification.tu/with-card-notification
+        [notification {:handlers [{:channel_type :channel/email
+                                   :recipients   [{:type    :notification-recipient/raw-value
+                                                   :details {:value email}}]}]}]
+        (let [handler-id (-> notification :handlers first :id)
+              addresses  #(t2/select-fn-vec (comp :value :details) :model/NotificationRecipient
+                                            :notification_handler_id handler-id)]
+          (t2/insert! :model/NotificationRecipient {:notification_handler_id handler-id
+                                                    :type                    :notification-recipient/raw-value
+                                                    :details                 {:value email}})
+          (is (= [email email] (addresses)))
+          (let [token (:undo_token (api:unsubscribe 200 handler-id email))]
+            (is (empty? (addresses)))
+            (testing "undo"
+              (mt/client :post 200 "notification/unsubscribe/undo" {:undo_token token})
+              (is (= [email] (addresses))))))))))
+
 (defn- undo-audit-handler-ids
   "The handler ids among `handler-ids` that have an undo audit row, one entry per row."
   [handler-ids]

@@ -2649,6 +2649,38 @@
             (mt/user-http-request :crowberto :put 200 url stored)
             (is (= 2 (count (-> (mt/user-http-request :crowberto :get 200 url) :handlers first :recipients))))))))))
 
+(deftest notification-recipients-are-deduplicated-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (doseq [[kind base] {:card (card-body card-id) :dashboard (dashboard-body dashboard-id dashcards)}]
+           (testing kind
+             (let [raw        {:type "notification-recipient/raw-value" :details {:value "dup@metabase.com"}}
+                   user       {:type "notification-recipient/user" :user_id (mt/user->id :rasta)}
+                   recipients (fn [notification]
+                                (frequencies (map #(or (-> % :details :value) (:user_id %))
+                                                  (-> notification :handlers first :recipients))))
+                   expected   {(mt/user->id :crowberto) 1 "dup@metabase.com" 1 (mt/user->id :rasta) 1}
+                   created    (mt/user-http-request :crowberto :post 200 "notification"
+                                                    (update-in base [:handlers 0 :recipients] into [raw user raw user raw]))
+                   url        (format "notification/%d" (:id created))
+                   get!       #(mt/user-http-request :crowberto :get 200 url)]
+               (testing "POST stores each recipient once"
+                 (is (= expected (recipients (get!)))))
+               (testing "PUT that adds copies stores each recipient once"
+                 (mt/user-http-request :crowberto :put 200 url
+                                       (-> created (update :handlers vec) (update-in [:handlers 0 :recipients] into [raw raw user])))
+                 (is (= expected (recipients (get!)))))
+               (testing "PUT echoing a stored duplicate removes it"
+                 (t2/insert! :model/NotificationRecipient {:notification_handler_id (-> created :handlers first :id)
+                                                           :type                    :notification-recipient/raw-value
+                                                           :details                 {:value "dup@metabase.com"}})
+                 (is (= 2 (get (recipients (get!)) "dup@metabase.com")))
+                 (mt/user-http-request :crowberto :put 200 url (get!))
+                 (is (= expected (recipients (get!)))))))))))))
+
 (deftest card-notification-system-event-subscription-test
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp [:model/Card {card-id :id} {}]

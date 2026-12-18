@@ -1151,6 +1151,16 @@
     (notification.db/insert-recipients! rows))
   nil)
 
+(defn- recipient-key
+  "What tells two recipients of a handler apart: the same key sends to the same address."
+  [recipient]
+  [(some-> (:type recipient) keyword) (:user_id recipient) (:permissions_group_id recipient) (not-empty (:details recipient))])
+
+(defn- dedupe-recipients
+  "`handlers` with the first of each set of equal recipients of a handler, by [[recipient-key]]."
+  [handlers]
+  (some->> handlers (mapv #(m/update-existing % :recipients (fn [rs] (some->> rs (m/distinct-by recipient-key) vec))))))
+
 (defn- check-template-maps
   "Throws a 400 unless the inline `:template` of each of `handlers` is a map."
   [handlers]
@@ -1269,15 +1279,16 @@
   templates) it has, in batches with one insert for each kind of row across a batch, in one transaction, publishing one
   create event for all, and return them in order."
   [rows :- [:sequential ::notification-with-parts.create]]
-  (doseq [{:keys [handlers]} rows]
-    (validate-email-handlers! handlers)
-    (check-template-maps handlers))
-  (t2/with-transaction [_conn]
-    (check-new-notifications rows)
-    (let [instances (into [] (mapcat (comp create-batch! vec)) (partition-all mdb/create-partition-size rows))]
-      (when (seq instances)
-        (events/publish-event! :event/notification-row-create (events/create-event instances)))
-      instances)))
+  (let [rows (mapv #(m/update-existing % :handlers dedupe-recipients) rows)]
+    (doseq [{:keys [handlers]} rows]
+      (validate-email-handlers! handlers)
+      (check-template-maps handlers))
+    (t2/with-transaction [_conn]
+      (check-new-notifications rows)
+      (let [instances (into [] (mapcat (comp create-batch! vec)) (partition-all mdb/create-partition-size rows))]
+        (when (seq instances)
+          (events/publish-event! :event/notification-row-create (events/create-event instances)))
+        instances))))
 
 (def ^:private part-models
   "The models of the parts of a Notification, which its update writes by its spec."
@@ -1469,7 +1480,7 @@
     opts            :- ::update-opts]
    (let [existing-notification (or (first (filter #(= notification-id (:id %)) (:notifications opts)))
                                    (some-> (notification.db/notification notification-id) hydrate-notification))
-         new-notification      changes]
+         new-notification      (m/update-existing changes :handlers dedupe-recipients)]
      (validate-email-handlers! (:handlers new-notification))
      (when existing-notification
        (t2/with-transaction [_conn]
