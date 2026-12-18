@@ -9,6 +9,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
+   [metabase.app-db.custom-migrations.util :as custom-migrations.util]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -19,7 +20,9 @@
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.json :as json]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.sql SQLException SQLTransientConnectionException)))
 
 (set! *warn-on-reflection* true)
 
@@ -842,6 +845,81 @@
           (is (= 1 (count (:notification_dashboard rows))))
           (is (= 1 (count (:notification_dashboard_card rows))))
           (is (= 0 (t2/count :notification :creator_id creator-id)) "the failed pulse left no notification"))))))
+
+(defn- migrate-through-changeset!
+  "Run [[pulse-to-notification/migrate-dashboard-subscriptions!]] as the changeset does, with the test scheduler as
+  its temporary one. Return the ERROR messages it logged."
+  []
+  (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :error]]
+    (mt/with-dynamic-fn-redefs [custom-migrations.util/do-with-temp-schedule (fn [f] (f (task/scheduler)))]
+      (pulse-to-notification/migrate-dashboard-subscriptions!))
+    (mapv :message (messages))))
+
+(defn- throwing-for
+  "The function `var-sym` that throws `e` for the pulse `pulse-id`, its first argument."
+  [fn-var pulse-id e]
+  (let [f (mt/original-fn fn-var)]
+    (fn [pulse & args]
+      (when (= pulse-id (:id pulse))
+        (throw e))
+      (apply f pulse args))))
+
+(deftest migrate-subscription-failure-logged-test
+  (testing "a pulse that fails is logged at ERROR with its dashboard and in the summary, and the others migrate"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card       [{:card_id card-id :position 0}]
+            bad-insert (create-subscription! dash-id {} card [(email-channel)])
+            bad-group  (create-subscription! dash-id {} card [(email-channel)])
+            off        (create-subscription! dash-id {:parameters (json/encode [{:id "p1" :value {:a 1}}])} card
+                                             [(email-channel)])
+            good       (create-subscription! dash-id {} card [(email-channel)])
+            errors     (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                   (throwing-for #'pulse-to-notification/insert-group! bad-insert
+                                                                 (ex-info "boom" {}))
+                                                   pulse-to-notification/channel->handler
+                                                   (throwing-for #'pulse-to-notification/channel->handler bad-group
+                                                                 (ex-info "boom" {}))]
+                         (migrate-through-changeset!))]
+        (is (= [0 0 1 1] (map (comp count notifications-of) [bad-insert bad-group off good])))
+        (doseq [pulse-id [bad-insert bad-group]]
+          (is (=? [#(str/includes? % (format "(dashboard %d): not migrated" dash-id))] (errors-of errors pulse-id))))
+        (is (some #{(format "Dashboard subscriptions to check: 2 not migrated, pulse ids [%d %d]; 1 migrated turned off, pulse ids [%d]"
+                            bad-insert bad-group off)}
+                  errors))
+        (is (= [1 1 0 0] (map (comp count send-pulse-triggers) [bad-insert bad-group off good]))
+            "only the triggers of the migrated pulses are deleted"))))
+  (testing "no summary when every pulse migrates"
+    (with-subscriptions-setup! [dash-id card-id]
+      (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
+      (is (not-any? #(str/starts-with? % "Dashboard subscriptions to check") (migrate-through-changeset!)))))
+  (testing "a constraint violation fails only its pulse"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card     [{:card_id card-id :position 0}]
+            bad      (create-subscription! dash-id {} card [(email-channel)])
+            good     (create-subscription! dash-id {} card [(email-channel)])
+            outcomes (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                 (throwing-for #'pulse-to-notification/insert-group! bad
+                                                               (SQLException. "duplicate key" "23505"))]
+                       (migrate!))]
+        (is (= {bad :failed good :migrated} (select-keys outcomes [bad good])))
+        (is (= [0 1] (map (comp count notifications-of) [bad good])))))))
+
+(deftest migrate-subscription-connection-failure-test
+  (testing "the app DB going away stops the migration, the pulses migrated before stay, and no trigger is deleted"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card   [{:card_id card-id :position 0}]
+            before (create-subscription! dash-id {} card [(email-channel)])
+            gone   (create-subscription! dash-id {} card [(email-channel)])
+            after  (create-subscription! dash-id {} card [(email-channel)])]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"connection is gone"
+                              (mt/with-dynamic-fn-redefs [pulse-to-notification/insert-group!
+                                                          (throwing-for #'pulse-to-notification/insert-group! gone
+                                                                        (ex-info "connection is gone" {}
+                                                                                 (SQLTransientConnectionException. "gone")))]
+                                (migrate-through-changeset!))))
+        (is (=? [{:active true}] (notifications-of before)))
+        (is (= [0 0] (map (comp count notifications-of) [gone after])))
+        (is (= [1 1 1] (map (comp count send-pulse-triggers) [before gone after])))))))
 
 (deftest migrate-subscription-worktree-test
   (testing "the rows go into the worktree of the pulse"

@@ -461,24 +461,24 @@
           {:outcome :missing-dashboard})
 
       :else
-      (let [already?                            (contains? migrated-pulse-ids pulse-id)
-            {:keys [groups unreadable dropped]} (pulse-groups pulse pcs pc-id->user-ids)
-            keys*                               (mapv #(dashboard-trigger-key pulse-id (:cron %)) groups)]
-        (cond
-          already?
-          {:outcome :already-migrated :trigger-keys keys*}
+      (try
+        (let [already?                            (contains? migrated-pulse-ids pulse-id)
+              {:keys [groups unreadable dropped]} (pulse-groups pulse pcs pc-id->user-ids)
+              keys*                               (mapv #(dashboard-trigger-key pulse-id (:cron %)) groups)]
+          (cond
+            already?
+            {:outcome :already-migrated :trigger-keys keys*}
 
-          (and (empty? groups) (seq dropped))
-          (do (log/errorf "Pulse %d (dashboard %d): not migrated, the details of its channels %s cannot be read, and they have no other recipient"
-                          pulse-id dash-id (pr-str dropped))
-              {:outcome :failed})
+            (and (empty? groups) (seq dropped))
+            (do (log/errorf "Pulse %d (dashboard %d): not migrated, the details of its channels %s cannot be read, and they have no other recipient"
+                            pulse-id dash-id (pr-str dropped))
+                {:outcome :failed})
 
-          (empty? groups)
-          (do (log/infof "Pulse %d: skipped, it has no channel that can be migrated" pulse-id)
-              {:outcome :no-channel})
+            (empty? groups)
+            (do (log/infof "Pulse %d: skipped, it has no channel that can be migrated" pulse-id)
+                {:outcome :no-channel})
 
-          :else
-          (try
+            :else
             (let [{:keys [parameters off-reasons]} (clean-parameters pulse-id (:parameters pulse))
                   off-reasons (cond-> (vec off-reasons)
                                 (seq unreadable)
@@ -494,12 +494,12 @@
                 (do (log/errorf "Pulse %d (dashboard %d): migrated turned off, because %s"
                                 pulse-id dash-id (str/join "; " off-reasons))
                     {:outcome :turned-off :trigger-keys keys*})
-                {:outcome :migrated :trigger-keys keys*}))
-            (catch Throwable e
-              (when (connection-failure? e)
-                (throw e))
-              (log/errorf e "Pulse %d: not migrated, the failure rolled back its rows" pulse-id)
-              {:outcome :failed})))))))
+                {:outcome :migrated :trigger-keys keys*}))))
+        (catch Throwable e
+          (when (connection-failure? e)
+            (throw e))
+          (log/errorf e "Pulse %d (dashboard %d): not migrated, the failure rolled back its rows" pulse-id dash-id)
+          {:outcome :failed})))))
 
 (defn- page-context
   "What `migrate-pulse!` reads about the pulses of a page, read for the whole page."
@@ -520,25 +520,30 @@
                                 (partition-all in-partition-size pulse-ids))}))
 
 (defn- migrate-subscriptions!
-  "Migrate every dashboard subscription. Return the number of pulses by outcome and the keys of the SendPulse
-  triggers to delete."
+  "Migrate every dashboard subscription. Return the number of pulses by outcome, the ids of the pulses that failed or
+  were turned off, by outcome, and the keys of the SendPulse triggers to delete."
   []
-  (loop [last-id 0, trigger-keys [], counts {}]
+  (loop [last-id 0, trigger-keys [], counts {}, attention {}]
     (let [pulses (t2/select :pulse {:where    [:and [:= :alert_condition nil] [:> :id last-id]]
                                     :order-by [[:id :asc]]
                                     :limit    subscription-page-size})]
       (if (empty? pulses)
-        {:counts counts :trigger-keys trigger-keys}
+        {:counts counts :trigger-keys trigger-keys :attention attention}
         (let [ctx     (page-context pulses)
               results (mapv (fn [pulse]
-                              (migrate-pulse! pulse
-                                              (-> ctx
-                                                  (update :pcs get (:id pulse))
-                                                  (update :pulse-cards get (:id pulse)))))
+                              (assoc (migrate-pulse! pulse
+                                                     (-> ctx
+                                                         (update :pcs get (:id pulse))
+                                                         (update :pulse-cards get (:id pulse))))
+                                     :pulse-id (:id pulse)))
                             pulses)]
           (recur (:id (last pulses))
                  (into trigger-keys (mapcat :trigger-keys) results)
-                 (reduce (fn [m {:keys [outcome]}] (update m outcome (fnil inc 0))) counts results)))))))
+                 (reduce (fn [m {:keys [outcome]}] (update m outcome (fnil inc 0))) counts results)
+                 (reduce (fn [m {:keys [outcome pulse-id]}]
+                           (cond-> m
+                             (#{:failed :turned-off} outcome) (update outcome (fnil conj []) pulse-id)))
+                         attention results)))))))
 
 (defn migrate-dashboard-subscriptions!
   "Migrate the dashboard subscriptions of `pulse` to dashboard notifications, one transaction for each pulse, and
@@ -546,7 +551,11 @@
   logged and skipped; one already migrated, which has a notification with its `legacy_pulse_id`, only has its triggers
   deleted again."
   []
-  (let [{:keys [counts trigger-keys]} (migrate-subscriptions!)]
+  (let [{:keys [counts trigger-keys attention]} (migrate-subscriptions!)]
+    (when (seq attention)
+      (log/errorf "Dashboard subscriptions to check: %d not migrated, pulse ids %s; %d migrated turned off, pulse ids %s"
+                  (count (:failed attention)) (pr-str (:failed attention [])) (count (:turned-off attention))
+                  (pr-str (:turned-off attention []))))
     (when (seq trigger-keys)
       (custom-migrations.util/with-temp-schedule! [scheduler]
         (run! #(qs/delete-trigger scheduler %) trigger-keys)))
