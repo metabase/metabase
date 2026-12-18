@@ -362,6 +362,22 @@
         "sslfactory=bad.Factory"
         "loggerFile=/tmp/x"))))
 
+(deftest ^:parallel reject-authentication-connection-parameter-test
+  (testing "`authentication` cannot be set outside `:auth-mode`, so it cannot sign in as the Metabase host"
+    (doseq [[label details] [["in additional options" {:additional-options "authentication=ActiveDirectoryManagedIdentity"}]
+                             ["after another option"  {:additional-options "encrypt=true;authentication=ActiveDirectoryDefault"}]
+                             ["in another spelling"   {:additional-options "Authentication={activedirectorymsi}"}]
+                             ["smuggled into the host" {:host "sql.example.com;authentication=ActiveDirectoryManagedIdentity"}]]]
+      (testing label
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"Potentially dangerous keys"
+                              (driver/validate-db-details! :sqlserver (merge {:host "sql.example.com", :db "db"}
+                                                                             details)))))))
+  (testing "choosing it with `:auth-mode` is still allowed"
+    (is (nil? (driver/validate-db-details! :sqlserver {:host      "sql.example.com"
+                                                       :db        "db"
+                                                       :auth-mode "ad-managed-identity"})))))
+
 (deftest ^:parallel reject-details-with-dangerous-additional-options-test
   (mt/test-driver :sqlserver
     (let [details (:details (mt/db))]

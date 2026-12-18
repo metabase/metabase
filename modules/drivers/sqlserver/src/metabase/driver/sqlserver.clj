@@ -324,7 +324,11 @@
    ;; The constructor argument for `trustManagerClass`
    "trustManagerConstructorArg"
    ;; Instantiates an arbitrary class
-   "accessTokenCallbackClass"])
+   "accessTokenCallbackClass"
+   ;; Chooses how to sign in, which `:auth-mode` does instead. Some of its values sign in as the Metabase host itself
+   ;; (`ActiveDirectoryManagedIdentity`, and `ActiveDirectoryDefault`, which also reads the host's `AZURE_*` environment
+   ;; variables), so allowing it here would get around the refusal of `ad-managed-identity` on Metabase Cloud
+   "authentication"])
 
 (defmethod driver/disallowed-connection-parameters :sqlserver
   [driver]
