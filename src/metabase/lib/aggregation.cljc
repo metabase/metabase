@@ -360,9 +360,17 @@
 
 (defmethod lib.metadata.calculation/display-name-method :filtered
   [query stage-number [_filtered _opts aggregation condition] style]
-  (i18n/tru "{0} where {1}"
-            (lib.metadata.calculation/display-name query stage-number aggregation style)
-            (lib.metadata.calculation/display-name query stage-number condition style)))
+  (let [aggregation-name (lib.metadata.calculation/display-name query stage-number aggregation style)
+        opts             (lib.options/options aggregation)
+        named?           (or (:display-name opts) (:lib/expression-name opts))
+        arithmetic?      (lib.hierarchy/isa? (first aggregation) :metabase.lib.expression/infix-operator)]
+    (i18n/tru "{0} where {1}"
+              ;; the condition applies to every aggregation of an arithmetic expression, so the calculated name of
+              ;; one is in parentheses, as it is inside another expression. Without them, `Sum of Total ÷ Count
+              ;; where ...` reads as if only the count were filtered.
+              (cond->> aggregation-name
+                (and arithmetic? (not named?)) (lib.util/format "(%s)"))
+              (lib.metadata.calculation/display-name query stage-number condition style))))
 
 (defmethod lib.metadata.calculation/column-name-method :filtered
   [query stage-number [_filtered _opts aggregation _condition]]

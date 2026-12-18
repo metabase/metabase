@@ -17,11 +17,9 @@
 
 (defn- filters->condition
   [filters]
-  (when (seq filters)
-    (lib/fresh-uuids
-     (if (next filters)
-       (apply lib/and filters)
-       (first filters)))))
+  (if (next filters)
+    (apply lib/and filters)
+    (first filters)))
 
 (defn- metric-query-filters->aggregation
   "Move the filters of `metric-query` into its aggregation, so that the aggregation can go into another query."

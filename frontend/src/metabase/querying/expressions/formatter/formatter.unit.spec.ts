@@ -298,6 +298,12 @@ describe("format", () => {
             [Tax] > 5 AND [Total] < 100
           )
         `,
+        expression`
+          Filtered(
+            Filtered(Count(), [Tax] > 5),
+            [Total] < 100
+          )
+        `,
       ]);
     });
   });

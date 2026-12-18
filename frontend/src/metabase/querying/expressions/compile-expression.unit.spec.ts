@@ -443,6 +443,15 @@ describe("old recursive-parser tests", () => {
     expect(aggregation("Filtered(Count(), [Expensive Things])")).toEqual(
       op("filtered", op("count"), segments.EXPENSIVE_THINGS),
     );
+    expect(
+      aggregation("Filtered(Filtered(Count(), [Tax] > 5), [Total] < 100)"),
+    ).toEqual(
+      op(
+        "filtered",
+        op("filtered", op("count"), op(">", fields.orders.TAX, 5)),
+        op("<", fields.orders.TOTAL, 100),
+      ),
+    );
   });
 
   it("should handle the discrete option for Median and Percentile", () => {

@@ -1207,10 +1207,15 @@
          :base-type     :type/Integer
          :semantic-type :type/Quantity}
 
+        ;; the condition applies to all of an arithmetic expression, so its calculated name is in parentheses
         (lib/filtered (lib// (lib/sum total) (lib/count)) (many))
         {:name         "expression"
-         :display-name "Sum of Total ÷ Count where Quantity is greater than 5"
+         :display-name "(Sum of Total ÷ Count) where Quantity is greater than 5"
          :base-type    :type/Float}
+
+        (lib/filtered (lib/with-expression-name (lib// (lib/sum total) (lib/count)) "Average total") (many))
+        {:name         "Average total"
+         :display-name "Average total where Quantity is greater than 5"}
 
         (lib/filtered (lib/filtered (lib/count) (many)) (lib/< total 100))
         {:name         "count"

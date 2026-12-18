@@ -1,7 +1,6 @@
 (ns metabase.lib.filtered-aggregations
   "Restricts an aggregation expression to the rows that pass a condition, by pushing the condition into each
-  aggregation function in it. This is how a `:filtered` clause is expanded, and how the filters of a Metric are
-  moved into its aggregation."
+  aggregation function in it. This is how a `:filtered` clause is expanded."
   (:refer-clojure :exclude [mapv])
   (:require
    [medley.core :as m]
@@ -73,14 +72,14 @@
   ;; one condition goes into every aggregation function of an expression, and each copy needs UUIDs of its own
   (lib.expression/case [[(lib.util/fresh-uuids condition) expr]]))
 
-(mu/defn- filter-aggregation-with-condition :- ::lib.schema.mbql-clause/clause
-  "AND `condition` into the condition that `aggregation` already has."
+(mu/defn- aggregation-with-anded-condition :- ::lib.schema.mbql-clause/clause
+  "`aggregation` with `condition` ANDed into the condition that it already has."
   [condition   :- ::lib.schema.expression/boolean
    aggregation :- ::lib.schema.mbql-clause/clause]
   (let [condition-index (dec (count aggregation))]
     (update aggregation condition-index and-join-conditions condition)))
 
-(mu/defn- filter-count-aggregation :- [:or :mbql.clause/count :mbql.clause/cum-count]
+(mu/defn- filtered-count-aggregation :- [:or :mbql.clause/count :mbql.clause/cum-count]
   [condition                       :- ::lib.schema.expression/boolean
    [tag opts expr :as aggregation] :- [:or :mbql.clause/count :mbql.clause/cum-count]]
   ;; a count of a `case` still skips the NULLs of `expr` (#88988), and is 0, not NULL, for a group in which no row
@@ -88,7 +87,7 @@
   (-> [tag opts (case-when condition (if (some? expr) expr 1))]
       (with-meta (meta aggregation))))
 
-(mu/defn- filter-share-aggregation :- ::lib.schema.mbql-clause/clause
+(mu/defn- filtered-share-aggregation :- ::lib.schema.mbql-clause/clause
   [condition                               :- ::lib.schema.expression/boolean
    [_share opts predicate :as aggregation] :- :mbql.clause/share]
   (-> (lib.expression// (lib.aggregation/count-where (and-join-conditions predicate condition))
@@ -100,21 +99,20 @@
   "Aggregation expression `aggregation`, computed over only the rows that pass `condition`.
 
   `aggregation` must be free of `:aggregation`, `:metric` and `:measure` references and of `:filtered` clauses, so
-  replace those first. Throws for them, and for an aggregation function that has no rule here, so that no aggregation
-  can lose a condition silently."
+  replace those first. Throws for them, and for an aggregation function that has no rule here."
   [aggregation :- ::lib.schema.aggregation/aggregation
    condition   :- ::lib.schema.expression/boolean]
   ;; [[match/replace-all]] works from the inside outwards, so the functions inside arithmetic and inside wrappers
   ;; like `:offset` each get the condition
   (match/replace-all aggregation
     [:share & _]
-    (filter-share-aggregation condition &match)
+    (filtered-share-aggregation condition &match)
 
     [#'aggregations-with-condition & _]
-    (filter-aggregation-with-condition condition &match)
+    (aggregation-with-anded-condition condition &match)
 
     [#'count-aggregations & _]
-    (filter-count-aggregation condition &match)
+    (filtered-count-aggregation condition &match)
 
     [#'aggregations-of-expression _ expr & _]
     (assoc &match 2 (case-when condition expr))
@@ -122,12 +120,13 @@
     [#'aggregation-wrappers & _]
     &match
 
+    ;; an aggregation clause with no rule above throws, so that none can lose a condition silently
     [(tag :guard (lib.hierarchy/isa? tag ::lib.schema.aggregation/aggregation-clause-tag)) & _]
     (throw (ex-info (i18n/tru "Cannot apply a filter to the aggregation {0}" (pr-str tag))
                     {:aggregation &match
                      :condition   condition}))))
 
-(mu/defn- expand-filtered-clauses :- ::lib.schema.aggregation/aggregation
+(mu/defn- aggregation-with-expanded-filtered-clauses :- ::lib.schema.aggregation/aggregation
   [query        :- ::lib.schema/query
    stage-number :- :int
    aggregation  :- ::lib.schema.aggregation/aggregation]
@@ -159,4 +158,5 @@
        (let [{stage-query :query, :keys [stage-number]} (lib.walk/query-for-path walked-query path)]
          (m/update-existing stage :aggregation
                             (fn [aggregations]
-                              (mapv #(expand-filtered-clauses stage-query stage-number %) aggregations))))))))
+                              (mapv #(aggregation-with-expanded-filtered-clauses stage-query stage-number %)
+                                    aggregations))))))))

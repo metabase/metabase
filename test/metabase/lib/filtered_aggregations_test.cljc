@@ -83,13 +83,18 @@
 (deftest ^:parallel filter-aggregation-arithmetic-test
   (testing "The condition goes into every aggregation of an expression"
     (let [total    (meta/field-metadata :orders :total)
-          filtered (lib/filter-aggregation (lib// (lib/sum total) (lib/+ (lib/count) 1)) (condition))]
+          filtered (lib/filter-aggregation (lib// (lib/sum total) (lib/+ (lib/count) 1)) (condition))
+          uuids    #(keep :lib/uuid (tree-seq coll? seq %))]
       (is (=? [:/ {}
                [:sum {} (case-pattern total-pattern)]
                [:+ {} [:count {} (case-pattern 1)] 1]]
               filtered))
       (testing "and each copy of it has UUIDs of its own"
-        (is (apply distinct? (keep :lib/uuid (tree-seq coll? seq filtered))))))))
+        (is (apply distinct? (uuids filtered)))
+        (testing "also the copy in the second count of each :share"
+          (let [cheap #(lib/< total 100)]
+            (is (apply distinct? (uuids (lib/filter-aggregation (lib/+ (lib/share (cheap)) (lib/share (cheap)))
+                                                                (condition)))))))))))
 
 (deftest ^:parallel filter-aggregation-twice-test
   (testing "A second condition wraps the first, so a count stays a count (#88989)"

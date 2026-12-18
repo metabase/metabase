@@ -237,7 +237,7 @@
                                     (lib.options/with-options {}))
                           "Doohickey"]]))))
 
-(deftest ^:parallel underlying-records-apply-test-filtered
+(deftest ^:parallel underlying-records-apply-filtered-test
   (let [doohickey   #(lib/= (meta/field-metadata :products :category) "Doohickey")
         big         #(lib/> (meta/field-metadata :orders :subtotal) 100)
         ref-pattern (fn [column]
