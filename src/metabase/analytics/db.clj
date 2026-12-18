@@ -6,7 +6,6 @@
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -81,60 +80,6 @@
              :from [[(t2/table-name :model/DashboardCard) :dc]]
              :join [[(t2/table-name :model/Dashboard) :d] [:= :d.id :dc.dashboard_id]]
              :where (mi/non-internal-filter-clause :model/Dashboard :d)}))
-
-(defn- subscription-pulse-clause
-  "Where clause keeping the Pulses that are dashboard subscriptions not migrated to a dashboard notification: not
-  alerts, with a dashboard, and no NotificationDashboard with that `legacy_pulse_id`."
-  []
-  (let [pulse (t2/table-name :model/Pulse)]
-    [:and
-     [:= (u/qualified-key pulse :alert_condition) nil]
-     [:not= (u/qualified-key pulse :dashboard_id) nil]
-     [:not [:exists ^:allow-subquery {:select [1]
-                                      :from   [[(t2/table-name :model/NotificationDashboard) :nd]]
-                                      :where  [:= :nd.legacy_pulse_id (u/qualified-key pulse :id)]}]]]))
-
-(defn- pulse-frequencies-by-column*
-  [model column left-join?]
-  (t2/select [model [column :k] [[:count :*] :count]]
-             (cond-> {:group-by [column]
-                      :where    (subscription-pulse-clause)}
-               left-join? (assoc :left-join [(t2/table-name :model/Pulse) [:= (u/qualified-key (t2/table-name :model/Pulse) :id) :pulse_id]]))))
-
-(mu/defn pulse-channel-frequencies-by-column
-  "The distinct `column` values (as `:k`) and their `:count` among the PulseChannels of subscription pulses, see
-  [[subscription-pulse-clause]]."
-  [column :- :keyword]
-  (pulse-frequencies-by-column* :model/PulseChannel column true))
-
-(mu/defn pulse-frequencies-by-column
-  "The distinct `column` values (as `:k`) and their `:count` among the subscription pulses, see
-  [[subscription-pulse-clause]]."
-  [column :- :keyword]
-  (pulse-frequencies-by-column* :model/Pulse column false))
-
-(mu/defn pulse-card-frequencies-by-column
-  "The distinct `column` values (as `:k`) and their `:count` among the PulseCards of subscription pulses, see
-  [[subscription-pulse-clause]]."
-  [column :- :keyword]
-  (pulse-frequencies-by-column* :model/PulseCard column true))
-
-(mu/defn pulse-count
-  "The number of subscription pulses, see [[subscription-pulse-clause]]."
-  []
-  (t2/count :model/Pulse {:where (subscription-pulse-clause)}))
-
-(mu/defn pulse-xls-or-csv-card-count
-  "The `:count` of subscription pulses (see [[subscription-pulse-clause]]) with at least one PulseCard with `:include_xls` or `:include_csv`."
-  []
-  (t2/query-one {:select    [[[:distinct-count (u/qualified-key (t2/table-name :model/Pulse) :id)] :count]]
-                 :from      [(t2/table-name :model/Pulse)]
-                 :left-join [(t2/table-name :model/PulseCard) [:= (u/qualified-key (t2/table-name :model/Pulse) :id) (u/qualified-key (t2/table-name :model/PulseCard) :pulse_id)]]
-                 :where     [:and
-                             [:or
-                              [:= (u/qualified-key (t2/table-name :model/PulseCard) :include_csv) true]
-                              [:= (u/qualified-key (t2/table-name :model/PulseCard) :include_xls) true]]
-                             (subscription-pulse-clause)]}))
 
 (defn- dashboard-notifications-query
   "The dashboard notifications (as `:n`), active or not, joined to their NotificationDashboard (as `:nd`), with
@@ -426,11 +371,6 @@
   "Whether a ModerationReview exists."
   []
   (t2/exists? :model/ModerationReview))
-
-(mu/defn filtered-pulse-exists?
-  "Whether a subscription pulse (see [[subscription-pulse-clause]]) with parameters exists."
-  []
-  (t2/exists? :model/Pulse {:where [:and [:not= :parameters "[]"] (subscription-pulse-clause)]}))
 
 (mu/defn filtered-dashboard-notification-exists?
   "Whether a dashboard notification with parameters exists."

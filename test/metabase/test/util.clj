@@ -334,26 +334,6 @@
    (fn [_] {:entity_id (u/generate-nano-id)
             :name (u.random/random-name)})
 
-   :model/Pulse
-   (fn [_] (default-timestamped
-            {:creator_id (rasta-id)
-             :entity_id (u/generate-nano-id)
-             :name (u.random/random-name)}))
-
-   :model/PulseCard
-   (fn [_] {:position 0
-            :entity_id (u/generate-nano-id)
-            :include_csv false
-            :include_xls false})
-
-   :model/PulseChannel
-   (fn [_] (default-timestamped
-            {:channel_type :email
-             :details {}
-             :entity_id (u/generate-nano-id)
-             :schedule_type :daily
-             :schedule_hour 15}))
-
    :model/Revision
    (fn [_] {:user_id (rasta-id)
             :is_creation false

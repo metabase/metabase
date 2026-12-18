@@ -18,11 +18,12 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.resolution :as models.resolution]
    [metabase.models.spec-test-util :as spec-test-util]
+   [metabase.native-query-snippets.models.native-query-snippet :as native-query-snippet]
+   [metabase.notification.db :as notification.db]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.permissions.settings :as permissions.settings]
-   [metabase.pulse.db :as pulse.db]
-   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.queries.models.card :as card]
    [metabase.sync.analyze.data-sensitivity :as sync.data-sensitivity]
    [metabase.test :as mt]
@@ -78,10 +79,10 @@
             (is (= #{["metabase_table" (:id other) "update"]}
                    (set (logged-by #(table/update-tables! (for [id (vec (table/ids-of-database (:id db)))] {:id id :active true}))))))))
         (testing "an update that changes nothing logs nothing, on a model with a no-op before-update"
-          (mt/with-temp [:model/Pulse pulse {:name "Before"}]
-            (is (= [] (logged-by #(models.pulse/update-pulses! [{:id (:id pulse) :name "Before"}]))))
-            (is (= [["pulse" (:id pulse) "update"]]
-                   (logged-by #(models.pulse/update-pulses! [{:id (:id pulse) :name "After"}]))))))
+          (mt/with-temp [:model/NativeQuerySnippet snippet {:name "Before"}]
+            (is (= [] (logged-by #(native-query-snippet/update-snippets! [{:id (:id snippet) :name "Before"}]))))
+            (is (= [["native_query_snippet" (:id snippet) "update"]]
+                   (logged-by #(native-query-snippet/update-snippets! [{:id (:id snippet) :name "After"}]))))))
         (testing "an update that sets only ignored columns logs nothing"
           (is (= [] (logged-by #(table/update-tables! [{:id (:id t) :estimated_row_count 5}]))))
           (mt/with-temp [:model/Field f {:table_id (:id t)}]
@@ -105,16 +106,18 @@
                    (set (map second rows))))
             (is (every? #(= ["metabase_field" "insert"] [(first %) (last %)]) rows))))
         (testing "an insert that does not return the key throws in dev and test"
-          (mt/with-model-cleanup [:model/Pulse]
-            (let [insert! #(let [row (t2/insert-returning-instance! [:model/Pulse :name]
-                                                                    (assoc (mt/with-temp-defaults :model/Pulse) :name "keyless"))]
-                             (events/publish-event! :event/pulse-create (events/create-event [row])))]
+          (mt/with-model-cleanup [:model/NativeQuerySnippet]
+            (let [n       (atom 0)
+                  insert! #(let [row (t2/insert-returning-instance! [:model/NativeQuerySnippet :name]
+                                                                    (assoc (mt/with-temp-defaults :model/NativeQuerySnippet)
+                                                                           :name (str "keyless " (swap! n inc))))]
+                             (events/publish-event! :event/snippet-create (events/create-event [row])))]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"row key missing" (insert!)))
               (testing "and in production it still inserts, and warns instead of logging"
                 (with-redefs [config/is-prod? true]
                   (mt/with-log-messages-for-level [messages [metabase.change-log :warn]]
                     (is (= [] (logged-by insert!)))
-                    (is (t2/exists? :model/Pulse :name "keyless"))
+                    (is (t2/exists? :model/NativeQuerySnippet :name "keyless 2"))
                     (is (= 1 (count (messages))))))))))))))
 
 (deftest event-with-more-rows-than-one-batch-is-logged-completely-test
@@ -226,12 +229,17 @@
                        (t2/select-one-pk :model/PermissionsGroupMembership :user_id (:id user) :group_id (:id group))
                        "insert"]]
                      rows))))
-          (testing "a pulse channel's recipients removed in one delete"
-            (mt/with-temp [:model/Pulse                 pulse {}
-                           :model/PulseChannel          pc    {:pulse_id (:id pulse), :channel_type :email, :details {}}
-                           :model/PulseChannelRecipient pcr   {:pulse_channel_id (:id pc), :user_id (:id user)}]
-              (is (= [["pulse_channel_recipient" (:id pcr) "delete"]]
-                     (logged-by #(pulse.db/delete-pulse-channel-recipients-raw! [(:id pcr)])))))))
+          (testing "a notification handler's recipients removed in one delete"
+            (notification.tu/with-temp-notification
+              [notification {:notification {:payload_type :notification/system-event, :creator_id (:id user)}
+                             :handlers     [{:channel_type :channel/email
+                                             :recipients   [{:type :notification-recipient/user, :user_id (:id user)}
+                                                            {:type :notification-recipient/raw-value, :details {:value "a@example.com"}}]}]}]
+              (let [recipient-ids (sort (t2/select-pks-vec :model/NotificationRecipient
+                                                           :notification_handler_id [:in (t2/select-pks-vec :model/NotificationHandler :notification_id (:id notification))]))]
+                (is (= 2 (count recipient-ids)))
+                (is (= (for [id recipient-ids] ["notification_recipient" id "delete"])
+                       (logged-by #(notification.db/delete-recipients! recipient-ids))))))))
         (testing "a card linked to the Metabot conversation it was saved from"
           (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :crowberto)}
                          :model/Card                card                 {}]
@@ -269,11 +277,11 @@
       (is (= :cascade (edge "metabase_database" "metabase_table" :db_id)))
       (is (= :cascade (edge "metabase_table" "metabase_field" :table_id)))
       (is (= :cascade (edge "metabase_field" "metabase_field_user_settings" :field_id)))
-      (is (= :cascade (edge "pulse_channel" "pulse_channel_recipient" :pulse_channel_id)))
+      (is (= :cascade (edge "notification_handler" "notification_recipient" :notification_handler_id)))
       (is (= :set-null (edge "metabase_field" "metabase_field" :fk_target_field_id)))
       (is (= :set-null (edge "report_card" "report_card" :source_card_id)))
       (testing "including those that reference a table that is not tracked"
-        (is (= :cascade (edge "report_dashboardcard" "pulse_card" :dashboard_card_id)))
+        (is (= :cascade (edge "report_dashboardcard" "notification_dashboard_card" :dashboard_card_id)))
         (is (= :cascade (edge "collection" "report_card" :collection_id))))
       (testing "including a cascade to a table that is not tracked, when one of these references that table"
         (is (= :cascade (edge "report_dashboard" "report_dashboardcard" :dashboard_id))))
@@ -337,10 +345,6 @@
     :model/NotificationSubscription
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
-    :model/Pulse
-    :model/PulseCard
-    :model/PulseChannel
-    :model/PulseChannelRecipient
     :model/Table
     :model/Tenant
     :model/User})

@@ -146,7 +146,6 @@
 
 (s/def ::core-user (s/keys :req-un [::id ::first_name ::last_name ::email ::password]))
 (s/def ::collection (s/keys :req-un [::id ::name]))
-(s/def ::pulse (s/keys :req-un [::id ::name]))
 (s/def ::permissions-group (s/keys :req-un [::id ::name]))
 (s/def ::permissions-group-membership (s/keys :req-un [::user_id ::group_id]))
 (s/def ::card (s/keys :req-un [::id ::display ::name ::visualization_settings ::dataset_query]))
@@ -163,14 +162,6 @@
 (s/def ::dashboard (s/keys :req-un [::id ::name ::description ::parameters]))
 
 (s/def ::dashboard-card (s/keys :req-un [::id ::size_x ::size_y ::row ::col ::parameter_mappings ::visualization_settings]))
-(s/def ::pulse-card (s/keys :req-un [::id ::position]))
-
-(s/def ::channel_type ::not-empty-string)
-(s/def ::schedule_type (s/with-gen (s/and string? #(contains? #{"hourly" "weekly" "monthly"} %))
-                         #(gen/elements ["hourly" "weekly" "monthly"])))
-
-(s/def ::pulse-channel (s/keys :req-un [::id ::channel_type ::details ::schedule_type]))
-(s/def ::pulse-channel-recipient (s/keys :req-un [::id]))
 
 (s/def ::icon           #{"star" "cake" "mail" "warning" "bell" "cloud"})
 (s/def ::time_matters   boolean?)
@@ -214,11 +205,6 @@
                                   :spec      ::collection
                                   :insert!   {:model :model/Collection}
                                   :relations {:personal_owner_id [:core-user :id]}}
-   :pulse                        {:prefix    :pulse
-                                  :spec      ::pulse
-                                  :insert!   {:model :model/Pulse}
-                                  :relations {:creator_id    [:core-user :id]
-                                              :collection_id [:collection :id]}}
    :card                         {:prefix    :c
                                   :spec      ::card
                                   :insert!   {:model :model/Card}
@@ -266,21 +252,6 @@
                                   :insert!   {:model :model/NativeQuerySnippet}
                                   :relations {:creator_id    [:core-user :id]
                                               :collection_id [:collection :id]}}
-   :pulse-card                   {:prefix    :pulse-card
-                                  :spec      ::pulse-card
-                                  :insert!   {:model :model/PulseCard}
-                                  :relations {:pulse_id [:pulse :id]
-                                              :card_id  [:card :id]
-                                              :dashboard_card_id [:dashboard-card :id]}}
-   :pulse-channel                {:prefix    :pulse-channel
-                                  :spec      ::pulse-channel
-                                  :insert!   {:model :model/PulseChannel}
-                                  :relations {:pulse_id [:pulse :id]}}
-   :pulse-channel-recipient      {:prefix    :pcr
-                                  :spec      ::pulse-channel-recipient
-                                  :insert!   {:model :model/PulseChannelRecipient}
-                                  :relations {:pulse_channel_id [:pulse-channel :id]
-                                              :user_id          [:core-user     :id]}}
    :timeline                     {:prefix    :timeline
                                   :spec      ::timeline
                                   :insert!   {:model :model/Timeline}

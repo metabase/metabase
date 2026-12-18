@@ -264,32 +264,13 @@
 ;;; |                                                Pulses & Alerts                                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-;; Pulses are subscriptions, counted from the pulse tables; alerts are card notifications, counted from the
-;; notification tables. A leftover alert row in pulse (from before alerts moved to notifications) counts as neither.
-(deftest pulses-and-alerts-test
+;; Alerts are card notifications.
+(deftest alert-metrics-test
   (mt/with-empty-h2-app-db!
-    (mt/with-temp [:model/User         u1 {}
-                   :model/User         u2 {}
-                   :model/Card         c1 {:creator_id (u/the-id u1)}
-                   :model/Card         c2 {:creator_id (u/the-id u1)}
-                   :model/Dashboard    d  {}
-                   ;; ---------- Pulses ----------
-                   :model/Pulse        p1 {:creator_id (u/the-id u1), :dashboard_id (u/the-id d)}
-                   :model/Pulse        p2 {:creator_id (u/the-id u2), :dashboard_id (u/the-id d)}
-                   :model/PulseChannel _  {:pulse_id (u/the-id p1), :schedule_type "daily", :channel_type "email"}
-                   :model/PulseChannel _  {:pulse_id (u/the-id p1), :schedule_type "weekly" :schedule_day "sun", :channel_type "email"}
-                   :model/PulseChannel _  {:pulse_id (u/the-id p2), :schedule_type "daily", :channel_type "slack"}
-                   :model/PulseCard    _  {:pulse_id (u/the-id p1), :card_id (u/the-id c1)}
-                   :model/PulseCard    _  {:pulse_id (u/the-id p1), :card_id (u/the-id c2), :include_csv true}
-                   :model/PulseCard    _  {:pulse_id (u/the-id p2), :card_id (u/the-id c1)}
-                   ;; ---------- A leftover alert row in pulse ----------
-                   :model/Pulse        a  {:creator_id (u/the-id u1), :alert_condition "goal", :alert_first_only true, :alert_above_goal true}
-                   :model/PulseChannel _  {:pulse_id (u/the-id a), :schedule_type "hourly", :channel_type "http"}
-                   :model/PulseCard    _  {:pulse_id (u/the-id a), :card_id (u/the-id c1), :include_xls true}
-                   ;; ---------- A legacy collection pulse, with no dashboard ----------
-                   :model/Pulse        cp {:creator_id (u/the-id u1)}
-                   :model/PulseChannel _  {:pulse_id (u/the-id cp), :schedule_type "hourly", :channel_type "email"}
-                   :model/PulseCard    _  {:pulse_id (u/the-id cp), :card_id (u/the-id c2), :include_xls true}]
+    (mt/with-temp [:model/User u1 {}
+                   :model/User u2 {}
+                   :model/Card c1 {:creator_id (u/the-id u1)}
+                   :model/Card c2 {:creator_id (u/the-id u1)}]
       (let [alert (fn [creator card notification-card channel-types & {:as notification}]
                     {:notification (merge {:payload_type :notification/card
                                            :payload      (assoc notification-card :card_id (u/the-id card))
@@ -310,14 +291,6 @@
                 (notification.tu/with-temp-notification
                   [_ {:notification {:payload_type :notification/system-event, :creator_id (u/the-id u1)}
                       :handlers     [{:channel_type :channel/http, :recipients []}]}]
-                  (is (= {:pulses               2
-                          :with_table_cards     1
-                          :pulse_types          {"email" 2, "slack" 1}
-                          :pulse_schedules      {"daily" 2, "weekly" 1}
-                          :num_pulses_per_user  {"1-5" 2}
-                          :num_pulses_per_card  {"1-5" 2}
-                          :num_cards_per_pulses {"1-5" 2}}
-                         (#'stats/pulse-metrics)))
                   (is (= {:alerts               3
                           :with_table_cards     3
                           :first_time_only      1
@@ -330,14 +303,12 @@
 
 (defn- do-with-dashboard-notifications
   "Create the notifications of `specs` (as for [[notification.tu/with-temp-notification]]) and call `thunk` with
-  them; a spec's `:legacy-pulse-id` is set on its NotificationDashboard."
+  them."
   [specs thunk]
   (if-let [[spec & more] (seq specs)]
     (notification.tu/do-with-temp-notification
-     (dissoc spec :legacy-pulse-id)
+     spec
      (fn [notification]
-       (when-let [pulse-id (:legacy-pulse-id spec)]
-         (t2/update! :model/NotificationDashboard :id (:payload_id notification) {:legacy_pulse_id pulse-id}))
        (do-with-dashboard-notifications more #(thunk (cons notification %)))))
     (thunk [])))
 
@@ -346,7 +317,7 @@
 
 (defn- dashboard-notification
   "The spec of a dashboard notification by `creator` on `dashboard` sending `dashcards`."
-  [creator dashboard dashcards & {:keys [cron channel-types active parameters legacy-pulse-id]
+  [creator dashboard dashcards & {:keys [cron channel-types active parameters]
                                   :or   {cron daily-cron, channel-types [:channel/email]}}]
   {:notification    (cond-> {:payload_type :notification/dashboard
                              :payload      {:dashboard_id                     (u/the-id dashboard)
@@ -356,8 +327,7 @@
                       parameters     (assoc-in [:payload :parameters] parameters))
    :subscriptions   [{:type :notification-subscription/cron, :cron_schedule cron}]
    :handlers        (for [channel-type channel-types]
-                      {:channel_type channel-type, :recipients []})
-   :legacy-pulse-id legacy-pulse-id})
+                      {:channel_type channel-type, :recipients []})})
 
 (defn- dashcard-payload
   [dashcard & {:as more}]
@@ -392,79 +362,6 @@
                    :num_cards_per_pulses {"1-5" 2}}
                   (#'stats/pulse-metrics)))))))))
 
-(deftest migrated-pulse-counted-once-test
-  (testing "a pulse with a dashboard notification of that legacy_pulse_id is counted once, from the notification"
-    (mt/with-empty-h2-app-db!
-      (mt/with-temp [:model/User          u1  {}
-                     :model/Card          c1  {:creator_id (u/the-id u1)}
-                     :model/Card          c2  {:creator_id (u/the-id u1)}
-                     :model/Dashboard     d   {}
-                     :model/DashboardCard dc1 {:dashboard_id (u/the-id d), :card_id (u/the-id c1)}
-                     :model/DashboardCard dc2 {:dashboard_id (u/the-id d), :card_id (u/the-id c2)}
-                     :model/Pulse         p   {:creator_id (u/the-id u1), :dashboard_id (u/the-id d)}
-                     :model/PulseChannel  _   {:pulse_id (u/the-id p), :schedule_type "daily", :channel_type "email"}
-                     :model/PulseChannel  _   {:pulse_id (u/the-id p), :schedule_type "daily", :channel_type "slack"}
-                     :model/PulseCard     _   {:pulse_id (u/the-id p), :card_id (u/the-id c1)}]
-        (do-with-dashboard-notifications
-         [(dashboard-notification u1 d [(dashcard-payload dc1) (dashcard-payload dc2 :include_csv true)]
-                                  :channel-types [:channel/email :channel/slack]
-                                  :legacy-pulse-id (u/the-id p))]
-         (fn [_]
-           (is (= {:pulses               1
-                   :with_table_cards     1
-                   :pulse_types          {"email" 1, "slack" 1}
-                   :pulse_schedules      {"daily" 2}
-                   :num_pulses_per_user  {"1-5" 1}
-                   :num_pulses_per_card  {"1-5" 2}
-                   :num_cards_per_pulses {"1-5" 1}}
-                  (#'stats/pulse-metrics))))))))
-  (testing "a pulse split into one notification per schedule counts as that many subscriptions"
-    (mt/with-empty-h2-app-db!
-      (mt/with-temp [:model/User          u1  {}
-                     :model/Card          c1  {:creator_id (u/the-id u1)}
-                     :model/Dashboard     d   {}
-                     :model/DashboardCard dc1 {:dashboard_id (u/the-id d), :card_id (u/the-id c1)}
-                     :model/Pulse         p   {:creator_id (u/the-id u1), :dashboard_id (u/the-id d)}
-                     :model/PulseChannel  _   {:pulse_id (u/the-id p), :schedule_type "daily", :channel_type "email"}
-                     :model/PulseChannel  _   {:pulse_id (u/the-id p), :schedule_type "weekly", :schedule_day "mon", :channel_type "slack"}
-                     :model/PulseCard     _   {:pulse_id (u/the-id p), :card_id (u/the-id c1)}]
-        (do-with-dashboard-notifications
-         [(dashboard-notification u1 d [(dashcard-payload dc1)]
-                                  :legacy-pulse-id (u/the-id p))
-          (dashboard-notification u1 d [(dashcard-payload dc1)]
-                                  :cron weekly-cron, :channel-types [:channel/slack], :legacy-pulse-id (u/the-id p))]
-         (fn [_]
-           (is (= {:pulses               2
-                   :with_table_cards     0
-                   :pulse_types          {"email" 1, "slack" 1}
-                   :pulse_schedules      {"daily" 1, "weekly" 1}
-                   :num_pulses_per_user  {"1-5" 1}
-                   :num_pulses_per_card  {"1-5" 1}
-                   :num_cards_per_pulses {"1-5" 2}}
-                  (#'stats/pulse-metrics)))))))))
-
-(deftest pulses-and-dashboard-notifications-merged-per-user-and-card-test
-  (testing "a user or card with both pulses and dashboard notifications is one entry of the histogram"
-    (mt/with-empty-h2-app-db!
-      (mt/with-temp [:model/User          u1  {}
-                     :model/Card          c1  {:creator_id (u/the-id u1)}
-                     :model/Dashboard     d   {}
-                     :model/DashboardCard dc1 {:dashboard_id (u/the-id d), :card_id (u/the-id c1)}
-                     :model/Pulse         p1  {:creator_id (u/the-id u1), :dashboard_id (u/the-id d)}
-                     :model/Pulse         p2  {:creator_id (u/the-id u1), :dashboard_id (u/the-id d)}
-                     :model/Pulse         p3  {:creator_id (u/the-id u1), :dashboard_id (u/the-id d)}
-                     :model/PulseCard     _   {:pulse_id (u/the-id p1), :card_id (u/the-id c1)}
-                     :model/PulseCard     _   {:pulse_id (u/the-id p2), :card_id (u/the-id c1)}
-                     :model/PulseCard     _   {:pulse_id (u/the-id p3), :card_id (u/the-id c1)}]
-        (do-with-dashboard-notifications
-         (repeat 3 (dashboard-notification u1 d [(dashcard-payload dc1)]))
-         (fn [_]
-           (is (= {:num_pulses_per_user  {"6-10" 1}
-                   :num_pulses_per_card  {"6-10" 1}
-                   :num_cards_per_pulses {"1-5" 6}}
-                  (select-keys (#'stats/pulse-metrics)
-                               [:num_pulses_per_user :num_pulses_per_card :num_cards_per_pulses])))))))))
-
 (deftest dashboard-subscription-filters-feature-test
   (let [enabled?   #(:enabled (m/find-first (comp #{:dashboard-subscription-filters} :name)
                                             (#'stats/snowplow-features-data)))
@@ -474,9 +371,11 @@
                      :model/Card          c1  {:creator_id (u/the-id u1)}
                      :model/Dashboard     d   {}
                      :model/DashboardCard dc1 {:dashboard_id (u/the-id d), :card_id (u/the-id c1)}]
-        (testing "a legacy collection pulse with parameters doesn't enable it"
-          (mt/with-temp [:model/Pulse _ {:creator_id (u/the-id u1), :parameters parameters}]
-            (is (false? (enabled?)))))
+        (testing "a dashboard notification without parameters doesn't enable it"
+          (do-with-dashboard-notifications
+           [(dashboard-notification u1 d [(dashcard-payload dc1)])]
+           (fn [_]
+             (is (false? (enabled?))))))
         (testing "a dashboard notification with parameters enables it"
           (do-with-dashboard-notifications
            [(dashboard-notification u1 d [(dashcard-payload dc1)] :parameters parameters)]

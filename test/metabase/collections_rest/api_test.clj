@@ -697,25 +697,12 @@
   (mt/with-non-admin-groups-no-root-collection-perms
     (let [collection-id-or-nil (when collection-or-id-or-nil
                                  (u/the-id collection-or-id-or-nil))]
-      (mt/with-temp [:model/Card          {card-id :id}                     {:name               "Birthday Card"
-                                                                             :collection_id      collection-id-or-nil}
-                     :model/Dashboard     {dashboard-id :id}                {:name          "Dine & Dashboard"
-                                                                             :collection_id collection-id-or-nil}
-                     :model/Pulse         {pulse-id :id, :as _pulse}        {:name          "Electro-Magnetic Pulse"
-                                                                             :collection_id collection-id-or-nil}
-                     ;; this is a dashboard subscription
-                     :model/DashboardCard {dashboard-card-id :id}           {:dashboard_id dashboard-id
-                                                                             :card_id      card-id}
-                     :model/Pulse         {dashboard-sub-pulse-id :id}      {:name          "Acme Products"
-                                                                             :collection_id collection-id-or-nil}
-                     :model/PulseCard     {dashboard-sub-pulse-card-id :id} {:card_id           card-id
-                                                                             :dashboard_card_id dashboard-card-id
-                                                                             :pulse_id          dashboard-sub-pulse-id}]
-        (f {:card-id                         card-id
-            :dashboard-id                    dashboard-id
-            :pulse-id                        pulse-id
-            :dashboard-subscription-pulse-id dashboard-sub-pulse-id
-            :dashboard-sub-pulse-card-id     dashboard-sub-pulse-card-id})))))
+      (mt/with-temp [:model/Card      {card-id :id}      {:name          "Birthday Card"
+                                                          :collection_id collection-id-or-nil}
+                     :model/Dashboard {dashboard-id :id} {:name          "Dine & Dashboard"
+                                                          :collection_id collection-id-or-nil}]
+        (f {:card-id      card-id
+            :dashboard-id dashboard-id})))))
 
 (defmacro ^:private with-some-children-of-collection! {:style/indent 1} [collection-or-id-or-nil & body]
   `(do-with-some-children-of-collection!
@@ -724,14 +711,13 @@
       ~@body)))
 
 (defn- remove-non-test-items
-  "Remove Cards, Dashboards, and Pulses that aren't the 'Birthday Card'/'Dine & Dashboard'/'Electro-Magnetic Pulse'
-  created by `with-some-children-of-collection`."
-  [items {:keys [card-id dashboard-id pulse-id]}]
+  "Remove Cards and Dashboards that aren't the 'Birthday Card'/'Dine & Dashboard' created by
+  `with-some-children-of-collection`."
+  [items {:keys [card-id dashboard-id]}]
   (filter (fn [{:keys [id model]}]
             (case model
               ("card" "dataset") (= id card-id)
               "dashboard"        (= id dashboard-id)
-              "pulse"            (= id pulse-id)
               true))
           items))
 
@@ -972,6 +958,14 @@
                  (->> (fetch "is_not_pinned")
                       (map :name)
                       set))))))))
+
+(deftest ^:parallel collection-items-reject-pulse-model-test
+  (testing "GET /api/collection/:id/items and /root/items no longer take models=pulse"
+    (mt/with-temp [:model/Collection collection {}]
+      (doseq [path [(str "collection/" (u/the-id collection) "/items") "collection/root/items"]]
+        (testing path
+          (is (=? {:errors {:models some?}}
+                  (mt/user-http-request :crowberto :get 400 path :models "pulse"))))))))
 
 (deftest collection-items-search-test
   (testing "GET /api/collection/:id/items"
@@ -1465,12 +1459,10 @@
       (mt/with-temp [:model/Collection collection {:name "Debt Collection"}]
         (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
         (with-some-children-of-collection! collection
-          (is (partial= (-> (mapv default-item [{:name "Acme Products", :model "pulse", :entity_id true}
-                                                {:name               "Birthday Card", :description nil,     :model     "card",
+          (is (partial= (-> (mapv default-item [{:name               "Birthday Card", :description nil,     :model     "card",
                                                  :display "table", :entity_id true}
-                                                {:name "Dine & Dashboard", :description nil, :model "dashboard", :entity_id true}
-                                                {:name "Electro-Magnetic Pulse", :model "pulse", :entity_id true}])
-                            (assoc-in [1 :fully_parameterized] true))
+                                                {:name "Dine & Dashboard", :description nil, :model "dashboard", :entity_id true}])
+                            (assoc-in [0 :fully_parameterized] true))
                         (mt/boolean-ids-and-timestamps
                          (:data (mt/user-http-request :rasta :get 200 (str "collection/" (u/the-id collection) "/items")))))))))))
 
@@ -1724,23 +1716,21 @@
           (mt/with-temp [:model/Card       _ {:name "ZZ" :collection_id collection-id}
                          :model/Card       _ {:name "AA" :collection_id collection-id}
                          :model/Dashboard  _ {:name "ZZ" :collection_id collection-id}
-                         :model/Dashboard  _ {:name "AA" :collection_id collection-id}
-                         :model/Pulse      _ {:name "ZZ" :collection_id collection-id}
-                         :model/Pulse      _ {:name "AA" :collection_id collection-id}]
+                         :model/Dashboard  _ {:name "AA" :collection_id collection-id}]
             (testing "sort direction asc"
-              (is (= [["dashboard" "AA"] ["dashboard" "ZZ"] ["pulse" "AA"] ["pulse" "ZZ"] ["card" "AA"] ["card" "ZZ"]]
+              (is (= [["dashboard" "AA"] ["dashboard" "ZZ"] ["card" "AA"] ["card" "ZZ"]]
                      (->> (mt/user-http-request :rasta :get 200 (str "collection/" collection-id "/items?sort-column=model&sort-direction=asc"))
                           :data
                           (map (juxt :model :name))))))
             (testing "sort direction desc"
-              (is (= [["card" "AA"] ["card" "ZZ"] ["pulse" "AA"] ["pulse" "ZZ"] ["dashboard" "AA"] ["dashboard" "ZZ"]]
+              (is (= [["card" "AA"] ["card" "ZZ"] ["dashboard" "AA"] ["dashboard" "ZZ"]]
                      (->> (mt/user-http-request :rasta :get 200 (str "collection/" collection-id "/items?sort-column=model&sort-direction=desc"))
                           :data
                           (map (juxt :model :name))))))))))))
 
 (deftest collection-items-order-by-model-with-subcollection-test
   (testing "GET /api/collection/:id/items"
-    (testing "Results ordered by model include sub-collections, not just cards/dashboards/pulses"
+    (testing "Results ordered by model include sub-collections, not just cards/dashboards"
       (mt/with-model-cleanup [:model/Collection]
         (let [parent (first (collection/create-collections! [{:location "/" :name "Parent"}]))
               _ (first (collection/create-collections! [{:name "AA Sub" :location (collection/children-location parent)}]))]
@@ -2380,8 +2370,7 @@
                           :display "table"}
                          default-item
                          (assoc :fully_parameterized true))
-                     (default-item {:name "Dine & Dashboard", :description nil, :model "dashboard"})
-                     (default-item {:name "Electro-Magnetic Pulse", :model "pulse"})]
+                     (default-item {:name "Dine & Dashboard", :description nil, :model "dashboard"})]
                     (with-some-children-of-collection! nil
                       (-> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items"))
                           (remove-non-test-items &ids)
@@ -2940,8 +2929,7 @@
                                 :display "table"}
                                default-item
                                (assoc :fully_parameterized true))
-                           (default-item {:name "Dine & Dashboard", :description nil, :model "dashboard"})
-                           (default-item {:name "Electro-Magnetic Pulse", :model "pulse"})]
+                           (default-item {:name "Dine & Dashboard", :description nil, :model "dashboard"})]
                           (-> (:data (mt/user-http-request :rasta :get 200 "collection/root/items"))
                               (remove-non-test-items &ids)
                               remove-non-personal-collections

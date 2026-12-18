@@ -57,12 +57,23 @@
   (filter #(= pulse-id (get-in % [:data "pulse-id"]))
           (:triggers (task/job-info send-pulse-job-key))))
 
+(defn- do-with-pulse-cleanup
+  "Call `f`, then delete the rows of the pulse table it added, and what they cascade to."
+  [f]
+  (let [max-id (or (:max-id (t2/query-one {:select [[[:max :id] :max-id]] :from [:pulse]})) 0)]
+    (try
+      (f)
+      (finally
+        (t2/delete! :pulse :id [:> max-id])))))
+
 (defmacro with-test-setup!
   [& body]
-  `(mt/with-model-cleanup [:model/Pulse :model/Notification]
-     (mt/with-temp-scheduler!
-       (add-send-pulse-job!)
-       ~@body)))
+  `(do-with-pulse-cleanup
+    (fn []
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp-scheduler!
+          (add-send-pulse-job!)
+          ~@body)))))
 
 (defn migrate-alert!
   [scheduler pulse-id]
@@ -104,7 +115,7 @@
 
 (defn- create-pulse!
   [pulse pulse-cards pcs+recipients]
-  (let [pulse-id (t2/insert-returning-pk! :pulse (assoc (add-timestamp pulse) :entity_id (u/generate-nano-id)))]
+  (let [pulse-id (t2/insert-returning-pk! :pulse (assoc (add-timestamp pulse) :entity_id (u/generate-nano-id) :worktree_id (mdb/worktree-id)))]
     (t2/insert! :pulse_card (map #(assoc % :pulse_id pulse-id :entity_id (u/generate-nano-id)) pulse-cards))
     (doseq [pcr pcs+recipients]
       (let [pc    (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp)
@@ -133,7 +144,7 @@
         (testing "has one subscription, one email handler with one recipient"
           (let [alert-id (create-alert! {} card-id [{:channel_type "email"
                                                      :recipients  [{:user_id (mt/user->id :rasta)}]}])
-                alert    (t2/select-one :model/Pulse :id alert-id)
+                alert    (t2/select-one :pulse :id alert-id)
                 alert-triggers (send-pulse-triggers alert-id)
                 notification (first (migrate-alert! (task/scheduler) alert-id))]
             (testing "sanity check that there is a trigger for the alert to begin with"

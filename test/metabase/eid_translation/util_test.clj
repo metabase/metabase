@@ -60,8 +60,8 @@
                             (dissoc (methods eid-translation.spec/spec) :default))]
       (is (= (count api-names) (count (distinct api-names))))
       (is (= (cond-> #{:action :card :collection :dashboard :dashboard-card :dashboard-tab :dataset :dimension
-                       :document :exploration :glossary :measure :metric :permissions-group :pulse :pulse-card
-                       :pulse-channel :segment :snippet :timeline :timeline-event :transform :transform-tag :user}
+                       :document :exploration :glossary :measure :metric :permissions-group :segment :snippet
+                       :timeline :timeline-event :transform :transform-tag :user}
                config/ee-available? (into #{:card-test :measure-test :segment-test :test-suite :transform-test}))
              (set api-names))))))
 

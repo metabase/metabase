@@ -258,9 +258,6 @@
                     :model/NotificationHandler
                     :model/NotificationSubscription
                     :model/PermissionsGroup
-                    :model/Pulse
-                    :model/PulseCard
-                    :model/PulseChannel
                     :model/QueryCache
                     :model/QueryExecution
                     :model/Segment
@@ -327,9 +324,6 @@
                     :model/ModelIndexValue
                     :model/NativeQuerySnippet
                     :model/PermissionsGroup
-                    :model/Pulse
-                    :model/PulseCard
-                    :model/PulseChannel
                     :model/Segment
                     :model/Table
                     :model/Timeline
@@ -452,7 +446,6 @@
                     :model/NotificationHandler
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
-                    :model/Pulse
                     :model/QueryExecution
                     :model/RemoteSyncTask
                     :model/SecurityAdvisory
@@ -2322,37 +2315,6 @@
                     :model/Document
                     :model/Timeline
                     :model/TimelineEvent}}
-
-  pulse
-  {:team "Gadget"
-   :api  #{metabase.pulse.api metabase.pulse.init}
-   :uses #{api
-           api.eid-translation
-           app-db
-           audit-app
-           change-log
-           channel
-           collection-items
-           collections
-           embedding
-           events
-           lib
-           lib.schema
-           models
-           notification
-           parameters.schema
-           permissions
-           premium-features
-           request
-           util
-           util.config}
-   :model-exports #{:model/Pulse :model/PulseCard :model/PulseChannel}
-   :model-imports #{:model/Card
-                    :model/Channel
-                    :model/Collection
-                    :model/Dashboard
-                    :model/DashboardCard
-                    :model/User}}
 
   queries
   {:team "Querying"
