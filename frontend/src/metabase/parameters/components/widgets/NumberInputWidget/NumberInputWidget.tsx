@@ -56,7 +56,7 @@ export function NumberInputWidget({
   const isRequired = parameter?.required;
 
   const filteredUnsavedArrayValue = useMemo(
-    () => unsavedArrayValue.filter((x): x is number => x !== undefined),
+    () => unsavedArrayValue.filter(isNotNull),
     [unsavedArrayValue],
   );
 

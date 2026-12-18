@@ -1,11 +1,17 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import type { ReactNode } from "react";
 
+import {
+  type NumberValue,
+  compareNumberValues,
+  multiplyDecimalString,
+} from "metabase/utils/number";
 import type {
   CurrencyPosition,
   DurationStyle,
   DurationUnit,
 } from "metabase-types/api";
+import { isDecimalString } from "metabase-types/guards";
 
 import { COMPACT_CURRENCY_OPTIONS, getCurrencySymbol } from "./currency";
 import { formatDuration } from "./duration";
@@ -80,12 +86,28 @@ function getDefaultNumberOptions(options: { decimals?: string | number }) {
   return defaults;
 }
 
+function formatWithIntl(
+  formatter: Intl.NumberFormat,
+  value: NumberValue,
+): string {
+  // ECMA-402 Intl.NumberFormat#format accepts decimal numeric strings natively
+  return formatter.format(value as number | bigint);
+}
+
+function formatToPartsWithIntl(
+  formatter: Intl.NumberFormat,
+  value: NumberValue,
+): Intl.NumberFormatPart[] {
+  // ECMA-402 Intl.NumberFormat#formatToParts accepts decimal numeric strings natively
+  return formatter.formatToParts(value as number | bigint);
+}
+
 export function formatNumber(
-  number: number | bigint,
+  number: NumberValue,
   options?: FormatNumberOptions,
 ): string;
 export function formatNumber(
-  number: number | bigint,
+  number: NumberValue,
   options: FormatNumberJsxOptions = {},
 ): string | ReactNode {
   options = {
@@ -97,10 +119,13 @@ export function formatNumber(
     number = multiply(number, options.scale);
   }
 
-  if (number < 0 && options.negativeInParentheses) {
+  if (isNegative(number) && options.negativeInParentheses) {
     return (
       "(" +
-      formatNumber(-number, { ...options, negativeInParentheses: false }) +
+      formatNumber(negate(number), {
+        ...options,
+        negativeInParentheses: false,
+      }) +
       ")"
     );
   }
@@ -117,8 +142,7 @@ export function formatNumber(
     try {
       let nf;
       if (
-        number < 1 &&
-        number > -1 &&
+        compareNumberValues(abs(number), 1) < 0 &&
         options.decimals == null &&
         options.number_style !== "percent"
       ) {
@@ -146,7 +170,7 @@ export function formatNumber(
         options.currency_style !== "name";
       let formatted = currencyAfterAmount
         ? formatCurrencyAfterAmount(nf, number)
-        : nf.format(number);
+        : formatWithIntl(nf, number);
 
       // extract number portion of currency if we're formatting a cell
       if (
@@ -180,19 +204,19 @@ export function formatNumber(
       console.warn("Error formatting number", e);
       // fall back to old, less capable formatter
       // NOTE: does not handle things like currency, percent
-      return FIXED_NUMBER_FORMATTER.format(number);
+      return formatWithIntl(FIXED_NUMBER_FORMATTER, number);
     }
   }
 }
 
 function formatCurrencyAfterAmount(
   formatter: Intl.NumberFormat,
-  value: number | bigint,
+  value: NumberValue,
 ): string {
-  const parts = formatter.formatToParts(value);
+  const parts = formatToPartsWithIntl(formatter, value);
   const currency = parts.find((part) => part.type === "currency");
   if (!currency) {
-    return formatter.format(value);
+    return formatWithIntl(formatter, value);
   }
 
   const amount = parts
@@ -271,7 +295,7 @@ export function numberFormatterForOptions(options: FormatNumberOptions) {
 }
 
 function formatNumberCompact(
-  value: number | bigint,
+  value: NumberValue,
   options: FormatNumberJsxOptions,
 ): string | ReactNode {
   if (options.number_style === "percent") {
@@ -285,16 +309,18 @@ function formatNumberCompact(
       });
       const currencyPosition = options.currency_position ?? "before";
 
-      if (abs(value) < DISPLAY_COMPACT_DECIMALS_CUTOFF) {
+      if (
+        compareNumberValues(abs(value), DISPLAY_COMPACT_DECIMALS_CUTOFF) < 0
+      ) {
         return currencyPosition === "after"
           ? formatCurrencyAfterAmount(nf, value)
-          : nf.format(value);
+          : formatWithIntl(nf, value);
       }
-      const { value: currency } = nf
-        .formatToParts(value)
-        .find((part) => part.type === "currency") ?? { value: "" };
+      const { value: currency } = formatToPartsWithIntl(nf, value).find(
+        (part) => part.type === "currency",
+      ) ?? { value: "" };
 
-      const valueSign = value < 0 ? "-" : "";
+      const valueSign = isNegative(value) ? "-" : "";
       const amount = _formatNumberCompact(abs(value), options);
 
       return currencyPosition === "after"
@@ -317,18 +343,18 @@ function formatNumberCompact(
 }
 
 function _formatNumberCompact(
-  value: number | bigint,
+  value: NumberValue,
   options: FormatNumberOptions = {},
 ): string {
-  if (value === 0 || value === 0n) {
+  if (compareNumberValues(value, 0) === 0) {
     // 0 => 0
     return "0";
   }
 
   let formatted;
-  if (abs(value) < DISPLAY_COMPACT_DECIMALS_CUTOFF) {
+  if (compareNumberValues(abs(value), DISPLAY_COMPACT_DECIMALS_CUTOFF) < 0) {
     // 0.1 => 0.1
-    formatted = PRECISION_NUMBER_FORMATTER.format(value);
+    formatted = formatWithIntl(PRECISION_NUMBER_FORMATTER, value);
 
     // round the number if decimals is set and the result is more compact
     if (options.decimals != null && typeof value === "number") {
@@ -356,7 +382,7 @@ function _formatNumberCompact(
 
     formatted = compactNumber(value, decimals);
   } else {
-    formatted = PRECISION_NUMBER_FORMATTER.format(value);
+    formatted = formatWithIntl(PRECISION_NUMBER_FORMATTER, value);
   }
 
   return options?.number_separators !== DEFAULT_NUMBER_SEPARATORS
@@ -380,10 +406,10 @@ function replaceNumberSeparators(formatted: any, separators: any) {
 }
 
 function formatNumberScientific(
-  value: number | bigint,
+  value: NumberValue,
   options: FormatNumberJsxOptions,
 ): string | ReactNode {
-  if (typeof value === "bigint") {
+  if (typeof value === "bigint" || typeof value === "string") {
     value = Number(value);
   }
 
@@ -416,15 +442,29 @@ export function roundFloat(
   return Math.round(value * factor) / factor;
 }
 
-function abs(a: number | bigint) {
-  return a < 0 ? -a : a;
+function isNegative(a: NumberValue): boolean {
+  return compareNumberValues(a, 0) < 0;
+}
+
+function negate(a: NumberValue): NumberValue {
+  if (typeof a === "string") {
+    const negated = a.startsWith("-") ? a.slice(1) : `-${a}`;
+    return isDecimalString(negated) ? negated : Number(negated);
+  }
+  return -a;
+}
+
+function abs(a: NumberValue): NumberValue {
+  return isNegative(a) ? negate(a) : a;
 }
 
 /**
- * Multiplies two numbers, handling bigints and floats safely.
+ * Multiplies two numbers, handling bigints, exact decimal strings, and floats safely.
  */
-function multiply(a: number | bigint, b: number) {
-  if (typeof a === "bigint" && Number.isInteger(b)) {
+function multiply(a: NumberValue, b: number): NumberValue {
+  if (typeof a === "string") {
+    return multiplyDecimalString(a, b);
+  } else if (typeof a === "bigint" && Number.isInteger(b)) {
     return a * BigInt(b);
   } else {
     return Number(a) * b;

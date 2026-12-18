@@ -1,3 +1,5 @@
+import type { DecimalString } from "metabase-types/guards";
+
 export type FilterOperator =
   | StringFilterOperator
   | NumberFilterOperator
@@ -63,7 +65,7 @@ export type ExcludeDateFilterUnit =
   | "month-of-year"
   | "quarter-of-year";
 
-export type NumberFilterValue = number | bigint;
+export type NumberFilterValue = number | bigint | DecimalString;
 
 export type StringFilterOptions = {
   caseSensitive?: boolean;

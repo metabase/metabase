@@ -342,14 +342,15 @@ function formatValueExpression(
   } = node;
 
   const baseType = valueOptions?.["base-type"];
-  if (
-    typeof value === "string" &&
-    typeof baseType === "string" &&
-    isa(baseType, "type/BigInteger")
-  ) {
-    const number = parseNumber(value);
-    if (number != null) {
-      return recurse(path, options, number);
+  if (typeof value === "string" && typeof baseType === "string") {
+    if (isa(baseType, "type/Decimal")) {
+      return value;
+    }
+    if (isa(baseType, "type/BigInteger")) {
+      const number = parseNumber(value);
+      if (number != null) {
+        return recurse(path, options, number);
+      }
     }
   }
   return recurse(path, options, node.args[0]);

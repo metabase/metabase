@@ -378,6 +378,24 @@
                                               [:field {} (meta/id :orders :quantity)]
                                               [:value {:base-type :type/BigInteger} big]]]}]}}))))
 
+(deftest ^:parallel quick-filter-large-decimal-value-test
+  (testing "quick-filter on a large decimal string cell wraps the value in a :type/Decimal :value clause (#88888)"
+    (let [big-dec "12345678901234567890.1234567890"]
+      (doseq [[op expected-tag] [["=" :=] ["<" :<] [">" :>]]]
+        (lib.drill-thru.tu/test-drill-application
+         {:click-type     :cell
+          :query-type     :unaggregated
+          :query-kinds    [:mbql]
+          :column-name    "TOTAL"
+          :drill-type     :drill-thru/quick-filter
+          :custom-row     (assoc (get-in lib.drill-thru.tu/test-queries ["ORDERS" :unaggregated :row])
+                                 "TOTAL" big-dec)
+          :expected       {:type :drill-thru/quick-filter}
+          :drill-args     [op]
+          :expected-query {:stages [{:filters [[expected-tag {}
+                                                [:field {} (meta/id :orders :total)]
+                                                [:value {:base-type :type/Decimal} big-dec]]]}]}})))))
+
 (deftest ^:parallel quick-filter-drill-on-expression-column-test
   (testing "quick-filter on an expression column value produces a filter referencing the expression (#32032)"
     (lib.drill-thru.tu/test-drill-application

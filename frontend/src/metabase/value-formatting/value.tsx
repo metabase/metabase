@@ -16,7 +16,7 @@ import {
   isURL,
 } from "metabase-lib/v1/types/utils/isa";
 import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
-import { clickBehaviorIsValid } from "metabase-types/guards";
+import { clickBehaviorIsValid, isDecimalString } from "metabase-types/guards";
 
 import { getDataFromClicked } from "./click-data";
 import { formatDateTimeWithUnit, formatRange } from "./date";
@@ -268,7 +268,10 @@ export function formatValueRaw(
     // it could be a remap
     // TODO(eric, 2025-12-23): The second check should probably be in parseNumber(),
     // but it caused tests to fail so I put it here.
-    if (columnPredicates.isNumber && Number.isFinite(Number(value))) {
+    if (
+      columnPredicates.isNumber &&
+      (Number.isFinite(Number(value)) || isDecimalString(value))
+    ) {
       const number = parseNumber(value);
       if (number != null) {
         return formatNumber(number, options);
