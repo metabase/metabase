@@ -1,2 +1,2 @@
 {% include "metabot/prompts/shared/prompt_snippets/data-sources.selmer" %}
-{% if has_query_execution %}{% include "metabot/prompts/shared/prompt_snippets/cross-database-query-per-database.selmer" %}{% else %}{% include "metabot/prompts/shared/prompt_snippets/cross-database-refusal.selmer" %}{% endif %}
+{% if has_query_execution %}{% if has_notebook_query %}{% include "metabot/prompts/shared/prompt_snippets/cross-database-query-per-database_notebook.selmer" %}{% else %}{% include "metabot/prompts/shared/prompt_snippets/cross-database-query-per-database.selmer" %}{% endif %}{% else %}{% include "metabot/prompts/shared/prompt_snippets/cross-database-refusal.selmer" %}{% endif %}

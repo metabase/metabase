@@ -110,6 +110,14 @@ Reference items using: [name](metabase://type/id)")
   (str "To read a variant of their query without showing it, write the SQL with `create_sql_query` (pass "
        "`show_chart: false`) and run that query with `run_query`."))
 
+(defn- hidden-query-show-and-link-instructions
+  "The lines for a hidden query that say how to show it with create_chart, when `create-chart?`, and how to link it."
+  [query-id create-chart?]
+  (str (when create-chart?
+         (str "- If the user asked to see this data or a chart, show it to them: call `create_chart` with `query_id` `"
+              query-id "` in `data_source`. Don't build the query again.\n"))
+       "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"))
+
 (defn query-hidden-instructions-for
   "Instructions for a query, SQL or notebook, that the model asked not to show the user. When `create-chart?`, the
    create_chart tool is offered, and the model is told it can show the query with it rather than build it again."
@@ -117,11 +125,25 @@ Reference items using: [name](metabase://type/id)")
   (str "The user has not been shown this query.\n"
        "- To read its values, call `run_query` with `query_id` `" query-id "`, then give the user the values in "
        "your answer.\n"
-       (when create-chart?
-         (str "- If the user asked to see this data or a chart, show it to them: call `create_chart` with `query_id` `"
-              query-id "` in `data_source`. Don't build the query again.\n"))
-       "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"
+       (hidden-query-show-and-link-instructions query-id create-chart?)
        not-saved-instruction))
+
+(defn ran-query-hidden-instructions-for
+  "Instructions for a notebook query that the model asked not to show the user, and asked to run with `row_limit`.
+   With `rows?` its first rows follow the instructions; otherwise the reason it did not run follows them.
+   `create-chart?` is as in [[query-hidden-instructions-for]]."
+  [query-id rows? create-chart?]
+  (str "The user has not been shown this query.\n"
+       (if rows?
+         "- Its first rows are below. Give the user the values in your answer.\n"
+         "- It did not run, so you have none of its values. The reason is below.\n")
+       (hidden-query-show-and-link-instructions query-id create-chart?)
+       not-saved-instruction))
+
+(def hidden-chart-shown-instruction
+  "Added to the instructions for a chart that the model asked to hide, which is shown because its rows can't reach the
+   model here."
+  "- The user was shown this chart, because its results can't be read here.")
 
 (defn add-to-dashboard-instruction
   "The line telling the model how to put the chart `chart-id` on a dashboard with `write_dashboard`."
