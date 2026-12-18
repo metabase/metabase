@@ -130,6 +130,7 @@ export function ExcludeOptionPicker({
         {unitOptions.map((option, index) => (
           <DatePickerMenuItem
             key={index}
+            data-autofocus={index === 0 || undefined}
             onClick={() => onSelectUnit(option.unit)}
           >
             {option.label}
@@ -141,6 +142,9 @@ export function ExcludeOptionPicker({
         {operatorOptions.map((option, index) => (
           <DatePickerMenuItem
             key={index}
+            data-autofocus={
+              (unitOptions.length === 0 && index === 0) || undefined
+            }
             isSelected={option.operator === value?.operator}
             onClick={() => handleChange(option.operator)}
           >
@@ -212,6 +216,7 @@ function ExcludeValuePicker({
       <Divider />
       <Stack p="lg">
         <Checkbox
+          data-autofocus
           checked={isAll}
           label={<Text c="text-secondary" lh="inherit">{t`Select all`}</Text>}
           onChange={(event) => handleToggleAll(event.target.checked)}

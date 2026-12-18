@@ -1,0 +1,213 @@
+import { useClickOutside } from "@mantine/hooks";
+import type { Editor } from "@tiptap/core";
+import {
+  Fragment,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+  useState,
+} from "react";
+import { P, match } from "ts-pattern";
+import { t } from "ttag";
+
+import { Box, Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
+
+import {
+  type DraftPick,
+  type DraftStep,
+  type DraftSuggestion,
+  findDraftStartingAt,
+  getTreeIndexAt,
+  readDraft,
+} from "../../editor";
+import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
+import type { FilterBarAdapter, KeyHandler } from "../../types";
+
+import { AnchorTarget } from "./AnchorTarget";
+import S from "./FilterPopover.module.css";
+import { SuggestionList } from "./SuggestionList/SuggestionList";
+import type { SuggestionGroup } from "./SuggestionList/utils";
+import { getCaretAnchorRect, getPillRectAt } from "./anchoring";
+import { getColumnSuggestions } from "./columns";
+import { getOperatorSuggestions } from "./operators";
+import type { ExternalEditorView, ValuePickerView } from "./types";
+
+type PopoverView<F> =
+  | { type: "externalEditor"; pos: number; content: ReactNode }
+  | ({ type: "valuePicker" } & ValuePickerView)
+  | {
+      type: "suggestionList";
+      suggestion: DraftSuggestion<F>;
+      step: DraftStep;
+      groups: SuggestionGroup<DraftPick<F>>[];
+      exact: DraftPick<F> | null;
+    };
+
+const getPopoverView = <F,>({
+  adapter,
+  suggestion,
+  externalEditor,
+  valuePicker,
+}: FilterPopoverProps<F>): PopoverView<F> | null => {
+  if (externalEditor?.content) {
+    return { type: "externalEditor", ...externalEditor };
+  } else if (valuePicker) {
+    return { type: "valuePicker", ...valuePicker };
+  }
+
+  if (!suggestion) {
+    return null;
+  }
+
+  const { editor, range, query } = suggestion;
+  const { doc } = editor.state;
+  const draft = findDraftStartingAt(doc, range.from);
+  const list = match(draft ? readDraft(draft) : null)
+    .with(P.union(null, { step: "column" }), () =>
+      getColumnSuggestions(
+        adapter.tree(getTreeIndexAt(doc, range.from)).columnGroups(),
+        query,
+      ),
+    )
+    .with(
+      { step: "operator", column: P.nonNullable },
+      ({ column: { column, targetTree } }) =>
+        getOperatorSuggestions<F>(
+          adapter.tree(targetTree).operators(column),
+          query,
+        ),
+    )
+    .otherwise(() => null);
+  if (!list || list.groups.length === 0) {
+    return null;
+  }
+  return { type: "suggestionList", suggestion, ...list };
+};
+
+type FilterPopoverProps<F> = {
+  editor: Editor;
+  adapter: FilterBarAdapter<F>;
+  suggestion: DraftSuggestion<F> | null;
+  externalEditor: ExternalEditorView | null;
+  valuePicker: ValuePickerView | null;
+  keyHandlerRef: Ref<KeyHandler>;
+  /** Closes the external editor or the focused value picker; refocus: give the focus back to the Bar */
+  onDismiss: (options: { refocus: boolean }) => void;
+};
+
+export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
+  const { editor, adapter, keyHandlerRef, onDismiss } = props;
+  const PopoverContext = adapter.PopoverContext ?? Fragment;
+  const view = getPopoverView(props);
+  const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
+  const [dropdown, setDropdown] = useState<HTMLDivElement | null>(null);
+
+  // we can't use Popover's onClickOutside here, because we have to tell apart
+  // clicks on the bar from other outside clicks
+  useClickOutside(
+    (event: Event) => {
+      const isInBar = event.composedPath().includes(editor.view.dom);
+      if (view?.type === "externalEditor" || (isFocusedPicker && !isInBar)) {
+        onDismiss({ refocus: false });
+      }
+    },
+    null,
+    [dropdown],
+  );
+
+  const handlePickerMouseDown = (event: MouseEvent) => {
+    if (!isFocusedPicker) {
+      event.preventDefault();
+    }
+  };
+
+  return (
+    <Popover
+      opened={view !== null}
+      position="bottom-start"
+      offset={{ mainAxis: 8, crossAxis: -8 }}
+      trapFocus={isFocusedPicker}
+      returnFocus={false}
+      closeOnClickOutside={false}
+      // only Escape, as clicks outside are handled above
+      onDismiss={() => onDismiss({ refocus: true })}
+    >
+      <Popover.Target>
+        <AnchorTarget
+          getRect={() =>
+            match(view)
+              .with({ type: "externalEditor" }, ({ pos }) =>
+                getPillRectAt(editor, pos),
+              )
+              .with({ type: "valuePicker" }, { type: "suggestionList" }, () =>
+                getCaretAnchorRect(editor),
+              )
+              .with(null, () => null)
+              .exhaustive()
+          }
+        />
+      </Popover.Target>
+      <Popover.Dropdown ref={setDropdown} className={S.dropdown} p={0}>
+        <PopoverContext>
+          {match(view)
+            .with({ type: "externalEditor" }, ({ content }) => content)
+            .with({ type: "valuePicker" }, ({ content }) => (
+              <Box
+                className={S.valuePicker}
+                onMouseDown={handlePickerMouseDown}
+              >
+                {content}
+              </Box>
+            ))
+            .with(
+              { type: "suggestionList" },
+              ({ suggestion, step, groups, exact }) => (
+                <SuggestionList
+                  key={step}
+                  groups={groups}
+                  query={suggestion.query}
+                  exact={exact}
+                  keys={keyHandlerRef}
+                  footer={step === "column" && <LogicOperatorsFooter />}
+                  selectFirstByDefault={step !== "column"}
+                  onPick={suggestion.pick}
+                />
+              ),
+            )
+            .with(null, () => null)
+            .exhaustive()}
+        </PopoverContext>
+      </Popover.Dropdown>
+    </Popover>
+  );
+};
+
+const LOGIC_OPERATORS = [
+  ...Object.values(BOOL_OP_TEXT),
+  ...Object.values(PAREN_TEXT),
+];
+
+const LogicOperatorsFooter = () => (
+  <Flex align="center" justify="space-between" py="sm" px="xl">
+    <Flex align="center" gap="sm" c="text-secondary">
+      <Icon name="info" size={12} />
+      <Text fz="sm" lh={1.15} c="inherit">
+        {t`Logic operators available`}
+      </Text>
+    </Flex>
+    <Flex align="center" gap="3px">
+      {LOGIC_OPERATORS.map((operator, index) => (
+        <Flex key={operator} align="flex-end">
+          <Kbd fz="sm" c="text-primary" tt="uppercase">
+            {operator}
+          </Kbd>
+          {index < LOGIC_OPERATORS.length - 1 && (
+            <Text fz="sm" lh={1.15} c="text-secondary">
+              ,
+            </Text>
+          )}
+        </Flex>
+      ))}
+    </Flex>
+  </Flex>
+);

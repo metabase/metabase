@@ -7,6 +7,7 @@ import { getUserCanWriteToCollections } from "metabase/current-user";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { RunButtonWithTooltip } from "metabase/querying/components/QueryVisualization/RunButtonWithTooltip";
 import { MODAL_TYPES } from "metabase/querying/constants";
+import { useIsQueryFilterBarEnabled } from "metabase/querying/filters/components/QueryFilterBar";
 import { useSelector } from "metabase/redux";
 import type {
   DatasetEditorTab,
@@ -23,6 +24,7 @@ import type { Dataset } from "metabase-types/api";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 import { canExploreResults } from "../../utils";
 import { ExploreResultsLink } from "../ExploreResultsLink";
+import { FilterBarButton } from "../FilterBarButton";
 import { FilterHeaderButton } from "../FilterHeaderButton";
 import { QuestionActions } from "../QuestionActions";
 import { QuestionNotebookButton } from "../QuestionNotebookButton";
@@ -64,6 +66,7 @@ interface ViewTitleHeaderRightSideProps {
   areFiltersExpanded: boolean;
   onExpandFilters: () => void;
   onCollapseFilters: () => void;
+  onFocusFilters: () => void;
   toggleBookmark: () => void;
   onOpenQuestionInfo: () => void;
   onCloseQuestionInfo: () => void;
@@ -94,6 +97,7 @@ export function ViewTitleHeaderRightSide({
   areFiltersExpanded,
   onExpandFilters,
   onCollapseFilters,
+  onFocusFilters,
   toggleBookmark,
   onOpenQuestionInfo,
   onCloseQuestionInfo,
@@ -102,6 +106,7 @@ export function ViewTitleHeaderRightSide({
 }: ViewTitleHeaderRightSideProps): React.JSX.Element {
   const isShowingNotebook = queryBuilderMode === "notebook";
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
 
   const hasExploreResultsLink =
     canExploreResults(question) &&
@@ -170,14 +175,23 @@ export function ViewTitleHeaderRightSide({
         queryBuilderMode,
         isObjectDetail,
         isActionListVisible,
-      }) && (
-        <FilterHeaderButton
-          question={question}
-          isExpanded={areFiltersExpanded}
-          onExpand={onExpandFilters}
-          onCollapse={onCollapseFilters}
-        />
-      )}
+      }) &&
+        (isFilterBarEnabled ? (
+          <FilterBarButton
+            question={question}
+            isExpanded={areFiltersExpanded}
+            onExpand={onExpandFilters}
+            onCollapse={onCollapseFilters}
+            onFocus={onFocusFilters}
+          />
+        ) : (
+          <FilterHeaderButton
+            question={question}
+            isExpanded={areFiltersExpanded}
+            onExpand={onExpandFilters}
+            onCollapse={onCollapseFilters}
+          />
+        ))}
       {QuestionSummarizeWidget.shouldRender({
         question,
         queryBuilderMode,

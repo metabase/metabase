@@ -1,0 +1,176 @@
+import * as Lib from "metabase-lib";
+import { columnFinder } from "metabase-lib/test-helpers";
+
+import {
+  createQuery,
+  createQueryWithNumberFilter,
+  createQueryWithStringFilter,
+  createSummarizedQuery,
+  findNumericColumn,
+} from "../FilterPicker/test-utils";
+
+import { createQueryAdapter } from "./adapter";
+import { queryToTrees, toFilterClause } from "./query-to-trees";
+import { treesToQuery } from "./trees-to-query";
+
+const createQueryWithOrFilter = () => {
+  const { query } = createQueryWithNumberFilter({
+    operator: ">",
+    values: [10],
+  });
+  const column = findNumericColumn(query);
+  return Lib.filter(
+    query,
+    0,
+    Lib.expressionClause("or", [
+      Lib.numberFilterClause({ operator: "=", column, values: [1] }),
+      Lib.numberFilterClause({ operator: "=", column, values: [2] }),
+    ]),
+  );
+};
+
+describe("QueryFilterBar adapter", () => {
+  it("reads stage filters as an implicit AND and opens an OR clause into a group", () => {
+    const [tree] = queryToTrees(createQueryWithOrFilter(), [0]);
+
+    expect(tree).toMatchObject({
+      type: "and",
+      children: [{ type: "leaf" }, { type: "or" }],
+    });
+  });
+
+  it("writes an unedited query back unchanged", () => {
+    const query = createQueryWithOrFilter();
+
+    const nextQuery = treesToQuery(query, [0], queryToTrees(query, [0]));
+
+    expect(
+      Lib.areQueriesEqual(Lib.toJsQuery(nextQuery), Lib.toJsQuery(query)),
+    ).toBe(true);
+  });
+
+  it.each([
+    [true, "opaque"],
+    [false, "parts"],
+  ])(
+    "shows a contains filter with caseSensitive %s as %s",
+    (caseSensitive, type) => {
+      const { query, filter } = createQueryWithStringFilter({
+        operator: "contains",
+        values: ["Gi"],
+        options: { caseSensitive },
+      });
+
+      expect(createQueryAdapter(query, [0]).tree(0).toPill(filter).type).toBe(
+        type,
+      );
+    },
+  );
+
+  it("shows a custom expression filter as opaque with the function icon", () => {
+    const query = createQuery();
+    const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+    const filter = toFilterClause(
+      query,
+      0,
+      Lib.expressionClause(">", [
+        findColumn("ORDERS", "TOTAL"),
+        findColumn("ORDERS", "DISCOUNT"),
+      ]),
+    );
+
+    expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toEqual({
+      type: "opaque",
+      displayName: "Total is greater than Discount",
+      icon: "function",
+      editor: "custom-expression",
+    });
+  });
+
+  it("puts a summary filter into the stage after the summary", () => {
+    const filterQuery = Lib.ensureFilterStage(createSummarizedQuery());
+    const column = columnFinder(
+      filterQuery,
+      Lib.filterableColumns(filterQuery, 1),
+    )(null, "count");
+    const filter = toFilterClause(
+      filterQuery,
+      1,
+      Lib.numberFilterClause({ operator: ">", column, values: [5] }),
+    );
+
+    const filteredQuery = treesToQuery(
+      filterQuery,
+      [1],
+      [{ type: "and", children: [{ type: "leaf", filter }] }],
+    );
+
+    expect(Lib.filters(filteredQuery, 0)).toHaveLength(0);
+    expect(Lib.filters(filteredQuery, 1)).toHaveLength(1);
+  });
+
+  describe("one stage of two", () => {
+    const createTwoStageQuery = () => {
+      const { query } = createQueryWithNumberFilter({
+        query: createSummarizedQuery(),
+        operator: ">",
+        values: [10],
+      });
+      const filterQuery = Lib.ensureFilterStage(query);
+      const column = columnFinder(
+        filterQuery,
+        Lib.filterableColumns(filterQuery, 1),
+      )(null, "count");
+      return Lib.filter(
+        filterQuery,
+        1,
+        Lib.numberFilterClause({ operator: ">", column, values: [5] }),
+      );
+    };
+
+    it.each([0, 1])("reads only the filters of stage %i", (stageIndex) => {
+      const query = createTwoStageQuery();
+
+      const [tree] = queryToTrees(query, [stageIndex]);
+
+      expect(tree).toMatchObject({
+        type: "and",
+        children: [{ type: "leaf" }],
+      });
+    });
+
+    it("clears only the first stage and keeps the second one", () => {
+      const query = createTwoStageQuery();
+
+      const nextQuery = treesToQuery(query, [0], []);
+
+      expect(Lib.filters(nextQuery, 0)).toHaveLength(0);
+      expect(Lib.filters(nextQuery, 1)).toHaveLength(1);
+    });
+
+    it("clears only the second stage and drops it when empty", () => {
+      const query = createTwoStageQuery();
+
+      const nextQuery = treesToQuery(query, [1], []);
+
+      expect(Lib.filters(nextQuery, 0)).toHaveLength(1);
+      expect(Lib.stageCount(nextQuery)).toBe(1);
+    });
+
+    it("offers only the columns of its stage, all for the first tree", () => {
+      const query = createTwoStageQuery();
+
+      const getTargetTrees = (stageIndex: number) =>
+        createQueryAdapter(query, [stageIndex])
+          .tree(0)
+          .columnGroups()
+          .flatMap((group) => group.sections)
+          .flatMap((section) => section.items)
+          .flatMap((item) => (item.type === "column" ? [item.targetTree] : []));
+
+      expect(new Set(getTargetTrees(0))).toEqual(new Set([0]));
+      expect(new Set(getTargetTrees(1))).toEqual(new Set([0]));
+      expect(getTargetTrees(1).length).toBeLessThan(getTargetTrees(0).length);
+    });
+  });
+});

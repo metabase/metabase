@@ -1,0 +1,3 @@
+.dropdown:has(> .valuePicker:empty) {
+  display: none;
+}
