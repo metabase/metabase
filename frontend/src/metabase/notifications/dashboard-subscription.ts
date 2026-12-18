@@ -1,15 +1,12 @@
 import { match } from "ts-pattern";
 
-import {
-  cronToBuilderValue,
-  formatCron,
-} from "metabase/common/components/Schedule/cron";
+import { formatCron } from "metabase/common/components/Schedule/cron";
 import {
   changeScheduleType,
   getScheduleDefaults,
 } from "metabase/common/components/Schedule/domain";
+import { safeCronToBuilderValue } from "metabase/notifications/utils";
 import { type RecipientPickerValue, recipientIsValid } from "metabase/pulse";
-import { normalizeCronSpacing } from "metabase/utils/cron";
 import { isNotNull } from "metabase/utils/types";
 import { normalizeParameterValue } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
@@ -110,19 +107,14 @@ export function getScheduleCron(
   );
 }
 
-function parseCron(cron: string | undefined) {
-  try {
-    return cronToBuilderValue(cron && normalizeCronSpacing(cron));
-  } catch {
-    return null;
-  }
-}
-
-/** The schedule of a cron, or null when the schedule form can't show it. */
+/**
+ * The schedule of a cron: hourly when there is no cron, null when the schedule
+ * form can't show it.
+ */
 export function parseCronSchedule(
   cron: string | undefined,
 ): ScheduleSettings | null {
-  const value = parseCron(cron);
+  const value = safeCronToBuilderValue(cron);
   if (value == null || value.schedule_type === "every_n_minutes") {
     return null;
   }

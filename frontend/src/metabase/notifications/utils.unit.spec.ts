@@ -35,6 +35,16 @@ describe("formatSubscriptionSchedule", () => {
     ).toBe(expected);
   });
 
+  it("ignores extra spacing in the cron", () => {
+    expect(
+      formatSubscriptionSchedule(
+        createMockNotificationCronSubscription({
+          cron_schedule: " 0  0 8 * * ?  * ",
+        }),
+      ),
+    ).toBe("daily at 8:00 AM");
+  });
+
   it("describes a raw cron in words", () => {
     expect(
       formatSubscriptionSchedule(

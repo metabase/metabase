@@ -12,7 +12,10 @@ import {
   isScheduleCronValue,
 } from "metabase/common/components/Schedule/domain";
 import type { NotificationListItem } from "metabase/notifications/types";
-import { getScheduleExplanation } from "metabase/utils/cron";
+import {
+  getScheduleExplanation,
+  normalizeCronSpacing,
+} from "metabase/utils/cron";
 import { getEmailDomain, isEmail } from "metabase/utils/email";
 import MetabaseSettings from "metabase/utils/settings";
 import { formatFrame } from "metabase/utils/time-dayjs";
@@ -427,9 +430,13 @@ export const formatSubscriptionSchedule = (
   );
 };
 
-const safeCronToBuilderValue = (cron: string) => {
+/**
+ * The schedule builder value of a cron, ignoring extra spacing; hourly when
+ * there is no cron, null when the cron can't be parsed.
+ */
+export const safeCronToBuilderValue = (cron: string | undefined) => {
   try {
-    return cronToBuilderValue(cron);
+    return cronToBuilderValue(cron && normalizeCronSpacing(cron));
   } catch {
     return null;
   }

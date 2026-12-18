@@ -6,7 +6,6 @@ import { Label } from "metabase/common/components/type/Label";
 import { Subhead } from "metabase/common/components/type/Subhead";
 import CS from "metabase/css/core/index.css";
 import {
-  getCronSchedule,
   getEditableHandler,
   getListedHandler,
   parseCronSchedule,
@@ -192,10 +191,9 @@ function getDeliveryText(
   cron: string | undefined,
 ): string {
   const schedule = parseCronSchedule(cron);
-  if (schedule == null && cron != null) {
-    return formatSubscriptionCronDelivery(handler, cron);
-  }
-  return formatSubscriptionDelivery(handler, schedule ?? getCronSchedule(cron));
+  return schedule
+    ? formatSubscriptionDelivery(handler, schedule)
+    : formatSubscriptionCronDelivery(handler, cron ?? "");
 }
 
 function getEmailSubject(
