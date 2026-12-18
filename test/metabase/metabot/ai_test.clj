@@ -447,12 +447,12 @@
              ["a bug"
               (RuntimeException. "internal detail")
               {:type        :metabot/unexpected
-               :status-code 500
+               :status-code 502
                :message     "Something went wrong while calling the AI model. Please try again."}]
              ["an untyped error with its own status"
               (ex-info "internal detail" {:status-code 401})
               {:type        :metabot/unexpected
-               :status-code 500
+               :status-code 502
                :message     "Something went wrong while calling the AI model. Please try again."}]]]
       (testing label
         (mut/with-fake-llm! [_ thrown]

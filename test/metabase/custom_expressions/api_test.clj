@@ -478,9 +478,14 @@
       (check-provider-error! error 503 :crowberto "Could not obtain a Google access token: invalid_grant"))))
 
 (deftest generate-unexpected-llm-error-test
-  (testing "generate returns a 500 with a generic message, not the exception's own, when the LLM call fails unexpectedly"
-    (check-provider-error! (ex-info "internal detail" {:status-code 401}) 500 :rasta
-                           "Something went wrong while calling the AI model. Please try again.")))
+  (testing "generate returns a 502 with a generic message, and nothing of the exception, when the LLM call fails unexpectedly"
+    (metabot.tu/with-fake-llm! [_sent (ex-info "internal detail" {:status-code 401})]
+      (mt/with-log-level [metabase.metabot.ai :fatal]
+        (let [response (mt/user-http-request :rasta :post 502 endpoint (request-body))]
+          (is (=? {:message    "Something went wrong while calling the AI model. Please try again."
+                   :error-code "ai_unexpected_error"}
+                  response))
+          (is (not (str/includes? (pr-str response) "internal detail"))))))))
 
 (deftest generate-invalid-answer-test
   (testing "generate returns a 502 when the LLM's answer isn't a formula and a name"
@@ -718,7 +723,7 @@
 
 (deftest generate-unexpected-llm-error-metrics-test
   (testing "generate counts an unexpected failure of the LLM call as an unexpected error"
-    (check-llm-metrics! (RuntimeException. "internal detail") 500 "unexpected" {})))
+    (check-llm-metrics! (RuntimeException. "internal detail") 502 "unexpected" {})))
 
 (deftest generate-no-match-metrics-test
   (testing "generate counts an LLM answer with no expression as a no-match error"

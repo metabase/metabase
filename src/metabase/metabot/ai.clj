@@ -452,11 +452,12 @@
       (instance? InterruptedException e)
       e
 
-      ;; A bug in an adapter or in the call. Its own status and message would otherwise reach the client.
+      ;; A bug in an adapter or in the call. Its own status and message would otherwise reach the client. Not a 500,
+      ;; whose response carries the cause chain and its stack trace.
       :else
       (do
         (log/warnf e "AI feature %s: the LLM call failed unexpectedly" feature-id)
-        (error :metabot/unexpected 500 "ai_unexpected_error"
+        (error :metabot/unexpected 502 "ai_unexpected_error"
                (tru "Something went wrong while calling the AI model. Please try again.")
                {:feature-id feature-id} e)))))
 
