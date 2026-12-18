@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -20,18 +21,32 @@ import type { HttpAction } from "metabase-types/api";
 
 import { DependencyGraphTab } from "../../components/DependencyGraphTab";
 import {
+  HttpActionTestPanel,
+  type HttpActionTestState,
+} from "../../components/HttpActionTestPanel";
+import {
   DefinitionSection,
   DescriptionRow,
 } from "../../components/HttpDefinitionParts";
+import { HttpParametersDefinition } from "../../components/HttpParametersDefinition";
 import { HttpRequestDefinition } from "../../components/HttpRequestDefinition";
+import { HttpResponseDefinition } from "../../components/HttpResponseDefinition";
 import { HTTP_ACTION_ICON_NAME, getTabOfSegment } from "../../utils";
 
 type HttpActionPageTab = "definition" | Urls.DataStudioHttpActionTab;
 
-const TABS: HttpActionPageTab[] = ["definition"];
+const TABS: HttpActionPageTab[] = [
+  "definition",
+  "parameters",
+  "response",
+  "test",
+];
 
 const TAB_LABELS: Record<HttpActionPageTab, () => string> = {
   definition: () => t`Definition`,
+  parameters: () => t`Parameters`,
+  response: () => t`Response`,
+  test: () => t`Test`,
   dependencies: () => t`Dependencies`,
 };
 
@@ -42,9 +57,10 @@ type HttpActionPageProps = {
 };
 
 /**
- * The page of an HTTP action, at its Data actions URL: its description and its part of the request, after what its
- * service gives every action of it, or nothing when that service is missing; and, with the dependencies feature, the
- * action in the dependency graph. Another `:tab` segment redirects to the Definition tab.
+ * The page of an HTTP action, at its Data actions URL: its description and its part of the request, its parameters and
+ * how it reads the response, each after what its service gives every action of it, or nothing when that service is
+ * missing; a test of the action; and, with the dependencies feature, the action in the dependency graph. Another `:tab`
+ * segment redirects to the Definition tab.
  */
 export function HttpActionPage({
   action,
@@ -53,6 +69,9 @@ export function HttpActionPage({
   const { data: services, isLoading, error } = useListHttpServicesQuery();
   usePageTitle(action.name);
   const definition = action.http_action;
+  const [testState, setTestState] = useState<HttpActionTestState>({
+    values: {},
+  });
 
   if (isLoading || error !== undefined) {
     return (
@@ -78,7 +97,7 @@ export function HttpActionPage({
   const service = services?.find(
     (service) => service.entity_id === definition.service,
   );
-  const { request } = definition;
+  const { request, response } = definition;
 
   return (
     <PageContainer data-testid="http-action-page" gap="xl">
@@ -127,6 +146,26 @@ export function HttpActionPage({
             </DefinitionSection>
             <HttpRequestDefinition request={request} service={service} />
           </Stack>
+        ))
+        .with("parameters", () => (
+          <HttpParametersDefinition
+            definition={definition}
+            definitionUrl={getTabUrl("definition")}
+          />
+        ))
+        .with("response", () => (
+          <HttpResponseDefinition
+            response={response}
+            inherited={service?.response}
+          />
+        ))
+        .with("test", () => (
+          <HttpActionTestPanel
+            actionId={action.id}
+            parameters={definition.parameters ?? []}
+            state={testState}
+            onStateChange={setTestState}
+          />
         ))
         .with("dependencies", () => (
           <DependencyGraphTab

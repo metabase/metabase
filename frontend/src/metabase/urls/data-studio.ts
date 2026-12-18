@@ -139,7 +139,11 @@ export function dataStudioService(
 }
 
 /** The tabs of an HTTP action's page besides its definition, by their URL segment. */
-export type DataStudioHttpActionTab = "dependencies";
+export type DataStudioHttpActionTab =
+  | "parameters"
+  | "response"
+  | "test"
+  | "dependencies";
 
 export function dataStudioHttpAction(
   actionId: WritebackActionId,

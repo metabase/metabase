@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import { MetadataCard } from "metabase/common/data-studio/components/AboutSidebar/MetadataCard";
 import { MetadataRow } from "metabase/common/data-studio/components/AboutSidebar/MetadataRow";
 import CS from "metabase/css/core/index.css";
-import { Badge, Code, Text } from "metabase/ui";
+import { Badge, Code, Group, Stack, Text } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
 /** Where a value in effect comes from while the action, or the service, doesn't set it. */
@@ -71,24 +72,64 @@ export function DescriptionRow({
 type NamedValueRowProps = {
   icon: IconName;
   name: string;
-  /** A template, shown as written. */
-  value: string;
+  /** A template or a path, shown as written. */
+  value?: string;
+  /** What follows the value in secondary text, such as a result field's type. */
+  note?: string;
   rightSection?: ReactNode;
 };
 
-/** A row of a name and its value: a query parameter, a header or a form field. */
+/** A row of a name and its value: a query parameter, a header, a form field, or a result field and its path. */
 export function NamedValueRow({
   icon,
   name,
   value,
+  note,
   rightSection,
 }: NamedValueRowProps) {
   return (
     <MetadataRow icon={icon} rightSection={rightSection}>
       <Text component="span" fw="bold">
         {name}
-      </Text>{" "}
-      <TemplateCode>{value}</TemplateCode>
+      </Text>
+      {value !== undefined && (
+        <>
+          {" "}
+          <TemplateCode>{value}</TemplateCode>
+        </>
+      )}
+      {note !== undefined && (
+        <>
+          {" "}
+          <Text component="span" c="text-secondary">
+            {note}
+          </Text>
+        </>
+      )}
     </MetadataRow>
+  );
+}
+
+type DefinitionItemProps = {
+  label: string;
+  /** What follows the label, such as the placeholder that uses it, its type and its status. */
+  details?: ReactNode;
+  children: ReactNode;
+};
+
+/** An item of a list in a definition, a region named by its label: its label line, then a card of its rows. */
+export function DefinitionItem({
+  label,
+  details,
+  children,
+}: DefinitionItemProps) {
+  return (
+    <Stack component="section" aria-label={label} gap="sm">
+      <Group gap="sm">
+        <Text fw="bold">{label}</Text>
+        {details}
+      </Group>
+      <MetadataCard withConnector={false}>{children}</MetadataCard>
+    </Stack>
   );
 }

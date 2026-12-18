@@ -1,4 +1,5 @@
 import type {
+  ActionTestResult,
   BaseEntityId,
   HttpAction,
   HttpService,
@@ -58,6 +59,32 @@ export const createMockHttpService = (
   action_count: 0,
   status: "ok",
   status_reasons: [],
+  ...opts,
+});
+
+const createMockActionTestResponse = (
+  opts?: Partial<NonNullable<ActionTestResult["response"]>>,
+): NonNullable<ActionTestResult["response"]> => ({
+  status: 201,
+  headers: { "x-request-id": "abc" },
+  body: { data: { id: "r_1" } },
+  content_type: "application/json",
+  truncated: false,
+  ...opts,
+});
+
+export const createMockActionTestResult = (
+  opts?: Partial<ActionTestResult>,
+): ActionTestResult => ({
+  request: {
+    method: "POST",
+    url: "https://crm.acme.com/deals/5",
+    headers: { Authorization: "Bearer ***" },
+    body: { source: "metabase" },
+    content_type: "application/json",
+  },
+  response: createMockActionTestResponse(),
+  result: { request_id: "r_1" },
   ...opts,
 });
 
