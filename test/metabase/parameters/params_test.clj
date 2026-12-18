@@ -6,6 +6,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.parameters.params :as params]
    [metabase.public-sharing-rest.api-test :as public-test]
    [metabase.test :as mt]
@@ -259,6 +260,47 @@
           (is (= #{(mt/id :orders :id)
                    (mt/id :products :id)}
                  (params/card->template-tag-field-ids card))))))))
+
+(deftest ^:parallel dashcards->param-id->field-ids-direct-target-test
+  (let [field-id (meta/id :orders :id)
+        card     {:id            1
+                  :type          :question
+                  :dataset_query (lib/query meta/metadata-provider (meta/table-metadata :orders))}]
+    (is (= {"direct" #{field-id}}
+           (params/dashcards->param-id->field-ids*
+            [{:id 1
+              :card card
+              :parameter_mappings [{:parameter_id "direct" :card_id 1 :target [:dimension [:field field-id nil]]}]}
+             {:id 2}]))))
+  (testing "A legacy target resolves without a card"
+    (let [field-id (meta/id :orders :id)]
+      (is (= field-id (params/param-target->field-id ["dimension" ["field-id" field-id]] nil))))))
+
+(deftest ^:parallel dashcards->param-id->field-ids-template-tag-target-test
+  (let [primary-field-id (meta/id :orders :id)
+        series-field-id  (meta/id :orders :user-id)
+        native-card      (fn [card-id field-id]
+                           {:id            card-id
+                            :type          :question
+                            :dataset_query (-> (lib/native-query meta/metadata-provider
+                                                                 "SELECT * FROM ORDERS WHERE {{x}}")
+                                               (lib/with-template-tags
+                                                 {"x" {:id "x", :name "x", :display-name "X", :type :dimension
+                                                       :field-id field-id, :widget-type :id}}))})
+        target           [:dimension [:template-tag "x"]]]
+    (is (= {"primary"   #{primary-field-id}
+            "series"    #{series-field-id}
+            "implicit"  #{primary-field-id}
+            "unmatched" #{primary-field-id}}
+           (params/dashcards->param-id->field-ids*
+            [{:id 1
+              :card (native-card 1 primary-field-id)
+              :series [(native-card 2 series-field-id)]
+              :parameter_mappings [{:parameter_id "primary" :card_id 1 :target target}
+                                   {:parameter_id "series" :card_id 2 :target target}
+                                   {:parameter_id "implicit" :target target}
+                                   {:parameter_id "unmatched" :card_id 3 :target target}
+                                   {:parameter_id "missing" :target [:dimension [:template-tag "missing"]]}]}])))))
 
 (deftest ^:parallel dashcards->param-field-ids-bulk-loads-metadata-test
   (testing "name-based parameter targets are resolved via filterable-columns, whose metadata is bulk-loaded across all
