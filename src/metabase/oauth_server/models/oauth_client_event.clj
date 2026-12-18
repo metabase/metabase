@@ -4,10 +4,10 @@
    A `registered` event is recorded when a client registers via `POST /oauth/register` (which is
    unauthenticated, so it has no `user_id`). A separate `approved` or `denied` event is recorded for
    each decision a user makes via `POST /oauth/authorize/decision`, stamped with the deciding user's
-   `user_id`. A `revoked` event is recorded when a user revokes their own grant to a client.
+   `user_id`. A `grant_revoked` event is recorded when a user revokes their own grant to a client.
 
-   The `revoked` and `approved` rows are not only history: a user's latest of them for a client decides whether that
-   grant's tokens work (`oauth-server.db/revocations-in-force`), so no retention or cleanup job may delete them."
+   The `grant_revoked` and `approved` rows are not only history: a user's latest of them for a client decides whether
+   that grant's tokens work (`oauth-server.db/revocations-in-force`), so no retention or cleanup job may delete them."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -59,10 +59,10 @@
   (record-event! user-id client-id "denied"))
 
 (mu/defn record-grant-revocation!
-  "Record a `revoked` event for `client-id` (the OAuth UUID), revoked by `user-id`."
+  "Record a `grant_revoked` event for `client-id` (the OAuth UUID), the User `user-id` revoking their own grant."
   [user-id   :- ::lib.schema.id/user
    client-id :- :string]
-  (record-event! user-id client-id "revoked"))
+  (record-event! user-id client-id "grant_revoked"))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

@@ -50,7 +50,7 @@ const EVENT_COLORS: Record<OAuthClientEventType, BadgeColor> = {
   registered: "neutral",
   approved: "positive",
   denied: "negative",
-  revoked: "warning",
+  grant_revoked: "warning",
 };
 
 type UrlState = {

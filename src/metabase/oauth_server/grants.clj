@@ -1,7 +1,7 @@
 (ns metabase.oauth-server.grants
   "A user's grants to OAuth clients. A grant has no row of its own: it is the live access and refresh tokens one user
-  holds for one client, other than the JWT bearer client. The user's latest `approved` or `revoked` client event for the
-  client says whether the grant is revoked; while it is, every token of the grant is refused."
+  holds for one client, other than the JWT bearer client. The user's latest `approved` or `grant_revoked` client event
+  for the client says whether the grant is revoked; while it is, every token of the grant is refused."
   (:require
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
