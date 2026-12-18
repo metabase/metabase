@@ -1,3 +1,4 @@
+import cx from "classnames";
 import { type Ref, useCallback, useEffect, useMemo } from "react";
 
 import { PLUGIN_LIBRARY } from "metabase/plugins";
@@ -15,6 +16,8 @@ import {
 } from "../../utils";
 import { MiniPickerListLoader } from "../MiniPickerItemList";
 import { MiniPickerPane } from "../MiniPickerPane";
+
+import styles from "./MiniPicker.module.css";
 
 export type MiniPickerProps = {
   searchQuery?: string;
@@ -135,6 +138,7 @@ export function MiniPicker({
           py="sm"
           data-testid="mini-picker"
           {...menuDropdownProps}
+          className={cx(styles.dropdown, menuDropdownProps?.className)}
           ref={menuDropdownRef}
         >
           {isLoadingPath ? (
