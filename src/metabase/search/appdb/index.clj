@@ -23,7 +23,8 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.string :as string]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline])
   (:import
    (java.util Set)
    (java.util.concurrent ConcurrentHashMap)))
@@ -155,13 +156,20 @@
            (finally
              (.remove claiming-syncs worktree-id))))))
 
-(defn- sync-tracking-atoms-if-stale! []
+(defn- sync-tracking-atoms-if-stale!
+  "Sync the tracked index tables when their state is due a sync. The sync runs on a timer and not for the read that
+  calls this, so in dev and test its statements are left out of `t2/with-call-count`, as those of the Settings cache
+  check are."
+  []
   (when-not *mocking-tables*
     (let [now-ns (now)]
       ;; A write waits for the slot lock, so a fresh state is read without one.
       (when (and (stale? now-ns (tracked))
                  (claim-sync! now-ns))
-        (sync-tracking-atoms!)))))
+        (if config/is-prod?
+          (sync-tracking-atoms!)
+          (binding [t2.pipeline/*call-count-thunk* nil]
+            (sync-tracking-atoms!)))))))
 
 (defn active-table
   "The table against which we should currently make search queries."
