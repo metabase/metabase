@@ -21,7 +21,12 @@ export function ArchivedItemMenu({
 }: ArchivedItemMenuProps) {
   const { data } = treeItem;
 
-  if (readOnly || isEmptyStateData(data) || !data.can_write) {
+  if (
+    readOnly ||
+    treeItem.isLocked === true ||
+    isEmptyStateData(data) ||
+    !data.can_write
+  ) {
     return null;
   }
 

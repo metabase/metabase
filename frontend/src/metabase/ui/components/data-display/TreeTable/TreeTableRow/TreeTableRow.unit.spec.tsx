@@ -24,12 +24,14 @@ const COLUMNS: TreeTableColumnDef<TestNode>[] = [
 
 interface SetupOpts {
   isDisabled?: boolean;
+  isSelectionDisabled?: boolean;
   enableRowSelection?: boolean;
   onCheckboxClick?: (index: number) => void;
 }
 
 function setup({
   isDisabled,
+  isSelectionDisabled,
   enableRowSelection = true,
   onCheckboxClick,
 }: SetupOpts = {}) {
@@ -61,6 +63,7 @@ function setup({
           canExpand={false}
           measureElement={() => {}}
           isDisabled={isDisabled}
+          isSelectionDisabled={isSelectionDisabled}
           onCheckboxClick={
             onCheckboxClick ? (_, index) => onCheckboxClick(index) : undefined
           }
@@ -96,6 +99,17 @@ describe("TreeTableRow checkbox wrapper", () => {
     await userEvent.click(getCheckboxWrapper());
 
     expect(screen.getByTestId("selected-ids")).toBeEmptyDOMElement();
+  });
+
+  it("disables only the checkbox when the row's selection is disabled", async () => {
+    const onCheckboxClick = jest.fn();
+    setup({ isSelectionDisabled: true, onCheckboxClick });
+
+    await userEvent.click(getCheckboxWrapper());
+
+    expect(onCheckboxClick).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.getByRole("row")).not.toHaveAttribute("data-disabled");
   });
 
   it("fires onCheckboxClick on a wrapper click for an enabled row", async () => {

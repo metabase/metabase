@@ -19,6 +19,7 @@ import {
 
 import {
   getItemCollections,
+  getItemSection,
   getItemTable,
   getItemUrl,
   getModelIcon,
@@ -108,6 +109,32 @@ describe("getItemUrl", () => {
     expect(
       getItemUrl(createMockRemoteSyncDirtyItem({ id: 2, model: "action" })),
     ).toBe(Urls.dataStudioAction(2));
+  });
+
+  it("links a data action in a data app's collection to Data Studio", () => {
+    const action = createMockRemoteSyncDirtyItem({
+      id: 2,
+      model: "action",
+      data: createMockRemoteSyncActionData({
+        id: 2,
+        collection: createMockCollection({ namespace: "data-apps" }),
+      }),
+    });
+
+    expect(getItemUrl(action)).toBe(Urls.dataStudioAction(2));
+  });
+
+  it("links a service of HTTP actions to its page, in the Actions section", () => {
+    const service = createMockRemoteSyncDirtyItem({
+      id: 2,
+      model: "httpservice",
+      data: { id: 2, name: "CRM" },
+    });
+
+    expect(getItemUrl(service)).toBe("/data-studio/services/2");
+    expect(getItemSection(service).key).toBe("actions");
+    expect(getItemCollections(service)).toEqual([]);
+    expect(getModelIcon("httpservice")).toBe("globe");
   });
 
   it("links a data app to Data Studio by its slug", () => {

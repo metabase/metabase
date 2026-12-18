@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import type {
   Collection,
   CollectionItem,
@@ -53,4 +55,8 @@ export type TreeItem = {
   data: CollectionItemData | CollectionData | TableData | EmptyStateData;
   children?: TreeItem[];
   childrenLoaded?: boolean;
+  /** After the name. */
+  badge?: ReactNode;
+  /** A row the user can see but neither open nor select, such as an HTTP action without the Data apps feature. */
+  isLocked?: boolean;
 };

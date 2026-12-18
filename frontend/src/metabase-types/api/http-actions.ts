@@ -92,7 +92,7 @@ type HttpActionDefinition = {
 
 export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
 
-type HttpActionStatus = {
+export type HttpActionStatus = {
   status: HttpActionStatusValue;
   reasons: string[];
 };
@@ -155,3 +155,55 @@ export type HttpActionTestParameters = Record<
   string,
   string | number | boolean | null
 >;
+
+export type HttpServiceId = number;
+
+/** The details of a secret of a service: a description, and the origins the form that sets it starts with. */
+type HttpServiceSecretDetail = {
+  name: string;
+  description?: string | null;
+  allowed_hosts?: string[];
+};
+
+/** The details of a variable of a service: a description, and the default its actions use while it isn't set. */
+type HttpServiceVariableDetail = {
+  name: string;
+  description?: string | null;
+  default?: string;
+};
+
+/** The part of the request every action of a service sends. */
+export type HttpServiceRequest = HttpActionRunSettings & {
+  url: string;
+  headers?: Record<string, string>;
+};
+
+export type HttpServiceDefinition = {
+  secrets?: HttpServiceSecretDetail[] | null;
+  variables?: HttpServiceVariableDetail[] | null;
+  request: HttpServiceRequest;
+  response?: HttpActionResponse | null;
+};
+
+/**
+ * `needs-setup` while a secret or variable that the service or its actions use has no value and no default, or while
+ * this instance can't sign the user's identity that the service sends.
+ */
+export type HttpServiceStatus = "ok" | "needs-setup";
+
+/** A service, which only an import writes, or Metabase for a built-in; the instance sets its secrets and variables. */
+export type HttpService = HttpServiceDefinition & {
+  id: HttpServiceId;
+  entity_id: string;
+  name: string;
+  description?: string | null;
+  /** The key of a built-in service, which Metabase ships; null for a custom one. */
+  builtin?: string | null;
+  created_at: string;
+  updated_at: string;
+  /** How many actions name it, archived ones included. */
+  action_count: number;
+  status: HttpServiceStatus;
+  /** Why it needs setup, in order; empty when it's `ok`. */
+  status_reasons: string[];
+};

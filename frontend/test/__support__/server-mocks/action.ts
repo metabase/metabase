@@ -4,6 +4,7 @@ import type {
   CardId,
   DashCardId,
   DashboardId,
+  DataActionListItem,
   GetPublicAction,
   HttpAction,
   ParametersForActionExecution,
@@ -14,6 +15,7 @@ import {
   createMockImplicitQueryAction,
   createMockQueryAction,
 } from "metabase-types/api/mocks";
+import { isHttpAction } from "metabase-types/guards";
 
 export function setupActionEndpoints(action: WritebackAction) {
   const getName = `action-${action.id}-get`;
@@ -53,12 +55,17 @@ export function setupActionByEntityIdEndpoint(action: WritebackAction) {
   fetchMock.get(`path:/api/action/${action.entity_id}`, action);
 }
 
-export function setupActionsEndpoints(actions: WritebackAction[]) {
+/** The list answers every action it's given, HTTP actions included, as `include-http` makes it for a superuser. */
+export function setupActionsEndpoints(actions: DataActionListItem[]) {
   fetchMock.get("path:/api/action", actions);
 
   setupActionPostEndpoint();
 
-  actions.forEach((action) => setupActionEndpoints(action));
+  actions.forEach((action) => {
+    if (!isHttpAction(action)) {
+      setupActionEndpoints(action);
+    }
+  });
 }
 
 /**

@@ -13,7 +13,7 @@ type RouteActionResult<A> = {
 };
 
 /** The action of the `:actionId` route segment, of any type. */
-function useRouteDataStudioAction(): RouteActionResult<DataStudioAction> {
+export function useRouteDataStudioAction(): RouteActionResult<DataStudioAction> {
   const params = useParams<{ actionId: string }>();
   const actionId = Urls.extractEntityId(params.actionId);
   const {

@@ -2,8 +2,8 @@ import { useMemo } from "react";
 
 import {
   skipToken,
-  useListActionsQuery,
   useListCollectionsQuery,
+  useListDataActionsQuery,
 } from "metabase/api";
 import { isRootCollection } from "metabase/common/collections/utils";
 import type { TreeItem } from "metabase/data-studio/common/types";
@@ -27,7 +27,7 @@ export function useBuildActionTree({
     data: actions,
     isLoading: isLoadingActions,
     error: actionsError,
-  } = useListActionsQuery({ archived });
+  } = useListDataActionsQuery({ archived });
   const {
     data: collections,
     isLoading: isLoadingCollections,

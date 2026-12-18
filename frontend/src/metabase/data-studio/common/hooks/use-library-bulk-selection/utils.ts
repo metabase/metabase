@@ -99,7 +99,7 @@ export function isSectionRoot(item: TreeItem): boolean {
 }
 
 export function isSelectableItem(item: TreeItem): boolean {
-  if (getItemSection(item) === null) {
+  if (item.isLocked === true || getItemSection(item) === null) {
     return false;
   }
   if (item.model === "collection") {
