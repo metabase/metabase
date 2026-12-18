@@ -6,6 +6,7 @@
    [metabase.mcp.core :as mcp]
    [metabase.oauth-server.db :as oauth-server.db]
    [metabase.oauth-server.last-use]
+   [metabase.oauth-server.models.oauth-client]
    [metabase.oauth-server.scopes :as scopes]
    [metabase.oauth-server.settings :as oauth-settings]
    [metabase.oauth-server.store :as store]
@@ -19,12 +20,17 @@
 
 (set! *warn-on-reflection* true)
 
-(comment metabase.oauth-server.last-use/keep-me)
+(comment metabase.oauth-server.last-use/keep-me
+         metabase.oauth-server.models.oauth-client/keep-me)
 
 (p/import-vars
  [metabase.oauth-server.last-use
   clear-client-use-cache!
   set-client-last-used-at-if-due!])
+
+(p/import-vars
+ [metabase.oauth-server.models.oauth-client
+  revoke-clients!])
 
 (def full-access-scope
   "The OAuth scope string that grants a bearer token full, user-equivalent access to the
@@ -67,9 +73,19 @@
                             (comp (remove (set scopes)) (distinct))
                             (cond-> mcp-scopes registration-enabled? (concat ceiling)))))))
 
+(defn- wrap-client-reads
+  [client-store f]
+  (reify oidc.proto/ClientStore
+    (get-client [_ client-id]
+      (f (oidc.proto/get-client client-store client-id)))
+    (register-client [_ client-config]
+      (oidc.proto/register-client client-store client-config))
+    (update-client [_ client-id updated-config]
+      (oidc.proto/update-client client-store client-id updated-config))))
+
 (defn- with-default-grant-ceiling
-  "Wrap `client-store` so that reading a client applies [[widen-to-grant-ceiling]] with the MCP surface's scopes,
-   [[supported-scopes]], and the dynamic-registration setting. Writes pass through unchanged."
+  "`client-store` with [[widen-to-grant-ceiling]] applied to every client it reads, using the MCP surface's scopes,
+   [[supported-scopes]], and the dynamic-registration setting."
   [client-store]
   ;; A registration `scope` can only widen what a client may later request, never narrow it: MCP clients register with
   ;; the narrow scope they start from and then step up on the same `client_id`, which a per-client snapshot would
@@ -83,16 +99,18 @@
   ;; only when another surface advertises one.
   ;;
   ;; The MCP kill switch stops the MCP part of the widening: with MCP off, no surface serves those scopes.
-  (reify oidc.proto/ClientStore
-    (get-client [_ client-id]
-      (widen-to-grant-ceiling (oidc.proto/get-client client-store client-id)
-                              (oauth-settings/oauth-server-dynamic-registration-enabled)
-                              (when (mcp/mcp-enabled?) (mcp/v2-scopes))
-                              (supported-scopes)))
-    (register-client [_ client-config]
-      (oidc.proto/register-client client-store client-config))
-    (update-client [_ client-id updated-config]
-      (oidc.proto/update-client client-store client-id updated-config))))
+  (wrap-client-reads client-store
+                     (fn [client]
+                       (widen-to-grant-ceiling client
+                                               (oauth-settings/oauth-server-dynamic-registration-enabled)
+                                               (when (mcp/mcp-enabled?) (mcp/v2-scopes))
+                                               (supported-scopes)))))
+
+(defn- without-revoked-clients
+  [client-store]
+  ;; The library has no notion of a revoked client but refuses one it cannot read, so hiding the row is what fails
+  ;; `/oauth/authorize`, the token exchange, a refresh, and the RFC 7592 read.
+  (wrap-client-reads client-store #(when-not (:revoked-at %) %)))
 
 (def ^:private scheme-default-port
   {"http" 80, "https" 443})
@@ -164,7 +182,7 @@
      :access-token-ttl-seconds       (oauth-settings/oauth-server-access-token-ttl)
      :authorization-code-ttl-seconds (oauth-settings/oauth-server-authorization-code-ttl)
      :refresh-token-ttl-seconds      (oauth-settings/oauth-server-refresh-token-ttl)
-     :client-store                   (with-default-grant-ceiling (store/create-client-store))
+     :client-store                   (with-default-grant-ceiling (without-revoked-clients (store/create-client-store)))
      :code-store                     (store/create-authorization-code-store)
      :token-store                    (store/create-token-store)
      ;; OIDC provider requires a vector.
@@ -202,8 +220,8 @@
 (defn resolve-access-token
   "Validate an OAuth bearer access token string against the token store. Returns
    `{:user-id <int> :scopes <set-of-strings> :client-id <string>}` on success, or nil on failure (unknown,
-   expired, or revoked token, a token with no associated user, or a token whose user has since
-   been deactivated).
+   expired, or revoked token, a token whose issuing client is gone or revoked, a token with no
+   associated user, or a token whose user has since been deactivated).
 
    The `is_active` gate here is defense in depth, not the primary control: deactivating a user through
    the model publishes `:event/user-update`, and `metabase.oauth-server.events.revoke-on-deactivation` then
@@ -223,8 +241,8 @@
         (let [expiry (:expiry token-data)]
           (when (and (or (nil? expiry)
                          (t/after? (t/instant expiry) (t/instant)))
-                     ;; Fail closed if the issuing client is gone (SEC-863).
-                     (oauth-server.db/oauth-client-exists? (:client-id token-data)))
+                     ;; Fail closed if the issuing client is gone or revoked.
+                     (oauth-server.db/active-oauth-client-exists? (:client-id token-data)))
             (when-let [user-id (some-> (:user-id token-data) parse-long)]
               (when (oauth-server.db/active-user-exists? user-id)
                 {:user-id   user-id

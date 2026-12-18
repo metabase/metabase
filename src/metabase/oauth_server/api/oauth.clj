@@ -479,6 +479,11 @@
         :else
         "invalid_request")))
 
+(def ^:private client-authentication-failures
+  "The messages of the exceptions oidc-provider throws, with no code, for a client that is unknown or whose secret is
+  wrong."
+  #{"Unknown client" "Invalid client credentials"})
+
 (defn- error-description
   "The `error_description` for an exception's ex-data: the one it carries, else `fallback`."
   [data fallback]
@@ -558,7 +563,9 @@
   [e]
   (log/warnf "OAuth token request failed: %s" (ex-message e))
   (let [data  (ex-data e)
-        error (token-error-code data)]
+        error (if (contains? client-authentication-failures (ex-message e))
+                "invalid_client"
+                (token-error-code data))]
     {:status  (if (= error "invalid_client") 401 400)
      :headers {"Content-Type"  "application/json"
                "Cache-Control" "no-store"
@@ -934,7 +941,8 @@
         (token-error-response e)))))
 
 (api.macros/defendpoint :post "/revoke"
-  :- [:map [:status [:enum 200 404]]]
+  ;; 400 and 401 are oidc-provider's answers to a malformed request and to a client that does not authenticate
+  :- [:map [:status [:enum 200 400 401 404]]]
   "Handles the token revocation endpoint (POST /oauth/revoke) per RFC 7009."
   [_route-params
    _query-params

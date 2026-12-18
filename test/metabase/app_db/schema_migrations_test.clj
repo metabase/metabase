@@ -6589,3 +6589,34 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
+
+(deftest oauth-client-revocation-rollback-deletes-revoked-clients-test
+  (testing "rolling back the revocation columns deletes the revoked clients, which the previous version would serve"
+    (impl/test-migrations ["f7ginv" "l4s8vk"] [migrate!]
+      (let [client!  (fn [client-id]
+                       (t2/insert-returning-pk! :oauth_client {:client_id         client-id
+                                                               :redirect_uris     "[]"
+                                                               :grant_types       "[]"
+                                                               :response_types    "[]"
+                                                               :scopes            "[]"
+                                                               :registration_type "dynamic"
+                                                               :created_at        [:now]
+                                                               :updated_at        [:now]}))
+            active   (client! "active-client")
+            revoked  (client! "revoked-client")
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (t2/update! :oauth_client {:id revoked} {:revoked_at [:now]})
+        (let [event (t2/insert-returning-pk! :oauth_client_event {:oauth_client_id revoked
+                                                                  :event_type      "revoked"
+                                                                  :created_at      [:now]})]
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (testing "the active client is kept, without the column"
+            (is (= [active] (t2/select-fn-vec :id :oauth_client :client_id [:in ["active-client" "revoked-client"]])))
+            (is (not (contains? (t2/select-one :oauth_client :id active) :revoked_at))))
+          (testing "the revoked client's event stays, detached from it"
+            (is (=? {:oauth_client_id nil} (t2/select-one :oauth_client_event :id event)))))))))
