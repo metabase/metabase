@@ -170,6 +170,38 @@
                               last
                               :fields))))))
 
+(deftest ^:parallel expression-named-like-source-column-test
+  (let [venues (lib/query meta/metadata-provider (meta/table-metadata :venues))
+        nested (lib/append-stage venues)]
+    (doseq [[stage-description query price] [["first stage" venues (meta/field-metadata :venues :price)]
+                                             ["later stage" nested (lib.tu.notebook/find-col-with-spec
+                                                                    nested (lib/visible-columns nested)
+                                                                    {} {:name "PRICE"})]]]
+      (testing (str "an expression named like a source column is selected, " stage-description)
+        (is (=? [:expression {} "PRICE"]
+                (-> (lib/expression query "PRICE" (lib/+ price 100))
+                    add-implicit-clauses
+                    :stages
+                    last
+                    :fields
+                    last)))))))
+
+(deftest expression-named-like-source-column-e2e-test
+  (let [mp     (mt/metadata-provider)
+        venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        price  (lib.metadata/field mp (mt/id :venues :price))
+        query  (-> venues
+                   (lib/expression "PRICE" (lib/+ price 100))
+                   lib/append-stage)
+        price2 (m/find-first (comp #{"PRICE_2"} :lib/source-column-alias) (lib/visible-columns query))]
+    (testing "a later stage filters on the expression, not on the source column"
+      (is (= (mt/rows (qp/process-query (-> venues
+                                            (lib/filter (lib/> price 2))
+                                            (lib/aggregate (lib/count)))))
+             (mt/rows (qp/process-query (-> query
+                                            (lib/filter (lib/> price2 102))
+                                            (lib/aggregate (lib/count))))))))))
+
 (deftest ^:parallel joined-field-test
   (testing "When adding implicit `:fields` clauses, should include `join-alias` clauses for joined fields (#14745)"
     (doseq [field-ref (lib.tu.macros/$ids
