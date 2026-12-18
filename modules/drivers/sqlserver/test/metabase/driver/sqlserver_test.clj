@@ -2575,3 +2575,21 @@
                                                                    " WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE ?")
                                                               (str "%" suffix)])]
               (driver/drop-table! :sqlserver db-id (keyword "dbo" table-name)))))))))
+
+(deftest ^:synchronized create-schema-keeps-names-outside-the-code-page-test
+  (mt/test-driver :sqlserver
+    (testing "a schema whose name is outside the code page is made with that name"
+      (let [suffix    (subs (str (random-uuid)) 0 8)
+            schema    (str "日本" suffix)
+            conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+            ;; A name that lost its characters to `?` still ends with the ASCII suffix.
+            schemas   #(set (map :name (jdbc/query conn-spec ["SELECT name FROM sys.schemas WHERE name LIKE ?"
+                                                              (str "%" suffix)])))]
+        (try
+          (driver/create-schema-if-needed! :sqlserver conn-spec schema)
+          (testing "and a second call finds it"
+            (driver/create-schema-if-needed! :sqlserver conn-spec schema))
+          (is (= #{schema} (schemas)))
+          (finally
+            (doseq [s (schemas)]
+              (jdbc/execute! conn-spec [(str "DROP SCHEMA " (sql.u/quote-name :sqlserver :schema s))]))))))))

@@ -1402,9 +1402,11 @@
 
 (defmethod driver/create-schema-if-needed! :sqlserver
   [driver conn-spec schema]
-  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = %s) EXEC('CREATE SCHEMA %s;');"
-                      (sql.u/quote-literal schema :ansi)
-                      (sql.u/escape-sql (quote-schema schema) :ansi))]]]
+  ;; Without the N prefix, the name in the check loses each character that is not in the database's code page, never
+  ;; matches, and a second call fails because the schema exists.
+  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = %s) EXEC(%s);"
+                      (sql-string-literal schema)
+                      (sql-string-literal (str "CREATE SCHEMA " (quote-schema schema) ";")))]]]
     (driver/execute-raw-queries! driver conn-spec sql)))
 
 (defmethod driver/rename-table! :sqlserver
