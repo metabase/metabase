@@ -69,15 +69,16 @@
                                        :allowed_hosts ["https://api.example.com"] :resource_collection_id coll-id}]
       (export! dump-dir)
       (testing "the manifest is a serdes YAML in the app's directory, keyed like a hand-written data_app.yaml"
-        (is (= {:serdes/meta   [{:model "DataApp"}]
-                :entity_id     (:entity_id app)
-                :slug          "sales-ops"
-                :name          "Sales Ops"
-                :description   "Pipeline health"
-                :version       1
-                :path          "dist/index.js"
-                :allowed_hosts ["https://api.example.com"]
-                :collection    (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app))}
+        (is (= {:serdes/meta     [{:model "DataApp"}]
+                :entity_id       (:entity_id app)
+                :slug            "sales-ops"
+                :name            "Sales Ops"
+                :description     "Pipeline health"
+                :version         1
+                :path            "dist/index.js"
+                :allowed_hosts   ["https://api.example.com"]
+                :allowed_actions []
+                :collection      (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app))}
                (dissoc (yaml/from-file (io/file dump-dir "data_apps" "sales-ops" "data_app.yaml"))
                        :created_at))))
       (testing "the bundle is a plain file at its path next to the manifest"
@@ -195,13 +196,10 @@
       (testing "a bundle path leaving the app's directory is never read"
         (ts/with-random-dump-dir [dump-dir "data-app-traversal-"]
           (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "x" :path "../../secret.js") {})
-          (is (= "Invalid resource file path: ../../secret.js"
-                 (try
-                   (ee.serialization/ingest-many (ee.serialization/ingest-yaml dump-dir)
-                                                 [[:model/DataApp "pZrj7PDuz3vSWYYi0QFhd"]])
-                   nil
-                   (catch clojure.lang.ExceptionInfo e
-                     (ex-message (ex-cause e))))))))
+          (let [ingestion (ee.serialization/ingest-yaml dump-dir)]
+            (is (= [] (ee.serialization/ingest-list ingestion)))
+            (is (= ["Invalid resource file path: ../../secret.js"]
+                   (map (comp ex-message ex-cause) (ee.serialization/ingest-errors ingestion)))))))
       (is (not (t2/exists? :model/DataApp))))))
 
 (deftest import-clears-an-omitted-description-test

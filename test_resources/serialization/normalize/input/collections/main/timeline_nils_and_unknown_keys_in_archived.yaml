@@ -1,0 +1,8 @@
+archived: null
+archived_directly: null
+creator_id: user@example.com
+default: null
+entity_id: denormalized_00000024
+name: Timeline archived
+serdes/meta:
+- model: Timeline

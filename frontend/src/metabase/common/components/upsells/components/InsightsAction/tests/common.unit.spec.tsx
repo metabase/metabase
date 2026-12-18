@@ -18,6 +18,23 @@ describe("InsightsAction (OSS)", () => {
     ).toBeInTheDocument();
   });
 
+  it("sends the usage analytics campaign and the sidesheet location to the store", async () => {
+    const mockWindowOpen = jest
+      .spyOn(window, "open")
+      .mockImplementation(() => null);
+    await setup({ isForADashboard: true, isUserAdmin: true });
+
+    await userEvent.click(screen.getByRole("button", { name: "Insights" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Try for free" }),
+    );
+
+    const url = new URL(String(mockWindowOpen.mock.lastCall?.[0]));
+    mockWindowOpen.mockRestore();
+    expect(url.searchParams.get("utm_campaign")).toBe("usage_analytics");
+    expect(url.searchParams.get("utm_content")).toBe("dashboard-sidesheet");
+  });
+
   it("renders nothing for non-admins", async () => {
     await setup({ isForADashboard: true, isUserAdmin: false });
 

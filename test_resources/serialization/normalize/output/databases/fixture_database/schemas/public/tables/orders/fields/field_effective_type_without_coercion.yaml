@@ -1,0 +1,14 @@
+name: FIELD_EFFECTIVE_TYPE_WITHOUT_COERCION
+display_name: Field Effective Type Without Coercion
+visibility_type: normal
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: INTEGER
+base_type: type/Integer
+effective_type: type/Integer
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

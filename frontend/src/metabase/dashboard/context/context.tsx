@@ -121,7 +121,6 @@ export type DashboardContextReturned = DashboardContextOwnResult &
   Required<DashboardControls> &
   DashboardContextErrorState &
   DashboardFullscreenControls & {
-    fullscreenRef: ReturnType<typeof useDashboardFullscreen>["ref"];
     onChangeLocation: NavigateFunction;
   } & DashboardRefreshPeriodControls &
   EmbedThemeControls;
@@ -223,11 +222,7 @@ const DashboardContextProviderInner = forwardRef(
     const { onRefreshPeriodChange, refreshPeriod, setRefreshElapsedHook } =
       useDashboardRefreshPeriod({ onRefresh: refreshDashboardCardData });
 
-    const {
-      isFullscreen,
-      onFullscreenChange,
-      ref: fullscreenRef,
-    } = useDashboardFullscreen();
+    const { isFullscreen, onFullscreenChange } = useDashboardFullscreen();
 
     const handleError = useCallback(
       (error: unknown) => {
@@ -461,7 +456,6 @@ const DashboardContextProviderInner = forwardRef(
 
           isFullscreen,
           onFullscreenChange,
-          fullscreenRef,
           refreshPeriod,
           setRefreshElapsedHook,
           onRefreshPeriodChange,
