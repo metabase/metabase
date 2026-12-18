@@ -651,3 +651,29 @@
       (testing "a viewer reads only the app's navigational fields"
         (group-access/add-groups! app [(:id (perms/all-users-group))])
         (is (not (contains? (mt/user-http-request :rasta :get 200 (data-apps.tu/app-url app)) :allowed_actions)))))))
+
+(deftest generate-http-list-parameters-test
+  (mt/with-premium-features #{:data-apps}
+    (testing "a list parameter is declared with the type of its items, and an enum's values, but not their limits"
+      (is (str/includes?
+           (mt/user-http-request :crowberto :post 200 "ee/apps/generate/actions"
+                                 {:actions [{:name        "tagDeals"
+                                             :entity_id   "tagDeals0000000000001"
+                                             :type        "http_action"
+                                             :http_action {:service    "crmservicehttpaction1"
+                                                           :parameters [{:slug "ids" :type "list" :required true
+                                                                         :items {:type "integer" :min 1}}
+                                                                        {:slug "kinds" :type "list"
+                                                                         :items {:type "enum" :values ["bug" "task"]}}]
+                                                           :request    {:method "POST" :path "/tags"}}}]})
+           (str "  parameters: {\n"
+                "    \"ids\": {\n"
+                "      type: \"list\",\n"
+                "      required: true,\n"
+                "      items: { type: \"integer\" },\n"
+                "    },\n"
+                "    \"kinds\": {\n"
+                "      type: \"list\",\n"
+                "      items: { type: \"enum\", values: [\"bug\",\"task\"] },\n"
+                "    },\n"
+                "  },\n"))))))

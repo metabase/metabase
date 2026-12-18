@@ -17,8 +17,8 @@
 
 (deftest ^:parallel builtin-services-valid-test
   (let [services (builtin-services/all)]
-    (testing "Metabase ships the Slack services, each keyed by its file's name"
-      (is (= #{"slack" "slack_webhook"} (set (map :builtin services)))))
+    (testing "Metabase ships the Slack and Linear services, each keyed by its file's name"
+      (is (= #{"linear" "slack" "slack_webhook"} (set (map :builtin services)))))
     (doseq [{:keys [builtin] :as service} services]
       (testing (str builtin " is a valid service file, whose definition has no problems")
         (is (nil? (me/humanize (mr/explain ::http-request.schema/external-service (dissoc service :builtin)))))
