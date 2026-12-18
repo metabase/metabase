@@ -3,7 +3,11 @@ import type { CollectionId } from "metabase-types/api";
 
 import S from "./CollectionContent.module.css";
 import { CollectionContentSample } from "./CollectionContentSample";
-import { useCollectionHeaderSketch, useCollectionItemSketches } from "./hooks";
+import {
+  useCollectionHeaderSketch,
+  useCollectionItemSketches,
+  usePinnedItemSketches,
+} from "./hooks";
 
 type CollectionContentSkeletonProps = {
   /** The collection that is loading, when it's known which one it is. */
@@ -18,12 +22,14 @@ export const CollectionContentSkeleton = ({
   collectionId,
 }: CollectionContentSkeletonProps) => {
   const { headerSketch } = useCollectionHeaderSketch(collectionId);
+  const { pinnedSketches } = usePinnedItemSketches(collectionId);
   const { itemSketches } = useCollectionItemSketches(collectionId);
 
   return (
     <MeasuredSkeleton className={S.fullHeight}>
       <CollectionContentSample
         headerSketch={headerSketch}
+        pinnedSketches={pinnedSketches}
         itemSketches={itemSketches}
       />
     </MeasuredSkeleton>

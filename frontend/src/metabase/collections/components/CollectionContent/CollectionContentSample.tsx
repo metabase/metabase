@@ -1,6 +1,7 @@
 import { t } from "ttag";
 import _ from "underscore";
 
+import { PinnedItemsSample } from "metabase/collections/components/PinnedItemsGrid/PinnedItemsSample";
 import { EditableDescription } from "metabase/common/components/EditableDescription";
 import { ItemsTable } from "metabase/common/components/ItemsTable";
 import { getVisibleColumnsMap } from "metabase/common/components/ItemsTable/utils";
@@ -40,16 +41,20 @@ const SAMPLE_VISIBLE_COLUMNS_MAP = getVisibleColumnsMap(
 type CollectionContentSampleProps = {
   /** The header as last seen. A typical one is drawn without it. */
   headerSketch: CollectionHeaderSketch | undefined;
+  /** The pinned items as last seen. None are drawn without them. */
+  pinnedSketches: CollectionItemSketch[] | undefined;
   /** The items as last seen. Typical ones are drawn without them. */
   itemSketches: CollectionItemSketch[] | undefined;
 };
 
 /**
- * The collection page's header and items table, rendered from sketches or
- * sample data alone, for a measured skeleton to stand in for the page with.
+ * The collection page's header, pinned items and items table, rendered from
+ * sketches or sample data alone, for a measured skeleton to stand in for the
+ * page with.
  */
 export const CollectionContentSample = ({
   headerSketch,
+  pinnedSketches,
   itemSketches,
 }: CollectionContentSampleProps) => {
   const collection = {
@@ -76,7 +81,11 @@ export const CollectionContentSample = ({
             ))}
           </Flex>
         </Flex>
-        <Box h={rem(16)} />
+        {pinnedSketches && pinnedSketches.length > 0 ? (
+          <PinnedItemsSample pinnedSketches={pinnedSketches} />
+        ) : (
+          <Box h={rem(16)} />
+        )}
         <ItemsTable
           items={getCollectionSampleItems(itemSketches)}
           collection={collection}

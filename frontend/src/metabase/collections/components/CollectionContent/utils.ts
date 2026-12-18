@@ -12,6 +12,8 @@ import {
 import { ALL_MODELS, COLLECTION_PAGE_SIZE } from "./constants";
 import type { CollectionHeaderSketch, CollectionItemSketch } from "./types";
 
+const MAX_DESCRIPTION_LENGTH = 160;
+
 type CollectionItemsScopeOptions = {
   models?: CollectionItemModel[];
   showDashboardQuestions?: boolean;
@@ -60,6 +62,10 @@ export function toCollectionItemSketches(
       model: item.model,
       display: isCardDisplayType(item.display) ? item.display : undefined,
       name: toSkeletonFiller(item.name),
+      // Pinned cards show at most a line or two of it
+      description: item.description
+        ? toSkeletonFiller(item.description.slice(0, MAX_DESCRIPTION_LENGTH))
+        : undefined,
       editorName: lastEditInfo
         ? toSkeletonFiller(getUserName(lastEditInfo) ?? "")
         : undefined,
@@ -67,9 +73,12 @@ export function toCollectionItemSketches(
   });
 }
 
+type SampleItemSketch = Omit<CollectionItemSketch, "description"> &
+  Partial<Pick<CollectionItemSketch, "description">>;
+
 // Typical names, so the skeleton of a collection never seen before has
 // realistic line lengths
-const SAMPLE_ITEM_SKETCHES: CollectionItemSketch[] = [
+const SAMPLE_ITEM_SKETCHES: SampleItemSketch[] = [
   {
     model: "card",
     display: "bar",
@@ -131,24 +140,26 @@ const SAMPLE_TIMESTAMP = "2026-11-18T15:24:00Z";
  * negative, so none is mistaken for a real item.
  */
 export function getCollectionSampleItems(
-  itemSketches: CollectionItemSketch[] = SAMPLE_ITEM_SKETCHES,
+  itemSketches: SampleItemSketch[] = SAMPLE_ITEM_SKETCHES,
 ): CollectionItem[] {
-  return itemSketches.map(({ model, display, name, editorName }, index) => ({
-    id: -(index + 1),
-    model,
-    display,
-    name,
-    description: null,
-    "last-edit-info":
-      editorName === undefined
-        ? undefined
-        : {
-            id: SAMPLE_EDITOR_ID,
-            email: "",
-            // The whole name: only its length matters to a skeleton
-            first_name: editorName,
-            last_name: null,
-            timestamp: SAMPLE_TIMESTAMP,
-          },
-  }));
+  return itemSketches.map(
+    ({ model, display, name, editorName, description }, index) => ({
+      id: -(index + 1),
+      model,
+      display,
+      name,
+      description: description ?? null,
+      "last-edit-info":
+        editorName === undefined
+          ? undefined
+          : {
+              id: SAMPLE_EDITOR_ID,
+              email: "",
+              // The whole name: only its length matters to a skeleton
+              first_name: editorName,
+              last_name: null,
+              timestamp: SAMPLE_TIMESTAMP,
+            },
+    }),
+  );
 }

@@ -31,6 +31,12 @@ const COLLECTION_ITEMS_MEMORY: SkeletonMemoryStore<CollectionItemSketch[]> = {
   schema: COLLECTION_ITEM_SKETCHES_SCHEMA,
 };
 
+const COLLECTION_PINNED_MEMORY: SkeletonMemoryStore<CollectionItemSketch[]> = {
+  name: "collection-pinned-items",
+  maxEntries: MAX_REMEMBERED_COLLECTIONS,
+  schema: COLLECTION_ITEM_SKETCHES_SCHEMA,
+};
+
 type UseCollectionHeaderSketchResult = {
   /** The header as this user last saw it, if they have seen it. */
   headerSketch: CollectionHeaderSketch | undefined;
@@ -84,4 +90,31 @@ export function useCollectionItemSketches(
   );
 
   return { itemSketches: remembered, rememberItems };
+}
+
+type UsePinnedItemSketchesResult = {
+  /** The collection's pinned items as this user last saw them, if they have. */
+  pinnedSketches: CollectionItemSketch[] | undefined;
+  /** Remembers the pinned items for the next visit. Only their layout is kept. */
+  rememberPinned: (items: CollectionItem[]) => void;
+};
+
+/**
+ * Lets a skeleton of the collection's pinned items draw the cards as they last
+ * looked.
+ */
+export function usePinnedItemSketches(
+  collectionId: CollectionId | undefined,
+): UsePinnedItemSketchesResult {
+  const { remembered, remember } = useSkeletonMemory(
+    COLLECTION_PINNED_MEMORY,
+    collectionId,
+  );
+
+  const rememberPinned = useCallback(
+    (items: CollectionItem[]) => remember(toCollectionItemSketches(items)),
+    [remember],
+  );
+
+  return { pinnedSketches: remembered, rememberPinned };
 }

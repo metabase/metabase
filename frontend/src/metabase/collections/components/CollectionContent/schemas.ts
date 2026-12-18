@@ -27,6 +27,8 @@ const COLLECTION_ITEM_SKETCH_SCHEMA = Yup.object({
   name: Yup.string().defined(),
   /** The name shown for whoever last edited the item. */
   editorName: Yup.string(),
+  /** Filler for the start of the item's description, which pinned cards show. */
+  description: Yup.string(),
 });
 
 /**
