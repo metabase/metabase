@@ -19,6 +19,7 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import { newDataStudioAction, viewDatabases } from "metabase/urls";
 import type {
   Database,
   EnterpriseSettings,
@@ -38,7 +39,7 @@ type SetupOpts = {
   databases?: Database[];
   actions?: WritebackAction[];
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 };
 
 const ACTIONS_DATABASE = createMockDatabase({
@@ -66,8 +67,8 @@ function setup({
 
   const state = createMockState({
     settings: mockSettings({
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
       "token-features": createMockTokenFeatures({
         remote_sync: remoteSyncType != null,
       }),
@@ -106,6 +107,35 @@ describe("ActionListPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows an empty state with a link to a new action in place of the table when there are no actions", async () => {
+    setup({});
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No actions yet")).toBeInTheDocument();
+    expect(
+      within(emptyState).getByText("Queries that change data"),
+    ).toBeInTheDocument();
+    expect(
+      within(emptyState).getByRole("link", { name: "New action" }),
+    ).toHaveAttribute("href", newDataStudioAction());
+    expect(
+      screen.queryByRole("columnheader", { name: "Name" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Select all" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer anything from the empty state in remote sync read-only mode", async () => {
+    setup({ remoteSyncType: "read-only" });
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(
+      within(emptyState).getByText("Queries that change data"),
+    ).toBeInTheDocument();
+    expect(within(emptyState).queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("offers new actions and collections with native write on an actions-enabled database", async () => {
     setup({});
 
@@ -130,18 +160,22 @@ describe("ActionListPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not offer non-admins to create anything", async () => {
+  it("tells non-admins that only admins can create actions, and offers them nothing", async () => {
     setup({ isAdmin: false });
 
+    const emptyState = await screen.findByTestId("entity-empty-state");
     expect(
-      await screen.findByText("Queries that change data"),
+      within(emptyState).getByText(
+        "Actions are queries that change data. Only admins can create them.",
+      ),
     ).toBeInTheDocument();
+    expect(within(emptyState).queryByRole("link")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /New/ }),
     ).not.toBeInTheDocument();
   });
 
-  it("does not offer to create anything without an actions-enabled database, but still links to the archive", async () => {
+  it("sends admins to the databases to turn on data actions without an actions-enabled database, and still links to the archive", async () => {
     setup({
       databases: [
         createMockDatabase({
@@ -151,9 +185,15 @@ describe("ActionListPage", () => {
       ],
     });
 
+    const emptyState = await screen.findByTestId("entity-empty-state");
     expect(
-      await screen.findByText("Queries that change data"),
+      within(emptyState).getByText(
+        "Actions are queries that change data. To create one, first turn on data actions for a database in its settings.",
+      ),
     ).toBeInTheDocument();
+    expect(
+      within(emptyState).getByRole("link", { name: "Go to databases" }),
+    ).toHaveAttribute("href", viewDatabases());
     expect(
       screen.queryByRole("button", { name: /New/ }),
     ).not.toBeInTheDocument();

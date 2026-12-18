@@ -1,4 +1,4 @@
-(ns metabase.product-feedback.db
+(ns ^{:instrument/args true} metabase.product-feedback.db
   "Application database queries for the product feedback module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
@@ -10,7 +10,7 @@
   2 months, with at least 10 Cards (2 native), and at least 1 Dashboard. When `only-superusers?` is true, only
   superusers are considered."
   [only-superusers? :- :boolean]
-  (let [created-after [:date-add :%now -2 :month]]
+  (let [created-after [:date-add [:now] -2 :month]]
     (t2/query {:select [[:u.email :email]
                         [:u.date_joined :created_at]
                         [:u.first_name :first_name]

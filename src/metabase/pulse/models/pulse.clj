@@ -61,6 +61,7 @@
 
 (doto :model/Pulse
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
@@ -94,6 +95,7 @@
 
 (t2/define-before-insert :model/Pulse
   [pulse]
+  (mdb/check-default-worktree (tru "Subscriptions and alerts can only be created in the default worktree."))
   (cond-> (new-pulse pulse)
     (:dashboard_id pulse) (assoc :collection_id (pulse.db/dashboard-collection-clause (:dashboard_id pulse)))))
 
@@ -333,7 +335,7 @@
    [:details        {:optional true} ::pulse.schema/pulse-channel.details]
    [:enabled        {:optional true} :boolean]
    [:pulse_id       {:optional true} ::lib.schema.id/pulse]
-   [:entity_id      {:optional true} [:maybe :string]]
+   [:entity_id      {:optional true} [:maybe ms/NanoIdString]]
    [:recipients     {:optional true} [:maybe [:sequential [:or RecipientInput :metabase.users.schema/user]]]]
    [:schedule_type  {:optional true} [:or :keyword :string]]
    [:schedule_day   {:optional true} [:maybe :string]]
@@ -458,16 +460,18 @@
 
 (def ^:private RetrievePulsesOpts
   [:map {:closed true}
-   [:archived?    {:optional true} [:maybe :boolean]]
-   [:dashboard-id {:optional true} [:maybe ms/PositiveInt]]
-   [:user-id      {:optional true} [:maybe ms/PositiveInt]]])
+   [:archived?       {:optional true} [:maybe :boolean]]
+   [:dashboard-id    {:optional true} [:maybe ms/PositiveInt]]
+   [:user-id         {:optional true} [:maybe ms/PositiveInt]]
+   ;; the pulse API does not ask for it: a recipient can see a subscription of a dashboard that they cannot read
+   [:dashboard-name? {:optional true} [:maybe :boolean]]])
 
 (mu/defn retrieve-pulses :- [:sequential (ms/InstanceOf :model/Pulse)]
   "Fetch all `Pulses`. When `user-id` is included, only fetches `Pulses` for which the provided user is the creator
-  or a recipient."
-  [{:keys [archived? dashboard-id user-id]
+  or a recipient. With `dashboard-name?`, each Pulse also has the `:dashboard_name` of its Dashboard."
+  [{:keys [archived? dashboard-id user-id dashboard-name?]
     :or   {archived? false}} :- RetrievePulsesOpts]
-  (->> (pulse.db/pulses archived? dashboard-id user-id)
+  (->> (pulse.db/pulses archived? dashboard-id user-id (boolean dashboard-name?))
        (mapv #(dissoc % :lower-name))
        hydrate-notifications
        (map notification->pulse)))
@@ -1084,10 +1088,6 @@
                          with-cards)]
     (into (replace-pulse-cards! changed (or existing {}))
           (replace-pulse-channels! (into {} (comp (filter #(contains? % :channels)) (map (juxt :id :channels))) rows)))))
-
-(defmethod collection/shift-positions-in-collection! :model/Pulse
-  [_model collection-id positions direction]
-  (pulse.db/shift-pulse-positions! collection-id positions direction))
 
 (defmethod collection/positioned-rows-in-collections :model/Pulse
   [_model collection-ids]

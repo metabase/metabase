@@ -774,7 +774,7 @@
                    :model/Database {tenant-b :id} {:name "Tenant B DB" :router_database_id router}]
       (let [b-orders (t2/insert-returning-pk! (t2/table-name :model/Table)
                                               {:db_id tenant-b :schema "public" :name "tenant_b_orders" :active true
-                                               :created_at :%now :updated_at :%now})]
+                                               :created_at [:now] :updated_at [:now]})]
         (mt/with-temp [:model/Field    _ {:table_id b-orders :name "secret_amount"
                                           :base_type :type/Float :position 0}
                        :model/Card     _ {:name "Tenant B Model" :type :model
@@ -977,6 +977,21 @@
             (is (= 3 (:total envelope)))
             (is (re-find #"continue with `offset: 2`\." line))
             (is (not (str/includes? line "narrow with \"search\"")))))))))
+
+(deftest list-tables-detailed-format-shows-hidden-tables-test
+  (testing "detailed list_tables with include_hidden tells hidden tables apart"
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table    _ {:db_id db-id :schema "public" :name "shown" :data_layer :internal}
+                   :model/Table    _ {:db_id db-id :schema "public" :name "concealed" :data_layer :hidden}]
+      (mt/with-full-data-perms-for-all-users!
+        (mt/with-test-user :rasta
+          (let [[envelope] (call! {:action          "list_tables" :database_id db-id :schema "public"
+                                   :include_hidden  true          :response_format "detailed"})]
+            (is (= {"shown" "internal" "concealed" "hidden"}
+                   (into {} (map (juxt :name :data_layer)) (:data envelope))))))))
+    (testing "catalog names data_layer, not removed visibility_type"
+      (is (some #{"data_layer"} (projections/catalog :table)))
+      (is (not-any? #{"visibility_type"} (projections/catalog :table))))))
 
 (deftest list-models-test
   (testing "GHY-4138: list_models returns the database's models and nothing else"

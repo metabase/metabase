@@ -103,7 +103,7 @@
   (assert user-id ":user-id (a superuser) is required")
   (let [ctx (fn [strategy] (merge {:archived? false} base-context
                                   {:search-string  nil ; set per query below
-                                   :vector-search-strategy strategy}))
+                                   :vector-search (assoc (:vector-search base-context) :strategy strategy)}))
         rows (vec
               (for [q     search-strings
                     :let  [gt        (with-results-limit! exhaustive-limit

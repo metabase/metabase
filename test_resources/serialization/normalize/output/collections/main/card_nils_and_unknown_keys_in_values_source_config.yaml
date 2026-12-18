@@ -1,0 +1,157 @@
+name: Card question
+description: text
+entity_id: denormalized_00000008
+creator_id: user@example.com
+display: table
+collection_id: collection_0000000000
+collection_position: 1
+database_id: Fixture Database
+embedding_params: {}
+made_public_by_id: user@example.com
+public_uuid: text
+parameters:
+- default:
+  - field
+  - date
+  display-name: text
+  filteringParameters:
+  - field
+  - date
+  hasVariableTemplateTagTarget: false
+  id: text
+  isMultiSelect: false
+  mappings:
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        case-sensitive: false
+        database-type: text
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        display-name: text
+        effective-type: type/DateTime
+        include-current: false
+        inherited-temporal-unit: day
+        join-alias: text
+        name: text
+        original-temporal-unit: day
+        source-field:
+        - Fixture Database
+        - text
+        - text
+        - text
+        source-field-join-alias: text
+        source-field-name: text
+        temporal-unit: day
+        lib/expression-name: text
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        lib/source-name: text
+  name: text
+  options:
+    case-sensitive: false
+    include-current: false
+  position: 0
+  required: false
+  sectionId: text
+  slug: text
+  target:
+  - variable
+  - - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  temporal_units:
+  - day
+  - day-of-month
+  - day-of-week
+  - day-of-year
+  - default
+  - hour
+  - hour-of-day
+  - millisecond
+  - minute
+  - minute-of-hour
+  - month
+  - month-of-year
+  - quarter
+  - quarter-of-year
+  - second
+  - second-of-minute
+  - week
+  - week-of-year
+  - year
+  - year-of-era
+  type: number
+  value:
+  - field
+  - date
+  values_query_type: none
+  values_source_config:
+    values:
+    - text
+    - - null
+    - - text
+      - text
+    - - field
+      - date
+  values_source_type: static-list
+parameter_mappings: []
+dataset_query: {}
+visualization_settings: {}
+serdes/meta:
+- model: Card
+curated_dimensions: []
+dashboard_id: dashboard_00000000000
+dimension_mappings: []
+dimensions:
+- default: false
+  default-temporal-unit: day
+  description: text
+  display-name: text
+  effective-type: type/DateTime
+  group:
+    display-name: text
+    id: text
+    type: connection
+  has-field-values: list
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+  sources:
+  - binning: null
+    field-id:
+    - Fixture Database
+    - null
+    - EVENTS
+    - PAYLOAD
+    - KIND
+    type: field
+  status: status/active
+  status-message: text
+  lib/source: source/card
+document_id: document_000000000000
+embedding_type: static-legacy
+type: question

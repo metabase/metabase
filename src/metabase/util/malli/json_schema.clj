@@ -334,7 +334,7 @@
               (seq descriptions) (assoc :description (str/join " " descriptions))))))
       schema))
 
-(defn- nullable
+(defn nullable
   "The JSON Schema accepting `null` or whatever JSON Schema `schema` accepts.
   Where `schema`, or its [[flatten-union]], has a `:type` and otherwise only [[type-array-keys]], returns it with
   `null` added to that type and to any `:enum`.
@@ -352,6 +352,25 @@
         (:enum flat) (update :enum #(vec (distinct (conj (vec %) nil)))))
       (cond-> {:anyOf [(dissoc schema :description) {:type "null"}]}
         (:description schema) (assoc :description (:description schema))))))
+
+(defn non-nullable
+  "The JSON Schema `schema` without the `null` that [[nullable]] adds.
+  Takes `null` out of a type array and `nil` out of its `:enum`, or unwraps `{:anyOf [X {:type \"null\"}]}` to X with
+  the description put back.
+  Returns any other schema unchanged.
+  A union that [[nullable]] flattened into a type array stays a type array rather than becoming an `anyOf` again."
+  [{:keys [type anyOf] :as schema}]
+  (cond
+    (and (sequential? type) (some #{"null"} type))
+    (let [type-names (vec (remove #{"null"} type))]
+      (cond-> (assoc schema :type (if (= 1 (count type-names)) (first type-names) type-names))
+        (:enum schema) (update :enum #(vec (remove nil? %)))))
+
+    (and (= 2 (count anyOf)) (= {:type "null"} (second anyOf)))
+    (merge (dissoc schema :anyOf) (first anyOf))
+
+    :else
+    schema))
 
 (defn- one-of-replacement
   "What replaces the `oneOf` `branches`.
@@ -522,8 +541,13 @@
              (mjs/select properties)))
      #(merge {::form (mc/form schema)} %))))
 
-(defn- walk [schema options]
-  (mc/walk schema walker options))
+(defn- walk
+  "Walk `schema` with [[walker]], without the children of one that spells its JSON Schema itself."
+  [schema options]
+  (let [schema (mc/schema schema options)]
+    (if (:json-schema (mc/properties schema))
+      (walker schema [] nil options)
+      (mc/walk schema walker options))))
 
 (mu/defn transform :- ::json-schema
   "Generate the JSON Schema of a Malli schema, with the definitions it refers to under `:definitions`."

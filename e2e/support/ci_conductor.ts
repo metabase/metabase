@@ -247,9 +247,11 @@ export function extractFailedTests(
     });
 
   if (tests.length === 0 && results?.error) {
+    const label = process.env.HOST_APP_LABEL?.trim();
     return [
       {
         name: spec?.name ?? "(spec failed to run)",
+        ...(label ? { path: label } : {}),
         file,
         attempts: [{ state: "failed" }],
         status: "failure",
@@ -334,7 +336,8 @@ export async function reportFailedTestsToConductor(
     // lockstep with the backend/frontend reporters; `retries` is the one e2e-only
     // field (Cypress has a retry ceiling; the JUnit producers don't).
     const body: FailedTestsBody & { retries: number | null } = {
-      repo_id: toNumber(REPO_ID),
+      // `||` so a blank REPO_ID (unset workflow var) still falls back.
+      repo_id: toNumber(REPO_ID || process.env.GITHUB_REPOSITORY_ID),
       run_id: toNumber(GITHUB_RUN_ID),
       attempt: toNumber(GITHUB_RUN_ATTEMPT),
       job_id: getJobId(),

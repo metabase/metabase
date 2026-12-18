@@ -1,4 +1,4 @@
-(ns metabase.login-history.db
+(ns ^{:instrument/args true} metabase.login-history.db
   "Application database queries for the login history module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -56,7 +56,7 @@
   (t2/count :model/LoginHistory
             {:where [:and
                      [:= :user_id user-id]
-                     [:> :timestamp [:date-add :%now (- window-hours) :hour]]
+                     [:> :timestamp [:date-add [:now] (- window-hours) :hour]]
                      [:not [:exists
                             ^:allow-subquery
                             {:select [1]

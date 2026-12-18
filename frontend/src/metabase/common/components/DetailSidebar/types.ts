@@ -32,3 +32,18 @@ export type SidebarNavButtonProps = {
   disabled: boolean;
   onClick: () => void;
 };
+
+export type DetailSidebarHeaderProps<TId> = {
+  prevId: TId | undefined;
+  nextId: TId | undefined;
+  previousLabel: string;
+  nextLabel: string;
+  detailPath: string;
+  onNavigate: (id: TId) => void;
+  onClose: () => void;
+};
+
+export type DetailSidebarTitleProps = {
+  typeLabel: string;
+  title: string;
+};

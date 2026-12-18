@@ -9,7 +9,7 @@ summary: Admins can create, update, and delete data in tables right in Metabase.
 
 Admins can enable editable tables in Metabase, which will allow admins to edit data in tables directly from Metabase.
 
-![Add option](./images/add-option.png)
+![Add option](https://cdn.metabase.com/docs/32ccf48f870b5703be68a3b917015c66383dc79f16f29c1af2aea07610ec02b3/add-option.png)
 
 ## Databases that support editable tables
 
@@ -42,19 +42,19 @@ To update or delete records in a table:
 2. In the Data section, click **Databases**.
 3. Hover over the table you want to edit and click the **Pencil** icon.
 
-   ![Edit table](./images/edit-table.png)
+   ![Edit table](https://cdn.metabase.com/docs/918166117365282f7bd488e503dc62bc5ee0b488f81bb9c67f79945439342dee/edit-table.png)
 
 4. Edit rows in the table just like you would in a spreadsheet.
 
 Depending on the data in the column, Metabase may show a list of values to choose from. If you need to add an option to that list, simply type out the option and add it (you may need to refresh the browser for the new option to show up in the list).
 
-![Add option](./images/add-option.png)
+![Add option](https://cdn.metabase.com/docs/32ccf48f870b5703be68a3b917015c66383dc79f16f29c1af2aea07610ec02b3/add-option.png)
 
 To remove an option from the list of values, you'll need to change any records with that value to a different value.
 
 ## Create a new record
 
-![Create new record](./images/create-new-record.png)
+![Create new record](https://cdn.metabase.com/docs/d5f8d8ca063098fbc6652c82307fab646c730d0e12cd82670289b4918f95f6cd/create-new-record.png)
 
 You can add a row to a table by clicking **+ New record** in the top right of the table. Fill out the fields. Metabase will respect field constraints, so if a field is required, Metabase will prevent you from saving the record until you fill in the required field.
 

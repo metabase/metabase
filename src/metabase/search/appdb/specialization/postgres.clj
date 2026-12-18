@@ -24,6 +24,9 @@
     "CREATE INDEX IF NOT EXISTS %s_model_archived_idx ON %s (model, archived)"
     "CREATE INDEX IF NOT EXISTS %s_archived_idx ON %s (archived)"]))
 
+(defmethod specialization/batch-delete! :postgres [table model ids]
+  (search.db/delete-index-batch! table model ids))
+
 (defmethod specialization/batch-upsert! :postgres [table entries]
   (search.db/postgres-batch-upsert! table entries))
 
@@ -79,7 +82,7 @@
 (def ^:private ts-rank-weights "{0, 0.2, 0.4, 1.0}")
 
 (defmethod specialization/text-score :postgres
-  []
+  [_search-ctx]
   ;; the weights are a `float4[]` literal; a `?` parameter leaves the `ts_rank` overload unresolvable
   [:ts_rank [:literal ts-rank-weights] :search_vector :query [:inline ts-rank-normalization]])
 

@@ -1,10 +1,10 @@
 (ns ^:mb/app-db-migrations-test metabase.app-db.snapshot-test
-  "Guards the checked-in app DB snapshots against drift.
+  "Guards the pinned app DB snapshots against drift.
 
   A snapshot stands in for every changeset up to its boundary, so it is only safe while loading it and migrating the
   rest produces the same DB as migrating the whole changelog from scratch.
   That is what these tests check, and it is what breaks if someone edits a changeset at or below the boundary without
-  regenerating the snapshot.
+  regenerating the snapshot (see [[metabase.app-db.snapshot-test-util.generate]]).
 
   The comparison always runs on H2, where a full replay takes seconds, so drift Liquibase cannot see, such as an edit
   to a custom migration's code, is caught on every backend run.
@@ -17,15 +17,19 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
+   [java-time.api :as t]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.snapshot-test-util :as snapshot]
    [metabase.app-db.test-util :as mdb.test-util]
+   [metabase.audit-app.task.partitions :as partitions]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.test :as mt]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -273,12 +277,25 @@
                                row))
                        rows))])))
 
+;; On Postgres, `v64.2026-07-25T00:39:56` names the first `query_execution` partition after the month after it runs, so
+;; a snapshot dumped in November holds `query_execution_2026_12` while a replay in December creates
+;; `query_execution_2027_01`. Neither is drift.
+(defn- undated-partition-names
+  "Map of each date-named `query_execution` partition in `table-names` to a name holding its position instead."
+  [table-names]
+  (into {}
+        (map-indexed (fn [i table] [table (str "query_execution_partition_" i)]))
+        (sort (filter #(re-matches #"(?i)query_execution_\d{4}_\d{2}" %) table-names))))
+
 (defn- fingerprint [^java.sql.Connection conn db-type]
-  {:schema    (schema-fingerprint conn db-type)
-   :views     (view-fingerprint conn db-type)
-   :database  (database-attributes conn db-type)
-   :changelog (changelog-fingerprint conn)
-   :data      (data-fingerprint conn db-type)})
+  (let [renames (undated-partition-names (table-names conn db-type))]
+    (walk/postwalk
+     #(if (string? %) (get renames % %) %)
+     {:schema    (schema-fingerprint conn db-type)
+      :views     (view-fingerprint conn db-type)
+      :database  (database-attributes conn db-type)
+      :changelog (changelog-fingerprint conn)
+      :data      (data-fingerprint conn db-type)})))
 
 (defn- timed
   "Run `thunk` and return how many milliseconds it took."
@@ -291,7 +308,7 @@
   "Log what the snapshot buys on this machine: the time to reach a fully migrated app DB by replaying the whole
   changelog, against the time to load the snapshot and replay only what it does not record.
   Neither includes fingerprinting."
-  [db-type full-ms snapshot-ms]
+  [db-type version full-ms snapshot-ms]
   ;; This is the same work [[metabase.test.initialize.db/init!]] does once per test JVM, so the difference is what
   ;; every backend job saves at startup. The log4j test config gives this namespace a console appender of its own, so
   ;; the line lands in the job output; everything else logged at INFO during a test run only reaches the JSON log.
@@ -300,7 +317,7 @@
                     "-- saves %dms (%.1fx)")
                (name db-type)
                full-ms
-               snapshot/snapshot-version
+               version
                snapshot-ms
                saved
                (if (pos? snapshot-ms)
@@ -309,48 +326,64 @@
 
 ;;; --------------------------------------------------- the tests ---------------------------------------------------
 
+(defn- is-pinned
+  "Fail unless SHA256SUMS pins the SQL of `version` and `flavor`. Without a pin, tests cannot fetch the snapshot and
+  would skip it."
+  [version flavor]
+  (is (some? (snapshot/pin version flavor))
+      (format "test_resources/app_db_snapshots/SHA256SUMS should pin %s, since its meta.edn has a :generated-at"
+              (snapshot/sql-path version flavor))))
+
+(deftest every-published-snapshot-is-pinned-test
+  (testing "SHA256SUMS pins every flavor of every published snapshot"
+    (is (seq snapshot/snapshot-versions))
+    (doseq [version snapshot/snapshot-versions
+            flavor  (sort snapshot/flavors)]
+      (is-pinned version flavor))))
+
 (deftest snapshot-loads-cleanly-test
-  (testing "the checked-in snapshot loads into an empty app DB and leaves the changelog where its metadata says"
+  (testing "the pinned snapshot loads into an empty app DB and leaves the changelog where its metadata says"
     (mt/test-drivers #{:h2 :mysql :postgres}
-      (let [driver driver/*driver*]
-        (impl/with-temp-empty-app-db [conn driver]
-          (let [flavor    (snapshot/flavor conn driver)
-                loadable? (snapshot/loadable? conn driver)]
-            (is loadable? (format "a snapshot should be checked in for %s" flavor))
-            (when loadable?
-              (snapshot/load-snapshot! conn driver)
-              (let [changesets (snapshot/changesets conn)
-                    through    (snapshot/through-changeset-id)
-                    boundary   (u/index-of (comp #{through} first) changesets)
-                    recorded   (recorded-changesets conn)]
-                (is (some? boundary)
-                    "the snapshot's boundary changeset should still exist in the changelog")
-                (is (some (comp #{through} first) recorded)
-                    "the snapshot should record its boundary changeset")
-                (is (empty? (remove (set changesets) recorded))
-                    "every changeset the snapshot records should still be in the changelog")
-                (is (= :valid (liquibase/with-liquibase [lb conn]
-                                (.validate lb)
-                                :valid))
-                    "Liquibase should accept the checksums the snapshot records")
-                ;; not a failure: these run after the snapshot loads, so tests stay correct, and they cost the same with
-                ;; or without it. Regenerating would load them too.
-                (when-let [missing (when boundary
-                                     (seq (remove recorded (take (inc boundary) changesets))))]
-                  (log/infof (str "app DB snapshot %s [%s] predates %d changesets before its boundary, "
-                                  "which run after it loads: %s")
-                             snapshot/snapshot-version flavor (count missing)
-                             (str/join ", " (map first missing))))))))))))
+      (doseq [version snapshot/snapshot-versions
+              :let    [driver driver/*driver*]]
+        (testing version
+          (impl/with-temp-empty-app-db [conn driver]
+            (let [flavor (snapshot/flavor conn driver)]
+              (is-pinned version flavor)
+              (when (snapshot/loadable? conn driver version)
+                (snapshot/load-snapshot! conn driver version)
+                (let [changesets (snapshot/changesets conn)
+                      through    (snapshot/through-changeset-id version)
+                      boundary   (u/index-of (comp #{through} first) changesets)
+                      recorded   (recorded-changesets conn)]
+                  (is (some? boundary)
+                      "the snapshot's boundary changeset should still exist in the changelog")
+                  (is (some (comp #{through} first) recorded)
+                      "the snapshot should record its boundary changeset")
+                  (is (empty? (remove (set changesets) recorded))
+                      "every changeset the snapshot records should still be in the changelog")
+                  (is (= :valid (liquibase/with-liquibase [lb conn]
+                                  (.validate lb)
+                                  :valid))
+                      "Liquibase should accept the checksums the snapshot records")
+                  ;; not a failure: these run after the snapshot loads, so tests stay correct, and they cost the same
+                  ;; with or without it. Regenerating would load them too.
+                  (when-let [missing (when boundary
+                                       (seq (remove recorded (take (inc boundary) changesets))))]
+                    (log/infof (str "app DB snapshot %s [%s] predates %d changesets before its boundary, "
+                                    "which run after it loads: %s")
+                               version flavor (count missing)
+                               (str/join ", " (map first missing)))))))))))))
 
 (defn- migrate-from-snapshot!
-  "Load the snapshot into the empty DB behind `conn` and migrate the rest of the way.
-  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is checked in for
+  "Load the snapshot of `version` into the empty DB behind `conn` and migrate the rest of the way.
+  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is available for
   the flavor."
-  [^java.sql.Connection conn driver]
+  [^java.sql.Connection conn driver version]
   (merge {:flavor (snapshot/flavor conn driver)}
-         (when (snapshot/loadable? conn driver)
+         (when (snapshot/loadable? conn driver version)
            {:ms          (timed (fn []
-                                  (snapshot/load-snapshot! conn driver)
+                                  (snapshot/load-snapshot! conn driver version)
                                   ;; the whole changelog, skipping what the snapshot records, so a changeset the
                                   ;; snapshot predates runs wherever it sits
                                   (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})))
@@ -372,43 +405,72 @@
           ;; the snapshot is dumped without the sample content, the way `setup-db!` builds a test app DB, so neither
           ;; side gets it
           (binding [custom-migrations/*create-sample-content* false]
-            ;; snapshot side first, so a dialect with no snapshot checked in costs nothing to skip
-            (let [{flavor :flavor, snapshot-ms :ms, from-snapshot :fingerprint}
-                  (impl/with-temp-empty-app-db [conn driver]
-                    (migrate-from-snapshot! conn driver))]
-              (is (some? from-snapshot) (format "a snapshot should be checked in for %s" flavor))
-              (when from-snapshot
-                (let [{full-ms :ms, from-scratch :fingerprint} (impl/with-temp-empty-app-db [conn driver]
-                                                                 (migrate-from-scratch! conn driver))]
-                  (log-timings! flavor full-ms snapshot-ms)
-                  (testing "same tables"
-                    (is (= (set (keys (:schema from-scratch)))
-                           (set (keys (:schema from-snapshot))))))
-                  (doseq [table (sort (set/intersection (set (keys (:schema from-scratch)))
-                                                        (set (keys (:schema from-snapshot)))))]
-                    (testing (format "%s structure" table)
-                      (is (= (get-in from-scratch [:schema table])
-                             (get-in from-snapshot [:schema table])))))
-                  (testing "same views"
-                    (is (= (:views from-scratch)
-                           (:views from-snapshot))))
-                  (testing "same database-level settings"
-                    (is (= (:database from-scratch)
-                           (:database from-snapshot))))
-                  (testing "same changesets recorded as run"
-                    (is (= (:changelog from-scratch)
-                           (:changelog from-snapshot))))
-                  (testing "same seeded rows"
-                    (is (= (:data from-scratch)
-                           (:data from-snapshot)))))))))))))
+            (let [scratch (delay (impl/with-temp-empty-app-db [conn driver]
+                                   (migrate-from-scratch! conn driver)))]
+              (doseq [version snapshot/snapshot-versions
+                      :let    [{flavor :flavor, snapshot-ms :ms, from-snapshot :fingerprint}
+                               (impl/with-temp-empty-app-db [conn driver]
+                                 (migrate-from-snapshot! conn driver version))]]
+                (testing (format "snapshot %s" version)
+                  (is-pinned version flavor))
+                (when from-snapshot
+                  (let [{full-ms :ms, from-scratch :fingerprint} @scratch]
+                    (log-timings! flavor version full-ms snapshot-ms)
+                    (testing (format "snapshot %s" version)
+                      (testing "same tables"
+                        (is (= (set (keys (:schema from-scratch)))
+                               (set (keys (:schema from-snapshot))))))
+                      (doseq [table (sort (set/intersection (set (keys (:schema from-scratch)))
+                                                            (set (keys (:schema from-snapshot)))))]
+                        (testing (format "%s structure" table)
+                          (is (= (get-in from-scratch [:schema table])
+                                 (get-in from-snapshot [:schema table])))))
+                      (testing "same views"
+                        (is (= (:views from-scratch)
+                               (:views from-snapshot))))
+                      (testing "same database-level settings"
+                        (is (= (:database from-scratch)
+                               (:database from-snapshot))))
+                      (testing "same changesets recorded as run"
+                        (is (= (:changelog from-scratch)
+                               (:changelog from-snapshot))))
+                      (testing "same seeded rows"
+                        (is (= (:data from-scratch)
+                               (:data from-snapshot)))))))))))))))
 
 (deftest skip-ran-replays-only-what-the-snapshot-does-not-record-test
   (testing "replaying the whole changelog over a loaded snapshot runs none of the changesets it records again"
     (impl/with-temp-empty-app-db [conn :h2]
-      (snapshot/load-snapshot! conn :h2)
-      (let [recorded (recorded-changesets conn)]
-        (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
-        (is (= []
-               (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
-        (is (= (set (snapshot/changesets conn))
-               (set/union recorded (recorded-changesets conn))))))))
+      (when (snapshot/loadable? conn :h2)
+        (snapshot/load-snapshot! conn :h2)
+        (let [recorded (recorded-changesets conn)]
+          (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
+          (is (= []
+                 (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
+          (is (= (set (snapshot/changesets conn))
+                 (set/union recorded (recorded-changesets conn)))))))))
+
+(deftest snapshot-loaded-db-accepts-query-executions-test
+  (testing "a Postgres test app DB loaded from the snapshot accepts query executions from now until 2099"
+    (mt/test-driver :postgres
+      ;; with an encryption key set, or with no snapshot to fetch, test setup loads none, so there is nothing to check
+      (when (snapshot/matches-environment?)
+        (impl/with-temp-empty-app-db [conn :postgres]
+          (when (snapshot/loadable? conn :postgres)
+            (#'initialize.db/load-snapshot-if-empty!)
+            (doseq [started-at [(t/offset-date-time)
+                                (t/plus (t/offset-date-time) (t/years 50))]]
+              (testing (str "started at " started-at)
+                (is (=? [{:id pos-int?}]
+                        (jdbc/insert! {:connection conn} :query_execution
+                                      {:hash         (.getBytes "hash")
+                                       :started_at   started-at
+                                       :running_time 1
+                                       :result_rows  0
+                                       :native       false
+                                       :context      "ad-hoc"})))))
+            (testing "the partitioning job leaves the partitions as they are"
+              (let [before (set (partitions/current-partitions conn))]
+                (doseq [now [(t/local-date) (t/plus (t/local-date) (t/years 5))]]
+                  (partitions/manage-partitions conn now nil))
+                (is (= before (set (partitions/current-partitions conn))))))))))))

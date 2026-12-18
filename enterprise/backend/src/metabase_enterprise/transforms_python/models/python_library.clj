@@ -20,7 +20,7 @@
 
 (methodical/defmethod t2/table-name :model/PythonLibrary [_model] :python_library)
 
-(doseq [trait [:metabase/model :hook/timestamped? :hook/entity-id]]
+(doseq [trait [:metabase/model :hook/worktree-id :hook/timestamped? :hook/entity-id]]
   (derive :model/PythonLibrary trait))
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
@@ -52,10 +52,19 @@
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
 (defn- can-access?
-  "Whether the current user may read and write PythonLibrary rows: they have the transforms permission on some
-  Database."
+  "Whether the current user may read and write PythonLibrary rows: they are a superuser or an entitled data analyst,
+  and have the transforms permission on some Database."
   []
-  (boolean (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*))))
+  (boolean (and (api/entitled-data-analyst?)
+                (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*)))))
+
+(defn current-user-can-write?
+  "Whether the current user may create or change PythonLibrary rows: transforms don't sync or synced content is not
+  read-only where they work, they are a superuser or an entitled data analyst, and they have the transforms permission
+  on some Database."
+  []
+  (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
+       (can-access?)))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_read]
   "Whether the current user can read each of `libraries`, answered once for all of them."
@@ -65,7 +74,7 @@
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_write]
   "Whether the current user can write each of `libraries`, answered once for all of them."
   [_model k libraries]
-  (mi/assoc-each libraries k (can-access?)))
+  (mi/assoc-each libraries k (current-user-can-write?)))
 
 ;;; ---------------------------------------------------- Library -----------------------------------------------------
 
@@ -133,6 +142,17 @@
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/delete-batched! :model/PythonLibrary ids {:before-delete publish-python-library-deletes}))
 
+(defn ensure-default-python-library!
+  "Create the default `common.py` PythonLibrary of the remote sync worktree this thread works in, as the migrations
+  that added it created the main app's, unless it has the library by entity id, wherever it moved, retrying once
+  after a concurrent call created it."
+  []
+  (mdb/with-conflict-retry
+    (t2/with-transaction [_conn]
+      (when-not (transforms-python.db/python-library-exists? builtin-entity-id)
+        (create-python-libraries! [{:path "common.py" :source "" :entity_id builtin-entity-id :is_default true}]))))
+  nil)
+
 (mu/defn update-python-library-source!
   "Update the Python library source code. Creates a new record if none exists. Returns the updated library."
   [path   :- :string
@@ -165,12 +185,14 @@
    :copy          [:path :source :entity_id]
    :skip          [:is_default]
    :insert!       create-python-libraries!
-   :update!       update-python-libraries!
+   :update!       #(do (update-python-libraries! %) %)
    :delete!       delete-python-libraries!
    :storage-paths storage-paths})
 
 (defmethod remote-sync/spec :model/PythonLibrary
   [_model]
-  {:name                 :path
-   :synced-items         transforms-python.db/synced-python-library-items
-   :synced-filter-clause transforms-python.db/synced-python-libraries-clause})
+  {:name                   :path
+   :synced-items           transforms-python.db/synced-python-library-items
+   :synced-filter-clause   transforms-python.db/synced-python-libraries-clause
+   :ensure-built-ins       ensure-default-python-library!
+   :after-pull-synced-opts (constantly {:transforms-synced? true})})

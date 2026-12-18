@@ -1,4 +1,4 @@
-(ns metabase.timeline.db
+(ns ^{:instrument/args true} metabase.timeline.db
   "Application database queries for the timeline module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -39,7 +39,7 @@
              {:where    [:and
                          [:= :archived archived]
                          (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Timeline) :collection_id) (api/current-user-info) {:root-namespace nil})]
-              :order-by [[:%lower.name :asc]]}))
+              :order-by [[[:lower :name] :asc]]}))
 
 (mu/defn timeline
   "The Timeline with `id`, or nil."

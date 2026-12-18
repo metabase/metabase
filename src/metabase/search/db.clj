@@ -1,9 +1,12 @@
-(ns metabase.search.db
+(ns ^{:instrument/args true} metabase.search.db
   "Application database queries for the search module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (connection and transaction handling still use `toucan2.core`)."
   (:require
    [honey.sql.helpers :as sql.helpers]
+   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
+   [metabase.collections.schema :as collections.schema]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -26,15 +29,46 @@
   way `metabase.search.appdb.index/document->entry` renames them), the base columns, and the extra columns the
   active engine specialization adds, each value a Honey SQL 2 expression."
   (into [:map {:closed true}]
-        (for [column (into #{:model :display_data :legacy_input :model_id :model_created_at :model_updated_at
-                             :updated_at :search_vector :with_native_query_vector :search_terms
-                             :native_search_terms}
+        (for [column (into #{:display_data
+                             :legacy_input
+                             :model
+                             :model_created_at
+                             :model_id
+                             :model_updated_at
+                             :name_terms
+                             :native_search_terms
+                             :prefix_terms
+                             :search_terms
+                             :search_vector
+                             :updated_at
+                             :with_native_query_vector}
                            (remove #{:id :created_at :updated_at} search.spec/attr-columns))]
           [column {:optional true} ::funnysql.schema/expr])))
+
+(def ^:private boolean-columns
+  "The ingestion query columns of the attributes typed `:boolean`."
+  (into []
+        (keep (fn [[attr attr-type]]
+                (when (= :boolean attr-type)
+                  (keyword (u/->snake_case_en (name attr))))))
+        search.spec/attr-types))
+
+;; MySQL and MariaDB return a boolean expression as a number, such as `0` for a comparison or `1M` for a `COALESCE`
+;; over a `BIT` column, and MariaDB sometimes as the byte `"0"` or `"1"`. Clojure treats each of them as true.
+;; PostgreSQL and H2 return booleans.
+(defn- coerce-booleans
+  "The row, with [[api/bit->boolean]] applied to each boolean attribute it has."
+  [row]
+  (reduce (fn [row column]
+            (cond-> row
+              (contains? row column) (update column api/bit->boolean)))
+          row
+          boolean-columns))
 
 (mu/defn spec-index-reducible-rows
   "A reducible of the indexable rows of `search-model` (see `metabase.search.ingestion.query/spec-index-query`)
   matching `where-clause`, or every row when it is nil.
+  Boolean attributes come back as booleans on every app DB.
 
   `where-clause` is the one Honey SQL argument left in this namespace. It is the search-spec generated `:where`
   fragment of `metabase.search.spec/search-models-to-update`, which is the payload of the ingestion queue itself:
@@ -43,7 +77,9 @@
   Turning it into plain data means redesigning that queue, not restructuring a caller."
   [search-model :- :string
    where-clause :- [:maybe vector?]]
-  (mdb/streaming-reducible-query (ingestion.query/spec-index-query-where search-model where-clause)))
+  (let [query (ingestion.query/spec-index-query-where search-model where-clause)]
+    (cond->> (mdb/streaming-reducible-query query)
+      (= :mysql (mdb/db-type)) (eduction (map coerce-booleans)))))
 
 (mu/defn spec-index-doc-ids-reducible
   "A reducible of at most `limit` distinct document ids `search-model` produces under `where-clause`, each row as
@@ -71,7 +107,7 @@
 (mu/defn spec-index-count
   "The number of indexable rows of `search-model`."
   [search-model :- :string]
-  (:count (t2/query-one (assoc (ingestion.query/spec-index-query search-model) :select [[:%count.* :count]]))))
+  (:count (t2/query-one (assoc (ingestion.query/spec-index-query search-model) :select [[[:count :*] :count]]))))
 
 (mu/defn in-place-model-set-rows
   "The `:model` rows of the in-place search engine's model-set query for `search-ctx`, or nil when no model applies."
@@ -84,15 +120,27 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "The scored, filtered rows of the search index `index-table` for `search-ctx` and `search-string`, best first.
-  `view-count-percentiles` maps each model to its view-count percentile (see [[view-count-percentile-rows]])."
-  [index-table            :- [:or :keyword :string]
-   search-ctx             :- search.config/SearchContext
-   search-string          :- [:maybe :string]
-   view-count-percentiles :- [:map-of (into [:enum] search.spec/search-models) [:maybe [:or number? :string]]]]
-  (t2/query (search.scoring/with-scores search-ctx
-              (search.scoring/scorers search-ctx view-count-percentiles)
-              (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))))
+  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the
+  row is curated when, of the official signals, only those in `counted` count.
+  The prepared `scorers` map supplies each score's SQL expression."
+  [index-table   :- [:or :keyword :string]
+   search-ctx    :- search.config/SearchContext
+   search-string :- [:maybe :string]
+   scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]
+   counted       :- ::collections.schema/official-signals]
+  ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
+  ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
+  ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
+  (when (pos? search.config/*db-max-results*)
+    (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
+                         (appdb.query/base-filtered-query index-table search-ctx search-string
+                                                          [:legacy_input
+                                                           [(collections.curation/curated-index-honeysql
+                                                             #(keyword (str "search_index." (name %)))
+                                                             counted)
+                                                            :is_curated]]))
+                 (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
+               :max-rows search.config/*db-max-results*)))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
@@ -151,8 +199,9 @@
   as shaped by the active search engine specialization, then that specialization's post-creation statements (index
   creation and the like)."
   [table-name :- [:or :keyword :string]]
-  (t2/query (-> (sql.helpers/create-table table-name)
-                (sql.helpers/with-columns (specialization/table-schema index-schema/base-schema))))
+  (t2/query (merge (-> (sql.helpers/create-table table-name)
+                       (sql.helpers/with-columns (specialization/table-schema index-schema/base-schema)))
+                   (specialization/table-options)))
   (let [table-name (name table-name)]
     (doseq [statement (specialization/post-create-statements table-name table-name)]
       (t2/query statement))))
@@ -161,6 +210,20 @@
   "Run `ANALYZE` on the search index table `table-name` (Postgres only)."
   [table-name :- [:or :keyword :string]]
   (t2/query (str "ANALYZE " (name table-name))))
+
+(mu/defn analyze-mysql-search-index-table!
+  "Refresh InnoDB statistics for the search index table."
+  [table-name :- [:or :keyword :string]]
+  (t2/query {:analyze-table (keyword (name table-name))}))
+
+(mu/defn mysql-table-statistics
+  "The engine, default collation, and estimated row count for a table in the current MySQL database, or nil."
+  [table-name :- :string]
+  (t2/query-one {:select [:engine :table_collation :table_rows]
+                 :from   [:information_schema.tables]
+                 :where  [:and
+                          [:= :table_schema [:database]]
+                          [:= :table_name table-name]]}))
 
 (mu/defn postgres-batch-upsert!
   "Upsert `entries` into the search index `table`, on conflict of `(model, model_id)` overwriting every other column
@@ -174,6 +237,35 @@
                  :on-conflict   [:model :model_id]
                  :do-update-set (with-meta (zipmap update-keys (map #(u/qualified-key :excluded %) update-keys))
                                            {:allow-subquery true})}))))
+
+(mu/defn mysql-batch-upsert!
+  "Upsert search index entries by `(model, model_id)`, replacing every other supplied column."
+  [table   :- [:or :keyword :string]
+   entries :- [:sequential SearchIndexRow]]
+  (when (seq entries)
+    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
+      (t2/query {:insert-into             table
+                 :values                  entries
+                 :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
+                                                     {:allow-subquery true})}))))
+
+(mu/defn mysql-fulltext-options
+  "The session stopword flag and server token-size limits for InnoDB full-text indexes."
+  []
+  (t2/query-one {:select [[[:system-variable :innodb_ft_enable_stopword] :stopwords]
+                          [[:system-variable :innodb_ft_min_token_size] :min_size]
+                          [[:system-variable :innodb_ft_max_token_size] :max_size]]}))
+
+(mu/defn mysql-max-allowed-packet :- pos-int?
+  "The largest statement, in bytes, the MySQL server accepts."
+  []
+  ;; MariaDB returns the variable as an unsigned BIGINT, which reads as a BigInteger.
+  (long (:max_allowed_packet (t2/query-one {:select [[[:system-variable :max_allowed_packet] :max_allowed_packet]]}))))
+
+(mu/defn set-mysql-fulltext-stopwords!
+  "Enable or disable stopwords for full-text indexes created on the current connection."
+  [enabled? :- :boolean]
+  (t2/query [(if enabled? "SET SESSION innodb_ft_enable_stopword = ON" "SET SESSION innodb_ft_enable_stopword = OFF")]))
 
 (mu/defn commit!
   "Commit the current transaction."
@@ -208,12 +300,14 @@
   [table :- [:or :keyword :string]]
   (t2/delete! table))
 
-(mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`."
-  [table      :- [:or :keyword :string]
-   model      :- [:or :keyword :string]
-   model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! table :model model :model_id [:in %]) model-ids))
+(mu/defn delete-index-batch! :- nat-int?
+  "Delete one batch of search index rows and return the number deleted."
+  [target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]]
+  ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
+  (t2/query-one {:delete-from target
+                 :where       [:and [:= :model model] [:in :model_id ids]]}))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
@@ -226,10 +320,42 @@
   [index-table :- [:or :keyword :string]]
   (t2/count index-table))
 
+(defn- current-schema
+  "The SQL expression for the schema, or the MySQL database, that holds the app DB's tables."
+  []
+  (if (= :mysql (mdb/db-type)) [:database] [:current_schema]))
+
 (mu/defn table-exists?
   "Whether a table named `table-name` exists in the app DB."
   [table-name :- :string]
-  (t2/exists? :information_schema.tables :table_name table-name))
+  ;; MySQL's `information_schema` lists the tables of every database the user can see.
+  (t2/exists? :information_schema.tables :table_schema [:= (current-schema)] :table_name table-name))
+
+(mu/defn mysql-index-names :- [:set :string]
+  "The names of the indexes on the table `table-name` in the current MySQL database."
+  [table-name :- :string]
+  ;; MySQL labels an `information_schema` column in upper case unless it is aliased.
+  (into #{}
+        (map :index_name)
+        (t2/query {:select-distinct [[:index_name :index_name]]
+                   :from            [:information_schema.statistics]
+                   :where           [:and
+                                     [:= :table_schema [:database]]
+                                     [:= :table_name table-name]]})))
+
+(mu/defn mysql-table-older-than? :- :boolean
+  "Whether the table `table-name` in the current MySQL database was created more than `minutes` ago, by the server's
+  clock."
+  [table-name :- :string
+   minutes    :- pos-int?]
+  (boolean
+   (some-> (t2/query-one {:select [[[:< :create_time [:date-add [:now] (- minutes) :minute]] :old]]
+                          :from   [:information_schema.tables]
+                          :where  [:and
+                                   [:= :table_schema [:database]]
+                                   [:= :table_name table-name]]})
+           :old
+           pos?)))
 
 (mu/defn orphan-index-table-names
   "The `:table_name`s of search index tables in the current schema with no SearchIndexMetadata."
@@ -237,7 +363,7 @@
   (t2/query {:select [:ist.table_name]
              :from   [[:information_schema.tables :ist]]
              :where  [:and
-                      [:= :ist.table_schema :%current_schema]
+                      [:= :ist.table_schema (current-schema)]
                       [:or
                        [:like [:lower :ist.table_name] "search\\_index\\_\\_%"]
                        ;; legacy table names
@@ -408,12 +534,8 @@
 (mu/defn card-result-metadata
   "A map of Card id to result metadata for the Cards with `card-ids`.
 
-  SELECTs `report_card` directly instead of `:model/Card`, so the `:card_schema` read-time upgrade stays out of it.
-  Naming a schema-governed column on the model arms the whole upgrade chain, and the upgrade to 24 recomputes a
-  legacy metric's entire dimension set from its query — several app-db round trips per row, to produce columns
-  search never looks at. What search wants is the stored result metadata, so all that is needed from the model is
-  its `:out` transform, applied here. (The upgrade to 22 also strips `:ident` keys left by an abandoned experiment;
-  a stale one reaching a search payload is harmless.)"
+  SELECTs `report_card` directly instead of `:model/Card`, so the model's after-select stays out of it. What search
+  wants is the stored result metadata, so all that is needed from the model is its `:out` transform, applied here."
   [card-ids :- [:set ::lib.schema.id/card]]
   (let [result-metadata-out (:out mi/transform-result-metadata)]
     (into {}

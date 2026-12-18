@@ -2,10 +2,13 @@
   (:require
    [clojure.test :refer :all]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.users.models.user :as user]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :test-users))
 
 (deftest user-insert-creates-personal-collection-test
   (testing "inserting a User creates their Personal Collection, whichever path created the User (#78430)"

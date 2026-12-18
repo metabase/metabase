@@ -18,9 +18,9 @@
    [metabase.measures.replacement :as measures.replacement]
    [metabase.measures.schema :as measures.schema]
    [metabase.measures.serialization :as measures.serialization]
-   [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.replacement.spec :as replacement]
    [metabase.revisions.core :as revisions]
@@ -30,6 +30,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.tools.hydrate :as t2.hydrate]))
@@ -40,12 +42,11 @@
 (methodical/defmethod t2/model-for-automagic-hydration [:default :measure] [_original-model _k] :model/Measure)
 
 (t2/deftransforms :model/Measure
-  {:definition         lib-be/transform-query
-   :dimensions         metrics/transform-dimensions
-   :dimension_mappings metrics/transform-dimension-mappings})
+  {:definition lib-be/transform-query})
 
 (doto :model/Measure
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
@@ -55,6 +56,11 @@
   (:source-table (lib-be/query-first-stage definition)))
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
+
+(t2/define-after-select :model/Measure
+  [measure]
+  ;; Columns kept only for a downgrade to the previous major release, which renames them back.
+  (dissoc measure :dimensions_for_downgrade :dimension_mappings_for_downgrade))
 
 (t2/define-before-insert :model/Measure
   [{:keys [definition] :as measure}]
@@ -77,6 +83,12 @@
   together."
   [_model _k measures]
   (collection/hydrate-table-content-can-read measures))
+
+(methodical/defmethod t2/batched-hydrate [:model/Measure :can_query]
+  "Whether the current user may run the definition of each of `measures`: they read it, and the query permission check
+  allows its `definition`."
+  [_model k measures]
+  (query-perms/assoc-can-query measures k :definition))
 
 (methodical/defmethod t2/batched-hydrate [:model/Measure :can_write]
   "Whether the current user can write each of `measures`, which they can when they write Measures of its Table."
@@ -118,6 +130,14 @@
         (log/errorf "Error calculating Measure description: %s" (ex-message e))
         nil))))
 
+(methodical/defmethod t2/batched-hydrate [:model/Measure :table]
+  "The whole Table of each of `measures`."
+  [_model k measures]
+  (mi/instances-with-hydrated-data
+   measures k
+   #(measures.db/tables-by-ids (distinct (keep :table_id measures)))
+   :table_id))
+
 (methodical/defmethod t2.hydrate/batched-hydrate [:model/Measure :definition_description]
   [_model _key measures]
   (for [measure measures]
@@ -125,10 +145,18 @@
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
+(defn- check-definition
+  "Throws a 400 unless `definition` fits a Measure."
+  [definition]
+  (mu/validate-throw ::measures.schema/measure.definition (lib-be/normalize-query definition)))
+
 (defn- check-definitions-of-new-measures
-  "Throws unless every Measure that the definition of each of the new Measure `rows` refers to exists."
+  "Throws unless the definition of each of the new Measure `rows` fits a Measure and every Measure it refers to exists."
   [rows]
-  (run! #(lib/check-measure-overwrite nil (lib-be/normalize-query (:definition %))) rows))
+  (run! (fn [{:keys [definition]}]
+          (check-definition definition)
+          (lib/check-measure-overwrite nil (lib-be/normalize-query definition)))
+        rows))
 
 (mu/defn create-measures! :- [:sequential (ms/InstanceOf :model/Measure)]
   "Insert the Measure `rows` and return the inserted instances, in one transaction, publishing their create event, a
@@ -151,9 +179,12 @@
 (defn- check-measure-updates
   "Throw a 400 unless every one of `updates`, over the Measures `id->stored`, satisfies these rules:
 
+  - a new definition fits a Measure
   - a new definition does not refer to the Measure itself or make a cycle of Measures"
   [updates id->stored]
   (doseq [{:keys [id] :as row} updates]
+    (when (contains? row :definition)
+      (check-definition (:definition row)))
     (check-changed-definition [id] (dissoc row :id) id->stored)))
 
 (defn- assoc-measure-tables
@@ -181,23 +212,33 @@
                                                                       (events/update-event id->stored updates
                                                                                            (assoc opts :objects id->updated)))))})))
 
-(mu/defn set-measure-dimensions!
-  "Set the dimensions and dimension mappings of the Measure with `id`, publishing its update event."
-  [id                 :- ::lib.schema.id/measure
-   dimensions         :- [:maybe [:sequential ::measures.schema/measure.dimension]]
-   dimension-mappings :- [:maybe [:sequential ::measures.schema/measure.dimension-mapping]]]
-  (t2/with-transaction [_conn]
-    (when-let [previous (measures.db/measure id)]
-      (measures.db/set-measure-dimensions! id dimensions dimension-mappings)
-      (events/publish-event! :event/measure-update
-                             (events/update-event {id previous}
-                                                  [{:id id :dimensions dimensions :dimension_mappings dimension-mappings}])))))
+(defenterprise delete-measure-tests-for-measures!
+  "Delete the tests of the measures with `measure-ids`. No-op in OSS."
+  metabase-enterprise.data-testing.models.measure-test
+  [_measure-ids]
+  nil)
+
+(defn- delete-tests-and-publish!
+  "Delete the tests of the Measures `rows`, where the enterprise code is present, then publish the Measures' delete
+  event."
+  [rows]
+  (delete-measure-tests-for-measures! (mapv :id rows))
+  (events/publish-event! :event/measure-delete (events/delete-event rows)))
 
 (mu/defn delete-measures! :- :nil
-  "Delete the Measures with `ids` in one transaction, publishing their delete event right before the first statement."
+  "Delete the Measures with `ids` and, where the enterprise code is present, their tests, in one transaction. The
+  tests are deleted, and the Measures' delete event published, before the Measures are."
   [ids :- [:sequential ::lib.schema.id/measure]]
   (app-db/delete-batched! :model/Measure ids
-                          {:before-delete #(events/publish-event! :event/measure-delete (events/delete-event %))}))
+                          {:before-delete delete-tests-and-publish!}))
+
+(defmethod table/delete-for-tables! :model/Measure
+  [_model tables]
+  (delete-measures! (measures.db/measure-ids-of-tables (mapv :id tables))))
+
+(defmethod database/delete-for-databases! :model/Measure
+  [_model databases]
+  (delete-measures! (measures.db/measure-ids-of-databases (mapv :id databases))))
 
 (def ^:private revision-columns
   "The columns of a Measure that its Revisions track and a revert restores."
@@ -208,13 +249,6 @@
   [id _user-id snapshot]
   (update-measures! [(assoc snapshot :id id)] {:writer :revert}))
 
-;;; --------------------------------------------- Dimension persistence ----------------------------------------------
-
-(defmethod metrics/save-dimensions! :metadata/measure
-  [measure dimensions dimension-mappings]
-  (when-let [measure-id (:id measure)]
-    (set-measure-dimensions! measure-id dimensions dimension-mappings)))
-
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/Measure [_model]
@@ -223,7 +257,7 @@
 (defmethod serialization/spec :model/Measure [_]
   {:schema              ::measures.schema/external-measure
    :copy                [:name :archived :description :entity_id]
-   :skip                [:dimensions :dimension_mappings :table_id]
+   :skip                [:dimensions_for_downgrade :dimension_mappings_for_downgrade :table_id]
    :transform           {:creator_id serialization/user-transform
                          :definition measures.serialization/definition-transform}
    :defaults            {:archived false}
@@ -240,7 +274,7 @@
 
 (defmethod revisions/spec :model/Measure [_model]
   {:track        revision-columns
-   :skip         [:entity_id :creator_id :dimensions :dimension_mappings]
+   :skip         [:entity_id :creator_id :dimensions_for_downgrade :dimension_mappings_for_downgrade]
    :schema       ::measures.schema/measure.revision
    :same?        {:definition revisions/same-definition?}
    :revert!      revert-measure!
@@ -249,7 +283,7 @@
 (defmethod audit/spec :model/Measure [_model]
   {:track          []
    :track-redacted [:archived :creator_id :definition :description :name :table_id]
-   :skip           [:dimension_mappings :dimensions :entity_id]})
+   :skip           [:dimension_mappings_for_downgrade :dimensions_for_downgrade :entity_id]})
 
 (defmethod search/spec :model/Measure
   [_model]

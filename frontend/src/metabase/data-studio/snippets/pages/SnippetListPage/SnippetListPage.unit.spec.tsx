@@ -20,7 +20,10 @@ import {
 } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
-import { dataStudioArchivedSnippets } from "metabase/urls";
+import {
+  dataStudioArchivedSnippets,
+  newDataStudioSnippet,
+} from "metabase/urls";
 import type { Collection, EnterpriseSettings, User } from "metabase-types/api";
 import {
   createMockCollection,
@@ -34,8 +37,9 @@ import { SnippetListPage } from "./SnippetListPage";
 type SetupOpts = {
   isEnterprise?: boolean;
   user?: Partial<User>;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   extraCollections?: Collection[];
+  isEmpty?: boolean;
 };
 
 const NATIVE_WRITE_USER: Partial<User> = {
@@ -47,38 +51,48 @@ function setup({
   user = NATIVE_WRITE_USER,
   remoteSyncType,
   extraCollections = [],
+  isEmpty = false,
 }: SetupOpts) {
-  const collections = [
-    createMockCollection({ id: "root", name: "Root", namespace: "snippets" }),
-    createMockCollection({
-      id: 10,
-      name: "Revenue folder",
-      namespace: "snippets",
-      location: "/",
-      parent_id: null,
-    }),
-    ...extraCollections,
-  ];
+  const rootCollection = createMockCollection({
+    id: "root",
+    name: "Root",
+    namespace: "snippets",
+  });
+  const collections = isEmpty
+    ? [rootCollection]
+    : [
+        rootCollection,
+        createMockCollection({
+          id: 10,
+          name: "Revenue folder",
+          namespace: "snippets",
+          location: "/",
+          parent_id: null,
+        }),
+        ...extraCollections,
+      ];
   setupCollectionsEndpoints({ collections });
   setupCollectionByIdEndpoint({ collections });
   setupNativeQuerySnippetEndpoints({
-    snippets: [
-      createMockNativeQuerySnippet({
-        id: 1,
-        name: "Orders filter",
-        collection_id: null,
-      }),
-      createMockNativeQuerySnippet({
-        id: 2,
-        name: "Revenue sum",
-        collection_id: 10,
-      }),
-    ],
+    snippets: isEmpty
+      ? []
+      : [
+          createMockNativeQuerySnippet({
+            id: 1,
+            name: "Orders filter",
+            collection_id: null,
+          }),
+          createMockNativeQuerySnippet({
+            id: 2,
+            name: "Revenue sum",
+            collection_id: 10,
+          }),
+        ],
   });
   const state = createMockState({
     settings: mockSettings({
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
       "token-features": createMockTokenFeatures({
         snippet_collections: isEnterprise,
         remote_sync: remoteSyncType != null,
@@ -142,6 +156,68 @@ describe("SnippetListPage", () => {
     expect(await within(page).findByText("Orders filter")).toBeInTheDocument();
     expect(within(page).getByText("Revenue folder")).toBeInTheDocument();
     expect(within(page).queryByText("SQL snippets")).not.toBeInTheDocument();
+  });
+
+  it("shows an empty state with a link to a new snippet in place of the table when there are no snippets", async () => {
+    setup({ isEmpty: true });
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No snippets yet")).toBeInTheDocument();
+    expect(
+      within(emptyState).getByText("Reusable bits of code that save you time"),
+    ).toBeInTheDocument();
+    expect(
+      within(emptyState).getByRole("link", { name: "New snippet" }),
+    ).toHaveAttribute("href", newDataStudioSnippet());
+    expect(
+      screen.queryByRole("columnheader", { name: "Name" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Select all" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the search, the New button and the page menu above the empty state", async () => {
+    setup({ isEmpty: true });
+
+    await screen.findByTestId("entity-empty-state");
+    expect(screen.getByPlaceholderText("Search...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New$/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Snippet options" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not link to a new snippet from the empty state without native write access", async () => {
+    setup({ isEmpty: true, user: {} });
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No snippets yet")).toBeInTheDocument();
+    expect(
+      within(emptyState).queryByRole("link", { name: "New snippet" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not link to a new snippet from the empty state in remote sync read-only mode", async () => {
+    setup({ isEnterprise: true, isEmpty: true, remoteSyncType: "read-only" });
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No snippets yet")).toBeInTheDocument();
+    expect(
+      within(emptyState).queryByRole("link", { name: "New snippet" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the table's no-results message, not the empty state, when a search matches nothing", async () => {
+    setup({});
+
+    await screen.findByText("Orders filter");
+    await userEvent.type(screen.getByPlaceholderText("Search..."), "zebra");
+
+    expect(
+      await screen.findByText('No results for "zebra"'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("entity-empty-state")).not.toBeInTheDocument();
   });
 
   it("filters snippets by name, including ones in folders", async () => {

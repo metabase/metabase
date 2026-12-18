@@ -9,10 +9,10 @@
    [metabase.audit-app.core :as audit]
    [metabase.change-log.core :as change-log]
    [metabase.config.core :as config]
+   [metabase.dependencies.core :as dependencies]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.impl :as driver.impl]
-   [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -271,7 +271,7 @@
 
 (defn changed-settings
   "The names of the settings in `settings` set to a value other than nil, the setting's default, and its value in
-  `original-settings`."
+  `original-settings`. Settings that can't be decrypted are a string, which names none."
   [settings original-settings]
   (into []
         (keep (fn [[setting-name value]]
@@ -279,7 +279,7 @@
                            (not= value (setting-default setting-name))
                            (not= value (get original-settings setting-name)))
                   setting-name)))
-        settings))
+        (when (map? settings) settings)))
 
 (defn- check-settings-driver-features
   "Throws a 400 unless `database`'s driver has the driver feature of each registered setting among `setting-names`."
@@ -341,9 +341,10 @@
       (not= (:provider_name database) (provider-name database))
       (assoc :provider_name (provider-name database))
 
+      ;; emptied details connect to nothing, so they leave a stub a stub
       (and (:is_stub original)
            (not (contains? changes :is_stub))
-           (some #(contains? changes %) [:engine :details]))
+           (or (contains? changes :engine) (seq (:details changes))))
       stub-cleared
 
       ;; If the engine doesn't support nested field columns, `json_unfolding` must be nil
@@ -676,9 +677,8 @@
   (try
     (log/info (u/format-color :cyan "Health check [%s]: checking database {:id %d}"
                               connection-type (:id database)))
-    (u/with-timeout (driver.settings/db-connection-timeout-ms)
-      (or (driver/can-connect? driver details-map)
-          (throw (Exception. (format "Failed to connect to Database (%s)" connection-type)))))
+    (or (driver.u/can-connect-before-timeout? driver details-map)
+        (throw (Exception. (format "Failed to connect to Database (%s)" connection-type))))
     (log/info (u/format-color :green "Health check [%s]: success database {:id %d}"
                               connection-type (:id database)))
     (analytics/inc! :metabase-database/status {:driver engine :healthy true :connection-type connection-type})
@@ -718,20 +718,21 @@
     (log/info (u/format-color :cyan "Health check: queueing database {:id %d}" (:id database)))
     (quick-task/submit-task!
      (fn []
-       (let [details     (maybe-test-and-migrate-details! database)
-             database    (assoc database :details details)
-             engine-str  (name engine)
-             driver      (keyword engine-str)
-             details-map (assoc details :engine engine-str)
-             lib-db      (driver.u/ensure-lib-database database)]
-         (when (check-connection! database driver engine-str details-map "default")
-           (refresh-provider-name! database))
-         (when (driver.conn/database-write-data-details lib-db)
-           (let [write-details (merge details (driver.conn/details-for-exact-type lib-db :write-data))]
-             (check-connection! database driver engine-str (assoc write-details :engine engine-str) "write-data")))
-         (when (driver.conn/database-admin-details lib-db)
-           (let [admin-details (merge details (driver.conn/details-for-exact-type lib-db :admin))]
-             (check-connection! database driver engine-str (assoc admin-details :engine engine-str) "admin"))))))))
+       (driver.u/with-database-log-context database
+         (let [details     (maybe-test-and-migrate-details! database)
+               database    (assoc database :details details)
+               engine-str  (name engine)
+               driver      (keyword engine-str)
+               details-map (assoc details :engine engine-str)
+               lib-db      (driver.u/ensure-lib-database database)]
+           (when (check-connection! database driver engine-str details-map "default")
+             (refresh-provider-name! database))
+           (when (driver.conn/database-write-data-details lib-db)
+             (let [write-details (merge details (driver.conn/details-for-exact-type lib-db :write-data))]
+               (check-connection! database driver engine-str (assoc write-details :engine engine-str) "write-data")))
+           (when (driver.conn/database-admin-details lib-db)
+             (let [admin-details (merge details (driver.conn/details-for-exact-type lib-db :admin))]
+               (check-connection! database driver engine-str (assoc admin-details :engine engine-str) "admin")))))))))
 
 (defn- health-check-candidates
   "The databases to health check at startup: one representative per unique engine — the lowest-id regular database of
@@ -993,6 +994,112 @@
       (publish-database-updates! changes nil)
       (count changes))))
 
+(defn- notify-driver!
+  "Tells the driver of `database` that it changed or is being deleted, so that it releases what it holds for it, such
+  as its connection pool; a failure is logged."
+  [{driver :engine, :as database}]
+  (try
+    (driver/notify-database-updated driver (driver.u/ensure-lib-database database))
+    (catch Throwable e
+      (log/errorf e "Error notifying the driver of Database %s" (:id database)))))
+
+(def ^:private stubbed
+  "The changes that turn a Database into a stub: no connection details, nothing read from the warehouse over a
+  connection, and nothing left to sync."
+  (merge uploads-disabled
+         {:details             {}
+          :write_data_details  nil
+          :admin_details       nil
+          :dbms_version        nil
+          :timezone            nil
+          :is_stub             true
+          :initial_sync_status "complete"
+          :initial_sync_error  nil}))
+
+(def ^:private connecting-settings
+  "The Database-local settings that make Metabase connect to the Database on its own, which a stub cannot have."
+  [:database-enable-actions :persist-models-enabled])
+
+(defn- stub-update
+  "The update that turns the stored `database` into a stub."
+  [{:keys [id settings]}]
+  (cond-> (assoc stubbed :id id)
+    (some #(contains? settings %) connecting-settings)
+    (assoc :settings (not-empty (apply dissoc settings connecting-settings)))))
+
+(defmulti check-stub-for-databases
+  "Throw when rows of `model` keep one of the Database rows `databases` from becoming a stub, as [[stub-databases!]]
+  turns them into stubs. A model whose rows hold or depend on the connection of a Database implements it in its own
+  model file."
+  {:arglists '([model databases])}
+  (fn [model _databases] model))
+
+(def ^:private stub-refusing-models
+  "The models that implement [[check-stub-for-databases]], which only an EE build has."
+  (if config/ee-available? [:model/WorkspaceDatabase :model/DatabaseRouter] []))
+
+(defn- check-stubbable
+  "Throw unless every one of `databases` satisfies these rules, the routers read in one query:
+
+  - it is not the Sample Database, the audit Database or an attached data warehouse (400)
+  - it is not a destination database, nor the router of one (400)
+  - no row of another model keeps it from becoming a stub (see [[check-stub-for-databases]])"
+  [databases]
+  (let [router-ids (warehouses.db/router-ids-among (mapv :id databases))]
+    (doseq [{:keys [id] :as database} databases]
+      (when-let [message (cond
+                           (:is_sample database)
+                           (tru "The sample database cannot be turned into a stub.")
+
+                           (:is_audit database)
+                           (tru "The audit database cannot be turned into a stub.")
+
+                           (:is_attached_dwh database)
+                           (tru "An attached data warehouse cannot be turned into a stub.")
+
+                           (is-destination? database)
+                           (tru "A destination database cannot be turned into a stub.")
+
+                           (contains? router-ids id)
+                           (tru "A database with destination databases cannot be turned into a stub."))]
+        (throw (ex-info message {:status-code 400 :database-id id})))))
+  (doseq [model stub-refusing-models]
+    (t2/resolve-model model)
+    (check-stub-for-databases model databases)))
+
+(defn- publish-stubbed!
+  "Publish the update event of the Databases `id->stored` that became the stubs `id->stubbed`."
+  [id->stored id->stubbed]
+  (publish-database-updates! (into {}
+                                   (map (fn [[id database]]
+                                          [id {:previous-object database :object (id->stubbed id)}]))
+                                   id->stored)
+                             nil))
+
+(mu/defn stub-databases! :- :nil
+  "Turn the Databases with `database-ids` into stubs in one transaction, publishing their update event: their
+  connection details are cleared and the Secrets those held are deleted, uploads and the settings that make Metabase
+  connect on its own are turned off, and once the transaction commits their sync triggers are unscheduled and their
+  drivers release their connections. Their Tables, their Fields and the content built on them stay. A Database that is
+  already a stub stays one. Throws for a Database that cannot be a stub (see [[check-stubbable]])."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (t2/with-transaction [_conn]
+    (when-let [ids (not-empty (vec (distinct database-ids)))]
+      (warehouses.db/lock-databases! ids)
+      (let [id->stored (databases-by-ids ids)
+            databases  (vec (vals id->stored))]
+        (check-stubbable databases)
+        (warehouses.db/update-databases! (mapv stub-update databases))
+        (models.secret/delete-secrets-for-databases! databases)
+        (let [id->stubbed (databases-by-ids (keys id->stored))]
+          (publish-stubbed! id->stored id->stubbed)
+          ;; Quartz does not roll back with the transaction. The drivers get the stubs, never the rows that still
+          ;; hold the details: a driver may write back what it derives from them.
+          (mdb/do-after-commit (fn []
+                                 (run! unschedule-tasks! databases)
+                                 (run! notify-driver! (vals id->stubbed))))))))
+  nil)
+
 (defmulti delete-for-databases!
   "Delete the rows of `model` that belong to the Database rows `databases`, through the write functions of `model`, as
   [[delete-databases!]] deletes those Databases. Each model whose rows belong to a Database implements it in its own
@@ -1007,7 +1114,7 @@
 
 (def ^:private follower-models
   "The other models that implement [[delete-for-databases!]], in the order their rows are deleted."
-  [:model/Field :model/Action :model/Transform :model/CacheConfig :model/Card])
+  [:model/Measure :model/Segment :model/Field :model/Action :model/Transform :model/CacheConfig :model/Card])
 
 (defn- delete-followers!
   "Delete the rows of each of `models`, in order, that belong to the Database rows `databases`."
@@ -1015,15 +1122,6 @@
   (doseq [model models]
     (t2/resolve-model model)
     (delete-for-databases! model databases)))
-
-(defn- notify-database-deleted!
-  "Tells the driver of `database` that it is being deleted, so that it releases what it holds for it, such as its
-  connection pool; a failure is logged."
-  [{driver :engine, :as database}]
-  (try
-    (driver/notify-database-updated driver (driver.u/ensure-lib-database database))
-    (catch Throwable e
-      (log/errorf "Error sending database deletion notification: %s" (ex-message e)))))
 
 (mu/defn call-locking-databases
   "Call `thunk` in a transaction that first locks the Database rows with the ids `(database-ids)` returns, as their
@@ -1049,7 +1147,7 @@
   (models.secret/delete-secrets-for-databases! databases)
   (delete-followers! follower-models databases)
   (events/publish-event! :event/database-delete (events/delete-event databases))
-  (run! notify-database-deleted! databases))
+  (run! notify-driver! databases))
 
 (mu/defn delete-databases! :- :nil
   "Delete the Databases with `database-ids` in one transaction, after their Secrets and what else belongs to them (see
@@ -1064,6 +1162,9 @@
   {:skip?     false
    :transform warehouses.app-db-copy/transform-database})
 
+(defmethod dependencies/spec :model/Database [_model]
+  {:default-schema-columns #{:default_schema}})
+
 (defmethod change-log/spec :model/Database [_model]
   {:track [:name :description :details :engine :is_sample :is_full_sync :points_of_interest :caveats
            :metadata_sync_schedule :cache_field_values_schedule :timezone :is_on_demand :auto_run_queries
@@ -1073,36 +1174,38 @@
    :skip  [:field_values_scan_due_at]})
 
 (defmethod serialization/spec :model/Database [_]
-  {:schema        ::warehouses.schema/external-database
-   :identity      [:name]
-   :copy          [:auto_run_queries :caveats
-                   :description :engine :is_audit :is_attached_dwh :is_full_sync :is_on_demand
-                   :default_schema :name :points_of_interest :refingerprint :timezone :uploads_enabled
-                   :uploads_schema_name :uploads_table_prefix]
-   :skip          [:cache_ttl :initial_sync_error :dbms_version :provider_name :field_values_scan_due_at]
-   :transform     {:details                     serialization/import-only-transform
-                   :write_data_details          serialization/import-only-transform
-                   :admin_details               serialization/import-only-transform
-                   :cache_field_values_schedule serialization/import-only-transform
-                   :metadata_sync_schedule      serialization/import-only-transform
-                   :initial_sync_status         {:import warehouses.serialization/import-complete}
-                   :is_sample                   {:import warehouses.serialization/import-false}
-                   :is_stub                     {:import warehouses.serialization/import-false}
-                   :creator_id                  serialization/user-transform
-                   :router_database_id          serialization/database-transform
-                   :settings                    warehouses.serialization/settings-transform}
-   :defaults      {:auto_run_queries true
-                   :is_attached_dwh  false
-                   :is_audit         false
-                   :is_full_sync     true
-                   :is_on_demand     false
-                   :uploads_enabled  false}
-   :storage-paths warehouses.serialization/storage-paths
-   :before-load   warehouses.serialization/before-load
-   :insert!       #(create-databases! % {:writer :import})
-   :update!       #(do (update-databases! % {:writer :import}) %)
-   :delete!       delete-databases!
-   :rows-by-refs  serialization/database-rows-by-refs})
+  {:schema              ::warehouses.schema/external-database
+   :identity            [:name]
+   :copy                [:auto_run_queries :caveats
+                         :description :engine :is_attached_dwh :is_full_sync :is_on_demand
+                         :default_schema :name :points_of_interest :refingerprint :timezone :uploads_enabled
+                         :uploads_schema_name :uploads_table_prefix]
+   :skip                [:cache_ttl :initial_sync_error :dbms_version :provider_name :field_values_scan_due_at]
+   :transform           {:details                     serialization/import-only-transform
+                         :write_data_details          serialization/import-only-transform
+                         :admin_details               serialization/import-only-transform
+                         :cache_field_values_schedule serialization/import-only-transform
+                         :metadata_sync_schedule      serialization/import-only-transform
+                         :initial_sync_status         {:import warehouses.serialization/import-complete}
+                         :is_audit                    {:export serialization/export-unchanged :import warehouses.serialization/import-false}
+                         :is_sample                   {:import warehouses.serialization/import-false}
+                         :is_stub                     {:import warehouses.serialization/import-false}
+                         :creator_id                  serialization/user-transform
+                         :router_database_id          serialization/database-transform
+                         :settings                    warehouses.serialization/settings-transform}
+   :defaults            {:auto_run_queries true
+                         :is_attached_dwh  false
+                         :is_audit         false
+                         :is_full_sync     true
+                         :is_on_demand     false
+                         :uploads_enabled  false}
+   :storage-paths       warehouses.serialization/storage-paths
+   :import-dependencies warehouses.serialization/import-dependencies
+   :before-load         warehouses.serialization/before-load
+   :insert!             #(create-databases! % {:writer :import})
+   :update!             #(do (update-databases! % {:writer :import}) %)
+   :delete!             delete-databases!
+   :rows-by-refs        serialization/database-rows-by-refs})
 
 (defmethod audit/spec :model/Database [_model]
   {:track            [:id :name :engine]

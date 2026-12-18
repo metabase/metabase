@@ -49,7 +49,7 @@
           (let [db-id  (t2/insert-returning-pk! :model/Database
                                                 {:name "pre-delete-refuse-initialized-db"
                                                  :engine :h2 :details {}
-                                                 :created_at :%now :updated_at :%now})
+                                                 :created_at [:now] :updated_at [:now]})
                 _      (track-db! db-id)
                 ws-id  (t2/insert-returning-pk! :model/Workspace
                                                 {:name "pre-delete-refuse-initialized-ws"})
@@ -73,6 +73,38 @@
               (is (true? (t2/exists? :model/WorkspaceDatabase :id wsd-id))
                   "WorkspaceDatabase row must still exist after the refused delete"))))))))
 
+(deftest stub-refuses-database-with-active-workspace-databases-test
+  (testing "turning a Database with a :provisioned WorkspaceDatabase into a stub raises 409 and leaves it untouched"
+    (with-tracked-ids
+      (fn [track-db! track-ws! track-wsd!]
+        (let [db-id  (t2/insert-returning-pk! :model/Database
+                                              {:name       "stub-refuse-provisioned-db"
+                                               :engine     :h2
+                                               :details    {:db "nest"}
+                                               :created_at [:now]
+                                               :updated_at [:now]})
+              _      (track-db! db-id)
+              ws-id  (t2/insert-returning-pk! :model/Workspace {:name "stub-refuse-provisioned-ws"})
+              _      (track-ws! ws-id)
+              wsd-id (t2/insert-returning-pk! :model/WorkspaceDatabase
+                                              {:workspace_id     ws-id
+                                               :database_id      db-id
+                                               :database_details {}
+                                               :output_namespace ""
+                                               :input_schemas    []
+                                               :status           :provisioned})]
+          (track-wsd! wsd-id)
+          (is (= 409 (:status-code (ex-data (try (database/stub-databases! [db-id]) nil
+                                                 (catch Throwable t t))))))
+          (is (=? {:details {:db "nest"} :is_stub false}
+                  (t2/select-one :model/Database :id db-id)))
+          (testing "an :unprovisioned row does not refuse it"
+            (t2/update! :model/WorkspaceDatabase :id wsd-id {:status :unprovisioned})
+            (database/stub-databases! [db-id])
+            (is (=? {:details {} :is_stub true}
+                    (t2/select-one :model/Database :id db-id)))
+            (is (t2/exists? :model/WorkspaceDatabase :id wsd-id))))))))
+
 (deftest pre-delete-cleans-up-uninitialized-workspace-databases-test
   (testing "deleting a Database whose only workspace_database children are :unprovisioned succeeds"
     ;; The FK is RESTRICT; the pre-delete hook must remove those rows so the delete
@@ -84,7 +116,7 @@
           (let [db-id  (t2/insert-returning-pk! :model/Database
                                                 {:name "pre-delete-cleanup-uninitialized-db"
                                                  :engine :h2 :details {}
-                                                 :created_at :%now :updated_at :%now})
+                                                 :created_at [:now] :updated_at [:now]})
                 _      (track-db! db-id)
                 ws-id  (t2/insert-returning-pk! :model/Workspace
                                                 {:name "pre-delete-cleanup-uninitialized-ws"})
@@ -115,7 +147,7 @@
           (let [db-id  (t2/insert-returning-pk! :model/Database
                                                 {:name "fk-restrict-defense-db"
                                                  :engine :h2 :details {}
-                                                 :created_at :%now :updated_at :%now})
+                                                 :created_at [:now] :updated_at [:now]})
                 _      (track-db! db-id)
                 ws-id  (t2/insert-returning-pk! :model/Workspace
                                                 {:name "fk-restrict-defense-ws"})

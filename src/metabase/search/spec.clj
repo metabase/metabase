@@ -86,9 +86,7 @@
    surface to clients. Consumers: `metabase.search.ingestion/->document`."
   ;; `:collection_type` and `:collection_location` deliberately stay IN `legacy_input`:
   ;; - `metabase.search.impl/serialize` reads `:collection_type` to build the response's `:collection.type`
-  ;; - `metabase.search.impl/add-dataset-collection-hierarchy` reads `:collection_location` to hydrate
-  ;;   `:collection_effective_ancestors`, and the collection-result hydration path reads `:location` from
-  ;;   the toucan instance (which the render-term keeps populated).
+  ;; The collection-result hydration path reads `:location` from the toucan instance.
   ;; `:document` is the document model's prose-mirror body: it's indexed as searchable text (via
   ;; ast->text) but the raw JSON should never be echoed back in the search response or bloat the index row.
   ;; `:data_layer` also stays IN: Metabot surfaces it on table results so the LLM sees a table's data layer.
@@ -97,6 +95,7 @@
   #{:dataset_query
     :document
     :exploration_id
+    :is_remote_synced
     :last_viewed_at
     :native_query
     :pinned
@@ -123,6 +122,7 @@
    :name                    :text
    :native-query            nil
    :official-collection     :boolean
+   :is-remote-synced        :boolean
    :pinned                  :boolean
    :updated-at              :timestamp
    :verified                :boolean
@@ -134,7 +134,6 @@
    :collection-location     :text
    :root-collection-type    :text
    :data-layer              :text
-   :data-authority          :text
    ;; Precomputed at ingestion (see metabase.search.ingestion) from the curation signals above, so the
    ;; "verified or curated content" filter is a single indexed boolean rather than a composite OR.
    :curated                 :boolean})
@@ -152,6 +151,7 @@
         [:id                                                ;;  in addition to being a filter, this is a key property
          :name
          :official-collection
+         :is-remote-synced
          :dashboard-id
          :dashboardcard-count
          :exploration-id
@@ -163,10 +163,9 @@
          :is-published
          :source-type
          :collection-type                                   ;;  surfaced for downstream consumers (metabase.search.impl/serialize)
-         :collection-location                               ;;  surfaced for downstream consumers (add-dataset-collection-hierarchy)
+         :collection-location                               ;;  collection ancestry
          :root-collection-type                              ;;  indexed for :library scorer — type of the top-level ancestor collection
-         :data-layer                                        ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
-         :data-authority])                                  ;;  input to the precomputed :curated flag (authoritative tables)
+         :data-layer])                                      ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
        distinct
        vec))
 
@@ -263,7 +262,10 @@
 (defn- find-fields-kw [acc kw]
   ;; Filter out SQL functions
   (if (or (str/starts-with? (name kw) "%")
-          (#{:else :integer :float} kw))
+          (#{:else
+             :float
+             :integer
+             :signed} kw))
     acc
     (conj! acc
            (if-let [table (get-table kw)]

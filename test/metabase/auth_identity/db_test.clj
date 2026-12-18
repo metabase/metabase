@@ -53,11 +53,11 @@
                  :model/AuthIdentity _            {:user_id      user-a
                                                    :provider     "password"
                                                    :credentials  {:password_hash "hash" :password_salt "salt"}
-                                                   :last_used_at :%now}
+                                                   :last_used_at [:now]}
                  :model/AuthIdentity _            {:user_id      user-c
                                                    :provider     "password"
                                                    :credentials  {:password_hash "hash" :password_salt "salt"}
-                                                   :last_used_at :%now}]
+                                                   :last_used_at [:now]}]
     (let [user-ids #{user-a user-b user-c (mt/user->id :rasta) (mt/user->id :lucky)}
           single   (auth-identity.db/user-ids-with-used-password user-ids)]
       (is (contains? single user-a))
@@ -65,3 +65,25 @@
       (is (not (contains? single user-b)))
       (is (= single (mt/with-partition-size 2
                       (auth-identity.db/user-ids-with-used-password user-ids)))))))
+
+(deftest auth-identity-times-of-users-test
+  (mt/with-temp [:model/User         {user-a :id} {}
+                 :model/User         {user-b :id} {}
+                 :model/User         {user-c :id} {}
+                 :model/AuthIdentity _            {:user_id user-a :provider "google"}
+                 :model/AuthIdentity _            {:user_id user-a :provider "ldap" :last_used_at [:now]}
+                 :model/AuthIdentity _            {:user_id     user-b
+                                                   :provider    "password"
+                                                   :credentials {:password_hash "hash" :password_salt "salt"}}
+                 :model/AuthIdentity _            {:user_id user-c :provider "google"}]
+    (let [rows (auth-identity.db/auth-identity-times-of-users #{user-a user-b})]
+      (testing "the user, the provider and the times of each identity of the given Users"
+        (is (= #{[user-a "google"] [user-a "ldap"] [user-b "password"]}
+               (set (map (juxt :user_id :provider) rows))))
+        (is (every? #(= #{:user_id :provider :created_at :last_used_at :confirmed_at} (set (keys %))) rows))
+        (is (= {"google" false "ldap" true "password" false}
+               (into {} (map (juxt :provider (comp some? :last_used_at))) rows))))
+      (testing "a read of more users than one partition gives the same rows"
+        (is (= (set rows)
+               (set (mt/with-partition-size 1
+                      (auth-identity.db/auth-identity-times-of-users #{user-a user-b})))))))))

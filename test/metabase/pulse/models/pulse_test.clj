@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
@@ -13,6 +14,7 @@
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.pulse.task.send-pulses :as task.send-pulses]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.mock.util :refer [pulse-channel-defaults]]
@@ -108,6 +110,14 @@
                                                         (update :entity_id boolean)
                                                         (m/dissoc-in [:details :emails])))))
                  mt/derecordize))))))
+
+(deftest retrieve-pulses-dashboard-name-test
+  (testing "a subscription has the name of its dashboard only when the caller asks for it"
+    (mt/with-temp [:model/Dashboard {dash-id :id}  {:name "Heron dashboard"}
+                   :model/Pulse     {pulse-id :id} {:name "Heron report" :dashboard_id dash-id}]
+      (let [by-id #(m/find-first (comp #{pulse-id} :id) (models.pulse/retrieve-pulses %))]
+        (is (= "Heron dashboard" (:dashboard_name (by-id {:dashboard-name? true}))))
+        (is (not (contains? (by-id {}) :dashboard_name)))))))
 
 (deftest update-pulse-cards-test
   (mt/with-temp [:model/Pulse pulse {}
@@ -282,9 +292,13 @@
               :user_id  (mt/user->id :rasta)
               :model    "Pulse"
               :model_id (u/the-id pulse)
-              :details  {:previous   {:name (:name pulse)}
-                         :new        {:name "We like to party"}
-                         :channel    ["email"]
+              :details  {:name         "We like to party"
+                         :archived     false
+                         :dashboard_id nil
+                         :parameters   []
+                         :previous     {:name (:name pulse)}
+                         :new          {:name "We like to party"}
+                         :channel      ["email"]
                          :schedule   ["daily"]
                          :recipients [[{:email "foo@bar.com"}
                                        {:first_name  "Crowberto"
@@ -942,3 +956,16 @@
          (let [before (t2/count :model/Pulse)]
            (message-of [row bad-schedule bad-collection])
            (is (= before (t2/count :model/Pulse)))))))))
+
+(deftest pulses-are-not-created-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"Subscriptions and alerts can only be created in the default worktree"
+                              (models.pulse/create-pulses! [{:name          "Worktree pulse"
+                                                             :creator_id    (mt/user->id :rasta)
+                                                             :skip_if_empty false
+                                                             :cards         []
+                                                             :channels      []}])))
+        (is (not (t2/exists? :model/Pulse :name "Worktree pulse")))))))

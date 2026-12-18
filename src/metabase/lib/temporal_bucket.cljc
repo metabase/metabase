@@ -110,126 +110,126 @@
                                                  (i18n/tru "Previous millisecond or this millisecond")
                                                  (i18n/tru "Previous millisecond"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} milliseconds or this millisecond" (abs n))
-                                                 (i18n/tru "Previous {0} milliseconds" (abs n)))
+                                                 (i18n/trun "Previous {0} millisecond or this millisecond" "Previous {0} milliseconds or this millisecond" (abs n))
+                                                 (i18n/trun "Previous {0} millisecond" "Previous {0} milliseconds" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next millisecond or this millisecond")
                                                  (i18n/tru "Next millisecond"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} milliseconds or this millisecond" (abs n))
-                                                 (i18n/tru "Next {0} milliseconds" (abs n))))
+                                                 (i18n/trun "Next {0} millisecond or this millisecond" "Next {0} milliseconds or this millisecond" (abs n))
+                                                 (i18n/trun "Next {0} millisecond" "Next {0} milliseconds" (abs n))))
        :second          (temporal-interval-tru n
                                                (i18n/tru  "This second")
                                                (if include-current?
                                                  (i18n/tru "Previous second or this second")
                                                  (i18n/tru "Previous second"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} seconds or this second" (abs n))
-                                                 (i18n/tru "Previous {0} seconds" (abs n)))
+                                                 (i18n/trun "Previous {0} second or this second" "Previous {0} seconds or this second" (abs n))
+                                                 (i18n/trun "Previous {0} second" "Previous {0} seconds" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next second or this second")
                                                  (i18n/tru "Next second"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} seconds or this second" (abs n))
-                                                 (i18n/tru "Next {0} seconds" (abs n))))
+                                                 (i18n/trun "Next {0} second or this second" "Next {0} seconds or this second" (abs n))
+                                                 (i18n/trun "Next {0} second" "Next {0} seconds" (abs n))))
        :minute          (temporal-interval-tru n
                                                (i18n/tru  "This minute")
                                                (if include-current?
                                                  (i18n/tru "Previous minute or this minute")
                                                  (i18n/tru "Previous minute"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} minutes or this minute" (abs n))
-                                                 (i18n/tru "Previous {0} minutes" (abs n)))
+                                                 (i18n/trun "Previous {0} minute or this minute" "Previous {0} minutes or this minute" (abs n))
+                                                 (i18n/trun "Previous {0} minute" "Previous {0} minutes" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next minute or this minute")
                                                  (i18n/tru "Next minute"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} minutes or this minute" (abs n))
-                                                 (i18n/tru "Next {0} minutes" (abs n))))
+                                                 (i18n/trun "Next {0} minute or this minute" "Next {0} minutes or this minute" (abs n))
+                                                 (i18n/trun "Next {0} minute" "Next {0} minutes" (abs n))))
        :hour            (temporal-interval-tru n
                                                (i18n/tru  "This hour")
                                                (if include-current?
                                                  (i18n/tru "Previous hour or this hour")
                                                  (i18n/tru "Previous hour"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} hours or this hour" (abs n))
-                                                 (i18n/tru "Previous {0} hours" (abs n)))
+                                                 (i18n/trun "Previous {0} hour or this hour" "Previous {0} hours or this hour" (abs n))
+                                                 (i18n/trun "Previous {0} hour" "Previous {0} hours" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next hour or this hour")
                                                  (i18n/tru "Next hour"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} hours or this hour" (abs n))
-                                                 (i18n/tru "Next {0} hours" (abs n))))
+                                                 (i18n/trun "Next {0} hour or this hour" "Next {0} hours or this hour" (abs n))
+                                                 (i18n/trun "Next {0} hour" "Next {0} hours" (abs n))))
        :day             (temporal-interval-tru n
                                                (i18n/tru  "Today")
                                                (if include-current?
                                                  (i18n/tru "Today or yesterday")
                                                  (i18n/tru "Yesterday"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} days or today" (abs n))
-                                                 (i18n/tru "Previous {0} days" (abs n)))
+                                                 (i18n/trun "Previous {0} day or today" "Previous {0} days or today" (abs n))
+                                                 (i18n/trun "Previous {0} day" "Previous {0} days" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Today or tomorrow")
                                                  (i18n/tru "Tomorrow"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} days or today" (abs n))
-                                                 (i18n/tru "Next {0} days" (abs n))))
+                                                 (i18n/trun "Next {0} day or today" "Next {0} days or today" (abs n))
+                                                 (i18n/trun "Next {0} day" "Next {0} days" (abs n))))
        :week            (temporal-interval-tru n
                                                (i18n/tru  "This week")
                                                (if include-current?
                                                  (i18n/tru "Previous week or this week")
                                                  (i18n/tru "Previous week"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} weeks or this week" (abs n))
-                                                 (i18n/tru "Previous {0} weeks" (abs n)))
+                                                 (i18n/trun "Previous {0} week or this week" "Previous {0} weeks or this week" (abs n))
+                                                 (i18n/trun "Previous {0} week" "Previous {0} weeks" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next week or this week")
                                                  (i18n/tru "Next week"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} weeks or this week" (abs n))
-                                                 (i18n/tru "Next {0} weeks" (abs n))))
+                                                 (i18n/trun "Next {0} week or this week" "Next {0} weeks or this week" (abs n))
+                                                 (i18n/trun "Next {0} week" "Next {0} weeks" (abs n))))
        :month           (temporal-interval-tru n
                                                (i18n/tru  "This month")
                                                (if include-current?
                                                  (i18n/tru "Previous month or this month")
                                                  (i18n/tru "Previous month"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} months or this month" (abs n))
-                                                 (i18n/tru "Previous {0} months" (abs n)))
+                                                 (i18n/trun "Previous {0} month or this month" "Previous {0} months or this month" (abs n))
+                                                 (i18n/trun "Previous {0} month" "Previous {0} months" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next month or this month")
                                                  (i18n/tru "Next month"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} months or this month" (abs n))
-                                                 (i18n/tru "Next {0} months" (abs n))))
+                                                 (i18n/trun "Next {0} month or this month" "Next {0} months or this month" (abs n))
+                                                 (i18n/trun "Next {0} month" "Next {0} months" (abs n))))
        :quarter         (temporal-interval-tru n
                                                (i18n/tru  "This quarter")
                                                (if include-current?
                                                  (i18n/tru "Previous quarter or this quarter")
                                                  (i18n/tru "Previous quarter"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} quarters or this quarter" (abs n))
-                                                 (i18n/tru "Previous {0} quarters" (abs n)))
+                                                 (i18n/trun "Previous {0} quarter or this quarter" "Previous {0} quarters or this quarter" (abs n))
+                                                 (i18n/trun "Previous {0} quarter" "Previous {0} quarters" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next quarter or this quarter")
                                                  (i18n/tru "Next quarter"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} quarters or this quarter" (abs n))
-                                                 (i18n/tru "Next {0} quarters" (abs n))))
+                                                 (i18n/trun "Next {0} quarter or this quarter" "Next {0} quarters or this quarter" (abs n))
+                                                 (i18n/trun "Next {0} quarter" "Next {0} quarters" (abs n))))
        :year            (temporal-interval-tru n
                                                (i18n/tru  "This year")
                                                (if include-current?
                                                  (i18n/tru "Previous year or this year")
                                                  (i18n/tru "Previous year"))
                                                (if include-current?
-                                                 (i18n/tru "Previous {0} years or this year" (abs n))
-                                                 (i18n/tru "Previous {0} years" (abs n)))
+                                                 (i18n/trun "Previous {0} year or this year" "Previous {0} years or this year" (abs n))
+                                                 (i18n/trun "Previous {0} year" "Previous {0} years" (abs n)))
                                                (if include-current?
                                                  (i18n/tru "Next year or this year")
                                                  (i18n/tru "Next year"))
                                                (if include-current?
-                                                 (i18n/tru "Next {0} years or this year" (abs n))
-                                                 (i18n/tru "Next {0} years" (abs n))))
+                                                 (i18n/trun "Next {0} year or this year" "Next {0} years or this year" (abs n))
+                                                 (i18n/trun "Next {0} year" "Next {0} years" (abs n))))
        ;; else
        (i18n/tru "Unknown unit")))))
 
@@ -478,9 +478,9 @@
                                     :type/Integer
                                     original-effective-type)
           options                 (-> options
-                                      (assoc :temporal-unit unit
-                                             :effective-type new-effective-type)
-                                      (m/assoc-some :lib/original-effective-type original-effective-type))]
+                                      (assoc :temporal-unit unit)
+                                      (m/assoc-some :effective-type              new-effective-type
+                                                    :lib/original-effective-type original-effective-type))]
       [tag options id-or-name])
     ;; `unit` is `nil`: remove the temporal bucket.
     (let [original-effective-type (:lib/original-effective-type options)
@@ -505,19 +505,6 @@
           (ends-with-temporal-unit? s temporal-unit))
     s
     (str s lib.display-name/column-display-name-separator (describe-temporal-unit temporal-unit))))
-
-;;; TODO (Cam 6/13/25) -- only used outside of Lib; Lib doesn't use `snake_cased` keys. We should reconsider if this
-;;; belongs in Lib in its current shape.
-(defn ensure-temporal-unit-in-display-name
-  "Append temporal unit into `column-metadata`'s `:display_name` when appropriate.
-
-  This is expected to be called after `:unit` is added into column metadata, ie. in terms of annotate middleware, after
-  the column metadata coming from a driver are merged with result of `column-info`."
-  {:deprecated "0.57.0"}
-  [column-metadata]
-  (if-some [temporal-unit (:unit column-metadata)]
-    (update column-metadata :display_name ensure-ends-with-temporal-unit temporal-unit)
-    column-metadata))
 
 (def ^:private valid-units-for-date     (conj lib.schema.temporal-bucketing/date-bucketing-units :default))
 (def ^:private valid-units-for-time     (conj lib.schema.temporal-bucketing/time-bucketing-units :default))

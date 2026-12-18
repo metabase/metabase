@@ -1,4 +1,4 @@
-(ns metabase.auth-identity.db
+(ns ^{:instrument/args true} metabase.auth-identity.db
   "Application database queries for the auth identity module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -42,6 +42,20 @@
     (throw (ex-info "provider must be a string" {:provider provider})))
   (t2/exists? :model/AuthIdentity :user_id (long user-id) :provider provider))
 
+(mu/defn auth-identity-times-of-users :- [:sequential [:map {:closed true}
+                                                       [:user_id      ::lib.schema.id/user]
+                                                       [:provider     :string]
+                                                       [:created_at   ms/TemporalInstant]
+                                                       [:last_used_at [:maybe ms/TemporalInstant]]
+                                                       [:confirmed_at [:maybe ms/TemporalInstant]]]]
+  "The user id, provider and times of each AuthIdentity of the Users with `user-ids`, without the credentials and the
+  metadata."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :user_id :provider :created_at :last_used_at :confirmed_at]
+                                  :user_id [:in %]
+                                  {:order-by [[:id :asc]]})
+                      user-ids))
+
 (mu/defn user-ids-with-used-password :- [:set ::lib.schema.id/user]
   "The ids among `user-ids` of the Users whose `password` AuthIdentity has been used to log in."
   [user-ids :- [:set ::lib.schema.id/user]]
@@ -50,6 +64,26 @@
                                                    :provider     "password"
                                                    :last_used_at [:not= nil])
                                 user-ids)))
+
+(mu/defn user-ids-with-expired-password-and-no-support-access-grant :- [:set ::lib.schema.id/user]
+  "The ids among `user-ids` of the Users whose `password` AuthIdentity expired before `now`, and who have no
+  `support-access-grant` AuthIdentity, one statement per partition of the ids."
+  [user-ids :- [:set ::lib.schema.id/user]
+   now      :- ms/TemporalInstant]
+  (let [table (t2/table-name :model/AuthIdentity)]
+    (into #{} (mdb/select-batched
+               #(t2/select-fn-set :user_id [:model/AuthIdentity :user_id]
+                                  {:where [:and
+                                           [:in :user_id %]
+                                           [:= :provider "password"]
+                                           [:< :expires_at now]
+                                           [:not [:exists ^:allow-subquery
+                                                  {:select [1]
+                                                   :from   [[table :sag]]
+                                                   :where  [:and
+                                                            [:= :sag.user_id (u/qualified-key table :user_id)]
+                                                            [:= :sag.provider "support-access-grant"]]}]]]})
+               user-ids))))
 
 (mu/defn insert-auth-identity!
   "Insert the AuthIdentity `row`, returning the number inserted."
@@ -77,7 +111,7 @@
   "Set `last_used_at` of the AuthIdentity with `id` to now, returning the number updated. `id` may be nil (no
   matching AuthIdentity), which updates nothing."
   [id :- [:maybe ms/PositiveInt]]
-  (t2/update! :model/AuthIdentity :id id {:last_used_at :%now}))
+  (t2/update! :model/AuthIdentity :id id {:last_used_at [:now]}))
 
 (mu/defn auth-identity-ids :- [:sequential ms/PositiveInt]
   "The ids of every AuthIdentity of the User with `user-id` at `provider`."
@@ -86,6 +120,20 @@
   (when-not (string? provider)
     (throw (ex-info "provider must be a string" {:provider provider})))
   (vec (t2/select-pks-vec :model/AuthIdentity :user_id (long user-id) :provider provider)))
+
+(mu/defn auth-identities-for-users :- [:sequential [:map {:closed true}
+                                                    [:id      ms/PositiveInt]
+                                                    [:user_id ::lib.schema.id/user]]]
+  "The `:id` and `:user_id` of every AuthIdentity at `provider` of the Users with `user-ids`, one statement per
+  partition of the ids."
+  [user-ids :- [:sequential ::lib.schema.id/user]
+   provider :- :string]
+  (when-not (string? provider)
+    (throw (ex-info "provider must be a string" {:provider provider})))
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :id :user_id]
+                                  :user_id  [:in %]
+                                  :provider provider)
+                      user-ids))
 
 (mu/defn user
   "The User with `user-id`, or nil."
@@ -97,7 +145,7 @@
   [email :- :string]
   (when-not (string? email)
     (throw (ex-info "email must be a string" {:email email})))
-  (t2/select-one :model/User :%lower.email (u/lower-case-en email)))
+  (t2/select-one :model/User {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user-login-columns
   "Return login details for the user with `user-id`, or nil.
@@ -113,7 +161,7 @@
   [email :- :string]
   (when-not (string? email)
     (throw (ex-info "email must be a string" {:email email})))
-  (t2/select-one [:model/User :id :is_active :last_login :tenant_id :type] :%lower.email (u/lower-case-en email)))
+  (t2/select-one [:model/User :id :is_active :last_login :tenant_id :type] {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user-login-status
   "The id, active flag, and last login of the User with `user-id`, or nil."

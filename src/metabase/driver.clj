@@ -30,7 +30,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [empty? mapv]]
+   [metabase.util.malli.schema :as ms]
+   [metabase.util.performance :as perf :refer [empty? mapv]]
    [potemkin :as p])
   (:import
    (clojure.core.async.impl.channels ManyToManyChannel)))
@@ -336,11 +337,11 @@
   explicitly so their complete connection behavior remains auditable, including hosts from connection URIs and fixed
   or derived vendor endpoints.
 
-  Returning an empty collection says these details name nowhere at all, which lets the connection through unchecked --
-  so return it only when that is true, as it is for a file-backed database. It is not true of details that merely
-  leave the host out: a client substitutes a default of its own, which is why the `:sql-jdbc` implementation reads the
-  connection string it builds rather than the details alone. When the hosts cannot be worked out, throw; Metabase
-  turns that into a refusal."
+  Returning an empty collection says these details name nowhere at all. Under a network policy other than `allow-all`
+  that is a refusal, unless the driver is `:h2` or `:sqlite` or derives from one of them. Details that merely leave
+  the host out still name somewhere: a client substitutes a default of its own, which is why the `:sql-jdbc`
+  implementation reads the connection string it builds rather than the details alone. When the hosts cannot be worked
+  out, throw; Metabase turns that into a refusal."
   {:added "0.58.23" :arglists '([driver details])}
   dispatch-on-initialized-driver-safe-keys
   :hierarchy #'hierarchy)
@@ -465,7 +466,7 @@
 (defmulti describe-database
   "Return a map containing information that describes all of the tables in a `database`, an instance of the `Database`
   model. It is expected that this function will be performant and avoid draining meaningful resources of the database.
-  Results should match the [[metabase.sync.interface/DatabaseMetadata]] schema.
+  Results should match the `:metabase.sync.schema/database-metadata` schema.
   Multimethod for backwards compatibility, but should not be extended directly, should instead implement [[describe-database*]].
   Default impl invokes [[describe-database*]] wrapped in [[do-with-resilient-connection]]"
   {:added "0.32.0" :arglists '([driver database])}
@@ -481,7 +482,7 @@
   "Return a map containing a single field `:fields` that describes the fields in a `table`. `database` will be an
   instance of the `Database` model; and `table`, an instance of the `Table` model. It is expected that this function
   will be performant and avoid draining meaningful resources of the database. The value of `:fields` should be a set of
-  values matching the [[metabase.sync.interface/TableMetadataField]] schema."
+  values matching the `:metabase.sync.schema/table-metadata-field` schema."
   {:added "0.32.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -493,7 +494,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldMetadataEntry]].
+  Results match `:metabase.sync.schema/field-metadata-entry`.
   Results are optionally filtered by `schema-names` and `table-names` provided.
   Results are ordered by `table-schema`, `table-name`, and `database-position` in ascending order."
   {:added    "0.49.1"
@@ -504,7 +505,7 @@
 (defmulti describe-table-indexes
   "Returns a set of map containing information about the indexes of a table.
   Currently we only sync single column indexes or the first column of a composite index.
-  Results should match the [[metabase.sync.interface/TableIndexMetadata]] schema."
+  Results should match the `:metabase.sync.schema/table-index-metadata` schema."
   {:added "0.49.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -517,7 +518,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldIndexMetadata]].
+  Results match `:metabase.sync.schema/field-index-metadata`.
   Results are optionally filtered by `schema-names` and `table-names` provided."
   {:added "0.51.4" :arglists '([driver database & {:keys [schema-names table-names]}])}
   dispatch-on-initialized-driver
@@ -584,7 +585,7 @@
   ascending order."
   [:maybe
    [:or
-    [:sequential [:ref :metabase.sync.interface/FKMetadataEntry]]
+    [:sequential [:ref :metabase.sync.schema/fk-metadata-entry]]
     ;; reducible sequence of FK metadata entries
     (lib.schema.common/instance-of-class clojure.lang.IReduceInit)]])
 
@@ -721,12 +722,15 @@
      :qp/original-stages <original MBQL stages if this was compiled from MBQL>
      :info               ...}
 
-  Otherwise `query` is in a Legacy MBQL shape:
+  Otherwise `query` is the same native query in the Legacy MBQL shape:
 
-    {:native {:query  \"SELECT * FROM table WHERE id = ?\"
-              :params [1]}
-     :query  <original legacy MBQL 'inner query' if this was compiled from MBQL>
-     :info   ...}
+    {:type               :native
+     :native             {:query  \"SELECT * FROM table WHERE id = ?\"
+                          :params [1]}
+     :qp/original-stages <original MBQL stages if this was compiled from MBQL>
+     :info               ...}
+
+  In both shapes `:qp/original-stages` are MBQL 5 stages; the original MBQL is not converted to Legacy MBQL.
 
   Note that in 69 or later `query` will always be in an MBQL 5 shape as legacy shapes will be unsupported.
 
@@ -895,6 +899,11 @@
     ;; Does the driver support percentile calculations (including median)
     :percentile-aggregations
     ;;
+    ;; Does the driver support discrete percentiles, i.e. `:percentile` and `:median` clauses with the option
+    ;; `:percentile-type :discrete`, which return an actual value from the column instead of interpolating?
+    ;; Requires `:percentile-aggregations`.
+    :percentile-aggregations/discrete
+    ;;
     ;; Does the driver support date extraction functions? (i.e get year component of a datetime column)
     ;; DEFAULTS TO TRUE
     :temporal-extract
@@ -956,6 +965,10 @@
     ;;
     ;; Does the driver support editing data within database tables.
     :actions/data-editing
+    ;;
+    ;; Can a single row action (`:model.row/*`, `:table.row/*`) act on several rows at once? Drivers that support this
+    ;; should make the whole batch atomic.
+    :actions/bulk
     ;;
     ;; Does changing the JVM timezone allow producing correct results? (See #27876 for details.)
     :test/jvm-timezone-setting
@@ -1116,6 +1129,11 @@
     ;; whether this driver supports checking table writeable permissions
     :metadata/table-writable-check
     ;;
+    ;; Does `describe-database` give each table an `:estimated_row_count` from the database's catalog? Sync keeps a
+    ;; stored estimate when a table comes without the key only for a driver that declares this; for any other driver,
+    ;; a table without the key clears it. Sync may ask without a database, so the answer must not depend on one.
+    :metadata/table-row-count-estimates
+    ;;
     ;; Does this driver support creating a java.sql.Statement via a Connection?
     :jdbc/statements
     ;;
@@ -1163,6 +1181,17 @@
     ;; like Postgres that do not use an index for MIN/MAX when the aggregation is in a SELECT that has a WITH clause.
     ;; Only applies to queries compiled with `:stage-ctes`.
     :stage-ctes/nest-single-row-aggregation
+    ;;
+    ;; Does this driver read a better sample than the first rows with [[table-random-sample]]? The sample uses the
+    ;; engine's own sampling syntax, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child
+    ;; driver keeps its own [[table-rows-sample]] unless it declares the feature too.
+    :table-random-sample
+    ;;
+    ;; Does this driver give statistics of a table from its database's catalog with [[table-statistics]]: its row
+    ;; count, the values of its fields, and their distinct count and nil fraction? The statistics depend on the
+    ;; engine's catalog, so a driver declares it for itself only, as `(= driver :my-driver)`, and a child driver does
+    ;; not inherit it.
+    :table-statistics
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
     ;;
@@ -1347,25 +1376,6 @@
   behavior accordingly."
   false)
 
-(defmulti splice-parameters-into-native-query
-  "Deprecated and unused in 0.51.0+; multimethod declaration left here so drivers implementing it can still compile
-  until we remove this method completely in 0.54.0 or later.
-
-  Instead of implementing this method, you should instead look at the value
-  of [[metabase.driver/*compile-with-inline-parameters*]] in your implementation of [[metabase.driver/mbql->native]]
-  and adjust behavior accordingly."
-  {:added "0.32.0", :arglists '([driver inner-query]), :deprecated "0.51.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
-
-;; default impl of the deprecated multimethod; throws to point implementers at the replacement
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod splice-parameters-into-native-query ::driver
-  [_driver _query]
-  (throw (ex-info (str "metabase.driver/splice-parameters-into-native-query is deprecated, bind"
-                       " metabase.driver/*compile-with-inline-parameters* during query compilation instead.")
-                  {:type ::qp.error-type/driver})))
-
 ;; TODO -- shouldn't this be called `notify-database-updated!`, since the expectation is that it is done for side
 ;; effects? issue: https://github.com/metabase/metabase/issues/39367
 (defmulti notify-database-updated
@@ -1394,7 +1404,7 @@
 
 (defmulti table-rows-seq
   "Return a sequence of *all* the rows in a given `table`, which is guaranteed to have at least `:name` and `:schema`
-  keys. (It is guaranteed to satisfy the `DatabaseMetadataTable` schema in `metabase.sync.interface`.) Currently, this
+  keys. (It is guaranteed to satisfy the `:metabase.sync.schema/database-metadata-table` schema.) Currently, this
   is only used for iterating over the values in a `_metabase_metadata` table. As such, the results are not expected to
   be returned lazily. There is no expectation that the results be returned in any given order.
 
@@ -1427,12 +1437,6 @@
 (defmethod db-default-timezone ::driver
   [_driver _database]
   nil)
-
-(defmulti substitute-native-parameters
-  "DEPRECATED: Implement [[substitute-native-parameters-method]] going forward."
-  {:added "0.34.0" :arglists '([driver legacy-mbql-native-inner-query]), :deprecated "0.62.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
 
 (defmulti substitute-native-parameters-in-stage-method
   "Implementation for [[substitute-native-parameters-in-stage]]; avoid calling this directly and
@@ -1513,10 +1517,10 @@
     (:oauth :azure-managed-identity)
     (let [{:keys [access_token expires_in]} auth-provider-response]
       (cond-> (assoc details :password access_token)
-        expires_in (assoc :password-expiry-timestamp (+ (System/currentTimeMillis)
-                                                        (* (- (parse-long expires_in)
-                                                              auth-provider/azure-auth-token-renew-slack-seconds)
-                                                           1000)))))
+        expires_in (assoc :password-expiry-timestamp (u/wallclock-ms-in
+                                                      (* (- (parse-long expires_in)
+                                                            auth-provider/azure-auth-token-renew-slack-seconds)
+                                                         1000)))))
 
     (merge details auth-provider-response)))
 
@@ -1582,6 +1586,44 @@
 (defmethod superseded-by :default
   [_]
   nil)
+
+;;; The row actions -- the implicit actions of models and Data Apps, and table editing -- act on one row at a time
+;;; through these three methods. Drivers that support `:actions` implement all three.
+;;;
+;;; Rows and primary keys are maps of column name to value, using the names of the Table's Fields. `pk` holds a value
+;;; for every primary key column of the Table, which Metabase knows from the Fields with `:semantic-type :type/PK`.
+;;; Values come as the user entered them: the driver converts them to the column's type. The rows a method returns
+;;; also use the Field names.
+;;;
+;;; Each call changes at most one row, or nothing. A driver whose database has transactions makes each call atomic; a
+;;; driver whose database lacks them must check before it writes, and should document that the check can race with
+;;; other writers. Errors are `ex-info`s with `:status-code 400`, and the error types in `metabase.actions.error` where
+;;; they apply.
+
+(defmulti action-create-row!
+  "Insert `row` into the Table with `table-id` of `database`, and return the row as the database stored it.
+
+  `pk-columns` are the names of the Table's primary key columns."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk-columns row]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti action-update-row!
+  "Set the columns in `row` on the one row of the Table with `table-id` of `database` whose primary key is `pk`, and
+  return `{:before row, :after row}`.
+
+  Throw a 400 if no row has that primary key, or if more than one does; in that case nothing may have changed."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk row]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti action-delete-row!
+  "Delete the one row of the Table with `table-id` of `database` whose primary key is `pk`, and return `{:before row}`.
+
+  Throw a 400 if no row has that primary key, or if more than one does; in that case nothing may have changed."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
 
 (defmulti execute-write-query!
   "Execute a writeback query e.g. one powering a custom `QueryAction` (see [[metabase.actions.models]]).
@@ -1805,6 +1847,158 @@
   {:arglists '([driver table fields rff opts]), :added "0.46.0"}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(mr/def ::table-random-sample.options
+  "The options of [[table-random-sample]]:
+  - `:rows`: about how many rows to read.
+  - `:row-count`: the row count estimate of the table, or nil.
+  - `:truncation-size`: as for [[table-rows-sample]]."
+  [:map
+   {:closed true}
+   [:rows            {:optional true} pos-int?]
+   [:row-count       {:optional true} [:maybe :int]]
+   [:truncation-size {:optional true} [:maybe pos-int?]]])
+
+(mr/def ::table-random-sample.result
+  "A sample, as [[table-random-sample]] returns it."
+  [:map
+   {:closed true}
+   [:method   :keyword]
+   [:result   :any]
+   [:fraction {:optional true} [:maybe number?]]
+   [:runs     {:optional true} [:maybe :int]]])
+
+(defmulti table-random-sample
+  "Reduce, with `rff`, a sample of the rows of `fields` of `table` that is better than its first rows, and return a map
+  of how the sample was read and what the reduction returned:
+
+    {:method :block | :row | :first-rows | :unspecified, :fraction 0.004, :runs 200, :result <what rff returned>}
+
+  `:method` is an open set: `:block` and `:row` are better samples, `:first-rows` is what a driver reports when it
+  falls back for a table, and `:unspecified` is what [[table-rows-sample]] gives. `:fraction` and `:runs` are optional.
+
+  To decline for a table, for example a view, return `{:method :first-rows}` with no `:result`: sync then reads the
+  first rows with [[table-rows-sample]], outside the time limit of the better sample.
+
+  `opts` is `::table-random-sample.options`: `:rows`, about how many rows to read; `:row-count`, the row count
+  estimate of the table, or nil; and `:truncation-size`, as for [[table-rows-sample]].
+
+  Sync calls this only for a driver that supports `:table-random-sample`. [[table-rows-sample]] stays the fallback: sync uses it for a driver without the feature, and when
+  this method throws an Exception that is not a connection failure, returns a value that is not
+  `::table-random-sample.result`, or takes too long. An Error, an interrupt and a connection failure are rethrown."
+  {:arglists '([driver table fields rff opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-random-sample ::driver
+  [driver table fields rff opts]
+  {:method :unspecified
+   :result (table-rows-sample driver table fields rff (perf/select-keys opts [:truncation-size]))})
+
+(mr/def ::table-statistics.options
+  "The options of [[table-statistics]].
+  - `:max-cost` is the cost the caller accepts: `:metadata`, catalog reads only, with no read of the table's data; or
+    `:scan`, which also allows reads of the table's data. A driver treats a cost it does not know as `:metadata`.
+  - `:want` names the parts the caller wants; with none named, it wants all. A driver spends no cost on a part not
+    wanted, and may still return it; it ignores a part it does not know.
+  - `:values-limit` is the most values a field's `:values` may have; without it, the driver uses 1,000, the most a
+    stored value list keeps. A driver gives no `:values` for a field with more."
+  [:map
+   {:closed true}
+   [:max-cost [:enum :metadata :scan]]
+   [:want {:optional true} [:set :keyword]]
+   [:values-limit {:optional true} ms/PositiveInt]])
+
+(mr/def ::table-statistics.kind
+  "How exact a part of an answer of [[table-statistics]] is: `:exact`; `:sampled`, which the database computed from a
+  sample of the rows, as Postgres `ANALYZE` does (not a sample that sync read); or `:estimate`."
+  [:enum :exact :sampled :estimate])
+
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (java.time.Instant/parse s)
+    true
+    (catch java.time.format.DateTimeParseException _
+      false)))
+
+(mr/def ::table-statistics.collected-at
+  "An ISO-8601 instant in UTC, with seconds, such as `2026-11-23T02:10:00Z`."
+  [:and
+   [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+   [:fn instant-string?]])
+
+(mr/def ::table-statistics.origin
+  "Where a part of an answer of [[table-statistics]] came from: `:source` `:catalog` or `:query`, its `:kind`, and,
+  if the database records it, `:collected-at`, the time the database collected the part."
+  [:map
+   {:closed true}
+   [:source [:enum :catalog :query]]
+   [:kind [:ref ::table-statistics.kind]]
+   [:collected-at {:optional true} [:maybe [:ref ::table-statistics.collected-at]]]])
+
+(mr/def ::table-statistics.fingerprint
+  "The part of a fingerprint that [[table-statistics]] gives: the global distinct count and nil fraction, and nothing
+  else."
+  [:map
+   {:closed true}
+   [:global {:optional true} [:ref :metabase.lib.schema.metadata.fingerprint/fingerprint.global]]])
+
+(mr/def ::table-statistics.field
+  "The answer of [[table-statistics]] for one field; see `::table-statistics.result`."
+  [:map
+   {:closed true}
+   [:fingerprint {:optional true} [:ref ::table-statistics.fingerprint]]
+   [:values {:optional true} [:map
+                              {:closed true}
+                              [:complete? :boolean]
+                              [:declared? {:optional true} :boolean]
+                              [:values [:sequential [:ref ::mu/value]]]]]
+   [:origin [:ref ::table-statistics.origin]]
+   [:parts {:optional true} [:map-of :keyword [:ref ::table-statistics.origin]]]])
+
+(mr/def ::table-statistics.result
+  "An answer of [[table-statistics]], with only what the driver knows, so `{}` when it knows nothing.
+  `:row-count` is the table's estimated row count and its origin, like the `:estimated_row_count` of the tables of
+  [[describe-database]]. `:fields` is by Field id:
+  - `:fingerprint`, `{:global {:distinct-count n :nil% f}}` with the keys the database has; no other part of a
+    fingerprint is taken. `:distinct-count` counts NULL as a value, as a sample does; a driver whose catalog does not
+    count NULL (such as `pg_stats.n_distinct`) adds 1 when the field has NULLs.
+  - `:values`, the field's values in the form that a query of the column gives (an integer for an integer column, not
+    a string), at most `:values-limit`. `:complete? true` only when no value of the column is missing; a value can
+    have no rows, as a label of an enum type. `:declared? true` when they are the values the column can have, from its
+    type, not the values the database saw.
+  - `:origin`, where the field's parts came from, and `:parts`, by part, for a part with another origin."
+  [:map
+   {:closed true}
+   [:row-count {:optional true} [:map
+                                 {:closed true}
+                                 [:value [:int {:min 0}]]
+                                 [:origin [:ref ::table-statistics.origin]]]]
+   [:fields {:optional true}
+    [:map-of :metabase.lib.schema.id/field [:ref ::table-statistics.field]]]])
+
+(defmulti table-statistics
+  "What the database of `driver` knows about `table` and its `fields`, at a cost no higher than `(:max-cost opts)`; see
+  `::table-statistics.options` and `::table-statistics.result`. `database` is Lib metadata; `table` and `fields` are
+  Toucan instances, as for [[table-rows-sample]].
+
+  The driver returns the parts it has and omits the rest, and sync fills the gaps from a sample. Of a fingerprint, only
+  the global distinct count and nil fraction are taken. Each part states its origin. A driver fills each part from the
+  source that is cheapest for its engine, for example `pg_stats` on Postgres. Declared value lists, such as the labels
+  of an enum type, come as `:values` with `:complete? true`, which must be the truth, and `:declared? true`. When the
+  driver cannot answer, it returns `{}`. When it throws, sync goes on without the answer, unless the throw is an Error
+  or an interrupt.
+
+  The default knows nothing and returns `{}`. Sync calls this only for a driver that supports `:table-statistics`."
+  {:arglists '([driver database table fields opts]), :added "0.66.0"}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod table-statistics ::driver
+  [_driver _database _table _fields _opts]
+  {})
 
 ;;; TODO (Cam 2026-05-04) -- this is JDBC-specific, should be moved to [[metabase.driver.sql-jdbc]] or one of its
 ;;; sub-namespaces
@@ -2239,7 +2433,10 @@
 
    Either:
    (1) role is null, corresponding to the privileges of the DB connection's current user
-   (2) role is not null, corresponding to the privileges of the role"
+   (2) role is not null, corresponding to the privileges of the role
+
+   An implementation may honor the option `:timeout-seconds`, the longest that each statement it sends may run; the
+   Postgres, SQL Server and Oracle implementations do."
   {:added "0.48.0", :arglists '([driver database & args])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -2410,6 +2607,40 @@
   {:added "0.59.0" :arglists '([driver database workspace input])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(defmulti revoke-workspace-read-access!
+  "Revoke the read access that [[grant-workspace-read-access!]] gave the workspace's isolated user/role on each
+   schema in `schemas`, a sequence of schema-name strings (database names on ClickHouse), each as the warehouse resolves
+   it. The workspace's output schema is never among them, and its privileges there stay.
+
+   Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error.
+
+   On return, no permission granted to the user itself reads `schemas`, whoever granted it: none on the schemas, on
+   their objects or columns, or on the whole database. Revoke each such permission, or report it: when one survives
+   its REVOKE, for example one another role made, or is one the implementation does not revoke, such as CONTROL on the
+   whole database, throw an `ex-info` with `:status-code 412` that names it, rather than return. Out of scope, as for
+   [[grant-workspace-read-access!]]: what the user reads through a role it is a member of, through PUBLIC, through a
+   server-level permission of its login, through an object it owns, or through a view or routine in a schema it keeps,
+   and a permission that lets the user give itself access, such as ALTER on a role.
+
+   Refuse with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should tell the refusal
+   apart, when revoking would break something outside the workspace, or when it cannot revoke every grant on the
+   schemas. The refusal's message says whether the revokes that ran before it stay. Postgres rolls them back; Redshift
+   and SQL Server keep them; ClickHouse keeps them unless its message says that it granted them back.
+
+   The `:default` method refuses with 400 and changes nothing.
+
+   Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
+   bind [[metabase.driver.connection/with-admin-connection]] before invoking."
+  {:added "0.66.0" :arglists '([driver database workspace schemas])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod revoke-workspace-read-access! :default
+  [driver _database _workspace _schemas]
+  (throw (ex-info (format "The %s driver cannot remove input schemas from a workspace. Nothing was changed."
+                          (name driver))
+                  {:status-code 400})))
 
 (defmulti validate-impersonated-query
   "Validates a query for impersonation. Returns the query if it is valid and throws otherwise."

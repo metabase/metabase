@@ -1,4 +1,4 @@
-(ns metabase.transforms.db
+(ns ^{:instrument/args true} metabase.transforms.db
   "Application database queries for the transforms module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
@@ -22,7 +22,9 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.time OffsetDateTime)))
 
 (defn- no-active-run-clause
   "Honey SQL clause matching TransformRunCancelation rows whose run is no longer active."
@@ -36,11 +38,25 @@
 
 ;;; ------------------------------------------------ Transform ------------------------------------------------
 
+(mu/defn synced-transforms-clause :- [:fn vector?]
+  "The clause over the Transform table selecting the transforms remote sync syncs: all while transforms sync, else none."
+  [_alias :- :keyword
+   opts   :- ::remote-sync.schema/synced-filter-opts]
+  [:= 1 (if (:transforms-synced? opts) 1 0)])
+
 (mu/defn synced-transform-tags-clause :- [:fn vector?]
-  "The clause over the TransformTag table aliased `alias` selecting the tags remote sync syncs, all but the built-in ones."
+  "The clause over the TransformTag table aliased `alias` selecting the tags remote sync syncs: while transforms sync,
+  all but the built-in ones, else none."
   [alias :- :keyword
-   _opts :- ::remote-sync.schema/synced-filter-opts]
-  [:= (u/qualified-key alias :built_in_type) nil])
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (if (:transforms-synced? opts)
+    [:= (u/qualified-key alias :built_in_type) nil]
+    [:= 1 0]))
+
+(mu/defn tag-entity-ids :- [:set :string]
+  "Those of the `entity-ids` some TransformTag has."
+  [entity-ids :- [:sequential :string]]
+  (set (t2/select-fn-set :entity_id :model/TransformTag :entity_id [:in entity-ids])))
 
 (mu/defn built-in-transform-tags-clause :- [:fn vector?]
   "The clause over the TransformTag table aliased `alias` selecting the built-in tags every instance has."
@@ -205,11 +221,11 @@
                                            [:= :job.active true]])
                       transform-ids))
 
-(mu/defn insert-transform-tag-links!
-  "Insert the TransformTransformTag `rows`."
+(mu/defn insert-transform-tag-links! :- [:sequential (ms/InstanceOf :model/TransformTransformTag)]
+  "Insert the TransformTransformTag `rows` and return the inserted instances in the order of `rows`."
   [rows :- [:sequential
             (mut/select-keys ::transforms.schema/transform-transform-tag.update [:transform_id :tag_id :entity_id :position])]]
-  (t2/insert! :model/TransformTransformTag rows))
+  (mdb/insert-returning-instances! :model/TransformTransformTag (vec rows)))
 
 (mu/defn update-transform-tag-link-positions!
   "Give the tag links between the Transform with `transform-id` and the tags in `positions`, a map from tag id to
@@ -230,6 +246,19 @@
   [transform-id :- ::lib.schema.id/transform
    tag-ids      :- [:set ms/PositiveInt]]
   (t2/delete! :model/TransformTransformTag :transform_id transform-id :tag_id [:in tag-ids]))
+
+(mu/defn update-transform-tag-links-by-ids!
+  "Apply `updates`, each the `:id` of a TransformTransformTag and the columns to change, with one update per distinct
+  change and partition."
+  [updates :- [:sequential [:merge
+                            ::transforms.schema/transform-transform-tag.update
+                            [:map {:closed true} [:id ms/PositiveInt]]]]]
+  (mdb/update-grouped! :model/TransformTransformTag updates))
+
+(mu/defn delete-transform-tag-links-by-ids! :- :int
+  "Delete the TransformTransformTags with `ids`, returning the number deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/TransformTransformTag :id [:in %]) ids))
 
 ;;; ---------------------------------------------- Transform jobs ----------------------------------------------
 
@@ -286,11 +315,11 @@
                                                           {:order-by [[:position :asc]]})
                                               job-ids))))
 
-(mu/defn insert-job-tag-links!
-  "Insert the TransformJobTransformTag `rows`."
+(mu/defn insert-job-tag-links! :- [:sequential (ms/InstanceOf :model/TransformJobTransformTag)]
+  "Insert the TransformJobTransformTag `rows` and return the inserted instances in the order of `rows`."
   [rows :- [:sequential
             (mut/select-keys ::transforms.schema/transform-job-transform-tag.update [:job_id :tag_id :entity_id :position])]]
-  (t2/insert! :model/TransformJobTransformTag rows))
+  (mdb/insert-returning-instances! :model/TransformJobTransformTag (vec rows)))
 
 (mu/defn update-job-tag-link-positions!
   "Give the tag links between the TransformJob with `job-id` and the tags in `positions`, a map from tag id to
@@ -311,6 +340,19 @@
   [job-id  :- ms/PositiveInt
    tag-ids :- [:set ms/PositiveInt]]
   (t2/delete! :model/TransformJobTransformTag :job_id job-id :tag_id [:in tag-ids]))
+
+(mu/defn update-job-tag-links-by-ids!
+  "Apply `updates`, each the `:id` of a TransformJobTransformTag and the columns to change, with one update per distinct
+  change and partition."
+  [updates :- [:sequential [:merge
+                            ::transforms.schema/transform-job-transform-tag.update
+                            [:map {:closed true} [:id ms/PositiveInt]]]]]
+  (mdb/update-grouped! :model/TransformJobTransformTag updates))
+
+(mu/defn delete-job-tag-links-by-ids! :- :int
+  "Delete the TransformJobTransformTags with `ids`, returning the number deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/TransformJobTransformTag :id [:in %]) ids))
 
 ;;; ---------------------------------------------- Transform runs ----------------------------------------------
 
@@ -592,6 +634,16 @@
              0
              (u/group-by val key id->dependencies-json)))
 
+(mu/defn forget-checkpoints-of-target-databases!
+  "Clear the last checkpoint value of every Transform whose target is in one of the Databases with `database-ids`, with
+  statements against their table that publish no event. Returns the number updated."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! (t2/table-name :model/Transform)
+                                {:target_db_id [:in %], :last_checkpoint_value [:not= nil]}
+                                {:last_checkpoint_value nil})
+                   database-ids))
+
 (mu/defn cancel-active-runs!
   "Mark the active TransformRuns among `run-ids` canceled because the user asked but the run could not be stopped."
   [run-ids :- [:sequential ms/PositiveInt]]
@@ -599,7 +651,7 @@
                                                           :id [:in %]
                                                           :is_active true
                                                           {:status    :canceled
-                                                           :end_time  :%now
+                                                           :end_time  [:now]
                                                            :is_active nil
                                                            :message   "Canceled by user but could not guarantee run stopped."}) run-ids))
 
@@ -638,7 +690,7 @@
   [age  :- ms/PositiveInt
    unit :- :keyword]
   (t2/select [:model/TransformRunCancelation :run_id :time]
-             :time [:< [:date-add :%now (- age) unit]]))
+             :time [:< [:date-add [:now] (- age) unit]]))
 
 (mu/defn delete-cancelation-for-inactive-run!
   "Delete the TransformRunCancelation of the TransformRun with `run-id` if that run is no longer active."
@@ -655,12 +707,12 @@
 (mu/defn touch-active-job-run!
   "Stamp `updated_at` on the active TransformJobRun with `run-id`."
   [run-id :- ms/PositiveInt]
-  (t2/update! :model/TransformJobRun :id run-id :is_active true {:updated_at :%now}))
+  (t2/update! :model/TransformJobRun :id run-id :is_active true {:updated_at [:now]}))
 
 (mu/defn touch-active-dag-run!
   "Stamp `updated_at` on the active TransformDagRun with `run-id`."
   [run-id :- ms/PositiveInt]
-  (t2/update! :model/TransformDagRun :id run-id :is_active true {:updated_at :%now}))
+  (t2/update! :model/TransformDagRun :id run-id :is_active true {:updated_at [:now]}))
 
 (mu/defn finish-active-job-run!
   "Apply `changes` to the TransformJobRun with `run-id` if it is still active, returning the number of rows
@@ -946,10 +998,10 @@
                 where (assoc :where where))]
     (:count (first (t2/query (merge base {:select [[[:count :*] :count]]}))))))
 
-(mu/defn app-db-now
+(mu/defn app-db-now :- (ms/InstanceOfClass OffsetDateTime)
   "The current time according to the application database."
   []
-  (:now (t2/query-one {:select [[[:current-timestamp] :now]]})))
+  (mdb/current-timestamp))
 
 ;;; ----------------------------------------------- Other models -----------------------------------------------
 
@@ -1088,8 +1140,8 @@
    run-ids  :- [:sequential ms/PositiveInt]
    terminal :- [:map {:closed true}
                 [:status    {:optional true} [:maybe [:or :string :keyword]]]
-                [:end_time  {:optional true} [:maybe [:or :string :keyword]]]
-                [:ended_at  {:optional true} [:maybe [:or :string :keyword]]]
+                [:end_time  {:optional true} [:maybe [:or :string [:= [:now]]]]]
+                [:ended_at  {:optional true} [:maybe [:or :string [:= [:now]]]]]
                 [:is_active {:optional true} [:maybe :boolean]]
                 [:message   {:optional true} [:maybe :string]]]]
   [(mdb/sum-batched mdb/update-partition-size #(first (t2/query (rt/terminal-statement model [:is_active true] % terminal))) run-ids)])

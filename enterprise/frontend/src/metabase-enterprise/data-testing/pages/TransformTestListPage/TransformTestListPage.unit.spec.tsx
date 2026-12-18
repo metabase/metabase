@@ -54,7 +54,6 @@ const QUERY_SOURCE: QueryTransformSource = {
 type SetupOpts = {
   transform?: Transform;
   tests?: TransformTest[];
-  canWrite?: boolean;
 };
 
 function setup({
@@ -64,15 +63,9 @@ function setup({
     source: QUERY_SOURCE,
   }),
   tests = [],
-  canWrite = true,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -156,7 +149,7 @@ describe("TransformTestListPage", () => {
       screen.getAllByText(
         (_content, element) =>
           element?.textContent ===
-          "Create tests with the mb CLI or with remote sync.",
+          "Create tests with the mb CLI or with git integration.",
       ),
     ).not.toHaveLength(0);
     expect(screen.getByText("mb", { selector: "code" })).toBeInTheDocument();
@@ -254,15 +247,20 @@ describe("TransformTestListPage", () => {
     ).toHaveAttribute("href", Urls.transformTestRuns(1, 5));
   });
 
-  it("hides the row menu from users who can't edit the transform", async () => {
+  it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
     setup({
-      tests: [createMockTransformTest({ id: 1, name: "Refunds" })],
-      canWrite: false,
+      tests: [
+        createMockTransformTest({ id: 1, name: "Refunds", can_run: false }),
+      ],
     });
 
     const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
     expect(
-      within(row).queryByLabelText("Test options"),
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
     ).not.toBeInTheDocument();
   });
 });

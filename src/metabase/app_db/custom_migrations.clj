@@ -20,8 +20,10 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [environ.core :as env]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
+   [metabase.app-db.custom-migrations.curated-dimensions :as curated-dimensions]
    [metabase.app-db.custom-migrations.llm-providers :as llm-providers]
    [metabase.app-db.custom-migrations.metrics-v2 :as metrics-v2]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
@@ -928,14 +930,14 @@
                            :from   [:information_schema.columns]
                            :where  [:and
                                     [:= :data_type "timestamp without time zone"]
-                                    [:= :table_schema :%current_schema]
-                                    [:= :table_catalog :%current_database]]}
+                                    [:= :table_schema [:current_schema]]
+                                    [:= :table_catalog [:current_database]]]}
 
                 :mysql    {:select [:table_name :column_name :is_nullable]
                            :from   [:information_schema.columns]
                            :where  [:and
                                     [:= :data_type "datetime"]
-                                    [:= :table_schema :%database]]}
+                                    [:= :table_schema [:database]]]}
                 :h2      {:select [:table_name :column_name :is_nullable]
                           :from   [:information_schema.columns]
                           :where  [:= :data_type "TIMESTAMP"]})]
@@ -1061,7 +1063,7 @@
       (t2/update! :metabase_database :id [:in (map :id dbs)] {:cache_field_values_schedule nil}))))
 
 (defn- internal-user-exists? []
-  (pos? (first (vals (t2/query-one {:select [:%count.*] :from :core_user :where [:= :id config/internal-mb-user-id]})))))
+  (pos? (first (vals (t2/query-one {:select [[[:count :*]]] :from :core_user :where [:= :id config/internal-mb-user-id]})))))
 
 (define-migration CreateInternalUser
   ;; the internal user may have been created in a previous version for Metabase Analytics, so don't add it again if it
@@ -1087,7 +1089,7 @@
                 :login_attributes nil
                 :reset_token      nil
                 :last_name        "Internal"
-                :date_joined      :%now
+                :date_joined      [:now]
                 :sso_source       nil
                 :is_datasetnewb   true}]
       (t2/query {:insert-into :core_user :values [user]}))
@@ -1104,7 +1106,7 @@
 (defn- no-user?
   "If there is a user that is not the internal user, we know it's not a fresh install."
   []
-  (zero? (first (vals (t2/query-one {:select [:%count.*] :from :core_user :where [:not= :id config/internal-mb-user-id]})))))
+  (zero? (first (vals (t2/query-one {:select [[[:count :*]]] :from :core_user :where [:not= :id config/internal-mb-user-id]})))))
 
 (defn- no-db?
   "We check there is no database is not present, because the sample database could have been installed from a previous version and be out of
@@ -1124,7 +1126,7 @@
 
 (defn- replace-temporals [v]
   (if (isa? (type v) java.time.temporal.Temporal)
-    :%now
+    [:now]
     v))
 
 (defn- table-name->rows [data table-name]
@@ -2106,8 +2108,8 @@
                                                         :data_source         "metabase-transform"
                                                         :data_authority      "computed"
                                                         :initial_sync_status "complete"
-                                                        :created_at          :%now
-                                                        :updated_at          :%now}]})
+                                                        :created_at          [:now]
+                                                        :updated_at          [:now]}]})
                               (find-table-id db-id schema table-name)
                               (catch Exception _
                                 (find-table-id db-id schema table-name)))))]
@@ -2268,7 +2270,7 @@
                                                                       :location   "/"
                                                                       :namespace  "data-apps"
                                                                       :entity_id  (u/generate-nano-id)
-                                                                      :created_at :%now})]
+                                                                      :created_at [:now]})]
             (t2/query {:update :data_app
                        :set    {:resource_collection_id collection-id}
                        :where  [:= :id id]})))
@@ -2332,7 +2334,7 @@
   (doseq [{tag-name :name} (t2/query {:select   [:name]
                                       :from     [:transform_tag]
                                       :group-by [:name]
-                                      :having   [:> :%count.* 1]})
+                                      :having   [:> [:count :*] 1]})
           id               (rest (t2/select-pks-vec :transform_tag :name tag-name {:order-by [[:id :asc]]}))]
     (t2/query {:update :transform_tag
                :set    {:name (unused-tag-name tag-name)}
@@ -2344,10 +2346,91 @@
                             (t2/query {:select   [:dashboardcard_id]
                                        :from     [:dashboardcard_series]
                                        :group-by [:dashboardcard_id :position]
-                                       :having   [:> :%count.* 1]}))
+                                       :having   [:> [:count :*] 1]}))
           [position id] (map-indexed vector (t2/select-pks-vec :dashboardcard_series
                                                                :dashboardcard_id dashcard-id
                                                                {:order-by [[:position :asc] [:id :asc]]}))]
     (t2/query {:update :dashboardcard_series
                :set    {:position position}
                :where  [:= :id id]})))
+
+(def ^:private remote-sync-setting-renames
+  "The keys of the git integration settings before they were renamed, each mapped to its key after."
+  {"remote-sync-branch"              "git-sync-branch"
+   "remote-sync-token"               "git-sync-token"
+   "remote-sync-url"                 "git-sync-url"
+   "remote-sync-type"                "git-sync-type"
+   "remote-sync-branch-read-only"    "git-sync-branch-read-only"
+   "remote-sync-auto-import"         "git-sync-auto-import"
+   "remote-sync-auto-import-rate"    "git-sync-auto-import-rate"
+   "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
+   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"
+   "remote-sync-transforms"          "git-sync-transforms"})
+
+(defn- value-with-aad-for-key
+  "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, in the form to store under the key
+  `to-key`. With MB_ENCRYPTION_SECRET_KEY set, a value shaped like ciphertext is decrypted under the AAD of `from-key`,
+  throwing when it does not decrypt, and encrypted under the AAD of `to-key`; any other value, and every value without
+  MB_ENCRYPTION_SECRET_KEY, is returned unchanged."
+  [value-with-aad from-key to-key]
+  (if (and (encryption/default-encryption-enabled?)
+           (encryption/possibly-encrypted-string? value-with-aad))
+    (-> value-with-aad
+        (encryption/decrypt {:aad (mdb.setting/setting-aad from-key)})
+        (encryption/encrypt {:aad (mdb.setting/setting-aad to-key)}))
+    value-with-aad))
+
+(defn- rename-setting-rows!
+  "Move the setting row of each key of `renames` to the key it maps to, replacing any row stored there. The legacy
+  `value` moves unchanged, ciphertext or plaintext alike; `value_with_aad` is rebound with [[value-with-aad-for-key]]."
+  [renames]
+  (doseq [{old-key :key, value-with-aad :value_with_aad} (t2/query {:select [:key :value_with_aad]
+                                                                    :from   [:setting]
+                                                                    :where  [:in :key (keys renames)]})
+          :let [new-key (renames old-key)]]
+    (t2/query {:delete-from :setting :where [:= :key new-key]})
+    (t2/query {:update :setting
+               :set    {:key            new-key
+                        :value_with_aad (value-with-aad-for-key value-with-aad old-key new-key)}
+               :where  [:= :key old-key]})))
+
+(define-reversible-migration RenameRemoteSyncSettingsToGitSync
+  (rename-setting-rows! remote-sync-setting-renames)
+  (rename-setting-rows! (set/map-invert remote-sync-setting-renames)))
+
+(defn- verified-item-exists?
+  "Whether `table` has a non-archived row whose most recent `item-type` moderation review has the status `verified`."
+  [table item-type]
+  (t2/exists? :moderation_review
+              {:join  [[table :item] [:= :item.id :moderation_review.moderated_item_id]]
+               :where [:and
+                       [:= :moderation_review.most_recent true]
+                       [:= :moderation_review.status "verified"]
+                       [:= :moderation_review.moderated_item_type item-type]
+                       [:= :item.archived false]]}))
+
+(defn- official-content-exists?
+  "Whether a non-archived Official collection exists, in any namespace, or a non-archived card or dashboard that its
+  most recent moderation review verified."
+  []
+  (or (t2/exists? :collection :authority_level "official" :archived false)
+      (verified-item-exists? :report_card "card")
+      (verified-item-exists? :report_dashboard "dashboard")))
+
+(define-migration TurnGitSyncMarkOfficialOffOverOfficialContent
+  (when (and (or (t2/exists? :setting {:where [:and
+                                               [:= :key "git-sync-url"]
+                                               [:or [:<> :value_with_aad ""] [:<> :value ""]]]})
+                 (not-empty (or (env/env :mb-git-sync-url) (env/env :mb-remote-sync-url))))
+             (official-content-exists?)
+             (not (t2/exists? :setting :key "git-sync-mark-official")))
+    (t2/query {:insert-into :setting
+               :values      [{:key            "git-sync-mark-official"
+                              :value          "false"
+                              :value_with_aad (cond-> "false"
+                                                (encryption/default-encryption-enabled?)
+                                                (encryption/encrypt {:aad (mdb.setting/setting-aad
+                                                                           "git-sync-mark-official")}))}]})))
+
+(define-migration ConvertMetricDimensionsToCuratedDimensions
+  (curated-dimensions/migrate-up!))

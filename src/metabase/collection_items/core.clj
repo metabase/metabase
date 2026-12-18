@@ -94,6 +94,7 @@
    [:collection-types {:optional true} [:maybe [:set FilterableCollectionType]]]
    [:archived?                     :boolean]
    [:include-library?               {:optional true} [:maybe :boolean]]
+   [:include-personal-collection?   {:optional true} [:maybe :boolean]]
    [:pinned-state {:optional true} [:maybe (into [:enum] (map keyword) valid-pinned-state-values)]]
    ;; when specified, only return results of this type.
    [:models       {:optional true} [:maybe [:set (into [:enum] (map keyword) valid-model-param-values)]]]
@@ -248,44 +249,44 @@
         [[(official-collections-first-sort-clause sort-info)]
          [normal-collections-first-sort-clause]
          (case ((juxt :sort-column :sort-direction) sort-info)
-           [nil nil]               [[:%lower.name :asc]]
-           [:name :asc]            [[:%lower.name :asc]]
-           [:name :desc]           [[:%lower.name :desc]]
+           [nil nil]               [[[:lower :name] :asc]]
+           [:name :asc]            [[[:lower :name] :asc]]
+           [:name :desc]           [[[:lower :name] :desc]]
            [:last-edited-at :asc]  [(if (= db-type :mysql)
-                                      [:%isnull.last_edit_timestamp]
+                                      [[:isnull :last_edit_timestamp]]
                                       [:last_edit_timestamp :nulls-last])
                                     [:last_edit_timestamp :asc]
-                                    [:%lower.name :asc]]
+                                    [[:lower :name] :asc]]
            [:last-edited-at :desc] [(case db-type
-                                      :mysql    [:%isnull.last_edit_timestamp]
+                                      :mysql    [[:isnull :last_edit_timestamp]]
                                       :postgres [:last_edit_timestamp :desc-nulls-last]
                                       :h2       nil)
                                     [:last_edit_timestamp :desc]
-                                    [:%lower.name :asc]]
+                                    [[:lower :name] :asc]]
            [:last-edited-by :asc]  [(if (= db-type :mysql)
-                                      [:%isnull.last_edit_last_name]
+                                      [[:isnull :last_edit_last_name]]
                                       [:last_edit_last_name :nulls-last])
                                     [:last_edit_last_name :asc]
                                     (if (= db-type :mysql)
-                                      [:%isnull.last_edit_first_name]
+                                      [[:isnull :last_edit_first_name]]
                                       [:last_edit_first_name :nulls-last])
                                     [:last_edit_first_name :asc]
-                                    [:%lower.name :asc]]
+                                    [[:lower :name] :asc]]
            [:last-edited-by :desc] [(case db-type
-                                      :mysql    [:%isnull.last_edit_last_name]
+                                      :mysql    [[:isnull :last_edit_last_name]]
                                       :postgres [:last_edit_last_name :desc-nulls-last]
                                       :h2       nil)
                                     [:last_edit_last_name :desc]
                                     (case db-type
-                                      :mysql    [:%isnull.last_edit_first_name]
+                                      :mysql    [[:isnull :last_edit_first_name]]
                                       :postgres [:last_edit_last_name :desc-nulls-last]
                                       :h2       nil)
                                     [:last_edit_first_name :desc]
-                                    [:%lower.name :asc]]
-           [:model :asc]           [[:model_ranking :asc]  [:%lower.name :asc]]
-           [:model :desc]          [[:model_ranking :desc] [:%lower.name :asc]]
-           [:description :asc]     [[:%lower.description :asc-nulls-last] [:%lower.name :asc]]
-           [:description :desc]    [[:%lower.description :desc-nulls-last] [:%lower.name :asc]])
+                                    [[:lower :name] :asc]]
+           [:model :asc]           [[:model_ranking :asc]  [[:lower :name] :asc]]
+           [:model :desc]          [[:model_ranking :desc] [[:lower :name] :asc]]
+           [:description :asc]     [[[:lower :description] :asc-nulls-last] [[:lower :name] :asc]]
+           [:description :desc]    [[[:lower :description] :desc-nulls-last] [[:lower :name] :asc]])
          ;; add a fallback sort order so paging is still deterministic even if collection have the same name or
          ;; whatever
          [[:id :asc]]]))

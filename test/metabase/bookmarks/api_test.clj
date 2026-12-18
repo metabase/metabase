@@ -211,6 +211,16 @@
                         first
                         :is_remote_synced)))))))
 
+(deftest collection-bookmark-collection-type-test
+  (testing "GET /api/bookmark returns the type of a bookmarked collection as collection_type"
+    (mt/with-temp [:model/Collection coll {:name "Usage analytics" :type "instance-analytics"}]
+      (bookmark-models (mt/user->id :crowberto) coll)
+      (is (= "instance-analytics"
+             (->> (mt/user-http-request :crowberto :get 200 "bookmark")
+                  (filter #(= (:item_id %) (:id coll)))
+                  first
+                  :collection_type))))))
+
 (deftest bookmarks-on-archived-items-test
   (testing "POST /api/bookmark/:model/:model-id"
     (mt/with-temp [:model/Collection archived-collection {:name "Test Collection"

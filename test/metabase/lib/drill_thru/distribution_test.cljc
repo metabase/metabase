@@ -129,6 +129,16 @@
          (test-case "PRODUCT_ID" [:field {}
                                   (lib.drill-thru.tu/field-key= "PRODUCT_ID" (meta/id :orders :product-id))]))))))
 
+(deftest ^:parallel apply-to-coordinate-column-without-bin-settings-test
+  (testing "coordinate columns get default binning when bin settings are not readable"
+    (let [query    (lib/query (meta/updated-metadata-provider dissoc :settings) (meta/table-metadata :people))
+          latitude (m/find-first #(= (:name %) "LATITUDE") (lib/returned-columns query))
+          drill    (lib.drill-thru.distribution/distribution-drill query -1 {:column     latitude
+                                                                             :column-ref (lib/ref latitude)
+                                                                             :value      nil})]
+      (is (=? {:stages [{:breakout [[:field {:binning {:strategy :default}} (meta/id :people :latitude)]]}]}
+              (lib/drill-thru query -1 nil drill))))))
+
 (deftest ^:parallel apply-when-binning-supported
   (testing "distribution drill is not available if binning is not supported"
     (let [query     (-> (lib/query (meta/updated-metadata-provider update :features disj :binning)

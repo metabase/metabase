@@ -23,6 +23,7 @@
    [toucan2.core :as t2])
   (:import
    (metabase.sync.task.sync_databases SyncAndAnalyzeDatabase UpdateFieldValues)
+   (org.apache.logging.log4j ThreadContext)
    (org.quartz TriggerKey)))
 
 (set! *warn-on-reflection* true)
@@ -400,23 +401,25 @@
                 {:engine                      :postgres
                  :is_full_sync                false
                  :metadata_sync_schedule      (cron-schedule-for-next-year)
-                 :cache_field_values_schedule "* * * * * ? *"})))))
-  (def ^:private should-refingerprint? #'task.sync-databases/should-refingerprint-fields?)
-  (def ^:private threshold @#'task.sync-databases/analyze-duration-threshold-for-refingerprinting)
-  (defn- results [minutes-duration fingerprints-attempted]
-    (let [now (t/instant)
-          end (t/plus now (t/minutes minutes-duration))]
-      {:start-time now
-       :end-time end
-       :steps
-       [["fingerprint-fields"
-         {:no-data-fingerprints 0,
-          :failed-fingerprints 0,
-          :updated-fingerprints fingerprints-attempted,
-          :fingerprints-attempted fingerprints-attempted,
-          :start-time #t "2020-11-03T18:02:10.826813Z[UTC]",
-          :end-time #t "2020-11-03T18:02:10.864099Z[UTC]"}]]
-       :name "analyze"})))
+                 :cache_field_values_schedule "* * * * * ? *"}))))))
+
+(def ^:private should-refingerprint? #'task.sync-databases/should-refingerprint-fields?)
+(def ^:private threshold @#'task.sync-databases/analyze-duration-threshold-for-refingerprinting)
+
+(defn- results [minutes-duration fingerprints-attempted]
+  (let [now (t/instant)
+        end (t/plus now (t/minutes minutes-duration))]
+    {:start-time now
+     :end-time end
+     :steps
+     [["fingerprint-fields"
+       {:no-data-fingerprints 0,
+        :failed-fingerprints 0,
+        :updated-fingerprints fingerprints-attempted,
+        :fingerprints-attempted fingerprints-attempted,
+        :start-time #t "2020-11-03T18:02:10.826813Z[UTC]",
+        :end-time #t "2020-11-03T18:02:10.864099Z[UTC]"}]]
+     :name "analyze"}))
 
 (deftest ^:parallel should-refingeprint-fields?-test
   (testing "If it took too long it doesn't fingerprint"
@@ -491,8 +494,8 @@
                                                                             :engine    "h2"
                                                                             :is_sample true
                                                                             :name      "populate-collection-created-at-test-db-1"
-                                                                            :created_at :%now
-                                                                            :updated_at :%now
+                                                                            :created_at [:now]
+                                                                            :updated_at [:now]
                                                                             :metadata_sync_schedule "0 43 * * * ? *"})
             before (t2/select-one :model/Database :id db-id)]
         (#'task.sync-databases/randomize-db-schedules-if-needed!)
@@ -501,3 +504,14 @@
           ;; Old schedule should be randomized if it existed
           (is (not= (:metadata_sync_schedule before) (:metadata_sync_schedule after))
               "Sync schedule randomized"))))))
+
+(deftest scheduled-sync-connection-test-log-context-test
+  (testing "the connection test before a scheduled sync runs with the database in the log context"
+    (let [seen (atom nil)]
+      (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details?
+                                  (fn [& _]
+                                    (reset! seen (select-keys (ThreadContext/getImmutableContext)
+                                                              ["mb-db-id" "mb-db-name"]))
+                                    (throw (Exception. "connection refused")))]
+        (#'task.sync-databases/sync-and-analyze-database*! (mt/id)))
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))

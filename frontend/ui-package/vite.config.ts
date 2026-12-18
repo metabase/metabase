@@ -32,6 +32,10 @@ const repoRoot = resolve(packageDir, "../..");
 const pkg = readPackageJson(resolve(packageDir, "package.json"));
 
 const uiDir = resolve(repoRoot, "frontend/src/metabase/ui");
+const esmAdapters = new Map([
+  ["ttag", resolve(packageDir, "src/ttag.ts")],
+  ["react-use", resolve(packageDir, "src/react-use.ts")],
+]);
 
 // Resolved from @svgr/webpack (a root dependency) so the root needs no @svgr/plugin-* entries.
 const svgrRequire = createRequire(require.resolve("@svgr/webpack"));
@@ -44,13 +48,26 @@ const postcssConfig = require(
   resolve(repoRoot, "postcss.config.js"),
 ) as typeof SharedPostcssConfig;
 
-const externalNames = [
+const externalNames = new Set([
   ...Object.keys(pkg.dependencies ?? {}),
   ...Object.keys(pkg.peerDependencies ?? {}),
-];
-const externalPattern = new RegExp(
-  `^(${externalNames.map((n) => n.replace(/[/@.-]/g, "\\$&")).join("|")})(/|$)`,
-);
+]);
+
+function isDeclaredDependency(id: string) {
+  const [root, ...subpath] = id.split("/");
+  const name = root.startsWith("@") ? `${root}/${subpath.shift() ?? ""}` : root;
+  return (
+    /^(?:@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*$/i.test(name) &&
+    externalNames.has(name) &&
+    subpath.every(
+      (segment) =>
+        segment !== "" &&
+        segment !== "." &&
+        segment !== ".." &&
+        !/[\\\s\0?#%]/.test(segment),
+    )
+  );
+}
 
 // Unique per source file and `mbui-` prefixed, so it cannot collide with the
 // app's or the embedding SDK's hashed class names.
@@ -76,6 +93,19 @@ function dayjsPluginExtension(): Plugin {
   };
 }
 
+function esmInterop(): Plugin {
+  return {
+    name: "mbui-esm-interop",
+    enforce: "pre",
+    resolveId(id, importer) {
+      const adapter = esmAdapters.get(id);
+      if (adapter) {
+        return importer === adapter ? { id, external: true } : adapter;
+      }
+    },
+  };
+}
+
 const APP_SPECIFIER =
   /^(metabase\/|metabase-types\/|metabase-lib\/|metabase-enterprise\/|embedding|cljs\/|assets\/|__support__\/)/;
 
@@ -92,7 +122,7 @@ function rejectUndeclaredBareImports(): Plugin {
       if (
         !/^([./\\\0]|[A-Za-z]:)/.test(id) &&
         !id.startsWith("dayjs/plugin/") &&
-        !externalPattern.test(id)
+        !isDeclaredDependency(id)
       ) {
         throw new Error(
           APP_SPECIFIER.test(id)
@@ -216,9 +246,8 @@ function stylesAndFonts(): Plugin {
       rmSync(resolve(dist, cssFiles[0]));
       writeFileSync(resolve(dist, "styles.css"), styles);
 
-      // Ships next to package.json, like the embedding SDK package does.
       copyFileSync(
-        resolve(repoRoot, "LICENSE.txt"),
+        resolve(repoRoot, "LICENSE-AGPL.txt"),
         resolve(packageDir, "LICENSE.txt"),
       );
 
@@ -267,13 +296,16 @@ export default defineConfig({
     }),
     rejectUndeclaredBareImports(),
     dayjsPluginExtension(),
+    esmInterop(),
     stylesAndFonts(),
   ],
   resolve: {
-    // Only /ui self-imports and the allowlisted app files; any other `metabase/...` fails the build.
+    // CSS @imports use Vite's internal alias resolver, not user resolveId hooks.
     alias: [
       ...Object.entries(APP_ALLOWLIST).map(([specifier, replacement]) => ({
-        find: new RegExp(`^${specifier.replace(/[./]/g, "\\$&")}$`),
+        find: new RegExp(
+          `^${specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+        ),
         replacement,
       })),
       { find: /^metabase\/ui$/, replacement: `${uiDir}/index.ts` },
@@ -306,7 +338,9 @@ export default defineConfig({
     },
     rolldownOptions: {
       external: (id) =>
-        !id.startsWith("dayjs/plugin/") && externalPattern.test(id),
+        !esmAdapters.has(id) &&
+        !id.startsWith("dayjs/plugin/") &&
+        isDeclaredDependency(id),
       output: {
         preserveModules: true,
         preserveModulesRoot: resolve(repoRoot, "frontend"),

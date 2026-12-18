@@ -10,7 +10,7 @@
    [medley.core :as m]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.sync-metadata.fields.common :as common]
    [metabase.sync.sync-metadata.fields.our-metadata :as fields.our-metadata]
    [metabase.sync.updates :as sync.updates]
@@ -19,7 +19,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouse-schema.humanization :as warehouse-schema.humanization]))
+   [metabase.warehouse-schema.humanization :as warehouse-schema.humanization]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                         CREATING / REACTIVATING FIELDS                                         |
@@ -37,12 +38,12 @@
   column name used to generate SQL, and truncating would break queries and could collide."
   254)
 
-(mu/defn- remove-fields-with-too-long-names :- [:set i/TableMetadataField]
+(mu/defn- remove-fields-with-too-long-names :- [:set ::sync.schema/table-metadata-field]
   "Drop any Fields in `db-metadata` whose name is too long to store in the application DB (see
   `field-name-max-length`), logging a warning. A single over-long column name would otherwise fail the INSERT for the
   entire chunk of Fields it lands in and prevent the rest of the Table from syncing."
-  [table       :- i/TableInstance
-   db-metadata :- [:set i/TableMetadataField]]
+  [table       :- ::warehouse-schema.schema/table
+   db-metadata :- [:set ::sync.schema/table-metadata-field]]
   (let [{too-long true, ok false} (group-by #(< field-name-max-length (count (:name %))) db-metadata)]
     (when (seq too-long)
       (log/warnf "Skipping %d Field(s) in %s whose name exceeds %d characters: %s"
@@ -52,27 +53,50 @@
                  (pr-str (sort (map :name too-long)))))
     (set ok)))
 
-(mu/defn- matching-inactive-fields :- [:maybe [:sequential i/FieldInstance]]
+(mu/defn- matching-inactive-fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]
   "Return inactive Metabase Fields that match any of the Fields described by `new-field-metadatas`, if any such Fields
   exist."
-  [table               :- i/TableInstance
-   new-field-metadatas :- [:maybe [:sequential i/TableMetadataField]]
+  [table               :- ::warehouse-schema.schema/table
+   new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
    parent-id           :- common/ParentID]
   (when (seq new-field-metadatas)
     (sync.db/inactive-fields-by-lower-name (u/the-id table) parent-id (map common/canonical-name new-field-metadatas))))
 
+(mu/defn- inferred-has-field-values :- [:maybe [:= :auto-list]]
+  "The `has_field_values` that sync gives a Field described by `field-metadata`."
+  [{:keys [base-type] :as field-metadata} :- ::sync.schema/table-metadata-field]
+  (when (sync-util/can-be-list? base-type (common/semantic-type field-metadata))
+    :auto-list))
+
+(mu/defn- reactivation-row :- :map
+  "The update that reactivates `field`, described by `field-metadata`. A `field` without `has_field_values` gets the
+  one a newly inserted Field gets, when `field-metadata` is present."
+  [field          :- ::warehouse-schema.schema/field
+   field-metadata :- [:maybe ::sync.schema/table-metadata-field]]
+  (let [has-field-values (when (and (nil? (:has_field_values field)) field-metadata)
+                           (inferred-has-field-values field-metadata))]
+    (cond-> {:id (u/the-id field) :active true}
+      has-field-values (assoc :has_field_values has-field-values))))
+
+(mu/defn- reactivation-rows :- [:sequential :map]
+  "The updates that reactivate `fields`, each matching one of `field-metadatas` by canonical name."
+  [fields          :- [:sequential ::warehouse-schema.schema/field]
+   field-metadatas :- [:sequential ::sync.schema/table-metadata-field]]
+  (let [name->metadata (m/index-by common/canonical-name field-metadatas)]
+    (for [field fields]
+      (reactivation-row field (name->metadata (common/canonical-name field))))))
+
 (mu/defn- new-field-rows :- [:sequential :map]
   "The rows to insert for all the Fields of `table` described by `new-field-metadatas`, in database position order."
-  [table               :- i/TableInstance
-   new-field-metadatas :- [:maybe [:sequential i/TableMetadataField]]
+  [table               :- ::warehouse-schema.schema/table
+   new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
    parent-id           :- common/ParentID]
   (vec (for [{:keys [base-type coercion-strategy database-is-auto-increment database-partitioned database-position
                      database-is-generated database-is-nullable database-default pk?
                      database-required database-type effective-type field-comment json-unfolding nfc-path visibility-type]
               field-name :name :as field} (sort-by :database-position new-field-metadatas)
-             :let [semantic-type (common/semantic-type field)
-                   has-field-values (when (sync-util/can-be-list? base-type semantic-type)
-                                      :auto-list)]]
+             :let [semantic-type    (common/semantic-type field)
+                   has-field-values (inferred-has-field-values field)]]
          (do
            (when (and effective-type
                       base-type
@@ -113,22 +137,22 @@
 (mu/defn- insert-new-fields! :- [:maybe [:sequential ::lib.schema.id/field]]
   "Insert new Field rows for for all the Fields described by `new-field-metadatas`. Returns IDs of newly inserted
   Fields."
-  [table               :- i/TableInstance
-   new-field-metadatas :- [:maybe [:sequential i/TableMetadataField]]
+  [table               :- ::warehouse-schema.schema/table
+   new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
    parent-id           :- common/ParentID]
   (when (seq new-field-metadatas)
     (mapv :id (sync.updates/create-fields! (new-field-rows table new-field-metadatas parent-id)))))
 
-(mu/defn- create-or-reactivate-fields! :- [:maybe [:sequential i/FieldInstance]]
+(mu/defn- create-or-reactivate-fields! :- [:maybe [:sequential ::warehouse-schema.schema/field]]
   "Create (or reactivate) Metabase Field object(s) for any Fields in `new-field-metadatas`. Does *NOT* recursively
   handle nested Fields."
-  [table               :- i/TableInstance
-   new-field-metadatas :- [:maybe [:sequential i/TableMetadataField]]
+  [table               :- ::warehouse-schema.schema/table
+   new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
    parent-id           :- common/ParentID]
   (let [fields-to-reactivate (matching-inactive-fields table new-field-metadatas parent-id)]
     ;; if the fields already exist but were just marked inactive then reäctivate them
     (when (seq fields-to-reactivate)
-      (sync.updates/update-fields! (for [id (mapv u/the-id fields-to-reactivate)] {:id id :active true})))
+      (sync.updates/update-fields! (reactivation-rows fields-to-reactivate new-field-metadatas)))
     (let [reactivated?  (comp (set (map common/canonical-name fields-to-reactivate))
                               common/canonical-name)
           ;; If we reactivated the fields, no need to insert them; insert new rows for any that weren't reactivated
@@ -153,8 +177,8 @@
   "Sync instances of `Field` in the application database with 'active' Fields in the DB being synced (i.e., ones that
   are returned as part of the `db-metadata`). Creates or reactivates Fields as needed. Returns number of Fields
   synced and updated `our-metadata` including the new Fields and their IDs."
-  [table        :- i/TableInstance
-   db-metadata  :- [:set i/TableMetadataField]
+  [table        :- ::warehouse-schema.schema/table
+   db-metadata  :- [:set ::sync.schema/table-metadata-field]
    our-metadata :- [:set common/TableMetadataFieldWithID]
    parent-id    :- common/ParentID]
   (let [known-fields (m/index-by common/canonical-name our-metadata)
@@ -184,8 +208,8 @@
   "Mark inactive any Fields in the application database that are no longer present in the DB being synced. These
   Fields are ones that are in `our-metadata`, but not in `db-metadata`. Does *NOT* recurse over nested Fields. All of
   them are written together, in one bulk update, whatever their number. Returns the number of Fields marked inactive."
-  [table        :- i/TableInstance
-   db-metadata  :- [:set i/TableMetadataField]
+  [table        :- ::warehouse-schema.schema/table
+   db-metadata  :- [:set ::sync.schema/table-metadata-field]
    our-metadata :- [:set common/TableMetadataFieldWithID]]
   (let [to-retire (filterv #(not (common/matching-field-metadata % db-metadata)) our-metadata)]
     (if (empty? to-retire)
@@ -208,8 +232,8 @@
 (mu/defn- sync-nested-fields-of-one-field! :- [:maybe ms/IntGreaterThanOrEqualToZero]
   "Recursively sync Field instances (i.e., rows in application DB) for nested Fields of a single Field, one or both
   `field-metadata` (from synced DB) and `metabase-field` (from application DB)."
-  [table          :- i/TableInstance
-   field-metadata :- [:maybe i/TableMetadataField]
+  [table          :- ::warehouse-schema.schema/table
+   field-metadata :- [:maybe ::sync.schema/table-metadata-field]
    metabase-field :- [:maybe common/TableMetadataFieldWithID]]
   (let [nested-fields-metadata (:nested-fields field-metadata)
         metabase-nested-fields (:nested-fields metabase-field)]
@@ -225,8 +249,8 @@
   "Recursively sync Field instances (i.e., rows in application DB) for *all* the nested Fields of all Fields in
   `db-metadata` and `our-metadata`.
   Not for the flattened nested fields for JSON columns in normal RDBMSes (nested field columns)"
-  [table        :- i/TableInstance
-   db-metadata  :- [:set i/TableMetadataField]
+  [table        :- ::warehouse-schema.schema/table
+   db-metadata  :- [:set ::sync.schema/table-metadata-field]
    our-metadata :- [:set common/TableMetadataFieldWithID]]
   (let [name->field-metadata (m/index-by common/canonical-name db-metadata)
         name->metabase-field (m/index-by common/canonical-name our-metadata)
@@ -240,13 +264,13 @@
 (mu/defn sync-instances! :- ms/IntGreaterThanOrEqualToZero
   "Sync rows in the Field table with `db-metadata` describing the current schema of the Table currently being synced,
   creating Field objects or marking them active/inactive as needed."
-  ([table        :- i/TableInstance
-    db-metadata  :- [:set i/TableMetadataField]
+  ([table        :- ::warehouse-schema.schema/table
+    db-metadata  :- [:set ::sync.schema/table-metadata-field]
     our-metadata :- [:set common/TableMetadataFieldWithID]]
    (sync-instances! table db-metadata our-metadata nil))
 
-  ([table        :- i/TableInstance
-    db-metadata  :- [:set i/TableMetadataField]
+  ([table        :- ::warehouse-schema.schema/table
+    db-metadata  :- [:set ::sync.schema/table-metadata-field]
     our-metadata :- [:set common/TableMetadataFieldWithID]
     parent-id    :- common/ParentID]
    (let [db-metadata (remove-fields-with-too-long-names table db-metadata)]
@@ -265,22 +289,22 @@
 (def ^:private TableEntry
   "Schema for a Table being synced with the metadata of its Fields from the DB and from the app DB."
   [:map {:closed true}
-   [:table        i/TableInstance]
-   [:db-metadata  [:set i/TableMetadataField]]
+   [:table        ::warehouse-schema.schema/table]
+   [:db-metadata  [:set ::sync.schema/table-metadata-field]]
    [:our-metadata [:set common/TableMetadataFieldWithID]]])
 
 (def ^:private TablePlan
   "Schema for what syncing the top-level Fields of a Table has to insert, reactivate and retire."
   [:map {:closed true}
-   [:table         i/TableInstance]
-   [:new-fields    [:sequential i/TableMetadataField]]
+   [:table         ::warehouse-schema.schema/table]
+   [:new-fields    [:sequential ::sync.schema/table-metadata-field]]
    [:to-retire     [:sequential common/TableMetadataFieldWithID]]
-   [:to-reactivate {:optional true} [:sequential (ms/InstanceOf :model/Field)]]
-   [:to-insert     {:optional true} [:sequential i/TableMetadataField]]])
+   [:to-reactivate {:optional true} [:sequential ::warehouse-schema.schema/field]]
+   [:to-insert     {:optional true} [:sequential ::sync.schema/table-metadata-field]]])
 
 (def ^:private InactiveFields
   "Schema for inactive Fields by `[table-id lower-name]`."
-  [:map-of [:tuple ::lib.schema.id/table :string] [:sequential (ms/InstanceOf :model/Field)]])
+  [:map-of [:tuple ::lib.schema.id/table :string] [:sequential ::warehouse-schema.schema/field]])
 
 (mu/defn- table-plan :- TablePlan
   "The Table of `entry` with the Fields of its DB metadata that our metadata lacks, `:new-fields`, and the Fields of our
@@ -325,8 +349,8 @@
         plans    (mapv (partial add-reactivations (inactive-fields-by-table-and-name plans)) plans)
         new-rows (into [] (mapcat (fn [{:keys [table to-insert]}] (new-field-rows table to-insert nil))) plans)
         updates  (into []
-                       (mapcat (fn [{:keys [to-reactivate to-retire]}]
-                                 (concat (for [field to-reactivate] {:id (u/the-id field) :active true})
+                       (mapcat (fn [{:keys [to-reactivate new-fields to-retire]}]
+                                 (concat (reactivation-rows to-reactivate new-fields)
                                          (for [field to-retire] {:id (u/the-id field) :active false}))))
                        plans)]
     (doseq [{:keys [table to-retire]} plans
