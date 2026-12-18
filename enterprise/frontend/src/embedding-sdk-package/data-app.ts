@@ -38,6 +38,10 @@ export type {
 } from "embedding-sdk-bundle/lib/format-date-range";
 export { copy } from "./lib/public/copy";
 export {
+  exportToPdf,
+  type ExportToPdfOptions,
+} from "./lib/public/export-to-pdf";
+export {
   useDataAppLocation,
   type UseDataAppLocationResult,
 } from "./data-apps/public/hooks/use-data-app-location";
@@ -60,6 +64,8 @@ export type {
   MetabaseDynamicColumn,
   MetabaseDynamicQuery,
   MetabaseOrderBy,
+  MetabaseQueryColumn,
+  MetabaseQueryDefinition,
   MetabaseQueryOptions,
   MetabaseQueryObject,
   MetabaseOrderByDirection,
@@ -70,9 +76,11 @@ export type {
 export type {
   ActionDefinition,
   ActionKindFromDefinition,
+  ActionParameterDefinition,
   ActionParametersFromDefinition,
   DefinedAction,
   ImplicitActionDefinition,
+  TableActionDefinition,
 } from "./hooks/public/use-action";
 export type {
   DataAppFactory,

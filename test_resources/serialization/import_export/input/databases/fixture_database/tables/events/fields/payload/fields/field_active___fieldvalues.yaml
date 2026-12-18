@@ -1,0 +1,16 @@
+field_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+- FIELD_ACTIVE
+has_more_values: true
+human_readable_values:
+- Value 0
+- Value 1
+type: full
+values:
+- field
+- date
+serdes/meta:
+- model: FieldValues

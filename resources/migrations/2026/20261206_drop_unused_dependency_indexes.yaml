@@ -1,0 +1,68 @@
+databaseChangeLog:
+  - changeSet:
+      id: ehoyuv
+      author: ranquild
+      comment: Drop idx_dependency_status_stale, which no read of dependency_status uses
+      changes:
+        - dropIndex:
+            tableName: dependency_status
+            indexName: idx_dependency_status_stale
+      rollback:
+        - sql:
+            dbms: postgresql
+            sql: CREATE INDEX idx_dependency_status_stale ON dependency_status(stale) WHERE stale > 0
+        - sql:
+            dbms: mysql,mariadb,h2
+            sql: CREATE INDEX idx_dependency_status_stale ON dependency_status(stale)
+
+  - changeSet:
+      id: fj2ai2
+      author: ranquild
+      comment: Drop idx_dependency_from, whose columns lead idx_unique_dependency
+      changes:
+        - dropIndex:
+            tableName: dependency
+            indexName: idx_dependency_from
+      rollback:
+        - createIndex:
+            tableName: dependency
+            indexName: idx_dependency_from
+            columns:
+              - column:
+                  name: from_entity_type
+              - column:
+                  name: from_entity_id
+
+  - changeSet:
+      id: 9nytiv
+      author: ranquild
+      comment: Drop idx_analyzed_entity, whose columns lead idx_unique_analysis_finding
+      changes:
+        - dropIndex:
+            tableName: analysis_finding
+            indexName: idx_analyzed_entity
+      rollback:
+        - createIndex:
+            tableName: analysis_finding
+            indexName: idx_analyzed_entity
+            columns:
+              - column:
+                  name: entity_type
+              - column:
+                  name: entity_id
+
+  - changeSet:
+      id: 1uws9n
+      author: ranquild
+      comment: Drop idx_analysis_finding_error_type, which no read of analysis_finding_error uses
+      changes:
+        - dropIndex:
+            tableName: analysis_finding_error
+            indexName: idx_analysis_finding_error_type
+      rollback:
+        - createIndex:
+            tableName: analysis_finding_error
+            indexName: idx_analysis_finding_error_type
+            columns:
+              - column:
+                  name: error_type

@@ -4,10 +4,13 @@
    [clojure.test :refer :all]
    [metabase.api.response :as api.response]
    [metabase.driver.util :as driver.util]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.preprocess :as qp.preprocess]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
    [toucan2.core :as t2]))
@@ -332,3 +335,19 @@
              (mt/user-http-request :crowberto :put 402 "permissions/graph"
                                    (assoc (data-perms.graph/api-graph)
                                           :sandboxes [{:group_id group-id, :table_id table-id, :card_id 1}])))))))))
+
+(deftest create-sandbox-refuses-worktree-card-test
+  (worktree.tu/with-worktree [worktree-id]
+    (mt/with-additional-premium-features #{:sandboxes}
+      (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
+        (let [opts           (worktree.tu/worktree-request-options worktree-id)
+              mp             (mt/metadata-provider)
+              {card-id :id}  (mt/user-http-request :crowberto :post 200 "card" opts
+                                                   {:name                   "Worktree card"
+                                                    :display                "table"
+                                                    :visualization_settings {}
+                                                    :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))})]
+          (is (= "A sandbox can only use a Card of the default worktree."
+                 (mt/user-http-request :crowberto :post 400 "mt/gtap" opts
+                                       {:table_id (mt/id :venues) :card_id card-id :group_id group-id})))
+          (is (not (t2/exists? :model/Sandbox :group_id group-id))))))))

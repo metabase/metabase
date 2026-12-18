@@ -8,6 +8,15 @@
 (mr/def ::two-or-more-strings
   [:repeat {:min 2} :string])
 
+(mr/def ::declared-with-ref
+  [:and {:json-schema {:type "array"}} [:ref ::two-or-more-strings] [:fn vector?]])
+
+(deftest ^:parallel declared-json-schema-test
+  (testing "a schema that spells its JSON Schema itself adds no definitions of its children"
+    (is (= {:$ref        "#/definitions/metabase.util.malli.json-schema-test.declared-with-ref"
+            :definitions {"metabase.util.malli.json-schema-test.declared-with-ref" {:type "array"}}}
+           (mu.json-schema/transform [:ref ::declared-with-ref])))))
+
 (deftest ^:parallel sequence-schema-test
   (testing "fixed items become required prefix items"
     (is (= {:type "array" :prefixItems [{:type "integer"} {:type "string"}] :items false :minItems 2 :maxItems 2}
@@ -271,6 +280,23 @@
     ;; an annotation other than a description, which a type array has nowhere to keep per branch
     (is (= {:anyOf [{:anyOf [{:type "integer", :example 5} {:type "string"}]} {:type "null"}]}
            (rewrite {:oneOf [{:anyOf [{:type "integer", :example 5} {:type "string"}]} {:type "null"}]})))))
+
+(deftest ^:parallel non-nullable-test
+  (let [nullable #'mu.json-schema/nullable]
+    (testing "takes back out the `null` that `nullable` adds"
+      (doseq [schema [;; a type array
+                      {:type "integer", :minimum 1, :description "An id."}
+                      ;; an enum, which `null` joins
+                      {:type "string", :enum ["a" "b"]}
+                      ;; a `const`, which `nullable` wraps in an `anyOf`, moving the description up
+                      {:type "string", :const "x", :description "Pick."}]]
+        (is (= schema (mu.json-schema/non-nullable (nullable schema))))))
+    (testing "a union `nullable` flattened into a type array stays one"
+      (is (= {:type ["integer" "string"]}
+             (mu.json-schema/non-nullable (nullable {:anyOf [{:type "integer"} {:type "string"}]})))))
+    (testing "a schema that doesn't accept `null` is returned unchanged"
+      (is (= {:type "integer"}
+             (mu.json-schema/non-nullable {:type "integer"}))))))
 
 (deftest ^:parallel one-of-siblings-test
   (testing "keywords beside a rewritten `oneOf` accept what they accepted beside the `oneOf`"

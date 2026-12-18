@@ -169,7 +169,7 @@
    :col                    0
    :parameter_mappings     []
    :visualization_settings {}
-   :entity_id              "test-dashcard-entity"
+   :entity_id              "test-dashcard-entityy"
    :action_id              nil
    :dashboard_tab_id       nil
    :inline_parameters      nil})
@@ -190,6 +190,7 @@
         notification {:payload_type :notification/dashboard
                       :payload      {:dashboard       {:id dashboard-id :name "Test Dashboard"}
                                      :parameters      dashboard-params
+                                     :top_level_parameters dashboard-params
                                      :dashboard_parts [{:type :card
                                                         :card {:id card-id :name "Test Card"}
                                                         :dashcard (test-dashcard 456 dashboard-id card-id)

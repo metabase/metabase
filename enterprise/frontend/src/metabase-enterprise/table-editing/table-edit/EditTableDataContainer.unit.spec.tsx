@@ -1,7 +1,14 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
-import { setupDatabaseEndpoints } from "__support__/server-mocks";
+import {
+  setupAdhocQueryEndpoint,
+  setupDatabaseEndpoints,
+  setupDatabaseListEndpoint,
+  setupDescribeTableActionFormEndpoint,
+  setupExecuteBulkTableActionEndpoint,
+  setupExecuteBulkTableActionErrorEndpoint,
+} from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
@@ -27,8 +34,12 @@ import {
 
 import {
   type DescribeActionFormResponse,
+  type RowCellsWithPkValue,
   TableActionFormInputType,
   TableActionId,
+  type TableDeleteRowsResponse,
+  type TableInsertRowsResponse,
+  type TableUpdateRowsResponse,
 } from "../api/types";
 
 import { EditTableDataContainer } from "./EditTableDataContainer";
@@ -155,8 +166,8 @@ const CREATE_FORM: DescribeActionFormResponse = {
 
 type ExecuteBulkBody = {
   action: TableActionId;
-  inputs: Record<string, unknown>[];
-  params?: Record<string, unknown>;
+  inputs: RowCellsWithPkValue[];
+  params?: RowCellsWithPkValue;
   scope: { "table-id": number };
 };
 
@@ -165,7 +176,12 @@ function parseExecuteBulkBody(body: unknown): ExecuteBulkBody {
 }
 
 // Echoes the request back the way the backend reports written rows.
-function executeBulk({ options }: CallLog) {
+function executeBulk({
+  options,
+}: CallLog):
+  | TableInsertRowsResponse
+  | TableUpdateRowsResponse
+  | TableDeleteRowsResponse {
   const { action, inputs, params } = parseExecuteBulkBody(options.body);
 
   switch (action) {
@@ -196,7 +212,7 @@ function executeBulk({ options }: CallLog) {
   }
 }
 
-function toServerRow(row: Record<string, unknown>) {
+function toServerRow(row: RowCellsWithPkValue): RowCellsWithPkValue {
   return "score" in row ? { ...row, score: Number(row.score) } : row;
 }
 
@@ -224,23 +240,20 @@ function setup({
   });
 
   setupDatabaseEndpoints(database);
-  fetchMock.get("path:/api/database", { data: [database], total: 1 });
-  fetchMock.post(
-    "path:/api/dataset",
+  setupDatabaseListEndpoint([database]);
+  setupAdhocQueryEndpoint(
     createMockDataset({ data: { cols: COLS, rows: ROWS }, row_count: 3 }),
     { name: "dataset" },
   );
-  fetchMock.post("path:/api/ee/action-v2/execute-form", UPDATE_FORM, {
-    body: { action: TableActionId.UpdateRow },
-    matchPartialBody: true,
+  setupDescribeTableActionFormEndpoint({
+    actionId: TableActionId.UpdateRow,
+    form: UPDATE_FORM,
   });
-  fetchMock.post("path:/api/ee/action-v2/execute-form", CREATE_FORM, {
-    body: { action: TableActionId.CreateRow },
-    matchPartialBody: true,
+  setupDescribeTableActionFormEndpoint({
+    actionId: TableActionId.CreateRow,
+    form: CREATE_FORM,
   });
-  fetchMock.post("path:/api/ee/action-v2/execute-bulk", executeBulk, {
-    name: "execute-bulk",
-  });
+  setupExecuteBulkTableActionEndpoint(executeBulk);
 
   return renderWithProviders(
     <Route
@@ -335,7 +348,9 @@ function getRowSelectSection(rowIndex: number) {
 }
 
 function getLastExecuteBulkBody(): ExecuteBulkBody {
-  const call = fetchMock.callHistory.lastCall("execute-bulk");
+  const call = fetchMock.callHistory.lastCall(
+    "path:/api/ee/action-v2/execute-bulk",
+  );
   return parseExecuteBulkBody(call?.options.body);
 }
 
@@ -567,19 +582,17 @@ describe("EditTableDataContainer", () => {
       await setupGrid();
       // What `POST /api/ee/action-v2/execute-bulk` sends when Postgres rejects
       // an update with an error the driver has no parser for.
-      fetchMock.modifyRoute("execute-bulk", {
-        response: {
-          status: 400,
-          body: {
-            errors: [
-              {
-                index: 0,
-                error: "ERROR: smallint out of range",
-                message: "ERROR: smallint out of range",
-                "status-code": 400,
-              },
-            ],
-          },
+      setupExecuteBulkTableActionErrorEndpoint({
+        status: 400,
+        body: {
+          errors: [
+            {
+              index: 0,
+              error: "ERROR: smallint out of range",
+              message: "ERROR: smallint out of range",
+              "status-code": 400,
+            },
+          ],
         },
       });
 

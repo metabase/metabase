@@ -1,5 +1,5 @@
 (ns metabase.app-db.snapshot-regeneration-test
-  "Checks that each checked-in app DB snapshot is the file regenerating it would write today.
+  "Checks that each pinned app DB snapshot is the file regenerating it would write today.
 
   The check is opt-in, with `MB_APP_DB_SNAPSHOT_REGENERATION_TEST=true`, and needs Docker, since regenerating starts the
   server each file is dumped from.
@@ -7,7 +7,6 @@
   Use it when changing the generator or the dumpers.
   The tests of the text helpers it compares files with run everywhere."
   (:require
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.snapshot-test-util :as snapshot]
@@ -119,7 +118,7 @@
 ;;; --------------------------------------------------- the tests ---------------------------------------------------
 
 (deftest snapshot-is-what-generating-it-today-writes-test
-  (testing "the checked-in snapshot is the file a regeneration would write"
+  (testing "the pinned snapshot is the file a regeneration would write"
     ;; Opt-in, and not run in CI. A changeset that lands before the boundary after the snapshot was cut also makes the
     ;; two differ, since regenerating would fold it in, and the drift test already shows that such a snapshot is still
     ;; correct. So a difference here says only that regenerating would change the file. Use it when changing the
@@ -133,16 +132,13 @@
       (doseq [version snapshot/snapshot-versions
               flavor  (sort snapshot/flavors)]
         (testing (str version " " (name flavor))
-          (let [checked-in (io/resource (snapshot/resource-path version flavor "sql"))]
-            (is (some? checked-in)
-                (format "a %s snapshot should be checked in for %s" version (name flavor)))
-            (when checked-in
-              (let [{:keys [content]} (generate/dump-snapshot! flavor version)]
-                (is (nil? (first-difference (comparable-statements (slurp checked-in) flavor)
-                                            (comparable-statements content flavor)))
-                    (format (str "regenerating the %s %s snapshot would change it; if that is intended, run "
-                                 "(metabase.app-db.snapshot-test-util.generate/generate! %s %s)")
-                            version (name flavor) flavor (pr-str version)))))))))))
+          (when-let [pinned (snapshot/snapshot-file version flavor)]
+            (let [{:keys [content]} (generate/dump-snapshot! flavor version)]
+              (is (nil? (first-difference (comparable-statements (slurp pinned) flavor)
+                                          (comparable-statements content flavor)))
+                  (format (str "Regenerating the %s %s snapshot would change it. To publish the new file, remove "
+                               ":generated-at from its meta.edn, or run the Publish App DB Snapshots workflow with all.")
+                          version (name flavor))))))))))
 
 (deftest single-row-inserts-test
   (are [statement expected] (= expected (single-row-inserts statement))

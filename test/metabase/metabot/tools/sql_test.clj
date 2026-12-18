@@ -9,6 +9,7 @@
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema :as lib.schema]
    [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.scope :as scope]
@@ -31,6 +32,7 @@
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (defn- invoke-sql-tool-with-memory-atom
@@ -230,13 +232,18 @@
                                                               :checklist "- [x] checked"
                                                               :title     "Results")))))]]
                 (testing tool-name
-                  (testing "a single generated_entity part carries a legacy native query when no code-editor buffer is open"
+                  (testing "a single generated_entity part carries an MBQL 5 native query when no code-editor buffer is open"
                     (let [parts  (:data-parts (run {}))
                           entity (:data (first parts))]
                       (is (= 1 (count parts)))
                       (is (= "generated_entity" (:data-type (first parts))))
                       (is (= "card" (:type entity)))
-                      (is (= :native (get-in entity [:query :query :type])))))
+                      (is (=? {:lib/type :mbql/query
+                               :database (:id db)
+                               :stages   [{:lib/type :mbql.stage/native
+                                           :native   "SELECT id FROM t"}]}
+                              (get-in entity [:query :query])))
+                      (is (lib/native-only-query? (get-in entity [:query :query])))))
                   (testing "an open code-editor buffer receives a code_edit part"
                     (let [result (run {:user_is_viewing [{:type    "code_editor"
                                                           :buffers [{:id "buf-1" :source {:language "sql" :database_id nil} :cursor {:line 0 :column 0}}]}]})
@@ -284,7 +291,9 @@
                                   :shown-anyway? (str/includes? (:output result)
                                                                 instructions/client-query-shown-instruction)
                                   :variant?      (str/includes? (:output result)
-                                                                instructions/client-query-variant-instruction)})))
+                                                                instructions/client-query-variant-instruction)
+                                  :reveal?       (str/includes? (:output result)
+                                                                (str "call `create_chart` with `query_id` `" shown-id "`"))})))
                   readable #{"create_sql_query" "edit_sql_query" "replace_sql_query" "run_query"}
                   editor   {:user_is_viewing [{:type    "code_editor"
                                                :buffers [{:id     "buf-1"
@@ -293,8 +302,12 @@
               (doseq [tool-name ["create_sql_query" "edit_sql_query" "replace_sql_query"]]
                 (testing tool-name
                   (testing "with run_query offered, show_chart false shows the user nothing and points at run_query"
-                    (is (=? {:parts [], :run-it? true, :link? true, :unsaved? true, :shown-anyway? false}
+                    (is (=? {:parts [], :run-it? true, :link? true, :unsaved? true, :shown-anyway? false
+                             :reveal? false}
                             (run tool-name readable {} {:show_chart false}))))
+                  (testing "with create_chart offered too, a hidden query says how to show it without building it again"
+                    (is (=? {:parts [], :reveal? true}
+                            (run tool-name (conj readable "create_chart") {} {:show_chart false}))))
                   (testing "with run_query offered and the argument left out, the chart is shown"
                     (is (=? {:parts ["generated_entity"], :run-it? false}
                             (run tool-name readable {} {}))))
@@ -306,8 +319,11 @@
                       (is (=? {:parts [], :run-it? true}
                               (run tool-name readable editor {:show_chart false}))))
                     (testing "in an open SQL editor, a query left to show is proposed there"
-                      (is (=? {:parts ["code_edit"], :run-it? false}
+                      (is (=? {:parts ["code_edit"], :run-it? false, :reveal? false}
                               (run tool-name readable editor {}))))
+                    (testing "with create_chart offered, a proposal says how to show the chart asked for"
+                      (is (=? {:parts ["code_edit"], :reveal? true}
+                              (run tool-name (conj readable "create_chart") editor {}))))
                     (testing "the user's own query is shown even when show_chart is false, and the model is told why"
                       (testing "as a proposal in their open SQL editor"
                         (is (=? {:parts ["code_edit"], :run-it? false, :shown-anyway? true, :variant? true}
@@ -484,9 +500,23 @@
               (is (= "code_edit" (:data-type part)))
               (is (= "sql-buffer" (get-in part [:data :buffer_id])))
               (is (= "SELECT 1" (get-in part [:data :value]))))
-            (do
+            (let [shown-query (get-in part [:data :query :query])
+                  shape       {:lib/type :mbql/query
+                               :database db-id
+                               :stages   [{:lib/type :mbql.stage/native :native "SELECT 1"}]}]
               (is (= "generated_entity" (:data-type part)))
-              (is (= "Birds" (get-in part [:data :title]))))))))))
+              (is (= "Birds" (get-in part [:data :title])))
+              (testing "the part carries the query as MBQL 5, native-only, without its metadata provider"
+                (is (=? shape shown-query))
+                (is (lib/native-only-query? shown-query))
+                (is (not (contains? shown-query :lib/metadata))))
+              (testing "the query the frontend decodes from the part's JSON normalizes to a valid query"
+                (let [decoded (->> (json/encode part)
+                                   json/decode+kw
+                                   :data :query :query
+                                   (lib/normalize ::lib.schema/query))]
+                  (is (=? shape decoded))
+                  (is (mr/validate ::lib.schema/query decoded)))))))))))
 
 (deftest unexpected-creation-error-test
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2}]
@@ -501,9 +531,8 @@
   (mt/with-current-user (mt/user->id :crowberto)
     (doseq [profile [:internal :sql]
             query [(lib/native-query (mt/metadata-provider) "SELECT 1")
-                   ;; existing usage -- do not use going forward
-                   #_{:clj-kondo/ignore [:deprecated-var]}
-                   (lib/->legacy-MBQL (lib/native-query (mt/metadata-provider) "SELECT 1"))]
+                   ;; A conversation stored before Metabot's queries were MBQL 5 holds its SQL queries as legacy MBQL.
+                   {:database (mt/id) :type :native :native {:query "SELECT 1"}}]
             [tool-name args code excerpt]
             [["replace_sql_query" {:new_query ""} ::sql.common/blank-sql "would contain no SQL"]
              ["replace_sql_query" {:new_query " \n\t"} ::sql.common/blank-sql "SQL that is not blank"]
@@ -940,7 +969,7 @@
         (is (str/starts-with? (first (warning-lines (create-sql "SELECT COUNT(*) FROM sys.no_such_account")))
                               (table-warning "sys.no_such_account"))))
       (testing "a hidden synced table gives no table warning"
-        (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:visibility_type "hidden"}
+        (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:data_layer :hidden}
           (let [result (create-sql "SELECT COUNT(*) FROM venues")]
             (is (not (str/includes? (:output result) warning-intro)))
             (is (not (contains? result :non-terminal?))))))
@@ -949,7 +978,7 @@
           (let [result (create-sql "SELECT * FROM core.account")]
             (is (= [true] (mapv #(str/starts-with? % (table-warning "core.account")) (warning-lines result))))
             (is (true? (:non-terminal? result))))))
-      (mt/with-temp [:model/Table _ {:db_id (mt/id) :schema "core" :name "account" :visibility_type "hidden"}]
+      (mt/with-temp [:model/Table _ {:db_id (mt/id) :schema "core" :name "account" :data_layer :hidden}]
         (testing "a hidden table row with the same schema and name gives no table warning"
           (is (not (str/includes? (:output (create-sql "SELECT COUNT(*) FROM core.account")) warning-intro))))
         (testing "a bare name matches the default schema only, not a table of the same name in another schema"
@@ -987,7 +1016,7 @@
             (is (= [] (warning-lines result)))
             (is (not (contains? result :non-terminal?)))))
         (testing "a hidden synced table"
-          (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:visibility_type "hidden"}
+          (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:data_layer :hidden}
             (let [result (create-sql "SELECT * FROM venues")]
               (is (= [] (warning-lines result)))
               (is (not (contains? result :non-terminal?))))))

@@ -71,13 +71,78 @@
       (is (= {:type "any"} (:tool_choice body)))
       (is (= {:type "enabled"} (:thinking body))))))
 
-(deftest ^:parallel request-body-disables-thinking-for-the-dialect-preload-test
-  (testing "the synthetic load_skill pair carries no signed reasoning, so thinking is turned off"
-    (let [preload (skills/dialect-preload-parts "postgres")]
-      (is (seq preload))
-      (is (= {:type "disabled"}
-             (:thinking (deepseek/deepseek-request-body
-                         {:input (vec (concat [user-message] preload))})))))))
+(defn- preload-block?
+  "Whether the Claude content `block` is a `tool_use` or `tool_result` of a dialect preload call."
+  [block]
+  (some-> (or (:id block) (:tool_use_id block))
+          (str/starts-with? skills/preload-call-id-prefix)))
+
+(defn- preload-blocks
+  "The content blocks of the request `body` that belong to a dialect preload call."
+  [body]
+  (into [] (comp (mapcat :content) (filter map?) (filter preload-block?)) (:messages body)))
+
+(defn- with-preload
+  "`parts` with the dialect preload of `engine` after them."
+  [engine & parts]
+  (vec (concat parts (skills/dialect-preload-parts engine))))
+
+(deftest ^:parallel request-body-keeps-thinking-for-the-dialect-preload-test
+  (testing "the dialect preload goes to the model as user text, so it needs no signed reasoning"
+    (let [body (deepseek/deepseek-request-body {:input (with-preload "postgres" user-message)})]
+      (is (= {:type "enabled"} (:thinking body)))
+      (is (= [] (preload-blocks body)))
+      (is (=? [{:role "user"}] (:messages body)))
+      (let [text (:text (last (:content (first (:messages body)))))]
+        (is (str/starts-with? text "<skill id=\"sql-dialect-postgresql\">\n"))
+        (is (str/includes? text "SQL rules for the **postgresql** SQL dialect"))
+        (is (str/ends-with? text "\n</skill>"))))))
+
+(deftest ^:parallel request-body-renders-a-replayed-preload-the-same-test
+  (testing "the turn that sends the preload and a later turn that replays it send the same bytes for it"
+    (let [open   (deepseek/deepseek-request-body {:input (with-preload "postgres" user-message)})
+          closed (deepseek/deepseek-request-body
+                  {:input (conj (with-preload "postgres" user-message)
+                                {:type :text :text "An answer."}
+                                {:role :user :content "and now?"})})]
+      (is (= {:type "enabled"} (:thinking open)))
+      (is (= {:type "enabled"} (:thinking closed)))
+      (is (= [] (preload-blocks open)))
+      (is (= [] (preload-blocks closed)))
+      (is (= (:messages open)
+             (take 1 (:messages closed)))))))
+
+(deftest ^:parallel request-body-keeps-thinking-for-a-signed-tool-call-after-the-preload-test
+  (testing "a later request of the preload turn keeps thinking on and replays the signed thinking block"
+    (let [body (deepseek/deepseek-request-body
+                {:input (conj (with-preload "postgres" user-message)
+                              (signed-reasoning "sig-1") tool-call tool-result)})]
+      (is (= {:type "enabled"} (:thinking body)))
+      (is (= [] (preload-blocks body)))
+      (is (=? [{:role "user"}
+               {:role "assistant" :content [{:type "thinking" :signature "sig-1"} {:type "tool_use"}]}
+               {:role "user" :content [{:type "tool_result" :tool_use_id "call_00_abc"}]}]
+              (:messages body))))))
+
+(deftest ^:parallel request-body-disables-thinking-for-an-unsigned-model-tool-call-test
+  (testing "an unsigned tool call of the model in the open turn still turns thinking off"
+    (is (= {:type "disabled"}
+           (:thinking (deepseek/deepseek-request-body {:input [user-message tool-call tool-result]})))))
+  (testing "a load_skill call of the model for a dialect skill is not a preload: it stays a tool call"
+    (let [load-skill {:type :tool-input :id "call_00_skill" :function "load_skill"
+                      :arguments {:ids ["sql-dialect-postgresql"]}}
+          result     {:type :tool-output :id "call_00_skill" :result {:output "rules"}}
+          body       (deepseek/deepseek-request-body {:input [user-message load-skill result]})]
+      (is (= {:type "disabled"} (:thinking body)))
+      (is (=? [{:role "user"}
+               {:role "assistant" :content [{:type "tool_use" :id "call_00_skill" :name "load_skill"}]}
+               {:role "user" :content [{:type "tool_result" :tool_use_id "call_00_skill"}]}]
+              (:messages body))))))
+
+(deftest ^:parallel preload-call-id-prefix-matches-skills-test
+  (testing "the private copy in the DeepSeek adapter equals the prefix that the preload calls use"
+    (is (= skills/preload-call-id-prefix
+           (some-> (ns-resolve 'metabase.metabot.self.deepseek 'preload-call-id-prefix) deref)))))
 
 (deftest ^:parallel request-body-keeps-thinking-for-a-signed-tool-call-test
   (testing "the agent-loop shape — signed reasoning ahead of the tool call — keeps thinking on"
@@ -87,10 +152,9 @@
 
 (deftest ^:parallel request-body-ignores-tool-calls-in-closed-turns-test
   (testing "provenance is only checked over the open turn, so a later user message clears an unsigned call"
-    (let [preload (skills/dialect-preload-parts "postgres")]
-      (is (= {:type "enabled"}
-             (:thinking (deepseek/deepseek-request-body
-                         {:input (vec (concat [user-message] preload [user-message]))})))))))
+    (is (= {:type "enabled"}
+           (:thinking (deepseek/deepseek-request-body
+                       {:input [user-message tool-call tool-result user-message]}))))))
 
 (deftest ^:parallel request-body-disables-thinking-when-reasoning-is-off-test
   (let [body (deepseek/deepseek-request-body

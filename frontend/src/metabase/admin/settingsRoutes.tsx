@@ -219,7 +219,11 @@ export const getSettingsRoutes = (store: Store<State>) => {
           lazy={PLUGIN_AUTH_PROVIDERS.settingsOIDCForm}
         />
         <Route path="domains" lazy={domainsSettings} />
-        <Route path="remote-sync" lazy={remoteSyncSettings} />
+        <Route path="git-sync" lazy={remoteSyncSettings} />
+        <Route
+          path="remote-sync"
+          element={redirect(Urls.remoteSyncSettings())}
+        />
         <Route path="maps" lazy={mapsSettings} />
         <Route path="localization" lazy={localizationSettings} />
         <Route path="custom-visualizations">

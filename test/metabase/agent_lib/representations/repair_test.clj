@@ -14,6 +14,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor :as qp]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.test :as mt]
@@ -796,6 +797,31 @@
         "stages"   [{"lib/type" "mbql.stage/mbql" "filters" [filter-clause]}]})
       (get-in ["stages" 0 "filters"])
       first))
+
+(deftest ^:parallel omitted-absolute-datetime-unit-test
+  (testing "a datetime literal nested in a case condition means the same as an explicit default unit"
+    (let [timestamp "2024-12-01T00:00:00Z"
+          expression (fn [literal]
+                       {"expressions" {"Order period" ["case" {} [[["<" {} created-at literal] "Before"]]
+                                                       "On or after"]}})]
+      (is (= (repair-in-stage (expression (abs-dt timestamp "default")))
+             (repair-in-stage (expression ["absolute-datetime" {} timestamp]))))))
+  (testing "partial dates select the whole period"
+    (doseq [[literal unit start] [["2026-03" "month" "2026-03-01"]
+                                  ["2026"    "year"  "2026-01-01"]]]
+      (is (= ["=" {} (created-at-bucketed unit) start]
+             (repair-filter ["=" {} created-at ["absolute-datetime" {} literal]])))))
+  (testing "invalid strings reach temporal literal validation"
+    (is (= ["=" {} created-at (abs-dt "unknown date" "default")]
+           (repair-filter ["=" {} created-at ["absolute-datetime" {} "unknown date"]])))))
+
+(deftest ^:parallel default-datetime-expression-values-test
+  (let [literal ["absolute-datetime" {} "2026-03-01"]
+        expected (abs-dt "2026-03-01" "default")]
+    (doseq [expression [(fn [v] ["datetime-diff" {} created-at v "day"])
+                        (fn [v] ["case" {} [[["is-null" {} created-at] v]] created-at])]]
+      (is (= [(assoc (expression expected) 1 {"lib/expression-name" "Date"})]
+             (get (repair-in-stage {"expressions" {"Date" (expression literal)}}) "expressions"))))))
 
 (deftest ^:parallel hoist-temporal-bucket-comparison-test
   (testing "a bucketed absolute-datetime literal moves its unit onto the field ref"
@@ -4398,7 +4424,7 @@
             m (message q)]
         (is (= [#{:plain? :other-table?}] (advice-flags q)))
         (is (str/includes? m "drop `join-alias`"))
-        (is (str/includes? m "set both `source-field`"))
+        (is (str/includes? m "replace `join-alias` with both `source-field`"))
         (is (not-any? #(str/includes? m %) ["display label" "grouped join" "add a join"]))))
     (testing "a ref to another table in a plain table join's own fields is told to join that table"
       (let [q (plain-join-fields people-id)
@@ -4417,7 +4443,33 @@
                                     "filters" [["not-null" {} (join-ref "First" "nope")]
                                                ["not-null" {} (join-ref "Plain" people-id)]]}))]
         (is (= [#{:named?} #{:plain? :other-table?}] (advice-flags q)))
-        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "set both `source-field`"]))))))
+        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "replace `join-alias` with both `source-field`"]))))))
+
+(deftest ^:parallel join-alias-advice-shape-runs-test
+  (testing "the ref the join-alias error advises runs, and the same ref keeping `join-alias` does not compile"
+    (let [mp     (lib-be/application-database-metadata-provider (mt/id))
+          run    (fn [opts]
+                   (mt/rows
+                    (qp/process-query
+                     (lib/query mp {:lib/type :mbql/query
+                                    :database (mt/id)
+                                    :stages   [{:lib/type     :mbql.stage/mbql
+                                                :source-table (mt/id :orders)
+                                                :joins        [{:lib/type   :mbql/join
+                                                                :alias      "Plain"
+                                                                :stages     [{:lib/type     :mbql.stage/mbql
+                                                                              :source-table (mt/id :orders)}]
+                                                                :conditions [[:= {}
+                                                                              [:field {} (mt/id :orders :id)]
+                                                                              [:field {:join-alias "Plain"} (mt/id :orders :id)]]]
+                                                                :fields     :none}]
+                                                :aggregation  [[:count {}]]
+                                                :breakout     [[:field opts (mt/id :people :source)]]}]}))))
+          via-fk {:source-field (mt/id :orders :user_id)}]
+      (is (= (run via-fk)
+             (run (assoc via-fk :source-field-join-alias "Plain"))))
+      (is (thrown? Exception
+                   (run (assoc via-fk :source-field-join-alias "Plain" :join-alias "Plain")))))))
 
 (deftest ^:parallel join-alias-field-type-idempotent-test
   (let [once (repair* first-order-query)]

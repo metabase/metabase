@@ -14,7 +14,7 @@ Row and column security lets you give granular permissions for different groups 
 
 You can use row and column security to set up [self-service analytics](./embedding.md), so that each of your customers can only view the rows that match their customer ID. For example, if you have an Accounts table with information about your customers, you can add permissions to the table so that each customer only sees the data relevant to them.
 
-![Row and column security](./images/row-and-column-level-security.png)
+![Row and column security](https://cdn.metabase.com/docs/ca9ff3097fd58ff69cae5519403f3ac18abea20e97cac2cfa99cd1f6b0b7542c/row-and-column-level-security.png)
 
 > Row and column security was formerly called data sandboxing. It's the same feature, it just now has a more descriptive name.
 

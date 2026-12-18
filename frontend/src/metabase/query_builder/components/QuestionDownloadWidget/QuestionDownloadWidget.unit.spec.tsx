@@ -5,18 +5,24 @@ import { createMockMetadataFromState } from "__support__/metadata";
 import {
   setupCardQueryDownloadEndpoint,
   setupLastDownloadFormatEndpoints,
+  setupStatefulSettingsEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { QuestionDownloadWidget } from "metabase/common/components/QuestionDownloadWidget";
+import { settingsApi } from "metabase/settings";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { Card, Dataset } from "metabase-types/api";
-import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
+import {
+  createMockCard,
+  createMockDataset,
+  createMockSettings,
+} from "metabase-types/api/mocks";
 
 registerVisualizations();
 
@@ -54,7 +60,7 @@ const setup = ({
   setupCardQueryDownloadEndpoint(card, "json");
   setupLastDownloadFormatEndpoints();
 
-  renderWithProviders(
+  const { store } = renderWithProviders(
     <QuestionDownloadWidget
       question={question}
       result={result}
@@ -65,7 +71,7 @@ const setup = ({
     },
   );
 
-  return { onDownload };
+  return { onDownload, store };
 };
 
 describe("QuestionDownloadWidget", () => {
@@ -201,6 +207,59 @@ describe("QuestionDownloadWidget", () => {
     expect(
       screen.queryByLabelText("Keep the data pivoted"),
     ).not.toBeInTheDocument();
+  });
+
+  describe("pivoted xlsx export hint (metabase#14750)", () => {
+    const HINT_TEXT =
+      "Trying to pivot this data in Excel? You should download the raw data instead.";
+    const PIVOT_CARD = { ...TEST_CARD, display: "pivot" as const };
+
+    it("shows the hint for a pivoted xlsx export, and dismisses it for the user", async () => {
+      const settingsStore = setupStatefulSettingsEndpoints(
+        createMockSettings({ "enable-pivoted-exports": true }),
+      );
+      const { store } = setup({ card: PIVOT_CARD });
+      // The app loads the settings at startup
+      await store.dispatch(
+        settingsApi.endpoints.getSessionProperties.initiate(),
+      );
+
+      expect(screen.queryByText(HINT_TEXT)).not.toBeInTheDocument();
+      await userEvent.click(screen.getByLabelText(".xlsx"));
+      expect(screen.getByText(HINT_TEXT)).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Read the docs" }),
+      ).toHaveAttribute(
+        "href",
+        "https://www.metabase.com/docs/latest/questions/exporting-results.html#exporting-pivot-tables",
+      );
+
+      await userEvent.click(screen.getByLabelText("Close hint"));
+      // The setting is saved after a debounce, then the hint hides
+      await waitFor(() =>
+        expect(settingsStore["dismissed-excel-pivot-exports-banner"]).toBe(
+          true,
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText(HINT_TEXT)).not.toBeInTheDocument(),
+      );
+      expect(screen.getByTestId("download-results-button")).toBeInTheDocument();
+    });
+
+    it("does not show the hint once the user has dismissed it", async () => {
+      setup({
+        card: PIVOT_CARD,
+        settings: {
+          "enable-pivoted-exports": true,
+          "dismissed-excel-pivot-exports-banner": true,
+        },
+      });
+
+      await userEvent.click(screen.getByLabelText(".xlsx"));
+      expect(screen.getByLabelText(".xlsx")).toBeChecked();
+      expect(screen.queryByText(HINT_TEXT)).not.toBeInTheDocument();
+    });
   });
 
   describe("format preference persistence", () => {

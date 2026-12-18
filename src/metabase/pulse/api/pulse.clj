@@ -291,7 +291,7 @@
   accepted and ignored."
   [id {:keys [cards] :as pulse-updates}]
   ;; Validate `:cards` up front so a bad card ref is a clean 400, not a 500. This fn is called
-  ;; directly (e.g. from the agent API), not only through the PUT endpoint whose schema already
+  ;; directly, not only through the PUT endpoint whose schema already
   ;; coerces `:cards` — without this, `check-card-read-permissions`'s `(assert (integer? card-id))`
   ;; throws a bare AssertionError (no :status-code) on a string id and surfaces as a 500.
   (when (some? cards)
@@ -383,9 +383,7 @@
   [_route-params
    _query-params
    {:keys [cards channels] :as body} :- [:map {:closed true}
-                                         ;; the saved subscription this is a test send of, when there is one.
-                                         ;; `send-pulse!` builds the non-user unsubscribe link out of it, and the
-                                         ;; email template drops the whole "Unsubscribe" footer without a link
+                                         ;; Callers can echo a saved subscription. Treat the send as a draft.
                                          [:id                  {:optional true} [:maybe ms/PositiveInt]]
                                          [:name                ms/NonBlankString]
                                          [:cards               [:+ models.pulse/CoercibleToCardRef]]
@@ -401,6 +399,8 @@
                                          [:alert_above_goal    {:optional true} [:maybe :boolean]]]
    request]
   (perms/check-has-application-permission :subscription false)
+  (when-let [dashboard-id (:dashboard_id body)]
+    (api/read-check (pulse.db/dashboard dashboard-id)))
   ;; Check permissions on cards that exist. Placeholders and iframes don't matter.
   (check-card-read-permissions
    (remove (fn [{:keys [id display]}]
@@ -411,6 +411,7 @@
   (doseq [channel channels]
     (pulse-channel/validate-email-domains channel))
   (let [pulse (-> body
+                  (dissoc :id)
                   (assoc :creator_id api/*current-user-id*)
                   (assoc :disable_links
                          (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))]

@@ -7,11 +7,12 @@ import { openEventsSidebar } from "metabase/dashboard/actions";
 import { useDashboardContext } from "metabase/dashboard/context/context";
 import { useRefreshDashboard } from "metabase/dashboard/hooks";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import { PLUGIN_CACHING, PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CACHING, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch } from "metabase/redux";
 import { useLocation } from "metabase/router";
 import { Icon, Menu } from "metabase/ui";
 import { parseSearchQuery } from "metabase/utils/browser";
+import type { Dashboard } from "metabase-types/api";
 
 import {
   AutoRefreshMenuItem,
@@ -35,16 +36,28 @@ const ForwardRefLink = forwardRef((props: LinkProps, ref) => (
 // @ts-expect-error - must set a displayName + this works
 ForwardRefLink.displayName = "ForwardRefLink";
 
-const DashboardActionMenuInner = ({
+export const DashboardActionMenu = (props: DashboardActionMenuProps) => {
+  const { dashboard } = useDashboardContext();
+  if (!dashboard) {
+    return null;
+  }
+  return <LoadedDashboardActionMenu {...props} dashboard={dashboard} />;
+};
+
+type LoadedDashboardActionMenuProps = DashboardActionMenuProps & {
+  dashboard: Dashboard;
+};
+
+const LoadedDashboardActionMenu = ({
+  dashboard,
   canResetFilters,
   onResetFilters,
   canEdit,
   openSettingsSidebar,
-}: DashboardActionMenuProps) => {
+}: LoadedDashboardActionMenuProps) => {
   const location = useLocation();
   const dispatch = useDispatch();
   const {
-    dashboard,
     isFullscreen,
     onFullscreenChange,
     onChangeLocation,
@@ -66,12 +79,12 @@ const DashboardActionMenuInner = ({
   );
 
   const { refreshDashboard } = useRefreshDashboard({
-    dashboardId: dashboard?.id ?? null,
+    dashboardId: dashboard.id,
     parameterQueryParams,
   });
 
-  const moderationItems = PLUGIN_MODERATION.useDashboardMenuItems(
-    dashboard ?? undefined,
+  const moderationItems = PLUGIN_CONTENT_VERIFICATION.useDashboardMenuItems(
+    dashboard,
     refreshDashboard,
   );
 
@@ -87,10 +100,6 @@ const DashboardActionMenuInner = ({
       },
     },
   ]);
-
-  if (!dashboard) {
-    return null;
-  }
 
   const canConfigureCaching =
     dashboard.can_set_cache_policy && PLUGIN_CACHING.isGranularCachingEnabled();
@@ -190,5 +199,3 @@ const DashboardActionMenuInner = ({
     </Menu>
   );
 };
-
-export const DashboardActionMenu = DashboardActionMenuInner;

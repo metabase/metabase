@@ -1,5 +1,5 @@
 (ns metabase.lib.drill-thru
-  (:refer-clojure :exclude [select-keys not-empty #?(:clj for)])
+  (:refer-clojure :exclude [select-keys some not-empty #?(:clj for)])
   (:require
    [metabase.lib.common :as lib.common]
    [metabase.lib.drill-thru.automatic-insights :as lib.drill-thru.automatic-insights]
@@ -32,7 +32,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [select-keys not-empty #?(:clj for)]]))
+   [metabase.util.performance :refer [select-keys some not-empty #?(:clj for)]]))
 
 (comment
   lib.drill-thru.fk-details/keep-me
@@ -96,8 +96,10 @@
   [query                                       :- ::lib.schema/query
    {:keys [column dimensions row] :as context} :- ::lib.schema.drill-thru/context]
   (let [row-dimensions   (lib.drill-thru.common/dimensions-from-breakout-columns query column row)
-        existing-columns (into #{} (keep :column) dimensions)
-        missing-from-row (remove (comp existing-columns :column) row-dimensions)]
+        existing-columns (keep :column dimensions)
+        missing-from-row (remove (fn [{row-column :column}]
+                                   (some #(lib.equality/= row-column %) existing-columns))
+                                 row-dimensions)]
     (if (seq missing-from-row)
       (update context :dimensions #(into (vec %) missing-from-row))
       context)))

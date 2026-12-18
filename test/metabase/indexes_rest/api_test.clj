@@ -2,11 +2,15 @@
   (:require
    [clojure.test :refer :all]
    [metabase.driver]
+   [metabase.driver.postgres]
    [metabase.indexes.reconcile :as reconcile]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
    [metabase.test :as mt]
    [metabase.transforms-base.util :as transforms-base.u]
-   [metabase.transforms.query-test-util :as query-test-util]
    [toucan2.core :as t2]))
+
+(comment metabase.driver.postgres/keep-me)
 
 (set! *warn-on-reflection* true)
 
@@ -16,21 +20,26 @@
                       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
                         (thunk))))
 
-(defn- temp-transform-spec
-  "A real query transform over a test-data table. Query transforms are available without a premium feature on
-  non-hosted instances, so a superuser passes the transform read/write checks the index endpoints rely on."
-  []
-  {:name   (mt/random-name)
-   :source {:type :query :query (query-test-util/make-query :source-table "venues")}
-   :target {:database (mt/id) :type "table" :schema "public" :name (mt/random-name)}})
+(def ^:private postgres-database
+  "A Postgres Database, so the index endpoints see a driver that creates and reads back indexes."
+  {:engine :postgres :details {}})
 
-(defn- temp-incremental-transform-spec []
-  (update (temp-transform-spec) :target assoc :type "table-incremental" :target-incremental-strategy {:type "append"}))
+(defn- temp-transform-spec
+  "A native query transform into the Database with `db-id`. Query transforms are available without a premium feature
+  on non-hosted instances, so a superuser passes the transform read/write checks the index endpoints rely on."
+  [db-id]
+  {:name   (mt/random-name)
+   :source {:type :query :query (lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1")}
+   :target {:database db-id :type "table" :schema "public" :name (mt/random-name)}})
+
+(defn- temp-incremental-transform-spec [db-id]
+  (update (temp-transform-spec db-id) :target assoc :type "table-incremental" :target-incremental-strategy {:type "append"}))
 
 (def ^:private btree {:kind "btree" :name "by_cat" :columns [{:name "name"}]})
 
 (deftest crud-happy-path-test
-  (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+  (mt/with-temp [:model/Database {db-id :id} postgres-database
+                 :model/Transform {transform-id :id} (temp-transform-spec db-id)]
     (testing "POST creates a create-pending index"
       (let [created (mt/user-http-request :crowberto :post 200 "index/request"
                                           {:transform_id transform-id :structured btree})]
@@ -68,7 +77,8 @@
               (is (true? (:present_in_warehouse (first data)))))))))))
 
 (deftest merged-list-test
-  (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+  (mt/with-temp [:model/Database {db-id :id} postgres-database
+                 :model/Transform {transform-id :id} (temp-transform-spec db-id)]
     (let [created (mt/user-http-request :crowberto :post 200 "index/request"
                                         {:transform_id transform-id :structured btree})
           ;; one warehouse index matching the managed one by name, plus a DBA-made one
@@ -96,7 +106,8 @@
 
 (deftest warehouse-read-failure-is-reported-test
   (testing "a failed warehouse read still lists the managed requests, with the driver's reason"
-    (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+    (mt/with-temp [:model/Database {db-id :id} postgres-database
+                   :model/Transform {transform-id :id} (temp-transform-spec db-id)]
       (let [created (mt/user-http-request :crowberto :post 200 "index/request"
                                           {:transform_id transform-id :structured btree})
             denied  (str "Code: 497. DB::Exception: Not enough privileges. (ACCESS_DENIED) "
@@ -105,7 +116,7 @@
           (let [{:keys [data warehouse_error]} (mt/user-http-request :crowberto :get 200
                                                                      (str "index?transform-id=" transform-id))]
             (testing "the response is still a 200 carrying the trimmed driver message"
-              (is (= (reconcile/driver-error-message (:engine (mt/db)) (ex-info denied {})) warehouse_error)))
+              (is (= (reconcile/driver-error-message :postgres (ex-info denied {})) warehouse_error)))
             (testing "the managed request is projected as absent rather than dropped"
               (is (= [(:id created)] (map #(get-in % [:request :id]) data)))
               (is (false? (:present_in_warehouse (first data))))))))
@@ -117,7 +128,8 @@
 
 (deftest index-endpoints-require-transform-permission-test
   (testing "every index endpoint inherits the transform's permission: a user without access is blocked from all of them"
-    (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+    (mt/with-temp [:model/Database {db-id :id} postgres-database
+                   :model/Transform {transform-id :id} (temp-transform-spec db-id)]
       (let [req-id (:id (mt/user-http-request :crowberto :post 200 "index/request"
                                               {:transform_id transform-id :structured btree}))]
         (testing "reads require transform read access"
@@ -143,7 +155,8 @@
 
 (deftest duplicate-index-name-rejected-test
   (testing "you can't create two indexes with the same name on one transform"
-    (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+    (mt/with-temp [:model/Database {db-id :id} postgres-database
+                   :model/Transform {transform-id :id} (temp-transform-spec db-id)]
       (mt/user-http-request :crowberto :post 200 "index/request"
                             {:transform_id transform-id :structured btree})
       (is (re-find #"already exists"
@@ -151,7 +164,8 @@
                                          {:transform_id transform-id :structured btree}))))))
 
 (deftest malformed-structured-rejected-test
-  (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+  (mt/with-temp [:model/Database {db-id :id} postgres-database
+                 :model/Transform {transform-id :id} (temp-transform-spec db-id)]
     (testing "an unknown :kind is rejected before it can reach the DB"
       (mt/user-http-request :crowberto :post 400 "index/request"
                             {:transform_id transform-id :structured (assoc btree :kind "not_a_kind")}))
@@ -165,7 +179,8 @@
                              :structured   (assoc btree :name (apply str (repeat 63 "a")))}))))
 
 (deftest put-cannot-change-index-key-test
-  (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+  (mt/with-temp [:model/Database {db-id :id} postgres-database
+                 :model/Transform {transform-id :id} (temp-transform-spec db-id)]
     (let [created (mt/user-http-request :crowberto :post 200 "index/request"
                                         {:transform_id transform-id :structured btree})]
       (testing "name is stable"
@@ -178,7 +193,8 @@
                                            {:structured (assoc btree :kind "hash")})))))))
 
 (deftest soft-deleted-index-cannot-be-recreated-test
-  (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
+  (mt/with-temp [:model/Database {db-id :id} postgres-database
+                 :model/Transform {transform-id :id} (temp-transform-spec db-id)]
     (let [created (mt/user-http-request :crowberto :post 200 "index/request"
                                         {:transform_id transform-id :structured btree})]
       (mt/user-http-request :crowberto :delete 204 (str "index/request/" (:id created)))
@@ -188,7 +204,8 @@
       (is (= 1 (count (t2/select :model/TableIndex :transform_id transform-id)))))))
 
 (deftest incremental-mutations-force-next-run-to-rebuild-test
-  (mt/with-temp [:model/Transform {transform-id :id} (assoc (temp-incremental-transform-spec)
+  (mt/with-temp [:model/Database {db-id :id} postgres-database
+                 :model/Transform {transform-id :id} (assoc (temp-incremental-transform-spec db-id)
                                                             :last_checkpoint_value "100")]
     (letfn [(full-run? []
               (transforms-base.u/full-incremental-run? (t2/select-one :model/Transform :id transform-id)))]
@@ -212,8 +229,31 @@
 
 (deftest inline-kind-index-name-test
   (testing "an inline kind with no :name gets its index_name from :kind"
-    (mt/with-temp [:model/Transform {transform-id :id} (temp-transform-spec)]
-      (let [created (mt/user-http-request :crowberto :post 200 "index/request"
-                                          {:transform_id transform-id
-                                           :structured {:kind "sortkey" :style "compound" :columns [{:name "name"}]}})]
-        (is (= "sortkey" (:index_name created)))))))
+    (mt/with-temp [:model/Database {db-id :id} postgres-database
+                   :model/Transform {transform-id :id} (temp-transform-spec db-id)]
+      (with-redefs [metabase.driver/supported-index-methods (fn [& _] {:sortkey {:lifecycle :inline}})]
+        (let [created (mt/user-http-request :crowberto :post 200 "index/request"
+                                            {:transform_id transform-id
+                                             :structured {:kind "sortkey" :style "compound" :columns [{:name "name"}]}})]
+          (is (= "sortkey" (:index_name created))))))))
+
+(deftest unsupported-index-kind-rejected-test
+  (testing "POST rejects a kind the target database's driver can't create, and stores nothing"
+    (mt/with-temp [:model/Database {db-id :id} postgres-database
+                   :model/Transform {transform-id :id} (temp-transform-spec db-id)]
+      (is (= "This database can't create hash indexes."
+             (mt/user-http-request :crowberto :post 400 "index/request"
+                                   {:transform_id transform-id :structured (assoc btree :kind "hash")})))
+      (is (not (t2/exists? :model/TableIndex :transform_id transform-id))))))
+
+(deftest unreadable-index-catalog-not-queried-test
+  (testing "GET on a driver without :index/fetch lists the managed requests as absent, without reading the warehouse"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {}}
+                   :model/Transform {transform-id :id} (temp-transform-spec db-id)
+                   :model/TableIndex {index-id :id} {:transform_id transform-id :index_name "by_cat"
+                                                     :structured   btree}]
+      (with-redefs [metabase.driver/fetch-table-indexes (fn [& _] (throw (ex-info "catalog read" {})))]
+        (let [response (mt/user-http-request :crowberto :get 200 (str "index?transform-id=" transform-id))]
+          (is (not (contains? response :warehouse_error)))
+          (is (= [[index-id false]]
+                 (map (juxt (comp :id :request) :present_in_warehouse) (:data response)))))))))

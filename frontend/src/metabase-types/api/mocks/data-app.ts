@@ -2,6 +2,7 @@ import type {
   DataApp,
   DataAppGroup,
   DataAppGroupPermissionWarning,
+  DataAppMissingAction,
   DataAppMissingTable,
 } from "metabase-types/api";
 
@@ -44,10 +45,21 @@ export const createMockDataAppMissingTable = (
   ...opts,
 });
 
+export const createMockDataAppMissingAction = (
+  opts?: Partial<DataAppMissingAction>,
+): DataAppMissingAction => ({
+  id: 1,
+  name: "Refund order",
+  collection_id: 1,
+  collection_name: "Shop actions",
+  ...opts,
+});
+
 export const createMockDataAppGroupPermissionWarning = (
   opts?: Partial<DataAppGroupPermissionWarning>,
 ): DataAppGroupPermissionWarning => ({
   group_id: 1,
   missing_tables: [createMockDataAppMissingTable()],
+  missing_actions: [],
   ...opts,
 });

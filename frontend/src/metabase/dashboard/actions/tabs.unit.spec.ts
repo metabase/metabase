@@ -42,7 +42,10 @@ import {
   getTabs,
 } from "../selectors";
 
-import { addLinkDashCardToDashboard } from "./cards-typed";
+import {
+  addLinkDashCardToDashboard,
+  removeCardFromDashboard,
+} from "./cards-typed";
 import { setDashboardAttributes } from "./core";
 import { getIdFromSlug, moveTab, resetTempTabId, tabsReducer } from "./tabs";
 import { deleteTab, duplicateTab, moveDashCardToTab } from "./tabs-thunks";
@@ -289,6 +292,42 @@ describe("duplicateTab", () => {
     ]);
   });
 
+  it("should skip removed dashcards and their card filters (#88616)", async () => {
+    const removedDashcard = createMockDashboardCard({
+      id: 1,
+      dashboard_tab_id: 1,
+      card_id: ORDERS_CARD.id,
+      card: ORDERS_CARD,
+      inline_parameters: [CARD_PARAMETER.id],
+    });
+    const keptDashcard = createMockHeadingDashboardCard({
+      id: 2,
+      dashboard_tab_id: 1,
+    });
+
+    const { store } = setup({
+      parameters: [CARD_PARAMETER],
+      dashcards: [removedDashcard, keptDashcard],
+    });
+
+    await store.dispatch(
+      removeCardFromDashboard({
+        dashcardId: removedDashcard.id,
+        cardId: ORDERS_CARD.id,
+      }),
+    );
+    duplicateTab(1)(store.dispatch, store.getState);
+
+    const newTabId = -2;
+    const newTabDashcards = Object.values(
+      getDashcards(store.getState()),
+    ).filter((dashcard) => dashcard.dashboard_tab_id === newTabId);
+    expect(newTabDashcards).toEqual([
+      expect.objectContaining({ card: keptDashcard.card }),
+    ]);
+    expect(getDashboard(store.getState())?.parameters).toEqual([]);
+  });
+
   it("should not crash when dashcard data is not loaded yet (#78876)", () => {
     const questionDashcard = createMockDashboardCard({
       id: 1,
@@ -481,6 +520,31 @@ describe("deleteTab", () => {
 
     expect(getTabs(store.getState()).map(({ id }) => id)).toEqual([1, 2]);
     expect(getDashboard(store.getState())?.parameters).toEqual(PARAMETERS);
+  });
+
+  it("should keep dashcards removed before tab deletion removed after undo", async () => {
+    const { store } = setupTabsWithCardFilters();
+
+    await store.dispatch(
+      removeCardFromDashboard({ dashcardId: 2, cardId: ORDERS_CARD.id }),
+    );
+    deleteTab(2)(store.dispatch, store.getState);
+    await waitFor(() =>
+      expect(
+        store
+          .getState()
+          .undo.some(({ message }) => message === 'Deleted "Tab 2"'),
+      ).toBe(true),
+    );
+    const tab2Undo = store
+      .getState()
+      .undo.find(({ message }) => message === 'Deleted "Tab 2"');
+    store.dispatch(performUndo(checkNotNull(tab2Undo).id));
+
+    expect(getTabs(store.getState()).map(({ id }) => id)).toEqual([1, 2]);
+    expect(getDashcards(store.getState())[2]).toMatchObject({
+      isRemoved: true,
+    });
   });
 });
 

@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { createMockMetadata } from "__support__/metadata";
-import { fireEvent, screen, within } from "__support__/ui";
+import { fireEvent, screen, waitFor, within } from "__support__/ui";
 import { format } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import {
@@ -586,6 +586,19 @@ describe("SummarySidebar", () => {
         await screen.findByRole("menuitem", { name: "Year" }),
       ).getByLabelText("check icon"),
     ).toBeInTheDocument();
+  });
+
+  it("moves the focus to the well's field when a chip is removed with its remove button", async () => {
+    setup({ query: SUMMARIZED_QUERY });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove Created At: Month" }),
+    );
+
+    expect(getChipLabels("columns")).toEqual([]);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Add a grouping by name")).toHaveFocus(),
+    );
   });
 
   it("keeps the sort of a grouping, with its direction, when its unit changes (metabase#16770)", async () => {
