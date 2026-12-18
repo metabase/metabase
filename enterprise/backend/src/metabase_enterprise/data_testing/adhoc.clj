@@ -231,17 +231,17 @@
 
 (mu/defn- health :- [:sequential ::data-testing.schema/adhoc-run.health]
   "The health of each transform that `tests`, archive TransformTests sorted by file, ran against, in the order of their
-  files, given each test's run `results` in the same order, their `subjects` by entity id, and the `fixtures` their
-  inputs name."
+  files, given each test's run `results` in the same order, `subject-by-eid`, their subjects by entity id, and the
+  `fixtures` their inputs name."
   [tests              :- [:sequential ::entity]
    results            :- [:sequential :map]
-   subjects           :- [:map-of :string ::subject]
+   subject-by-eid     :- [:map-of :string ::subject]
    fixtures           :- [:map-of :string :map]
    privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)]
   (let [pairs (map vector tests results)]
     (into []
           (keep (fn [eid]
-                  (let [{:keys [from transform]} (subjects eid)]
+                  (let [{:keys [from transform]} (subject-by-eid eid)]
                     (when transform
                       (data-testing.health/subject-health
                        {:entity_id eid :from from}
@@ -291,4 +291,4 @@
                      (into (map unknown-test-result) unknown))]
     (cond-> {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
              :results results}
-      health? (assoc :health (health tests ran subjects fixtures verdicts)))))
+      health? (assoc :health (health tests ran by-eid fixtures verdicts)))))
