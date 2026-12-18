@@ -12,6 +12,8 @@
    [clojure.tools.namespace.find :as ns.find]
    [hooks.common.modules :as hooks.modules]
    [humane-are.core :as humane-are]
+   [malli.core :as mc]
+   [malli.registry :as mr]
    [mb.hawk.core :as hawk]
    [mb.hawk.hooks]
    [metabase.analytics.core :as analytics.core]
@@ -231,5 +233,11 @@
 (defn find-and-run-tests-cli
   "Entrypoint for `clojure -X:test`."
   [options]
-  (initialize-all-fixtures)
-  (hawk/find-and-run-tests-cli (parse-options options)))
+  (.println System/out "Malli name-first ref key benchmark")
+  ;; Benchmark only: use the same ref key fields, but compare names before scopes.
+  (with-redefs-fn {#'mc/-identify-ref-schema (fn [schema]
+                                               {:name (mc/-ref schema)
+                                                :scope (-> schema mc/-options mc/-registry mr/-schemas)})}
+    (fn []
+      (initialize-all-fixtures)
+      (hawk/find-and-run-tests-cli (parse-options options)))))
