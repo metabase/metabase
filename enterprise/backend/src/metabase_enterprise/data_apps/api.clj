@@ -79,6 +79,13 @@
    [:allowed_hosts   [:sequential :string]]
    [:resource_collection_id ms/PositiveInt]
    [:bundle_hash     [:maybe :string]]
+   [:allowed_actions {:optional true} [:sequential [:map
+                                                    [:id            ms/PositiveInt]
+                                                    [:entity_id     ms/NanoIdString]
+                                                    [:name          :string]
+                                                    [:type          :keyword]
+                                                    [:collection_id [:maybe ms/PositiveInt]]
+                                                    [:collection_name [:maybe :string]]]]]
    [:created_at      :any]
    [:updated_at      :any]])
 
@@ -272,10 +279,13 @@
 ;; what iframe to render, before any data-app realm exists, so the request never carries the
 ;; marker. The bundle is fetched from inside that iframe, where it does.
 (api.macros/defendpoint :get ["/:slug" :slug slug-regex] :- [:or DataAppResponse PublicDataAppResponse]
-  "Fetch metadata for a single data app by its slug, disabled ones to superusers only."
+  "Fetch metadata for a single data app by its slug, disabled ones to superusers only, who also read the unarchived
+  actions it lists in `allowed_actions`."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
   (let [app (data-apps.checks/live-app-by-slug slug)]
-    (data-app-response (cond-> app (not api/*is-superuser?*) check-not-outdated))))
+    (if api/*is-superuser?*
+      (assoc (data-app-response app) :allowed_actions (data-app.group-access/opted-in-actions app))
+      (data-app-response (check-not-outdated app)))))
 
 (api.macros/defendpoint :get ["/:slug/bundle" :slug slug-regex] :- :any
   "Serve the cached JS bundle and its CSP for a single data app by slug, disabled ones to superusers only, with the

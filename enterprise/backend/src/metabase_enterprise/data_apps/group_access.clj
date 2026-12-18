@@ -92,13 +92,13 @@
        (sort-by (juxt :database_name :schema :name))
        vec))
 
-(defn- opted-in-actions
+(defn opted-in-actions
   "The unarchived actions that `app` opts in to, with the collections of the data actions namespace they are in, nil for
   its root."
   [{app-id :id}]
   (->> (data-apps.db/actions-with-collections (vec (get (data-apps.db/opted-in-action-ids [app-id]) app-id)))
        (remove :archived)
-       (map #(select-keys % [:id :name :collection_id :collection_name]))
+       (map #(select-keys % [:id :entity_id :name :type :collection_id :collection_name]))
        (sort-by (juxt :collection_name :name :id))
        vec))
 

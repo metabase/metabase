@@ -320,7 +320,7 @@
       (with-app-reading! [app []]
         (mt/with-temp [:model/PermissionsGroup group {}
                        :model/Collection {collection-id :id} {:name "Shop actions" :namespace :data-actions}
-                       :model/Action {action-id :id} {:type :implicit :name "Refund" :collection_id collection-id}
+                       :model/Action {action-id :id action-eid :entity_id} {:type :implicit :name "Refund" :collection_id collection-id}
                        :model/Action {archived-id :id} {:type :implicit :name "Old" :collection_id collection-id :archived true}
                        :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}
                        :model/DataAppAction _ {:data_app_id (:id app) :action_id archived-id}]
@@ -330,7 +330,9 @@
               (is (= [{:group_id        (:id group)
                        :missing_tables  []
                        :missing_actions [{:id              action-id
+                                          :entity_id       action-eid
                                           :name            "Refund"
+                                          :type            "implicit"
                                           :collection_id   collection-id
                                           :collection_name "Shop actions"}]}]
                      (warnings))))
@@ -366,12 +368,13 @@
       (with-app-reading! [app []]
         (let [root (assoc collection.root/root-collection :namespace :data-actions)]
           (mt/with-temp [:model/PermissionsGroup group {}
-                         :model/Action {action-id :id} {:type :implicit :name "Refund"}
+                         :model/Action {action-id :id action-eid :entity_id} {:type :implicit :name "Refund"}
                          :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}]
             (mt/with-model-cleanup [:model/Permissions]
               (perms/revoke-collection-permissions! (perms/all-users-group) root)
               (group-access/add-groups! app [(:id group)])
-              (is (= [{:id action-id :name "Refund" :collection_id nil :collection_name nil}]
+              (is (= [{:id action-id :entity_id action-eid :name "Refund" :type :implicit
+                       :collection_id nil :collection_name nil}]
                      (:missing_actions (first (group-access/permission-warnings app)))))
               (perms/grant-collection-read-permissions! group root)
               (is (= [] (group-access/permission-warnings app))))))))))
