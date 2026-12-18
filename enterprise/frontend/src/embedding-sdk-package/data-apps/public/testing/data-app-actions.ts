@@ -85,8 +85,8 @@ function createActionMock<TAction extends MockedActionDefinition>(
 
 /**
  * An HTTP action's mock answers every call with `result`, or with what
- * `result` returns for the call's parameters, e.g. one page per cursor. Reads
- * of the action share its results and serve them from memory, as an app does
+ * `result` returns for the call's parameters, e.g. one page per cursor. The
+ * read hooks share its results and serve them from memory, as an app does
  * while a result is fresh, so `calls()` lists the requests the app sends.
  */
 export function mockDataAppAction<TAction extends DefinedHttpAction>(
