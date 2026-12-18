@@ -4,10 +4,12 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.warehouse :as doctor.warehouse]
+   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.test :as mt]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
    (org.apache.logging.log4j ThreadContext)))
@@ -400,3 +402,150 @@
                                       true)]
           (run-tool doctor.warehouse/check-database-connection-tool db-id))
         (is (= {"mb-db-id" (str db-id), "mb-db-name" "Remote"} @seen))))))
+
+(deftest database-status-auth-and-ssl-keys-test
+  (testing "the auth and SSL keys are shown, and the auth provider, which the model reads as a keyword, as its name"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  :postgres
+                                                :details {:host                "warehouse.example.com"
+                                                          :use-conn-uri        false
+                                                          :use-auth-provider   true
+                                                          :auth-provider       "aws-iam"
+                                                          :auth-mode           "service-principal"
+                                                          :kerberos            true
+                                                          :ssl                 true
+                                                          :ssl-use-client-auth true
+                                                          :ssl-use-keystore    true
+                                                          :ssl-use-truststore  false}}]
+      (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+        (doseq [line ["- use-conn-uri: false" "- use-auth-provider: true" "- auth-provider: aws-iam"
+                      "- auth-mode: service-principal" "- kerberos: true" "- ssl: true"
+                      "- ssl-use-client-auth: true" "- ssl-use-keystore: true" "- ssl-use-truststore: false"]]
+          (is (str/includes? out line) line))))))
+
+(def ^:private certificate-line-prefix "Certificates and key stores that are set (names only): ")
+
+(defn- certificate-line
+  "The certificate line of the `database_status` output of a database with `details`, or nil when it has none."
+  [details]
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :details details}]
+    (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+      (testing "no certificate or key content"
+        (doseq [secret ["CERTIFICATE-CONTENT" "PRIVATE-KEY-CONTENT"]]
+          (is (not (str/includes? out secret)))))
+      (some #(when (str/starts-with? % certificate-line-prefix) %) (str/split-lines out)))))
+
+(deftest database-status-certificate-names-test
+  (testing "the names of the certificates that are set, as the id of a stored Secret or as plain text, and never a
+           private key"
+    (is (= (str certificate-line-prefix "ssl-root-cert, ssl-client-cert, ssl-cert, ssl-keystore, ssl-truststore")
+           (certificate-line {:host               "warehouse.example.com"
+                              :ssl                true
+                              :ssl-root-cert-id   1
+                              :ssl-client-cert-id 2
+                              :ssl-cert           "CERTIFICATE-CONTENT"
+                              :ssl-keystore-id    3
+                              :ssl-truststore-id  4
+                              :ssl-key-id         5
+                              :client-ssl-key     "PRIVATE-KEY-CONTENT"
+                              :private-key-id     6
+                              :ad-client-key-id   7}))))
+  (testing "a certificate that is set shows also when SSL is off"
+    (is (= (str certificate-line-prefix "ssl-root-cert")
+           (certificate-line {:host "warehouse.example.com" :ssl false :ssl-root-cert-id 1}))))
+  (testing "with SSL or a certificate check on and no certificate set, the line says none"
+    (doseq [k [:ssl :ssl-use-client-auth :ssl-use-keystore :ssl-use-truststore]]
+      (is (= (str certificate-line-prefix "none")
+             (certificate-line {:host "warehouse.example.com" k true}))
+          (str k))))
+  (testing "a flag stored as the string \"true\" is on, as the Presto driver reads it; the string \"false\" is off"
+    (doseq [v ["true" "TRUE"]]
+      (is (= (str certificate-line-prefix "none")
+             (certificate-line {:host "warehouse.example.com" :ssl-use-keystore v}))
+          v))
+    (is (nil? (certificate-line {:host "warehouse.example.com" :ssl-use-truststore "false"}))))
+  (testing "the model removes the value of a secret when it reads it, so a value with no stored Secret is not set"
+    (is (= (str certificate-line-prefix "none")
+           (certificate-line {:host "warehouse.example.com" :ssl true :ssl-root-cert-value "CERTIFICATE-CONTENT"}))))
+  (testing "with SSL off and no certificate set, there is no line; a blank value is not set, and a private key alone
+           does not count"
+    (is (nil? (certificate-line {:host "warehouse.example.com" :ssl false :ssl-cert "" :ssl-key-id 5})))))
+
+(deftest database-status-certificate-of-a-created-database-test
+  (testing "a certificate that the Database write function stores as a Secret shows by its name, and not its content"
+    (mt/with-model-cleanup [:model/Database :model/Secret]
+      (let [[{db-id :id}] (database/create-databases!
+                           [{:name    "Doctor certificate"
+                             :engine  :postgres
+                             :details {:host                "warehouse.example.com"
+                                       :ssl                 true
+                                       :ssl-mode            "verify-full"
+                                       :ssl-root-cert-value "CERTIFICATE-CONTENT"}}])
+            out           (run-tool doctor.warehouse/database-status-tool db-id)]
+        (is (str/includes? out (str certificate-line-prefix "ssl-root-cert")))
+        (is (not (str/includes? out "CERTIFICATE-CONTENT")))))))
+
+(deftest database-status-connection-string-hosts-test
+  (let [conn-uri "mongodb://reader:hunter2-password@a.example.com,b.example.com/analytics"
+        details  {:use-conn-uri true :conn-uri conn-uri :dbname "analytics"}]
+    ;; The engine of the row is not H2, so the test shows that the tool asks the driver of the row for the hosts.
+    (mt/with-temp [:model/Database {db-id :id}       {:engine :postgres :details details}
+                   :model/Database {other-db-id :id} {:engine :h2 :details (assoc details :use-conn-uri false)}]
+      (testing "with a connection string, the hosts that the driver reads from it, and no credentials"
+        (let [calls (atom [])]
+          (with-redefs [driver/connection-hosts (fn [engine details]
+                                                  (swap! calls conj [engine (:conn-uri details)])
+                                                  ["a.example.com" "b.example.com"])]
+            (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+              (is (= [[:postgres conn-uri]] @calls))
+              (is (str/includes? out "- use-conn-uri: true"))
+              (is (str/includes? out "Hosts of the connection string: a.example.com, b.example.com"))
+              (doseq [secret ["reader" "hunter2-password" "mongodb://"]]
+                (is (not (str/includes? out secret)) secret))))))
+      (testing "when the driver cannot read the hosts, the line says so"
+        (with-redefs [driver/connection-hosts (fn [_ _] (throw (ex-info "cannot parse hunter2-password" {})))]
+          (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+            (is (str/includes? out "Hosts of the connection string: Metabase could not read them"))
+            (is (not (str/includes? out "hunter2-password"))))))
+      (testing "without a connection string, no hosts line and no call"
+        (let [calls (atom 0)]
+          (with-redefs [driver/connection-hosts (fn [_ _] (swap! calls inc) ["a.example.com"])]
+            (is (not (str/includes? (run-tool doctor.warehouse/database-status-tool other-db-id)
+                                    "Hosts of the connection string")))
+            (is (zero? @calls))))))))
+
+(deftest database-status-connection-string-hides-form-values-test
+  (testing "with a connection string, the form values that the connection string replaces are stale, so they are not
+           shown, and there is no certificate line"
+    (let [details {:use-conn-uri        true
+                   :conn-uri            "mongodb://new.example.com/analytics"
+                   :host                "old.example.com"
+                   :port                27017
+                   :dbname              "old-db"
+                   :user                "old-user"
+                   :ssl                 true
+                   :ssl-use-client-auth true
+                   :ssl-cert            "CERTIFICATE-CONTENT"
+                   :tunnel-enabled      false}]
+      (mt/with-temp [:model/Database {db-id :id}       {:engine :h2 :details details}
+                     :model/Database {form-db-id :id} {:engine :h2 :details (assoc details :use-conn-uri false)}]
+        (with-redefs [driver/connection-hosts (fn [_ _] ["new.example.com"])]
+          (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+            (is (str/includes? out "- use-conn-uri: true"))
+            (is (str/includes? out "- tunnel-enabled: false"))
+            (is (str/includes? out "Hosts of the connection string: new.example.com"))
+            (doseq [stale ["old.example.com" "27017" "old-user" "- ssl: " "- ssl-use-client-auth: "
+                           certificate-line-prefix]]
+              (is (not (str/includes? out stale)) stale))
+            (testing "the form's database name stays, as the driver uses it in place of the one of the connection
+                     string"
+              (is (str/includes? out "- dbname: old-db"))
+              (is (str/includes? out "The database name `dbname` is set, so the driver uses it"))))
+          (testing "with no database name in the form, no line about it"
+            (t2/update! :model/Database :id db-id {:details (dissoc details :dbname)})
+            (is (not (str/includes? (run-tool doctor.warehouse/database-status-tool db-id)
+                                    "The database name `dbname`"))))
+          (testing "with the form fields, the same values are shown"
+            (let [out (run-tool doctor.warehouse/database-status-tool form-db-id)]
+              (doseq [line ["- host: old.example.com" "- port: 27017" "- dbname: old-db" "- user: old-user"
+                            "- ssl: true" "- ssl-use-client-auth: true" (str certificate-line-prefix "ssl-cert")]]
+                (is (str/includes? out line) line)))))))))

@@ -4687,7 +4687,8 @@
   enterprise/metabot.doctor
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
-   :uses #{api
+   :uses #{analytics
+           api
            api-scope
            app-db
            channel
