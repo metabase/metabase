@@ -26,7 +26,8 @@
   (when (pos-int? card-id)
     (lib.metadata/metric query card-id)))
 
-(mu/defn- metric-definition :- [:maybe ::lib.schema/stage.mbql]
+(mu/defn metric-definition :- [:maybe ::lib.schema/stage.mbql]
+  "Return the normalized final MBQL stage of `metric-metadata`'s `:dataset-query`."
   [{:keys [dataset-query], :as _metric-metadata} :- ::lib.schema.metadata/metric]
   (when dataset-query
     (let [normalized-definition (case (lib.util/normalized-mbql-version dataset-query)
