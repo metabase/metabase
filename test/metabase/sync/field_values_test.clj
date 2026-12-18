@@ -913,7 +913,7 @@
               database (driver.u/lib-database (mt/id))
               stored   #(t2/select-one-fn :values :model/FieldValues :id fv-id)
               store!   #(t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
-                                    {:values "[\"XX\"]" :updated_at %})
+                                    {:values "[\"XX\"]" :updated_at % :last_scanned_at nil})
               routine! #(sync.field-values/update-field-values-for-table! database table {:reason :routine})]
           ;; `people.state` has more than 10 values, so its list stays too large
           (binding [field-values/*distinct-limit* (int 10)]
@@ -924,7 +924,8 @@
               (store! (t/minus (t/offset-date-time) (t/days 31)))
               (routine!)
               (is (= 10 (count (stored))))
-              (t2/update! (t2/table-name :model/FieldValues) {:id fv-id} {:values "[\"YY\"]"})
+              (t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                          {:values "[\"YY\"]" :last_scanned_at nil})
               (routine!)
               (is (= ["YY"] (stored))))
             (doseq [[description scan!] {"a sync of the table, which runs because the data changed"
@@ -935,3 +936,54 @@
                 (store! (t/offset-date-time))
                 (scan!)
                 (is (= 10 (count (stored))))))))))))
+
+(deftest ^:synchronized scheduled-scan-reads-too-large-lists-weekly-test
+  (testing "the routine scan reads a list that was too large at its last scan once a week"
+    (mt/dataset test-data
+      (let [table   (t2/select-one :model/Table :id (mt/id :people))
+            fv-id   (:id (field-values/get-or-create-full-field-values!
+                          (t2/select-one :model/Field :id (mt/id :people :state))))
+            ;; `people.state` was too large at a scan `days-ago`, or at no scan when nil
+            scanned (fn [days-ago]
+                      (t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                                  {:has_more_values true
+                                   :values          "[\"XX\"]"
+                                   :last_used_at    (t/offset-date-time)
+                                   :last_scanned_at (some->> days-ago t/days (t/minus (t/offset-date-time)))}))
+            probed  #(:probed (% table))
+            scan    #(sync.field-values/update-field-values-for-table! (driver.u/lib-database (mt/id)) %
+                                                                       {:reason :routine})
+            rescan  sync.field-values/rescan-field-values-for-table!]
+        (mt/with-temp-vals-in-db :model/FieldValues fv-id {:has_more_values true
+                                                           :values          ["XX"]
+                                                           :last_used_at    (t/offset-date-time)
+                                                           :last_scanned_at nil}
+          (let [all  (do (scanned 8) (probed scan))
+                read? #(not= ["XX"] (t2/select-one-fn :values :model/FieldValues :id fv-id))]
+            (testing "scanned 2 days ago: not read"
+              (scanned 2)
+              (is (= (dec all) (probed scan)))
+              (is (not (read?))))
+            (testing "scanned a little less than 7 days ago, as by the scan a week before: read"
+              (t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                          {:has_more_values true
+                           :values          "[\"XX\"]"
+                           :last_scanned_at (t/plus (t/minus (t/offset-date-time) (t/days 7)) (t/minutes 5))})
+              (is (= all (probed scan)))
+              (is (read?)))
+            (testing "scanned 8 days ago: read"
+              (scanned 8)
+              (is (= all (probed scan)))
+              (is (read?)))
+            (testing "never scanned: read"
+              (scanned nil)
+              (is (= all (probed scan)))
+              (is (read?)))
+            (testing "a manual rescan reads it also when it was scanned 2 days ago"
+              (scanned 2)
+              (rescan table)
+              (is (read?)))
+            (testing "a sync of the table, which runs because the data changed, reads it also when it was scanned 2 days ago"
+              (scanned 2)
+              (sync.field-values/update-field-values-for-table! table)
+              (is (read?)))))))))
