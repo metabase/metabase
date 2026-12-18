@@ -4,16 +4,19 @@
    [clojure.test :refer :all]
    [diehard.circuit-breaker :as dh.cb]
    [metabase.analytics.metaplow :as metaplow]
+   [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.settings :as analytics.settings]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.retry :as retry]
    [metabase.version.core :as version])
   (:import
    (dev.failsafe CircuitBreaker)
    (java.net ConnectException)
-   (java.util.concurrent CountDownLatch TimeUnit)))
+   (java.util.concurrent CountDownLatch ThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -39,9 +42,9 @@
   "Run `body` under the real retry policy with its backoff collapsed, so tests that exhaust retries don't sleep for
   seconds. The attempt count and the duration ceiling still come from the policy itself.
 
-  Only for sends driven directly from the test thread. `pipeline-blocking` captures its workers' dynamic bindings
-  once, when the first event of the JVM is enqueued, so wrapping a [[metabase.analytics.metaplow/track-event!]] call
-  in this would pin the collapsed backoff for the rest of the run."
+  Only for sends driven directly from the test thread. Queued events are sent on worker threads, which don't see the
+  test thread's dynamic bindings, so wrapping a [[metabase.analytics.metaplow/track-event!]] call in this would not
+  collapse the backoff."
   [& body]
   `(binding [retry/*test-time-config-hook* #(assoc % :backoff-ms [1 2])]
      ~@body))
@@ -241,42 +244,186 @@
                 (is (= 10.0 (errors :send-event-with-retries!))
                     "a rejected event is not also counted as a delivery failure")))))))))
 
-(deftest pipeline-integration-test
+(defn- with-test-workers
+  "Calls `(f workers)` with Metaplow's workers bound, for this thread, to workers that call `send!` on each event."
+  [send! f]
+  (let [workers (#'metaplow/start-workers send!)]
+    (try
+      (mc/with-bindings {@#'metaplow/workers-component workers}
+        (f workers))
+      (finally
+        (#'metaplow/stop-workers workers)))))
+
+(deftest track-event-integration-test
   (mt/with-temporary-setting-values [metaplow-url "http://fake-metaplow/api/send"
                                      anon-tracking-enabled true]
-    ;; a breaker of its own, so an unrelated test that left the process-wide one open can't make this one flake
-    (with-redefs [metaplow/breaker (#'metaplow/new-breaker nil)]
-      (testing "track-event! enqueues onto the real channel and a pipeline worker POSTs the payload"
-        (let [received (promise)]
-          ;; the pipeline's worker threads are spawned once from a defonce delay, so they never inherit a
-          ;; test's *local-redefs*; only a root swap reaches them
-          #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
-          (with-redefs [metaplow/send-event! (fn [payload]
-                                               (deliver received payload)
-                                               {:status 200})]
+    (testing "track-event! queues the event and a worker sends the payload"
+      (let [received (promise)]
+        (with-test-workers
+          #(deliver received %)
+          (fn [_]
             (is (true? (metaplow/track-event! :snowplow/dashboard {:event :dashboard-created :dashboard-id 7})))
             (let [payload (deref received 1000 ::timeout)]
               (is (not= ::timeout payload)
-                  "Worker did not consume the event within 1s")
+                  "No worker took the event within 1s")
               (when (not= ::timeout payload)
                 (is (=? {:type    "event"
                          :payload {:name "dashboard.dashboard_created"
                                    :data {"dashboard_id" 7}}}
-                        payload)))))))
-      (testing "Sending 200 events: all of them traverse the pipeline"
-        (let [received (atom [])
-              latch    (CountDownLatch. 200)]
-          ;; the pipeline's worker threads are spawned once from a defonce delay, so they never inherit a
-          ;; test's *local-redefs*; only a root swap reaches them
-          #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
-          (with-redefs [metaplow/send-event! (fn [payload]
-                                               (swap! received conj payload)
-                                               (.countDown latch)
-                                               {:status 200})]
+                        payload))))))))
+    (testing "Sending 200 events: all of them are sent"
+      (let [received (atom [])
+            latch    (CountDownLatch. 200)]
+        (with-test-workers
+          (fn [payload]
+            (swap! received conj payload)
+            (.countDown latch))
+          (fn [_]
             (doseq [i (range 1 201)]
               (metaplow/track-event! :snowplow/dashboard {:event :dashboard-created :dashboard-id i}))
             (is (true? (.await latch 1 TimeUnit/SECONDS))
-                "Pipeline did not process all 200 events within 1s")
+                "The workers did not send all 200 events within 1s")
             (is (= 200 (count @received)))
             (is (= (set (range 1 201))
                    (set (map #(get-in % [:payload :data "dashboard_id"]) @received))))))))))
+
+(defn- wait-until
+  "Polls `pred` until it holds, for at most 5 seconds; returns whether it held."
+  [pred]
+  (let [deadline (u/deadline-in 5000)]
+    (loop []
+      (cond
+        (pred)                        true
+        (u/deadline-passed? deadline) false
+        :else                         (do (Thread/sleep 10) (recur))))))
+
+(defn- blocking-worker
+  "A `send!` for [[metaplow/start-workers]] that holds each send until `release` counts down, tracking in `stats`
+  how many are running, the most that ran at once, and the ids sent."
+  [stats ^CountDownLatch release]
+  (fn [{:keys [id]}]
+    (let [running (:running (swap! stats update :running inc))]
+      (swap! stats update :most-running max running))
+    (.await release)
+    (swap! stats #(-> % (update :running dec) (update :sent conj id)))))
+
+(deftest ^:parallel workers-test
+  (let [stats   (atom {:running 0, :most-running 0, :sent []})
+        release (CountDownLatch. 1)
+        workers (#'metaplow/start-workers (blocking-worker stats release)
+                                          {:capacity 5, :worker-count 2, :idle-timeout-ms 50})
+        status  #(#'metaplow/queue-status workers)]
+    (try
+      (testing "No worker threads exist before the first event"
+        (is (= {:queued 0, :active 0, :threads 0} (status))))
+      (testing "Events beyond `worker-count` wait in the queue, and events beyond its capacity are dropped"
+        (is (every? true? (map #(#'metaplow/offer workers {:id %}) (range 7))))
+        (is (wait-until #(= 2 (:running @stats))))
+        (is (= {:queued 5, :active 2, :threads 2} (status)))
+        (is (= [2 3 4 5 6]
+               (map (comp :id :payload) (.getQueue ^ThreadPoolExecutor (:executor workers))))
+            "the queue holds the waiting payloads")
+        (is (false? (#'metaplow/offer workers {:id 7}))))
+      (testing "Once workers free up every queued event is sent, never more than `worker-count` at once"
+        (.countDown release)
+        (is (wait-until #(= 7 (count (:sent @stats)))))
+        (is (= (set (range 7)) (set (:sent @stats))))
+        (is (= 2 (:most-running @stats))))
+      (testing "Idle worker threads exit"
+        (is (wait-until #(zero? (:threads (status))))))
+      (testing "An event after the pool has emptied starts a worker again"
+        (is (true? (#'metaplow/offer workers {:id 8})))
+        (is (wait-until #(= 8 (count (:sent @stats))))))
+      (finally
+        (.countDown release)
+        (#'metaplow/stop-workers workers)))))
+
+(deftest ^:parallel workers-are-virtual-threads-test
+  (testing "Workers run on virtual threads"
+    (let [virtual? (promise)
+          workers  (#'metaplow/start-workers (fn [_] (deliver virtual? (.isVirtual (Thread/currentThread)))))]
+      (try
+        (#'metaplow/offer workers {:id 1})
+        (is (true? (deref virtual? 1000 ::timeout)))
+        (finally
+          (#'metaplow/stop-workers workers))))))
+
+(deftest ^:parallel workers-exception-test
+  (testing "An exception thrown by `send!` does not stop the workers"
+    (let [sent    (atom #{})
+          workers (#'metaplow/start-workers (fn [{:keys [id]}]
+                                              (when (= 1 id)
+                                                (throw (RuntimeException. "boom")))
+                                              (swap! sent conj id))
+                                            {:worker-count 1})]
+      (try
+        (doseq [id [1 2 3]]
+          (#'metaplow/offer workers {:id id}))
+        (is (wait-until #(= #{2 3} @sent)))
+        (finally
+          (#'metaplow/stop-workers workers))))))
+
+(deftest ^:parallel stop-workers-test
+  (testing "Stopping interrupts running sends, drops queued events, and rejects new ones"
+    (let [stats   (atom {:running 0, :most-running 0, :sent []})
+          release (CountDownLatch. 1)
+          workers (#'metaplow/start-workers (blocking-worker stats release) {:capacity 10, :worker-count 2})]
+      (try
+        (dotimes [i 6]
+          (#'metaplow/offer workers {:id i}))
+        (is (wait-until #(= 2 (:running @stats))))
+        (#'metaplow/stop-workers workers)
+        (is (= {:queued 0, :active 0, :threads 0} (#'metaplow/queue-status workers)))
+        (is (= [] (:sent @stats)))
+        (is (false? (#'metaplow/offer workers {:id 99})))
+        (finally
+          (.countDown release)
+          (#'metaplow/stop-workers workers))))))
+
+(deftest workers-metrics-test
+  (mt/with-prometheus-system! [_ system]
+    (let [metric       (fn [k & [labels]]
+                         (or (if labels
+                               (mt/metric-value system k labels)
+                               (mt/metric-value system k))
+                             0.0))
+          pull-gauges! (:f (prometheus/pull-collector ::metaplow/workers))]
+      (testing "Successful deliveries increment events-sent; failures do not"
+        (with-redefs [metaplow/breaker (#'metaplow/new-breaker nil)]
+          (let [[_ ok] (send-stub [{:status 200}])]
+            (mt/with-dynamic-fn-redefs [metaplow/send-event! ok]
+              (is (= :sent (#'metaplow/send-event-with-retries! {:type "event"})))
+              (is (= 1.0 (metric :metabase-metaplow/events-sent)))))
+          (with-fast-retries
+            (let [[_ fail] (send-stub [{:status -1}])]
+              (mt/with-dynamic-fn-redefs [metaplow/send-event! fail]
+                (is (= :error (#'metaplow/send-event-with-retries! {:type "event"})))
+                (is (= 1.0 (metric :metabase-metaplow/events-sent))))))))
+      (testing "Scraping reports zero without starting the workers"
+        (mc/with-bindings {@#'metaplow/workers-component nil}
+          (pull-gauges!)
+          (is (nil? @@#'metaplow/workers-component))
+          (is (= 0.0 (metric :metabase-metaplow/queue-depth)))
+          (is (= 0.0 (metric :metabase-metaplow/active-workers)))))
+      (testing "Queue depth and active workers are scraped, and a dropped event counts as an enqueue! error"
+        (let [stats   (atom {:running 0, :most-running 0, :sent []})
+              release (CountDownLatch. 1)
+              workers (#'metaplow/start-workers (blocking-worker stats release) {:capacity 3, :worker-count 2})]
+          (try
+            (mc/with-bindings {@#'metaplow/workers-component workers}
+              (is (every? true? (map #(#'metaplow/enqueue! {:id %}) (range 5))))
+              (is (false? (#'metaplow/enqueue! {:id 5})))
+              (is (= 1.0 (metric :metabase-metaplow/errors {:stage :enqueue!})))
+              (is (wait-until #(= 2 (:running @stats))))
+              (pull-gauges!)
+              (is (= 3.0 (metric :metabase-metaplow/queue-depth)))
+              (is (= 2.0 (metric :metabase-metaplow/active-workers)))
+              (.countDown release)
+              (is (wait-until #(= 5 (count (:sent @stats)))))
+              (is (wait-until #(zero? (:active (#'metaplow/queue-status workers)))))
+              (pull-gauges!)
+              (is (= 0.0 (metric :metabase-metaplow/queue-depth)))
+              (is (= 0.0 (metric :metabase-metaplow/active-workers))))
+            (finally
+              (.countDown release)
+              (#'metaplow/stop-workers workers))))))))

@@ -1,9 +1,9 @@
 (ns metabase.analytics.metaplow
   "Sends analytics events to a Metaplow (Umami-compatible) collector.
 
-  `track-event!` builds a payload, offers it onto an async send queue, and returns. A `pipeline-blocking` worker pool
-  drains the queue and POSTs each event to the collector's `/api/send` endpoint. The HTTP connection pool is sized to
-  match the worker count so workers never contend for slots.
+  `track-event!` builds a payload, offers it onto a bounded send queue, and returns. Up to `worker-count` workers
+  drain the queue and POST each event to the collector's `/api/send` endpoint; they start as events arrive and exit
+  when idle. The HTTP connection pool is sized to match the worker count so workers never contend for slots.
 
   Delivery is bounded per event by [[retry-policy]] and across events by [[breaker]]. Failed sends log at debug only;
   the `:metabase-metaplow/errors` counter, labelled by `:stage`, is the operational signal. The breaker's state
@@ -14,12 +14,13 @@
   (:require
    [clj-http.client :as http]
    [clj-http.conn-mgr :as conn-mgr]
-   [clojure.core.async :as a]
    [diehard.circuit-breaker :as dh.cb]
    [diehard.core :as dh]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.analytics.snowplow :as snowplow]
+   [metabase.global-system.system :as system]
    [metabase.premium-features.core :as premium-features]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -30,7 +31,8 @@
    [metabase.util.retry :as retry]
    [metabase.version.core :as version])
   (:import
-   (dev.failsafe CircuitBreakerOpenException)))
+   (dev.failsafe CircuitBreakerOpenException)
+   (java.util.concurrent LinkedBlockingQueue RejectedExecutionException ThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -53,6 +55,9 @@
 ;; pool. Keep them coupled: if the pool is smaller than the worker count, workers contend for connection slots and
 ;; the parallelism is silently capped at the pool size.
 (def ^:private worker-count 50)
+
+;; How long a worker waits for another event before it exits.
+(def ^:private worker-idle-timeout-ms 60000)
 
 (defn- normalize-kw
   [kw]
@@ -179,7 +184,8 @@
                      (retry/with-retry retry-policy
                        (send-event! payload)))]
       (if (delivered? response)
-        :sent
+        (do (analytics/inc! :metabase-metaplow/events-sent)
+            :sent)
         (do (analytics/inc! :metabase-metaplow/errors {:stage :send-event-with-retries!})
             (log/debugf "Giving up on Metaplow event; last status %s" (:status response))
             :error)))
@@ -190,38 +196,85 @@
       (log/debug "Metaplow circuit breaker is open; dropping event without attempting a send")
       :rejected)))
 
-(defonce ^:private
-  ^{:doc "Individual payloads queued by `track-event!` land here. Bounded chan of size `queue-size`; new events are
-         rejected when full."}
-  source-chan
-  (a/chan queue-size))
+;; The workers, started by the first event; see [[start-workers]].
+(def ^:private workers-component
+  (system/mutable-component-handle ::workers (constantly nil)))
 
-(defonce ^:private
-  ^{:doc "Black-hole sink for `pipeline-blocking` worker output. Sliding-buffer with no consumer, so workers' puts
-         never block."}
-  sink-chan
-  (a/chan (a/sliding-buffer 1)))
+;; A record rather than a closure, so the payloads waiting in the queue can be read.
+(defrecord SendTask [send! payload]
+  Runnable
+  (run [_]
+    (try
+      (send! payload)
+      (catch Throwable e
+        (log/debug e "Unexpected error sending Metaplow event")))))
 
-(defonce ^:private
-  ^{:doc "Spawns `worker-count` worker threads that drain `source-chan` and apply `send-event-with-retries!` to each
-         event. Wrapped in `delay` so workers aren't spawned until the first event is enqueued — instances that don't
-         use Metaplow pay nothing at boot."}
-  pipeline
-  (delay
-    (a/pipeline-blocking
-     worker-count
-     sink-chan
-     ;; The var (not the fn) is passed so the indirection survives `with-redefs` in tests.
-     (map #'send-event-with-retries!)
-     source-chan)))
+(defn- start-workers
+  "Workers that call `send!` on each payload [[offer]]ed to them, up to `worker-count` at once. Payloads wait in a
+  queue of `capacity` while every worker is busy, and are dropped when it is full."
+  ([send!]
+   (start-workers send! {}))
+  ([send! {:keys [capacity worker-count idle-timeout-ms]
+           :or   {capacity        queue-size
+                  worker-count    worker-count
+                  idle-timeout-ms worker-idle-timeout-ms}}]
+   ;; Core size = max size with core threads timing out: a new thread per payload until `worker-count` exist, and none
+   ;; once idle. The threads are virtual because a steady trickle of events, handed to the waiting threads in turn,
+   ;; keeps all `worker-count` of them alive.
+   {:send!    send!
+    :executor (doto (ThreadPoolExecutor. (int worker-count)
+                                         (int worker-count)
+                                         (long idle-timeout-ms) TimeUnit/MILLISECONDS
+                                         (LinkedBlockingQueue. (int capacity))
+                                         (-> (Thread/ofVirtual) (.name "metaplow-worker-" 0) .factory))
+                (.allowCoreThreadTimeOut true))}))
+
+(defn- stop-workers
+  "Stop `workers`: queued payloads are dropped and running sends are interrupted."
+  [{:keys [^ThreadPoolExecutor executor]}]
+  (.shutdownNow executor)
+  (when-not (.awaitTermination executor 5 TimeUnit/SECONDS)
+    (log/warn "The Metaplow workers did not stop within 5s.")))
+
+(defn- offer
+  "Hand `payload` to `workers`. Returns false, dropping it, when their queue is full or they are stopped."
+  [{:keys [send! ^ThreadPoolExecutor executor]} payload]
+  (try
+    (.execute executor (->SendTask send! payload))
+    true
+    (catch RejectedExecutionException _
+      false)))
+
+(defn- queue-status
+  "Counts of payloads waiting, sends running, and worker threads alive; nil if the workers have not been started."
+  ([]
+   (some-> @workers-component queue-status))
+  ([{:keys [^ThreadPoolExecutor executor]}]
+   {:queued  (.size (.getQueue executor))
+    :active  (.getActiveCount executor)
+    :threads (.getPoolSize executor)}))
+
+(defn- workers
+  "The workers, started on the first call."
+  []
+  ;; the var, not the fn: the workers start once, and a redefinition at the REPL should still reach them
+  (system/ensure-started! workers-component #(start-workers #'send-event-with-retries!) stop-workers))
 
 (defn- enqueue!
   "Push a payload onto the async send queue. Returns true on success, false when the queue is full."
   [payload]
-  @pipeline ;; start the pipeline on first call
-  (or (a/offer! source-chan payload)
+  (or (offer (workers) payload)
       (do (analytics/inc! :metabase-metaplow/errors {:stage :enqueue!})
           false)))
+
+(defmethod prometheus/pull-collector ::workers [_]
+  ;; Reading the queue size and the active count is cheap, so every scrape refreshes them.
+  ;; Reads the handle rather than calling `(workers)` so scraping never starts the workers.
+  {:min-interval-s 0
+   :f (fn []
+        (let [{:keys [queued active]} (or (queue-status) {:queued 0, :active 0})]
+          (analytics/set-gauge! :metabase-metaplow/queue-depth queued)
+          (analytics/set-gauge! :metabase-metaplow/active-workers active)))})
 
 (mu/defn track-event! :- :boolean
   "Send a single analytics event to the Metaplow collector. Returns true when the event was enqueued, false when
@@ -254,6 +307,7 @@
   ;; 4. Fire a burst: workers POST in parallel up to `worker-count`.
   (dotimes [i 75]
     (track-event! :snowplow/dashboard {:event :dashboard-created :dashboard-id i}))
+  (queue-status)
 
   ;; 5. Inspect what gets built without sending anything.
   (build-payload :snowplow/dashboard {:event :dashboard-created :dashboard-id 42})
