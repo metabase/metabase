@@ -89,6 +89,11 @@
    ids   :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select model :id [:in %]) ids))
 
+(mu/defn services-with-entity-ids :- [:sequential ::http-request.schema/service]
+  "The services of the worktree this thread works in whose entity id is one of `entity-ids`."
+  [entity-ids :- [:sequential ms/NanoIdString]]
+  (mdb/select-batched #(t2/select :model/HttpService :entity_id [:in %]) entity-ids))
+
 (mu/defn entity-ids-of-any-worktree :- [:set ms/NanoIdString]
   "Those of `entity-ids` that a service of any worktree has."
   [entity-ids :- [:sequential ms/NanoIdString]]

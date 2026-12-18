@@ -585,6 +585,17 @@
                                                        [:in :collection_id %]]})
                          collection-ids))
 
+(mu/defn http-action-folders :- [:sequential [:map [:id ms/PositiveInt] [:location :string]]]
+  "The id and location of each Collection that holds an unarchived HTTP action itself."
+  []
+  ;; the type is a literal, as collections can't require actions
+  (t2/query {:select-distinct [:c.id :c.location]
+             :from            [[(t2/table-name :model/Collection) :c]]
+             :join            [[(t2/table-name :model/Action) :a] [:= :a.collection_id :c.id]]
+             :where           [:and
+                               [:= :a.archived false]
+                               [:= :a.type "http_action"]]}))
+
 (mu/defn sample-collection-ids-in
   "The ids of the Collections with `collection-ids` that are part of the sample content (`is_sample`)."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
