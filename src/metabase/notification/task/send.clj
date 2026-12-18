@@ -23,6 +23,11 @@
     (log/with-context {:subscription-id subscription-id
                        :notification-id notification-id}
       (cond
+        ;; a trashed Dashboard keeps its triggers so restoring it resumes them; skip before opening a task run,
+        ;; which nothing would complete. A send through the API skips in the send itself.
+        (and (:active notification) (notification.send/archived-dashboard? notification))
+        (log/debugf "Dashboard of notification %d is archived, Skipping." notification-id)
+
         (:active notification)
         (tracing/with-span :tasks "task.notification.send" {:notification/subscription-id subscription-id
                                                             :notification/id              notification-id}

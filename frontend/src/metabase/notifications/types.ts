@@ -1,17 +1,20 @@
-import type { DashboardSubscription, Notification } from "metabase-types/api";
+import type {
+  CardNotification,
+  DashboardNotification,
+} from "metabase-types/api";
 
 export type NotificationType = "alert" | "pulse";
 
-export type DashboardSubscriptionListItem = {
-  item: DashboardSubscription;
-  type: "pulse";
+export type DashboardNotificationListItem = {
+  item: DashboardNotification;
+  type: "dashboard-notification";
 };
 
 export type QuestionNotificationListItem = {
-  item: Notification;
+  item: CardNotification;
   type: "question-notification";
 };
 
 export type NotificationListItem =
-  | DashboardSubscriptionListItem
+  | DashboardNotificationListItem
   | QuestionNotificationListItem;

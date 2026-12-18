@@ -17,11 +17,9 @@ import {
   setupSearchEndpoints,
   setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -491,7 +489,7 @@ describe("DashboardApp > metrics", () => {
 
   it("runs a card added during editing through the card endpoint after a filter is mapped and the tab changes (metabase#38245)", async () => {
     // The dashboard with a filter checks its subscriptions
-    setupSubscriptionsEndpoint([]);
+    setupListDashboardNotificationsEndpoint({ dashboard_id: DASHBOARD_ID }, []);
     const { cardQueries } = setup({
       dashcards: [],
       parameters: [

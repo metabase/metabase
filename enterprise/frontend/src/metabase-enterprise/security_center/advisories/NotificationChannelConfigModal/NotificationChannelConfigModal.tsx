@@ -72,7 +72,8 @@ export function NotificationChannelConfigModal({
   }, [sendTestNotification, sendToast, config]);
 
   const emailHasRecipients =
-    config.email.sendToAllAdmins || config.email.handler.recipients.length > 0;
+    config.email.sendToAllAdmins ||
+    (config.email.handler.recipients ?? []).length > 0;
   const canSave = emailHasRecipients || !isEmailConfigured;
 
   return (

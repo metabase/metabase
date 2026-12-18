@@ -154,7 +154,6 @@
      permissions
      premium-features
      public-sharing
-     pulse
      queue-listener
      remote-sync
      request

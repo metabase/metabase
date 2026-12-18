@@ -2,6 +2,7 @@
   "Malli schemas for the notification module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.parameters.schema :as parameters.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -16,7 +17,7 @@
    :internal_id  :string
    :payload_id   ms/PositiveInt
    :creator_id   ::lib.schema.id/user
-   :payload      [:or ::notification-card.create :metabase.notification.models/SystemEventPayload.request]})
+   :payload      [:or ::notification-card.create ::notification-dashboard.create :metabase.notification.models/SystemEventPayload.request]})
 
 (mr/def ::notification
   "A Notification as selected from the app DB: every column of `:notification`."
@@ -60,10 +61,27 @@
    :channel_id      ms/PositiveInt
    :template_id     ms/PositiveInt
    :active          :boolean
+   :details         ::notification-handler.details
    :created_at      ms/TemporalInstant
    :updated_at      ms/TemporalInstant
    :template        :metabase.channel.schema/channel-template.create
    :recipients      [:sequential ::notification-recipient.create]})
+
+(mr/def ::notification-handler.subject
+  "A handler's email subject: one line, not blank, at most 255 characters, the rule of a dashboard subscription's."
+  [:and
+   ms/NonBlankString
+   [:string {:max 255}]
+   ;; the value becomes a mail header, so a line break would let it inject headers
+   [:re {:error/message "a single line"} #"\A[^\r\n]*\z"]])
+
+(mr/def ::notification-handler.details
+  "The `:details` column of a NotificationHandler, decoded: the options of a dashboard subscription. Absent booleans
+  mean false."
+  [:map {:closed true}
+   [:subject         {:optional true} [:maybe ::notification-handler.subject]]
+   [:attachment_only {:optional true} :boolean]
+   [:include_pdf     {:optional true} :boolean]])
 
 (mr/def ::notification-handler
   "A notification handler. The id is absent before insertion."
@@ -74,7 +92,7 @@
           :created_at   [:or ms/TemporalInstant ms/TemporalString]
           :updated_at   [:or ms/TemporalInstant ms/TemporalString])
    {:required         [:channel_type]
-    :optional         [:channel_id :template_id :active :created_at :updated_at]
+    :optional         [:channel_id :template_id :active :details :created_at :updated_at]
     :optional-not-nil [:id :notification_id]}))
 
 (mr/def ::notification-handler.hydrated
@@ -84,16 +102,13 @@
    [:map {:closed true}
     [:template        {:optional true} [:maybe :metabase.channel.models.channel/ChannelTemplate]]
     [:channel         {:optional true} [:maybe :metabase.channel.models.channel/Channel]]
-    [:recipients      {:optional true} [:sequential :metabase.notification.models/NotificationRecipient]]
-    [:attachment_only {:optional true} [:maybe :boolean]]
-    [:include_pdf     {:optional true} [:maybe :boolean]]
-    [:subject         {:optional true} [:maybe :string]]]])
+    [:recipients      {:optional true} [:sequential :metabase.notification.models/NotificationRecipient]]]])
 
 (mr/def ::notification-handler.update
   "What an update (or insert) of a NotificationHandler accepts: every column of `:notification_handler` except `id`, all optional."
   (mu/map-of
    notification-handler-properties
-   {:optional [:channel_type :notification_id :channel_id :template_id :active :created_at :updated_at]}))
+   {:optional [:channel_type :notification_id :channel_id :template_id :active :details :created_at :updated_at]}))
 
 (mr/def ::notification-recipient.details
   "The `:details` column of a NotificationRecipient, decoded."
@@ -160,8 +175,30 @@
    {:required [:card_id]
     :optional [:send_once :send_condition :disable_links]}))
 
+(mr/def ::notification-dashboard-card.create
+  "What a caller gives to create a NotificationDashboardCard, one card of a dashboard notification, in the
+  `:dashboard_subscription_dashcards` of its payload: `:card_id` is required, and a row's position is its index."
+  [:map {:closed true}
+   [:card_id           ::lib.schema.id/card]
+   [:dashboard_card_id {:optional true} [:maybe ms/PositiveInt]]
+   [:include_csv       {:optional true} [:maybe :boolean]]
+   [:include_xls       {:optional true} [:maybe :boolean]]
+   [:format_rows       {:optional true} [:maybe :boolean]]
+   [:pivot_results     {:optional true} [:maybe :boolean]]])
+
+(mr/def ::notification-dashboard.create
+  "What a caller gives to create a NotificationDashboard, with the ordered `:dashboard_subscription_dashcards` it
+  sends."
+  [:map {:closed true}
+   [:dashboard_id                      ::lib.schema.id/dashboard]
+   [:parameters                        {:optional true} [:maybe [:sequential ::parameters.schema/parameter-with-optional-type]]]
+   [:skip_if_empty                     {:optional true} [:maybe :boolean]]
+   [:disable_links                     {:optional true} [:maybe :boolean]]
+   [:dashboard_subscription_dashcards  {:optional true} [:maybe [:sequential ::notification-dashboard-card.create]]]])
+
 (mr/def ::notification.create
-  "What a caller gives to create a Notification, with the NotificationCard `:payload` of a card notification."
+  "What a caller gives to create a Notification, with the NotificationCard `:payload` of a card notification or the
+  NotificationDashboard `:payload` of a dashboard notification."
   (mu/map-of
    notification-properties
    {:required [:payload_type]
@@ -187,4 +224,4 @@
   (mu/map-of
    notification-handler-properties
    {:required [:channel_type]
-    :optional [:notification_id :channel_id :template_id :active :template :recipients]}))
+    :optional [:notification_id :channel_id :template_id :active :details :template :recipients]}))

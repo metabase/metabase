@@ -11,11 +11,9 @@ import {
   setupRevisionsEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import {
@@ -235,7 +233,7 @@ async function setup({
   });
 
   setupNotificationChannelsEndpoints({});
-  setupSubscriptionsEndpoint([]);
+  setupListDashboardNotificationsEndpoint({ dashboard_id: DASHBOARD_ID }, []);
   setupDatabasesEndpoints([DATABASE]);
   setupCollectionsEndpoints({ collections: [] });
   setupBookmarksEndpoints([]);

@@ -37,7 +37,7 @@
          (map str/trim)
          ;; Strip trailing JSON metadata comments
          (map (fn [sql]
-                (str/replace sql #"(?m)\n--\s*\{\"pulseId\".*$" "")))
+                (str/replace sql #"(?m)\n--\s*\{\"(?:pulseId|serverId)\".*$" "")))
          (map str/trim)
          (filter seq))))
 

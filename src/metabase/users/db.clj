@@ -155,6 +155,14 @@
   [user-ids :- [:set ::lib.schema.id/user]]
   (app-db/select-batched #(t2/select [:model/PermissionsGroupMembership :user_id :group_id] :user_id [:in %]) user-ids))
 
+(mu/defn matching-user-ids :- [:set ::lib.schema.id/user]
+  "The ids of the Users among `:user-ids` of `filters` that match the rest of `filters` (see
+  [[metabase.users.schema/user-filters]]), whatever their status unless `:status` says otherwise."
+  [{:keys [user-ids] :as filters} :- ::users.schema/user-filters]
+  (or (app-db/select-batched-set #(map :id (t2/select [:model/User :id] (h2x/assert-map-or-nil! (filter-clauses (assoc (merge {:status "all"} filters) :user-ids %)))))
+                                 user-ids)
+      #{}))
+
 (mu/defn user-count
   "The number of Users."
   []

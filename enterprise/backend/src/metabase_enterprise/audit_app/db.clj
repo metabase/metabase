@@ -5,7 +5,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.notification.models :as models.notification]
-   [metabase.pulse.models.pulse :as pulse]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
@@ -140,20 +139,10 @@
   []
   (vec (t2/select-pks-set :model/Collection :namespace "analytics")))
 
-(mu/defn delete-pulse-channel-recipients-of-user!
-  "Delete the PulseChannelRecipients of the User with `user-id`."
-  [user-id :- ::lib.schema.id/user]
-  (pulse/delete-pulse-channel-recipients-for-users! [user-id]))
-
 (mu/defn delete-notification-recipients-of-user!
   "Delete the NotificationRecipients of the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
   (models.notification/delete-notification-recipients-for-users! [user-id]))
-
-(mu/defn archive-pulses-of-creator!
-  "Archive the unarchived Pulses created by the User with `user-id`."
-  [user-id :- ::lib.schema.id/user]
-  (pulse/update-pulses! (mapv #(hash-map :id % :archived true) (t2/select-pks-vec :model/Pulse :creator_id user-id :archived false))))
 
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."

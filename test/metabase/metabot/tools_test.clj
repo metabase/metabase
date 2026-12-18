@@ -20,6 +20,7 @@
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.instructions :as instructions]
+   [metabase.metabot.tools.subscriptions-test :as subscriptions-test]
    [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -1056,32 +1057,28 @@
                                          (mapcat :subscriptions)
                                          (mapv :cron_schedule))
             subscription-schedules (fn [dash-id]
-                                     (->> (t2/hydrate (t2/select :model/Pulse :dashboard_id dash-id) :channels)
-                                          (mapcat :channels)
-                                          (mapv (juxt :schedule_type :schedule_hour :schedule_day :schedule_frame))))]
+                                     (->> (subscriptions-test/dashboard-notifications dash-id)
+                                          (mapcat :subscriptions)
+                                          (mapv :cron_schedule)))]
         (mt/with-current-user (mt/user->id :crowberto)
           (let [ctx {:memory-atom (atom {:context {:slack_channel_id "C123"}})}]
-            (doseq [[schedule expected-cron expected-subscription]
-                    [[{:frequency "hourly"}
-                      "0 0 * * * ? *" [:hourly nil nil nil]]
-                     [{:frequency "daily" :hour 9}
-                      "0 0 9 * * ? *" [:daily 9 nil nil]]
-                     [{:frequency "weekly" :day_of_week "monday" :hour 9}
-                      "0 0 9 ? * 2 *" [:weekly 9 "mon" nil]]
-                     [{:frequency "monthly" :day_of_month "first-monday" :hour 9}
-                      "0 0 9 ? * 2#1 *" [:monthly 9 "mon" :first]]]]
+            (doseq [[schedule expected-cron]
+                    [[{:frequency "hourly"}                                     "0 0 * * * ? *"]
+                     [{:frequency "daily" :hour 9}                              "0 0 9 * * ? *"]
+                     [{:frequency "weekly" :day_of_week "monday" :hour 9}       "0 0 9 ? * 2 *"]
+                     [{:frequency "monthly" :day_of_month "first-monday" :hour 9} "0 0 9 ? * 2#1 *"]]]
               (testing (:frequency schedule)
-                (mt/with-model-cleanup [:model/Notification :model/Pulse]
+                (mt/with-model-cleanup [:model/Notification]
                   (doseq [[tool args stored-schedules expected]
                           [[#'agent-tools/create-alert-tool
                             {:card_id card-id :send_condition "has_result"}
                             alert-schedules expected-cron]
                            [#'agent-tools/slackbot-create-dashboard-subscription-tool
                             {:dashboard_id slack-dash-id}
-                            #(subscription-schedules slack-dash-id) expected-subscription]
+                            #(subscription-schedules slack-dash-id) expected-cron]
                            [#'agent-tools/create-dashboard-subscription-tool
                             {:dashboard_id inapp-dash-id :slack_channel "data-team"}
-                            #(subscription-schedules inapp-dash-id) expected-subscription]]]
+                            #(subscription-schedules inapp-dash-id) expected-cron]]]
                     (testing (str tool)
                       (is (=? {:output #"^Created (alert|subscription) \d+ .*"}
                               (tools.core/call @tool (assoc args :schedule schedule) ctx)))

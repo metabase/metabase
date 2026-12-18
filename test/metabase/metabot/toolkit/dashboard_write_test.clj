@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [metabase.metabot.toolkit.dashboard-ops :as dashboard-ops]
    [metabase.metabot.toolkit.dashboard-write :as dashboard-write]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -261,23 +262,25 @@
 (deftest archived-subscriptions-effect-test
   (testing "a save that archives subscriptions returns readable ones in full and unreadable ones as a bare flag"
     (mt/with-fake-inbox
-      (mt/with-temp [:model/Dashboard dash      {:name       "Sales"
-                                                 :parameters [{:id   "gone"
-                                                               :name "Gone"
-                                                               :slug "gone"
-                                                               :type "category"}]}
-                     :model/Pulse     {own :id} {:dashboard_id (:id dash)
-                                                 :creator_id   (mt/user->id :rasta)
-                                                 :parameters   [{:id "gone", :name "Gone", :value ["a"]}]}
-                     :model/Pulse     _         {:dashboard_id (:id dash)
-                                                 :creator_id   (mt/user->id :crowberto)
-                                                 :parameters   [{:id "gone", :name "Gone", :value ["b"]}]}]
-        (mt/with-current-user (mt/user->id :rasta)
-          (let [archived (-> (dashboard-write/write! {:dashboard (hydrated (:id dash))
-                                                      :ops       [{:op "remove_parameter", :parameter_id "gone"}]})
-                             :effects
-                             :archived-subscriptions)]
-            (is (=? [{:id own, :readable? true, :already-broken? false}
-                     ;; Exact, so an id or the stored filters on the unreadable entry fail the test.
-                     (mt/exactly=? {:readable? false})]
-                    archived))))))))
+      (mt/with-temp [:model/Dashboard dash {:name       "Sales"
+                                            :parameters [{:id   "gone"
+                                                          :name "Gone"
+                                                          :slug "gone"
+                                                          :type "category"}]}]
+        (notification.tu/with-dashboard-notification
+          [{own :id} {:dashboard-id           (:id dash)
+                      :notification-dashboard {:parameters [{:id "gone", :name "Gone", :value ["a"]}]}
+                      :notification           {:creator_id (mt/user->id :rasta)}}]
+          (notification.tu/with-dashboard-notification
+            [_ {:dashboard-id           (:id dash)
+                :notification-dashboard {:parameters [{:id "gone", :name "Gone", :value ["b"]}]}
+                :notification           {:creator_id (mt/user->id :crowberto)}}]
+            (mt/with-current-user (mt/user->id :rasta)
+              (let [archived (-> (dashboard-write/write! {:dashboard (hydrated (:id dash))
+                                                          :ops       [{:op "remove_parameter", :parameter_id "gone"}]})
+                                 :effects
+                                 :archived-subscriptions)]
+                (is (=? [{:id own, :readable? true, :already-broken? false}
+                         ;; Exact, so an id or the stored filters on the unreadable entry fail the test.
+                         (mt/exactly=? {:readable? false})]
+                        archived))))))))))

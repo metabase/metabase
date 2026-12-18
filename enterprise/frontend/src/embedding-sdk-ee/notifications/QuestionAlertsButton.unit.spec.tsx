@@ -84,7 +84,7 @@ function setup({
 
 async function getFormInputRequests() {
   const gets = await findRequests("GET");
-  return gets.filter((req) => req.url.match(/\/api\/pulse\/form_input$/));
+  return gets.filter((req) => req.url.match(/\/api\/channel\/form-input$/));
 }
 
 describe("QuestionAlertsButton", () => {
@@ -92,7 +92,7 @@ describe("QuestionAlertsButton", () => {
     EMBEDDING_SDK_CONFIG.isDataApp = false;
   });
 
-  it("should render the alerts button and call pulse/form_input when not in guest embed mode", async () => {
+  it("should render the alerts button and call channel/form-input when not in guest embed mode", async () => {
     setup({ isGuestEmbed: false });
 
     await waitFor(async () => {
@@ -104,7 +104,7 @@ describe("QuestionAlertsButton", () => {
     ).toBeInTheDocument();
   });
 
-  it("should not render the alerts button and should not call pulse/form_input in guest embed mode (EMB-1525)", async () => {
+  it("should not render the alerts button and should not call channel/form-input in guest embed mode (EMB-1525)", async () => {
     setup({ isGuestEmbed: true });
 
     expect(
@@ -114,7 +114,7 @@ describe("QuestionAlertsButton", () => {
     expect(await getFormInputRequests()).toHaveLength(0);
   });
 
-  it("should not render the alerts button and should not call pulse/form_input inside a data app", async () => {
+  it("should not render the alerts button and should not call channel/form-input inside a data app", async () => {
     // An alert is scheduled email delivered out of band, so it is not part of the data-app
     // surface. `/api/notification` is unscoped for data apps, so an alerts button offered here
     // would 403 as soon as it was clicked.

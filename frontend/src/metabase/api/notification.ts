@@ -7,6 +7,8 @@ import type {
   AdminNotificationListResponse,
   BulkNotificationPayload,
   CreateNotificationRequest,
+  DashboardNotification,
+  ListDashboardNotificationsRequest,
   ListNotificationsRequest,
   Notification,
   NotificationId,
@@ -35,6 +37,18 @@ export const notificationApi = Api.injectEndpoints({
     listNotifications: builder.query<
       Notification[],
       ListNotificationsRequest | void
+    >({
+      query: (params) => ({
+        method: "GET",
+        url: "/api/notification",
+        params,
+      }),
+      providesTags: (notifications = []) =>
+        provideNotificationListTags(notifications),
+    }),
+    listDashboardNotifications: builder.query<
+      DashboardNotification[],
+      ListDashboardNotificationsRequest
     >({
       query: (params) => ({
         method: "GET",
@@ -83,19 +97,17 @@ export const notificationApi = Api.injectEndpoints({
           ...(notification ? [idTag("notification", notification.id)] : []),
         ]),
     }),
-    unsubscribeFromNotification: builder.mutation<Notification, NotificationId>(
-      {
-        query: (id) => ({
-          method: "POST",
-          url: `/api/notification/${id}/unsubscribe`,
-        }),
-        invalidatesTags: (notification, error) =>
-          invalidateTags(error, [
-            listTag("notification"),
-            ...(notification ? [idTag("notification", notification.id)] : []),
-          ]),
-      },
-    ),
+    unsubscribeFromNotification: builder.mutation<void, NotificationId>({
+      query: (id) => ({
+        method: "POST",
+        url: `/api/notification/${id}/unsubscribe`,
+      }),
+      invalidatesTags: (_result, error, id) =>
+        invalidateTags(error, [
+          listTag("notification"),
+          idTag("notification", id),
+        ]),
+    }),
     sendUnsavedNotification: builder.mutation<
       SendNotificationResponse,
       CreateNotificationRequest | UpdateNotificationRequest
@@ -139,12 +151,12 @@ export const notificationApi = Api.injectEndpoints({
         body,
       }),
       invalidatesTags: (_result, error, { notification_ids }) =>
-        invalidateTags(
-          error,
-          provideAdminNotificationListTags(
+        invalidateTags(error, [
+          listTag("notification"),
+          ...provideAdminNotificationListTags(
             notification_ids.map((id) => ({ id })),
           ),
-        ),
+        ]),
     }),
     adminNotificationDetail: builder.query<
       AdminNotificationDetail,
@@ -166,6 +178,8 @@ export const notificationApi = Api.injectEndpoints({
         url: "/api/notification/unsubscribe",
         body,
       }),
+      invalidatesTags: (_result, error) =>
+        invalidateTags(error, [listTag("notification")]),
     }),
     undoUnsubscribeFromNotificationByEmail: builder.mutation<
       UndoUnsubscribeResponse,
@@ -176,6 +190,8 @@ export const notificationApi = Api.injectEndpoints({
         url: "/api/notification/unsubscribe/undo",
         body,
       }),
+      invalidatesTags: (_result, error) =>
+        invalidateTags(error, [listTag("notification")]),
     }),
   }),
 });
@@ -186,6 +202,7 @@ export const invalidateNotificationsApiCache = () => {
 
 export const {
   useListNotificationsQuery,
+  useListDashboardNotificationsQuery,
   useGetNotificationQuery,
   useCreateNotificationMutation,
   useUpdateNotificationMutation,

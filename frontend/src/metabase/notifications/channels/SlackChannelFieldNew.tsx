@@ -1,3 +1,4 @@
+import cx from "classnames";
 import { useState } from "react";
 import { t } from "ttag";
 
@@ -37,7 +38,7 @@ export const SlackChannelFieldNew = ({
   );
   const slackOptions = channelField?.options ?? [];
   const displayNames = getDisplayNames(slackOptions);
-  const value = channel.recipients[0]?.details.value ?? "";
+  const value = channel.recipients?.[0]?.details.value ?? "";
 
   const updateChannel = (value: string) => {
     const newChannelId = findChannelId(slackOptions, value);
@@ -80,6 +81,7 @@ export const SlackChannelFieldNew = ({
 
   return (
     <div>
+      <span className={cx(CS.block, CS.pb2)}>{channelField?.displayName}</span>
       <Autocomplete
         data={displayNames}
         value={value}

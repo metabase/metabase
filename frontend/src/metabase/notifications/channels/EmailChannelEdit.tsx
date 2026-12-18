@@ -21,7 +21,7 @@ export const EmailChannelEdit = ({
   invalidRecipientText: (domains: string) => string;
   onChange: (newConfig: NotificationHandlerEmail) => void;
 }) => {
-  const mappedUsers: RecipientPickerValue[] = channel.recipients
+  const mappedUsers: RecipientPickerValue[] = (channel.recipients ?? [])
     .map((recipient) => {
       if (recipient.type === "notification-recipient/user") {
         const user = users.find(({ id }) => id === recipient.user_id);

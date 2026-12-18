@@ -84,10 +84,10 @@
     :model/BookmarkOrdering
     :model/DashboardCard
     :model/DashboardCardSeries
-    :model/Pulse
-    :model/PulseCard
-    :model/PulseChannel
-    :model/PulseChannelRecipient
+    :pulse
+    :pulse_card
+    :pulse_channel
+    :pulse_channel_recipient
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
     :model/Permissions
@@ -119,6 +119,8 @@
     :model/NotificationHandler
     :model/NotificationRecipient
     :model/NotificationCard
+    :model/NotificationDashboard
+    :model/NotificationDashboardCard
     ;; 57+
     :model/Glossary
     ;; 58+
@@ -233,9 +235,13 @@
   {:where [:in :group_id {:select [:id] :from [(t2/table-name :model/PermissionsGroup)]}]})
 
 (def ^:private table-specs
-  "The copy specs of the [[entities]] named by table, which have no model on some edition."
+  "The copy specs of the [[entities]] named by table, which have no model, or none on some edition."
   {:metabot_permissions       {:skip?  false
                                :select metabot-permissions-select}
+   :pulse                     {:skip? false}
+   :pulse_card                {:skip? false}
+   :pulse_channel             {:skip? false}
+   :pulse_channel_recipient   {:skip? false}
    :remote_sync_worktree      {:skip? false}
    :remote_sync_worktree_user {:skip? false}})
 

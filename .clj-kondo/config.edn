@@ -239,7 +239,6 @@
      metabase.mcp.usage/record-mcp-tool-call!
      metabase.notification.models/create-notification!
      metabase.oauth-server.core/reset-provider!
-     metabase.pulse.send/send-pulse!
      ;; writes only the atom that the caller's fingerprint run binds for its own thread
      metabase.sync.analyze.fingerprint-run/give-up!
      metabase-enterprise.transforms-python.python-runner-test/execute!
@@ -474,7 +473,6 @@
     metabase.permissions.core                 perms
     metabase.premium-features.core            premium-features
     metabase.public-sharing.core              public-sharing
-    metabase.pulse.core                       pulse
     metabase.query-permissions.core           query-perms
     metabase.request.core                     request
     metabase.revisions.core                   revisions
@@ -527,7 +525,6 @@
   metabase-enterprise.search.entity-retrieval.reconcile-test/with-isolated-index        clojure.core/fn
   metabase-enterprise.serialization.test-util/with-dbs                                  clojure.core/fn
   metabase-enterprise.serialization.test-util/with-random-dump-dir                      clojure.core/let
-  metabase-enterprise.tenants.pulse-api-test/with-tenant-pulse-fixture!                 clojure.core/fn
   metabase-enterprise.workspaces.test-util/with-resources!                              clojure.core/let
   metabase-enterprise.workspaces.test-util/with-workspaces!                             clojure.core/let
   metabase.actions.test-util/with-actions                                               clojure.core/let
@@ -537,7 +534,7 @@
   metabase.api.common/let-404                                                           clojure.core/let
   metabase.app-db.connection/with-unshared-connection                                   clojure.core/fn
   metabase.app-db.core/with-unshared-connection                                         clojure.core/fn
-  metabase.app-db.custom-migrations.util/with-temp-scheduler!                           clojure.core/fn
+  metabase.app-db.custom-migrations.util/with-temp-schedule!                            clojure.core/fn
   metabase.app-db.custom-migrations/define-migration                                    clj-kondo.lint-as/def-catch-all
   metabase.app-db.custom-migrations/define-reversible-migration                         clj-kondo.lint-as/def-catch-all
   metabase.app-db.liquibase/with-liquibase                                              clojure.core/let
@@ -560,7 +557,12 @@
   metabase.metabot.tools.recoverable.pipeline/defpipeline-error                         clojure.core/def
   metabase.models.json-migration/def-json-migration                                     clj-kondo.lint-as/def-catch-all
   metabase.models.util.spec-update/define-spec                                          clojure.core/def
+  metabase-enterprise.tenants.notification-api-test/with-tenant-notification!             clojure.core/fn
+  metabase.notification.api.recipients-test/with-notification                           clojure.core/fn
+  metabase.notification.api.recipients-test/with-notification-on-unreadable-card        clojure.core/fn
+  metabase.notification.models-test/with-dashboard-notification-in-private-collection   clojure.core/fn
   metabase.notification.test-util/with-card-notification                                clojure.core/let
+  metabase.notification.test-util/with-dashboard-notification                           clojure.core/let
   metabase.notification.test-util/with-system-event-notification!                       clojure.core/let
   metabase.notification.test-util/with-temp-notification                                clojure.core/let
   metabase.oauth-server.test-util/with-oauth-client                                     clojure.core/fn
@@ -568,8 +570,6 @@
   metabase.premium-features.core/defenterprise-schema                                   clj-kondo.lint-as/def-catch-all
   metabase.premium-features.defenterprise/defenterprise-schema                          clj-kondo.lint-as/def-catch-all
   metabase.premium-features.settings/define-premium-feature                             clojure.core/def
-  metabase.pulse.dashboard-subscription-test/with-dashboard-sub-for-card                clojure.core/let
-  metabase.pulse.send-test/with-pulse-for-card                                          clojure.core/let
   metabase.query-processor.pipeline-queries-test/mbql5-query                            clojure.core/->
   metabase.query-processor.pipeline-queries-test/run-mbql5-query                        clojure.core/->
   metabase.query-processor.error-type/deferror                                          clojure.core/def
@@ -769,6 +769,9 @@
    metabase.mq.core/def-listener!                                                                                            hooks.metabase.mq.impl/def-listener
    metabase.models.interface/define-batched-hydration-method                                                                 hooks.metabase.models.interface/define-hydration-method
    metabase.models.interface/define-simple-hydration-method                                                                  hooks.metabase.models.interface/define-hydration-method
+   metabase.notification.dashboard-test-util/checkins-query-card                                                             hooks.metabase.test.data/$ids
+   metabase.notification.dashboard-test-util/with-link-card-fixture-for-dashboard                                            hooks.common/let-second
+   metabase.notification.dashboard-test-util/with-metadata-data-cards                                                        hooks.common/with-three-bindings
    metabase.permissions.core/allow-changing-all-users-group-members                                                          hooks.common/do*
    metabase.permissions.core/disable-perms-cache                                                                             hooks.common/do*
    metabase.premium-features.core/defenterprise                                                                              hooks.metabase.premium-features.defenterprise/defenterprise
@@ -777,11 +780,6 @@
    metabase.public-sharing-rest.api-test/with-temp-public-card                                                               hooks.common/let-one-with-optional-value
    metabase.public-sharing-rest.api-test/with-temp-public-dashboard                                                          hooks.common/let-one-with-optional-value
    metabase.public-sharing-rest.api-test/with-temp-public-dashboard-and-card                                                 hooks.common/with-three-bindings
-   metabase.pulse.api.alert-test/with-alert-in-collection!                                                                   hooks.common/with-four-bindings
-   metabase.pulse.dashboard-subscription-test/with-link-card-fixture-for-dashboard                                           hooks.common/let-second
-   metabase.pulse.models.pulse-test/with-dashboard-subscription-in-collection!                                               hooks.common/with-four-bindings
-   metabase.pulse.models.pulse-test/with-pulse-in-collection!                                                                hooks.common/with-four-bindings
-   metabase.pulse.test-util/checkins-query-card                                                                              hooks.metabase.test.data/$ids
    metabase.queries-rest.api.card-test/with-card-param-values-fixtures                                                       hooks.common/let-one-with-optional-value
    metabase.queries-rest.api.card-test/with-temp-native-card                                                                 hooks.common/with-two-bindings
    metabase.queries-rest.api.card-test/with-temp-native-card-with-params                                                     hooks.common/with-two-bindings

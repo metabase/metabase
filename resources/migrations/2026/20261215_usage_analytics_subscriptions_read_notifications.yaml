@@ -1,0 +1,34 @@
+## Usage analytics: v_subscriptions also lists dashboard notifications, one row per handler. A pulse that has a
+## notification_dashboard with its legacy_pulse_id is left out, so each subscription shows once.
+
+databaseChangeLog:
+  - changeSet:
+      id: bmvtfl
+      author: bronsa
+      comment: Usage analytics; v_subscriptions reads dashboard notifications as well as pulses
+      changes:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/subscriptions/v4/postgres-subscriptions.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/subscriptions/v4/mysql-subscriptions.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/subscriptions/v4/h2-subscriptions.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/subscriptions/v3/postgres-subscriptions.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/subscriptions/v3/mysql-subscriptions.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/subscriptions/v3/h2-subscriptions.sql
+            relativeToChangelogFile: true

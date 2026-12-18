@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.channel.core :as channel]
    [metabase.driver :as driver]
+   [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.send :as notification.send]
@@ -74,6 +75,101 @@
             (is (some? (:ended_at run)))
             (is (= #{"notification-trigger" "notification-send"}
                    (t2/select-fn-set :task :model/TaskHistory :run_id (:id run) :task [:not= "channel-send"])))))))))
+
+(defn- dashboard-subscription []
+  {:subscriptions [{:type          :notification-subscription/cron
+                    :cron_schedule every-second}]
+   :handlers      [{:channel_type :channel/email
+                    :recipients   [{:type    :notification-recipient/user
+                                    :user_id (mt/user->id :crowberto)}]}]})
+
+(deftest send-dashboard-notification-job-records-run-test
+  (testing "the job records the run of a scheduled dashboard notification with its notification_id (GDGT-3645)"
+    (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
+      (notification.tu/with-notification-testing-setup!
+        (notification.tu/with-dashboard-notification
+          [notification (dashboard-subscription)]
+          (let [subscription-id (-> notification :subscriptions first :id)
+                run!            (fn []
+                                  (with-redefs [channel/render-notification (fn [& _] [{:stub-message true}])
+                                                channel/send!               (constantly nil)]
+                                    (#'task.notification/send-notification* subscription-id))
+                                  (t2/select-one :model/TaskRun :notification_id (:id notification)))]
+            (is (=? {:status      :success
+                     :run_type    :subscription
+                     :entity_type :dashboard
+                     :entity_id   (-> notification :payload :dashboard_id)}
+                    (run!)))
+            (testing "control: without the lookup of the payload's dashboard no run is recorded"
+              (t2/delete! :model/TaskRun :notification_id (:id notification))
+              (mt/with-dynamic-fn-redefs [notification.db/notification-dashboard-dashboard-id (constantly nil)]
+                (is (nil? (run!)))))))))))
+
+(deftest notification->task-run-info-dashboard-payload-id-test
+  (notification.tu/with-dashboard-notification
+    [notification {}]
+    (let [stored (t2/select-one :model/Notification :id (:id notification))]
+      (testing "a stored dashboard notification, with only its payload_id, names its dashboard"
+        (is (nil? (:payload stored)))
+        (is (= {:run_type        :subscription
+                :entity_type     :dashboard
+                :entity_id       (-> notification :payload :dashboard_id)
+                :notification_id (:id notification)}
+               (notification.send/notification->task-run-info stored))))
+      (testing "an unsaved notification names it by its payload"
+        (is (= (-> notification :payload :dashboard_id)
+               (:entity_id (notification.send/notification->task-run-info
+                            {:payload_type :notification/dashboard :payload {:dashboard_id (-> notification :payload :dashboard_id)}}))))))))
+
+(deftest send-notification-job-skips-archived-dashboard-test
+  (testing "the job sends nothing while the dashboard is archived, and leaves the trigger so that restoring resumes it"
+    (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
+      (notification.tu/with-notification-testing-setup!
+        (notification.tu/with-dashboard-notification
+          [notification (dashboard-subscription)]
+          (let [subscription-id (-> notification :subscriptions first :id)
+                sent            (atom 0)
+                deleted         (atom 0)
+                run!            #(with-redefs [channel/render-notification        (fn [& _] [{:stub-message true}])
+                                               channel/send!                      (fn [& _] (swap! sent inc))
+                                               notification.task.send-trigger/delete-trigger-for-subscription!
+                                               (fn [& _] (swap! deleted inc))]
+                                   (#'task.notification/send-notification* subscription-id))
+                dashboard-id    (-> notification :payload :dashboard_id)]
+            (t2/update! :model/Dashboard :id dashboard-id {:archived true})
+            (run!)
+            (is (zero? @sent))
+            (is (zero? @deleted))
+            (is (not (t2/exists? :model/TaskRun :notification_id (:id notification))))
+            (testing "control: once restored, it sends"
+              (t2/update! :model/Dashboard :id dashboard-id {:archived false})
+              (run!)
+              (is (= 1 @sent))
+              (is (t2/exists? :model/TaskRun :notification_id (:id notification))))))))))
+
+(deftest send-notification-job-deletes-orphaned-dashboard-notification-test
+  (testing "the job deletes a dashboard notification whose notification_dashboard row is gone, and records no run"
+    (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
+      (notification.tu/with-notification-testing-setup!
+        (notification.tu/with-dashboard-notification
+          [notification (dashboard-subscription)]
+          (let [subscription-id (-> notification :subscriptions first :id)
+                sent            (atom 0)
+                run!            #(with-redefs [channel/render-notification (fn [& _] [{:stub-message true}])
+                                               channel/send!               (fn [& _] (swap! sent inc))]
+                                   (try
+                                     (#'task.notification/send-notification* subscription-id)
+                                     (catch Exception _ nil)))]
+            (t2/delete! :model/NotificationDashboard :id (:payload_id notification))
+            (run!)
+            (is (not (t2/exists? :model/Notification :id (:id notification))))
+            (testing "the next fire finds nothing to send"
+              (run!))
+            (is (zero? @sent))
+            (is (not (t2/exists? :model/TaskRun :notification_id (:id notification))))
+            (is (not-any? #(= (:id notification) (or (-> % :task_details :notification_id)
+                                                     (-> % :task_details :original-info :notification_id)))
+                          (t2/select :model/TaskHistory :task "notification-send")))))))))
 
 (deftest send-notification-job-async-run-status-test
   (testing "a worker thread sends a scheduled alert, and the run gets the status of all of its channels (GDGT-3331)"

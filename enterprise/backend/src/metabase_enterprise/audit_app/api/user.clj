@@ -37,11 +37,6 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (users/check-self-or-superuser id)
-  ;; delete all `PulseChannelRecipient` rows for this User, which means they will no longer receive any
-  ;; Alerts/DashboardSubscriptions
-  (audit-app.db/delete-pulse-channel-recipients-of-user! id)
   (audit-app.db/delete-notification-recipients-of-user! id)
-  ;; archive anything they created.
-  (audit-app.db/archive-pulses-of-creator! id)
   (audit-app.db/deactivate-notifications-of-creator! id)
   api/generic-204-no-content)

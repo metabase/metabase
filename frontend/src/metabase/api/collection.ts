@@ -199,7 +199,11 @@ export const collectionApi = Api.injectEndpoints({
         body,
       }),
       invalidatesTags: (_, error, { id }) =>
-        invalidateTags(error, [listTag("collection"), idTag("collection", id)]),
+        invalidateTags(error, [
+          listTag("collection"),
+          idTag("collection", id),
+          listTag("notification"),
+        ]),
     }),
     listCollectionDashboardQuestionCandidates: builder.query<
       GetCollectionDashboardQuestionCandidatesResult,

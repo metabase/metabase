@@ -1,11 +1,7 @@
-import type {
-  ChannelApiResponse,
-  DashboardSubscription,
-  DraftDashboardSubscription,
-} from "metabase-types/api";
+import type { DashboardSubscriptionDraft } from "metabase/notifications/dashboard-subscription";
+import type { ChannelApiResponse } from "metabase-types/api";
 
 export interface PulseState {
-  editingPulse: DraftDashboardSubscription;
+  editingPulse: DashboardSubscriptionDraft | null;
   formInput: ChannelApiResponse;
-  pulseList: DashboardSubscription[];
 }

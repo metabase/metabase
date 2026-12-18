@@ -122,6 +122,7 @@ export type ExternalEmailRecipient = {
 export type ChannelRecipient = User | ExternalEmailRecipient;
 
 export type Channel = {
+  id?: number;
   channel_type: ChannelType;
   details?: PulseChannelDetails;
   enabled?: boolean;

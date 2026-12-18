@@ -4,9 +4,10 @@ const PREFIX = `/account/notifications`;
 
 type ListItemType = NotificationListItem["type"];
 
+// alerts and dashboard subscriptions share the notification id space and modals
 const TYPE_MAP: Record<ListItemType, string> = {
   "question-notification": "alert",
-  pulse: "pulse",
+  "dashboard-notification": "alert",
 };
 
 export const getUnsubscribeUrl = (item: { id: number }, type: ListItemType) =>

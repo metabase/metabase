@@ -1,9 +1,7 @@
 (ns metabase.mcp.v2.recipients
   "The recipient vocabulary shared by the v2 MCP tools that deliver email — `alert_write` and
    `subscription_write`. Both accept the same two shapes from an agent, a Metabase user id or a
-   bare email address, and must reject the same inputs; they differ only in how the accepted
-   recipient is stored (a notification recipient vs. a pulse channel recipient), which is why the
-   validation lives here and the shaping stays in each tool."
+   bare email address, and must reject the same inputs, which is why the validation lives here."
   (:require
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.common :as common]

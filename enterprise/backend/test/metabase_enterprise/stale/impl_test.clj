@@ -6,6 +6,7 @@
    [metabase-enterprise.test :as met]
    [metabase.collections.models.collection :as collection]
    [metabase.content-verification.models.moderation-review :as moderation-review]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.stale-test :refer [with-stale-items
                                 stale-dashboard
                                 stale-card
@@ -463,46 +464,133 @@
                  :sort-column    :name
                  :sort-direction :asc})))))))
 
-(deftest questions-with-alerts-are-excluded
+(defn- find-stale-in [col-id]
+  (stale/find-candidates
+   {:collection-ids #{col-id}
+    :cutoff-date    (date-months-ago 6)
+    :limit          10
+    :offset         0
+    :sort-column    :name
+    :sort-direction :asc}))
+
+(deftest questions-with-active-alerts-are-excluded
   (mt/with-temp [:model/Collection {col-id :id} {}
-                 :model/Card {card-id :id} (stale-card {:name          "A"
-                                                        :collection_id col-id})
-                 :model/Card {card-2-id :id} (stale-card {:name "B"
-                                                          :collection_id col-id})
-                 :model/Pulse pulse {:alert_condition  "rows"
-                                     :alert_first_only false
-                                     :creator_id       (mt/user->id :rasta)
-                                     :name             nil}
-                 :model/PulseCard _ {:pulse_id (u/the-id pulse)
-                                     :card_id  card-id
-                                     :position 0}]
-    (is (= {:rows  [{:model :model/Card :id card-2-id}]
-            :total 1}
-           (stale/find-candidates
-            {:collection-ids #{col-id}
-             :cutoff-date    (date-months-ago 6)
-             :limit          10
-             :offset         0
-             :sort-column    :name
-             :sort-direction :asc}))
-        "should not include cards with alerts")))
+                 :model/Card {card-2-id :id} (stale-card {:name "B" :collection_id col-id})]
+    (notification.tu/with-card-notification [_ {:card (stale-card {:name "A" :collection_id col-id})}]
+      (is (= {:rows  [{:model :model/Card :id card-2-id}]
+              :total 1}
+             (find-stale-in col-id))
+          "should not include cards with an active alert"))))
+
+(deftest questions-with-inactive-alerts-are-stale
+  (mt/with-temp [:model/Collection {col-id :id} {}]
+    (notification.tu/with-card-notification [notification {:card         (stale-card {:name "A" :collection_id col-id})
+                                                           :notification {:active false}}]
+      (let [card-id (-> notification :payload :card_id)]
+        (is (= {:rows  [{:model :model/Card :id card-id}]
+                :total 1}
+               (find-stale-in col-id))
+            "should include cards whose only alert is inactive")))))
+
+(defn- subscription-dashcards
+  "The `:dashboard_subscription_dashcards` of a payload that sends the Cards with `card-ids`."
+  [card-ids]
+  (vec (for [card-id card-ids] {:card_id card-id})))
+
+(deftest questions-in-dashboard-subscriptions-are-excluded
+  (mt/with-temp [:model/Collection {col-id :id} {}
+                 :model/Card {card-2-id :id} (stale-card {:name "B" :collection_id col-id})]
+    (notification.tu/with-dashboard-notification [notification {:card (stale-card {:name "A" :collection_id col-id})}]
+      (let [card-id (-> notification :payload :dashboard_subscription_dashcards first :card_id)]
+        (is (= {:rows  [{:model :model/Card :id card-2-id}]
+                :total 1}
+               (find-stale-in col-id))
+            "should not include cards in an active dashboard subscription")
+        (t2/update! :model/Notification :id (:id notification) {:active false})
+        (is (= {:rows  [{:model :model/Card :id card-id} {:model :model/Card :id card-2-id}]
+                :total 2}
+               (find-stale-in col-id))
+            "should include cards whose only dashboard subscription is inactive")))))
+
+(deftest questions-in-inactive-dashboard-subscriptions-are-listed-once-test
+  (mt/with-temp [:model/Collection {col-id :id} {}
+                 :model/Card {card-id :id} (stale-card {:name "A" :collection_id col-id})
+                 :model/Card {card-2-id :id} (stale-card {:name "B" :collection_id col-id})
+                 :model/Dashboard {dash-id :id} {}]
+    (notification.tu/with-dashboard-notification
+      [_ {:dashboard-id           dash-id
+          :notification-dashboard {:dashboard_subscription_dashcards (subscription-dashcards [card-id])}}]
+      (notification.tu/with-dashboard-notification
+        [_ {:dashboard-id           dash-id
+            :notification           {:active false}
+            :notification-dashboard {:dashboard_subscription_dashcards (subscription-dashcards [card-id card-2-id])}}]
+        (notification.tu/with-dashboard-notification
+          [_ {:dashboard-id           dash-id
+              :notification           {:active false}
+              :notification-dashboard {:dashboard_subscription_dashcards (subscription-dashcards [card-2-id])}}]
+          (is (= {:rows  [{:model :model/Card :id card-2-id}]
+                  :total 1}
+                 (find-stale-in col-id))
+              "a card in an active and an inactive subscription is in use; a card in two inactive ones is listed once"))))))
+
+(defn- do-with-leftover-subscription-pulse
+  "Runs `thunk` with a raw `pulse` row for the Dashboard `dash-id`, sending the Cards `card-ids`."
+  [dash-id card-ids thunk]
+  (let [pulse-id (t2/insert-returning-pk! :pulse {:creator_id   (mt/user->id :rasta)
+                                                  :dashboard_id dash-id
+                                                  :parameters   "[]"
+                                                  :entity_id    (u/generate-nano-id)
+                                                  :created_at   [:now]
+                                                  :updated_at   [:now]})]
+    (try
+      (doseq [[position card-id] (map-indexed vector card-ids)]
+        (t2/insert! :pulse_card {:pulse_id  pulse-id
+                                 :card_id   card-id
+                                 :position  position
+                                 :entity_id (u/generate-nano-id)}))
+      (thunk)
+      (finally
+        (t2/delete! :pulse_card :pulse_id pulse-id)
+        (t2/delete! :pulse :id pulse-id)))))
+
+(deftest questions-with-only-leftover-subscription-pulses-are-stale
+  (mt/with-temp [:model/Collection {col-id :id} {}
+                 :model/Card {card-id :id} (stale-card {:name "A" :collection_id col-id})
+                 :model/Dashboard {dash-id :id} {}]
+    (do-with-leftover-subscription-pulse
+     dash-id [card-id]
+     (fn []
+       (is (= {:rows  [{:model :model/Card :id card-id}]
+               :total 1}
+              (find-stale-in col-id))
+           "a subscription row left in pulse does not keep a card in use")))))
 
 (deftest dashboards-with-subscriptions-are-excluded
   (mt/with-temp [:model/Collection {col-id :id} {}
                  :model/Dashboard {dash-id :id} (stale-dashboard {:name          "A"
-                                                                  :collection_id col-id})
-                 :model/Pulse _ {:creator_id (mt/user->id :rasta)
-                                 :name nil
-                                 :dashboard_id dash-id}]
-    (is (= {:rows []
-            :total 0}
-           (stale/find-candidates
-            {:collection-ids #{col-id}
-             :cutoff-date    (date-months-ago 6)
-             :limit          10
-             :offset         0
-             :sort-column    :name
-             :sort-direction :asc})))))
+                                                                  :collection_id col-id})]
+    (notification.tu/with-dashboard-notification [notification {:dashboard-id dash-id}]
+      (is (= {:rows  []
+              :total 0}
+             (find-stale-in col-id))
+          "should not include dashboards with an active subscription")
+      (t2/update! :model/Notification :id (:id notification) {:active false})
+      (is (= {:rows  [{:model :model/Dashboard :id dash-id}]
+              :total 1}
+             (find-stale-in col-id))
+          "should include dashboards whose only subscription is inactive"))))
+
+(deftest dashboards-with-only-leftover-subscription-pulses-are-stale
+  (mt/with-temp [:model/Collection {col-id :id} {}
+                 :model/Dashboard {dash-id :id} (stale-dashboard {:name          "A"
+                                                                  :collection_id col-id})]
+    (do-with-leftover-subscription-pulse
+     dash-id []
+     (fn []
+       (is (= {:rows  [{:model :model/Dashboard :id dash-id}]
+               :total 1}
+              (find-stale-in col-id))
+           "a subscription row left in pulse does not keep a dashboard in use")))))
 
 (deftest questions-used-as-data-source-for-sandboxes-are-excluded
   (met/with-gtaps! {:gtaps {:categories {:query (mt/mbql-query categories {:filter [:< $id 3]})}}}

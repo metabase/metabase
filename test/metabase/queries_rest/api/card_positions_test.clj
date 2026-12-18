@@ -8,10 +8,10 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
-(def ^:private models [:model/Card :model/Dashboard :model/Pulse :model/Document])
+(def ^:private models [:model/Card :model/Dashboard :model/Document])
 
 (defn- insert-row! [coll-id [kind nm pos]]
-  (let [m (case kind :c :model/Card :d :model/Dashboard :p :model/Pulse :o :model/Document)]
+  (let [m (case kind :c :model/Card :d :model/Dashboard :p :model/Dashboard :o :model/Document)]
     [nm (t2/insert-returning-pk! m (merge (mt/with-temp-defaults m) {:name nm :collection_id coll-id :collection_position pos}))]))
 
 (defn- snapshot [coll-id]
@@ -121,7 +121,7 @@
 (deftest ^:synchronous positions-after-moving-pinned-cards-test
   (doseq [[label endpoint dashboard? positions] expected]
     (testing (str label " " endpoint (when dashboard? " to a dashboard"))
-      (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Pulse :model/Document :model/Collection]
+      (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Collection]
         (is (= positions (run-scenario! endpoint dashboard? (get scenarios label))))))))
 
 (deftest ^:synchronous moved-cards-at-one-position-land-in-id-order-test
@@ -131,7 +131,7 @@
       (mt/with-dynamic-fn-redefs [queries-rest.db/cards-to-move-to-collection
                                   (fn [card-ids collection-id]
                                     (reverse (sort-by :id (load-cards card-ids collection-id))))]
-        (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Pulse :model/Document :model/Collection]
+        (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Collection]
           (is (=? {:dest [["x" 1] ["z" 2] ["a1" 3] ["b1" 4] ["b3" 5] ["a4" 6]]}
                   (run-scenario! :card-collections false (get scenarios "S3 two sources")))))))))
 

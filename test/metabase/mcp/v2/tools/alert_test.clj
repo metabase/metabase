@@ -15,9 +15,11 @@
    ;; Registers the tool the assertions below drive.
    [metabase.mcp.v2.tools.alert :as tools.alert]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.notification.api :as notification.api]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.users.core :as users]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -910,3 +912,22 @@
     (doseq [token-scopes [#{"agent:alert:create"} #{"agent:content:read"}]]
       (is (str/starts-with? (message/render (-> (registry/call-tool token-scopes nil "alert_write" {}) :error :message))
                             "Insufficient scope to call tool: \"alert_write\".")))))
+
+(deftest update-sees-every-recipient-test
+  (testing "a caller who sees only some recipients: their update starts from the alert with all its recipients, not the filtered view"
+    (mt/with-premium-features #{}
+      (notification.tu/with-card-notification
+        [notification {:card         {}
+                       :notification {:creator_id (mt/user->id :rasta)}
+                       :handlers     [{:channel_type :channel/email
+                                       :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                                      {:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}]
+        (let [sent (atom nil)
+              real (mt/original-fn #'notification.api/update-notification!)]
+          (mt/with-dynamic-fn-redefs [users/visible-user-ids (constantly #{(mt/user->id :rasta)})
+                                      notification.api/update-notification!
+                                      (fn [id body] (reset! sent body) (real id body))]
+            (tool-result (call-tool! :rasta v2.tu/all-scopes
+                                     (wire {:method "update" :id (:id notification) :active false}))))
+          (is (= #{(mt/user->id :rasta) (mt/user->id :crowberto)}
+                 (into #{} (comp (mapcat :recipients) (keep :user_id)) (:handlers @sent)))))))))

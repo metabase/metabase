@@ -245,6 +245,10 @@
   For any new model added to [[copy/entities]], you must decide whether to add it here or
   in [[cloud-migration/read-only-mode-exceptions]]."
   (into #{:metabot_permissions
+          :pulse
+          :pulse_card
+          :pulse_channel
+          :pulse_channel_recipient
           :remote_sync_worktree
           :remote_sync_worktree_user
           :model/Action
@@ -301,6 +305,8 @@
           :model/NativeQuerySnippet
           :model/Notification
           :model/NotificationCard
+          :model/NotificationDashboard
+          :model/NotificationDashboardCard
           :model/NotificationHandler
           :model/NotificationRecipient
           :model/NotificationSubscription
@@ -312,10 +318,6 @@
           :model/PermissionsGroupMembership
           :model/PermissionsRevision
           :model/PersistedInfo
-          :model/Pulse
-          :model/PulseCard
-          :model/PulseChannel
-          :model/PulseChannelRecipient
           :model/QueryAction
           :model/RecentViews
           :model/Revision

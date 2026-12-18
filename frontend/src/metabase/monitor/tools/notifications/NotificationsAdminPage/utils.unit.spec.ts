@@ -19,6 +19,8 @@ const DEFAULT_STATE: NotificationsUrlState = {
   last_send_status: null,
   creator_active: null,
   recipient_email: "",
+  payload_type: null,
+  dashboard_id: null,
   tab: "all",
   sort_column: "last_send",
   sort_direction: "desc",
@@ -32,6 +34,8 @@ const POPULATED_STATE: NotificationsUrlState = {
   last_send_status: "failing",
   creator_active: false,
   recipient_email: "owner@example.com",
+  payload_type: "notification/dashboard",
+  dashboard_id: 10,
   tab: "failing",
   sort_column: "id",
   sort_direction: "asc",
@@ -99,6 +103,32 @@ describe("NotificationsAdminPage/utils", () => {
       ).toBeNull();
     });
 
+    it("parses the payload_type and drops unknown values", () => {
+      expect(
+        urlStateConfig.parse({ payload_type: "notification/dashboard" })
+          .payload_type,
+      ).toBe("notification/dashboard");
+      expect(
+        urlStateConfig.parse({ payload_type: "notification/card" })
+          .payload_type,
+      ).toBe("notification/card");
+      expect(
+        urlStateConfig.parse({ payload_type: "bogus" }).payload_type,
+      ).toBeNull();
+    });
+
+    it("parses a positive dashboard_id and drops anything else", () => {
+      expect(urlStateConfig.parse({ dashboard_id: "10" }).dashboard_id).toBe(
+        10,
+      );
+      expect(
+        urlStateConfig.parse({ dashboard_id: "abc" }).dashboard_id,
+      ).toBeNull();
+      expect(
+        urlStateConfig.parse({ dashboard_id: "0" }).dashboard_id,
+      ).toBeNull();
+    });
+
     it("parses the creator_active tri-state", () => {
       expect(
         urlStateConfig.parse({ creator_active: "true" }).creator_active,
@@ -120,6 +150,8 @@ describe("NotificationsAdminPage/utils", () => {
         last_send_status: undefined,
         creator_active: undefined,
         recipient_email: undefined,
+        payload_type: undefined,
+        dashboard_id: undefined,
         tab: undefined,
         sort_column: undefined,
         sort_direction: undefined,
@@ -135,6 +167,8 @@ describe("NotificationsAdminPage/utils", () => {
         last_send_status: "failing",
         creator_active: "false",
         recipient_email: "owner@example.com",
+        payload_type: "notification/dashboard",
+        dashboard_id: "10",
         tab: "failing",
         sort_column: "id",
         sort_direction: "asc",
@@ -166,6 +200,8 @@ describe("NotificationsAdminPage/utils", () => {
         creatorless: undefined,
         creator_active: undefined,
         recipient_email: undefined,
+        payload_type: undefined,
+        dashboard_id: undefined,
         sort_column: "last_send",
         sort_direction: "desc",
       });
@@ -210,6 +246,8 @@ describe("NotificationsAdminPage/utils", () => {
           channel: ["channel/slack"],
           query: "weekly",
           recipient_email: "a@b.com",
+          payload_type: "notification/dashboard",
+          dashboard_id: 10,
         },
         PAGE_SIZE,
       );
@@ -219,6 +257,8 @@ describe("NotificationsAdminPage/utils", () => {
         channel: ["channel/slack"],
         query: "weekly",
         recipient_email: "a@b.com",
+        payload_type: "notification/dashboard",
+        dashboard_id: 10,
       });
       expect(params.creatorless).toBeUndefined();
     });

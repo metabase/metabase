@@ -4,12 +4,12 @@
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
-   [metabase.change-log.core :as change-log]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.db :as dashboards.db]
    [metabase.dashboards.models.dashboard-card :as dashboard-card]
    [metabase.dashboards.schema :as dashboards.schema]
    [metabase.eid-translation.spec :as eid-translation]
+   [metabase.notification.models :as notification.models]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
@@ -109,10 +109,10 @@
   (app-db/update-batched! :model/DashboardTab updates {}))
 
 (defn- delete-dashboard-tab-batch!
-  "Delete the DashboardTabs with `ids`, one batch of a call, logging to the change log the PulseCards that the database
-  deletes with their DashboardCards."
+  "Delete the DashboardTabs with `ids`, one batch of a call, logging to the change log the NotificationDashboardCards that the
+  database deletes with their DashboardCards."
   [ids]
-  (change-log/log-changes! :model/PulseCard :delete (dashboards.db/pulse-cards-in-tabs ids))
+  (notification.models/log-notification-dashboard-cards-in-tabs! ids)
   (dashboards.db/delete-dashboard-tabs! ids))
 
 (mu/defn delete-dashboard-tabs! :- :nil

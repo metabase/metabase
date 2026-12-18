@@ -52,25 +52,6 @@
         (mt/with-test-user :crowberto
           (is (re-find #"token-value" (json/encode channel))))))))
 
-(deftest deactivate-channel-test
-  (mt/with-temp
-    [:model/Channel      {id :id}       notification.tu/default-can-connect-channel
-     :model/Pulse        {pulse-id :id} {:name "Test pulse"}
-     :model/PulseChannel {pc-id :id}    {:pulse_id pulse-id
-                                         :channel_id id
-                                         :channel_type "http"
-                                         :enabled true}]
-    (testing "do not try to delete pulse-channel if active doesn't change"
-      (models.channel/update-channels! [{:id id :name "New name"}])
-      (models.channel/update-channels! [{:id id :active true}])
-      (is (t2/exists? :model/PulseChannel :id pc-id)))
-    (testing "deactivate channel"
-      (models.channel/update-channels! [{:id id :active false}])
-      (testing "will delete pulse channels"
-        (is (not (t2/exists? :model/PulseChannel :id pc-id))))
-      (testing "will change the name"
-        (is (= (format "DEACTIVATED_%d New name" id) (t2/select-one-fn :name :model/Channel :id id)))))))
-
 (deftest deactivate-channel-removes-it-from-notifications-test
   (mt/with-temp-scheduler!
     (task/init! ::task.notification/SendNotifications)

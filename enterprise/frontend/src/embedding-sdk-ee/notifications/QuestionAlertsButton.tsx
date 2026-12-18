@@ -32,7 +32,7 @@ export const QuestionAlertsButton = (props: QuestionAlertsButtonProps) => {
   // than appearing and failing on the (unscoped) /api/notification routes behind it.
   const isDataAppEmbed = isDataApp();
 
-  // Skip the pulse/form_input request in guest embed mode (EMB-1525),
+  // Skip the channel/form-input request in guest embed mode (EMB-1525),
   // as the endpoint does not exist for guest embeds.
   const hasEmailSetup = useHasEmailSetup({
     skip: isGuestEmbed || isDataAppEmbed,

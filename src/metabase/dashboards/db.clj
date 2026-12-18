@@ -113,11 +113,6 @@
   (mdb/update-grouped! :model/Dashboard updates)
   nil)
 
-(mu/defn pulse-ids-for-dashboards
-  "The ids of the Pulses of the Dashboards with `dashboard-ids`."
-  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
-  (mdb/select-batched #(t2/select-pks-vec :model/Pulse :dashboard_id [:in %]) dashboard-ids))
-
 (mu/defn dashboard-tabs-for-dashboards
   "The DashboardTabs of the Dashboards with `dashboard-ids`, in dashboard then position order."
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
@@ -528,16 +523,6 @@
   {:document-card-ids (mdb/select-batched #(t2/select-pks-vec :model/Card :id [:in %] :document_id [:<> nil]) card-ids)
    :tab-dashboard-ids (mdb/select-batched-map #(t2/select-pk->fn :dashboard_id :model/DashboardTab :id [:in %]) tab-ids)})
 
-(mu/defn pulse-cards-in-tabs
-  "The PulseCards of the DashboardCards on the DashboardTabs with `tab-ids`, which the delete of the tabs deletes with
-  them."
-  [tab-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/PulseCard
-                                  :dashboard_card_id [:in ^:allow-subquery {:select [:id]
-                                                                            :from   [(t2/table-name :model/DashboardCard)]
-                                                                            :where  [:in :dashboard_tab_id %]}])
-                      tab-ids))
-
 (mu/defn delete-dashboard-tabs!
   "Delete the DashboardTabs with `tab-ids`, returning the number deleted."
   [tab-ids :- [:sequential ms/PositiveInt]]
@@ -560,7 +545,8 @@
         (->> (mapv #(collection.root/hydrate-root-collection % root))))))
 
 (mu/defn stale-dashboard-candidates :- ::funnysql.schema/query.select
-  "The query of the Dashboards that are stale for `opts`, `{:collection-ids (:all | #{int|nil}), :cutoff-date local-date}`."
+  "The query of the Dashboards that are stale for `opts`, `{:collection-ids (:all | #{int|nil}), :cutoff-date local-date}`.
+  An active dashboard subscription keeps a Dashboard in use."
   [opts :- ::staleness/candidates-options]
   ^:allow-subquery {:select [:dashboard.id
                              [[:literal "Dashboard"] :model]
@@ -568,17 +554,21 @@
                              [:last_viewed_at :last_used_at]
                              :dashboard.collection_id]
                     :from [[(t2/table-name :model/Dashboard) :dashboard]]
-                    :left-join [[(t2/table-name :model/Pulse) :pulse] [:and
-                                                                       [:= :pulse.archived false]
-                                                                       [:= :pulse.dashboard_id :dashboard.id]]
-                                [(t2/table-name :model/Collection) :collection] [:= :collection.id :dashboard.collection_id]
+                    :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id :dashboard.collection_id]
                                 [(t2/table-name :model/ModerationReview) :mr] [:and
                                                                                [:= :mr.moderated_item_id :dashboard.id]
                                                                                [:= :mr.moderated_item_type [:literal "dashboard"]]
                                                                                [:= :mr.most_recent true]
                                                                                [:= :mr.status [:literal "verified"]]]]
                     :where [:and
-                            [:= :pulse.id nil]
+                            [:not [:exists ^:allow-subquery {:select [1]
+                                                             :from   [[(t2/table-name :model/Notification) :n]]
+                                                             :join   [[(t2/table-name :model/NotificationDashboard) :nd]
+                                                                      [:= :nd.id :n.payload_id]]
+                                                             :where  [:and
+                                                                      [:= :n.payload_type "notification/dashboard"]
+                                                                      [:= :n.active true]
+                                                                      [:= :nd.dashboard_id :dashboard.id]]}]]
                             [:= :mr.id nil]
                             [:= :dashboard.archived false]
                             [:<= :dashboard.last_viewed_at (:cutoff-date opts)]

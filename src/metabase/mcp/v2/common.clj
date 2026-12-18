@@ -254,7 +254,6 @@
    :model/Field              (message/raw "Field")
    :model/Measure            (message/raw "Measure")
    :model/NativeQuerySnippet (message/raw "NativeQuerySnippet")
-   :model/Pulse              (message/raw "Pulse")
    :model/Segment            (message/raw "Segment")
    :model/Table              (message/raw "Table")
    :alert                    (message/raw "alert")

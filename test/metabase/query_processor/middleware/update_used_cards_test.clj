@@ -7,9 +7,6 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.dashboard-subscription-test :as dashboard-subscription-test]
-   [metabase.pulse.send :as pulse.send]
-   [metabase.pulse.send-test :as pulse.send-test]
    [metabase.query-processor.middleware.update-used-cards :as qp.update-used-cards]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.test :as qp]
@@ -73,19 +70,14 @@
                                                                                       :name         "#card"
                                                                                       :type         :card}}}))))))
 
-(deftest alert-test
-  (with-used-cards-setup!
-    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
-      (pulse.send-test/with-pulse-for-card [pulse {:card card-id}]
-        (do-test! card-id #(pulse.send/send-pulse! pulse))))))
-
 (deftest dashboard-subscription-test
   (with-used-cards-setup!
-    (mt/with-temp [:model/Dashboard dash          {}
-                   :model/Card      {card-id :id} {:dataset_query (mt/mbql-query venues)}]
-      (dashboard-subscription-test/with-dashboard-sub-for-card [pulse {:card      card-id
-                                                                       :dashboard dash}]
-        (do-test! card-id #(pulse.send/send-pulse! pulse))))))
+    (notification.tu/with-dashboard-notification
+      [notification {:card          {:dataset_query (mt/mbql-query venues)}
+                     :subscriptions [notification.tu/default-cron-subscription]
+                     :handlers      [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
+      (let [card-id (-> notification :payload :dashboard_subscription_dashcards first :card_id)]
+        (do-test! card-id #(notification.tu/send-dashboard-notification! notification))))))
 
 (deftest update-used-card-timestamp-test
   ;; the DB might save `last_used_at` with a different level of precision than the JVM does, on my machine

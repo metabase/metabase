@@ -426,23 +426,17 @@
         (is (= "en_GB"
                (t2/select-one-fn :locale :model/User :id user-id)))))))
 
-(deftest delete-pulse-subscriptions-when-archived-test
-  (testing "Delete a User's Pulse/Alert/Dashboard Subscription subscriptions when they get archived"
-    (mt/with-temp [:model/User                  {user-id :id}          {}
-                   :model/Pulse                 {pulse-id :id}         {}
-                   :model/PulseChannel          {pulse-channel-id :id} {:pulse_id pulse-id}
-                   :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id, :user_id user-id}]
-      (letfn [(subscription-exists? []
-                (t2/exists? :model/PulseChannelRecipient :pulse_channel_id pulse-channel-id, :user_id user-id))]
-        (testing "Sanity check: subscription should exist"
-          (is (subscription-exists?)))
-        (testing "user is updated but not archived: don't delete the subscription"
-          (is (nil? (user/update-users! [{:id user-id :is_active true :first_name "New name"}])))
-          (is (subscription-exists?)))
-        (testing "archive the user"
-          (is (nil? (user/update-users! [{:id user-id :is_active false}]))))
-        (testing "subscription should no longer exist"
-          (is (not (subscription-exists?))))))))
+(deftest deactivating-user-keeps-dashboard-notification-recipients-test
+  (testing "deactivating a User keeps their recipient rows on dashboard notifications, which the send skips"
+    (mt/with-temp [:model/User {user-id :id} {}]
+      (notification.tu/with-dashboard-notification
+        [_ {:handlers [(notification.tu/email-handler [user-id])]}]
+        (letfn [(recipient-exists? []
+                  (t2/exists? :model/NotificationRecipient :user_id user-id))]
+          (is (recipient-exists?))
+          (is (nil? (user/update-users! [{:id user-id :is_active false}])))
+          (is (false? (t2/select-one-fn :is_active :model/User :id user-id)))
+          (is (recipient-exists?)))))))
 
 (deftest last-acknowledged-version-can-be-read-and-set
   (testing "last-acknowledged-version can be read and set"

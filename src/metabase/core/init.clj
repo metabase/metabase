@@ -65,7 +65,6 @@
    [metabase.premium-features.init]
    [metabase.product-feedback.init]
    [metabase.public-sharing.init]
-   [metabase.pulse.init]
    [metabase.queries.init]
    [metabase.query-processor.init]
    [metabase.request.init]

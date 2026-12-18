@@ -160,8 +160,8 @@ export const getDefaultQuestionAlertRequest = ({
 
 export const formatTitle = ({ item, type }: NotificationListItem) => {
   switch (type) {
-    case "pulse":
-      return item.name;
+    case "dashboard-notification":
+      return item.payload.dashboard?.name || t`Subscription`;
     case "question-notification":
       return item.payload?.card?.name || t`Alert`;
   }
@@ -201,6 +201,12 @@ const getRecipientIdentity = (recipient: NotificationRecipient) => {
 };
 
 export const canArchive = (item: Notification, user: User) => {
+  const isCreator = item.creator?.id === user.id;
+  const { caller_is_recipient, has_other_recipients } = item;
+  if (caller_is_recipient != null && has_other_recipients != null) {
+    return isCreator && (!caller_is_recipient || !has_other_recipients);
+  }
+
   const recipients = item.handlers.flatMap((channel) => {
     if (channel.recipients) {
       return channel.recipients.map(getRecipientIdentity);
@@ -209,7 +215,6 @@ export const canArchive = (item: Notification, user: User) => {
     }
   });
 
-  const isCreator = item.creator?.id === user.id;
   const isSubscribed = recipients.includes(user.id);
   const isOnlyRecipient = recipients.length === 1;
 
@@ -401,6 +406,79 @@ export const formatNotificationSchedule = (
       formatNotificationCheckSchedule(value, subscription.cron_schedule)) ||
     null
   );
+};
+
+/**
+ * The schedule of a dashboard subscription, e.g. "daily at 8:00 AM" or "monthly on the first Monday at 8:00 AM".
+ * A cron the schedule builder cannot show is described in words; null when even that fails.
+ */
+export const formatSubscriptionSchedule = (
+  subscription: NotificationCronSubscription,
+): string | null => {
+  const { cron_schedule, ui_display_type } = subscription;
+  const value =
+    ui_display_type === "cron/raw"
+      ? null
+      : safeCronToBuilderValue(cron_schedule);
+
+  return (
+    (value && formatSubscriptionBuilderSchedule(value)) ||
+    getScheduleExplanation(cron_schedule)
+  );
+};
+
+const safeCronToBuilderValue = (cron: string) => {
+  try {
+    return cronToBuilderValue(cron);
+  } catch {
+    return null;
+  }
+};
+
+const formatSubscriptionBuilderSchedule = ({
+  schedule_type,
+  schedule_hour,
+  schedule_day,
+  schedule_frame,
+}: ScheduleBuilderValue): string | null => {
+  const options = MetabaseSettings.formattingOptions();
+
+  switch (schedule_type) {
+    case "hourly":
+      return t`hourly`;
+    case "daily": {
+      if (schedule_hour != null) {
+        const ampm = formatTimeWithUnit(schedule_hour, "hour-of-day", options);
+        return t`daily at ${ampm}`;
+      }
+      break;
+    }
+    case "weekly": {
+      if (schedule_hour != null && schedule_day != null) {
+        const ampm = formatTimeWithUnit(schedule_hour, "hour-of-day", options);
+        const day = formatDateTimeWithUnit(
+          schedule_day,
+          "day-of-week",
+          options,
+        );
+        return t`${day} at ${ampm}`;
+      }
+      break;
+    }
+    case "monthly": {
+      if (schedule_hour != null && schedule_frame != null) {
+        const ampm = formatTimeWithUnit(schedule_hour, "hour-of-day", options);
+        const day = schedule_day
+          ? formatDateTimeWithUnit(schedule_day, "day-of-week", options)
+          : t`day`;
+        const frame = formatFrame(schedule_frame);
+        return t`monthly on the ${frame} ${day} at ${ampm}`;
+      }
+      break;
+    }
+  }
+
+  return null;
 };
 
 export const formatNotificationCheckSchedule = (

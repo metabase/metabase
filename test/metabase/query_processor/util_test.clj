@@ -15,7 +15,7 @@
            (qp.util/default-query->remark (venues-query)))))
   (testing "With query info, the remark has all the fields that are set"
     (is (= (format (str "Metabase:: userID: 1000 queryType: MBQL queryHash: 01020304"
-                        " accountID: %s dashboardID: 20 cardID: 10 pulseID: 30 context: pulse databaseID: %d")
+                        " accountID: %s dashboardID: 20 cardID: 10 context: pulse databaseID: %d")
                    (system/site-uuid)
                    (meta/id))
            (qp.util/default-query->remark
@@ -23,7 +23,6 @@
                                          :query-hash   (byte-array [1 2 3 4])
                                          :card-id      10
                                          :dashboard-id 20
-                                         :pulse-id     30
                                          :context      :pulse})))))
   (testing "Native queries have the native query type"
     (is (= (format "Metabase:: userID: 1000 queryType: native queryHash: 01020304 accountID: %s cardID: 10 context: question databaseID: %d"

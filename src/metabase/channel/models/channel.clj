@@ -237,18 +237,17 @@
   (fn [model _channel-ids _opts] model))
 
 (defn- delete-destinations-of!
-  "Delete the PulseChannels and the NotificationHandlers of the Channels with `channel-ids`."
+  "Delete the NotificationHandlers of the Channels with `channel-ids`."
   [channel-ids]
   (when (seq channel-ids)
-    (doseq [model [:model/PulseChannel :model/NotificationHandler]]
-      ;; loads the namespace that implements the method, which this one cannot require
-      (t2/resolve-model model)
-      (delete-for-channels! model channel-ids nil))))
+    ;; loads the namespace that implements the method, which this one cannot require
+    (t2/resolve-model :model/NotificationHandler)
+    (delete-for-channels! :model/NotificationHandler channel-ids nil)))
 
 (defn- prepare-channel-updates
   "The `updates` of the Channels of `id->stored` that change a column, without the columns that already hold the value, so
-  that deactivating an inactive Channel does not rename it, after deleting the PulseChannels and NotificationHandlers of
-  the active Channels that they deactivate."
+  that deactivating an inactive Channel does not rename it, after deleting the NotificationHandlers of the active
+  Channels that they deactivate."
   [updates id->stored]
   (let [changed (into []
                       (keep (fn [{:keys [id] :as update}]
@@ -269,9 +268,9 @@
 
 (mu/defn update-channels! :- :nil
   "Apply `updates`, each the id of a Channel and the columns to set, in one transaction, publishing their update
-  event. Deactivating an active Channel first deletes its PulseChannels and NotificationHandlers, which archives each
-  Pulse and deactivates each Notification left with nothing to send to, and its before-update hook renames it. Throws a
-  400 outside the default remote sync worktree."
+  event. Deactivating an active Channel first deletes its NotificationHandlers, which deactivates each Notification
+  left with nothing to send to, and its before-update hook renames it. Throws a 400 outside the default remote sync
+  worktree."
   [updates :- [:sequential ::channel.schema/channel.update]]
   (check-default-worktree)
   (mdb/update-batched! :model/Channel updates {:before-update prepare-channel-updates

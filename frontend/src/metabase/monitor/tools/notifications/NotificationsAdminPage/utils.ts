@@ -26,11 +26,16 @@ import {
   DEFAULT_SORT_DIRECTION,
   DEFAULT_TAB,
   LAST_SEND_STATUS_VALUES,
+  PAYLOAD_TYPE_VALUES,
   SORT_COLUMN_VALUES,
   TAB_FILTERS,
   TAB_VALUES,
 } from "./constants";
-import type { NotificationsTab, NotificationsUrlState } from "./types";
+import type {
+  NotificationPayloadType,
+  NotificationsTab,
+  NotificationsUrlState,
+} from "./types";
 
 const parsePage = (param: QueryParam): number => {
   const value = getFirstParamValue(param);
@@ -101,6 +106,19 @@ const parseLastSendStatusEnum = (
 ): NotificationsUrlState["last_send_status"] =>
   parseGuardedEnum(getFirstParamValue(param), guardLastSendStatus, null);
 
+const guardPayloadType = (value: string): value is NotificationPayloadType =>
+  PAYLOAD_TYPE_VALUES.some((payloadType) => payloadType === value);
+
+const parsePayloadTypeEnum = (
+  param: QueryParam,
+): NotificationsUrlState["payload_type"] =>
+  parseGuardedEnum(getFirstParamValue(param), guardPayloadType, null);
+
+const parseDashboardId = (param: QueryParam): number | null => {
+  const parsed = parseInt(getFirstParamValue(param) ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
 const parseCreatorActive = (param: QueryParam): boolean | null => {
   const value = getFirstParamValue(param);
   if (value === "true") {
@@ -152,6 +170,8 @@ export const urlStateConfig: UrlStateConfig<NotificationsUrlState> = {
     last_send_status: parseLastSendStatusEnum(query.last_send_status),
     creator_active: parseCreatorActive(query.creator_active),
     recipient_email: parseRecipientEmail(query.recipient_email),
+    payload_type: parsePayloadTypeEnum(query.payload_type),
+    dashboard_id: parseDashboardId(query.dashboard_id),
     tab: parseTabEnum(query.tab),
     sort_column: parseSortColumnEnum(query.sort_column),
     sort_direction: parseSortDirectionEnum(query.sort_direction),
@@ -165,6 +185,9 @@ export const urlStateConfig: UrlStateConfig<NotificationsUrlState> = {
     creator_active:
       state.creator_active === null ? undefined : String(state.creator_active),
     recipient_email: state.recipient_email || undefined,
+    payload_type: state.payload_type ?? undefined,
+    dashboard_id:
+      state.dashboard_id === null ? undefined : String(state.dashboard_id),
     tab: state.tab === DEFAULT_TAB ? undefined : state.tab,
     sort_column:
       state.sort_column === DEFAULT_SORT_COLUMN ? undefined : state.sort_column,
@@ -194,6 +217,8 @@ export const buildListParams = (
         ? undefined
         : (state.creator_active ?? undefined),
     recipient_email: state.recipient_email || undefined,
+    payload_type: state.payload_type ?? undefined,
+    dashboard_id: state.dashboard_id ?? undefined,
     sort_column: state.sort_column,
     sort_direction: state.sort_direction,
   };

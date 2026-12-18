@@ -19,6 +19,7 @@
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.send :as notification.send]
+   [metabase.notification.task.send :as notification.task.send]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -118,6 +119,7 @@
   [& body]
   `(mt/with-model-cleanup [:model/Notification
                            :model/NotificationCard
+                           :model/NotificationDashboard
                            :model/NotificationHandler
                            :model/NotificationSubscription
                            :model/NotificationRecipient]
@@ -181,6 +183,114 @@
                      :handlers          []}]"
   [[bindings props] & body]
   `(do-with-card-notification ~props (fn [~bindings] ~@body)))
+
+(def default-dashboard-name "Dashboard notification test dashboard")
+
+(def ^:private notification-dashcard-option-keys
+  [:include_csv :include_xls :format_rows :pivot_results])
+
+(defn- do-with-dashcards
+  "Create a Card and a DashboardCard on `dashboard-id` for each of `dashcards`, then call `thunk` with the
+  `:dashboard_subscription_dashcards` of the payload that sends them."
+  [dashboard-id dashcards thunk]
+  (if-let [[{:keys [card dashcard] :as spec} & more] (seq dashcards)]
+    (mt/with-temp
+      [:model/Card          {card-id :id}     (merge {:name          default-card-name
+                                                      :dataset_query (mt/mbql-query products {:aggregation [[:count]]
+                                                                                              :breakout    [$category]})}
+                                                     card)
+       :model/DashboardCard {dashcard-id :id} (merge {:dashboard_id dashboard-id
+                                                      :card_id      card-id}
+                                                     dashcard)]
+      (do-with-dashcards dashboard-id more
+                         (fn [more-dashcards]
+                           (thunk (into [(merge {:card_id           card-id
+                                                 :dashboard_card_id dashcard-id}
+                                                (select-keys spec notification-dashcard-option-keys))]
+                                        more-dashcards)))))
+    (thunk [])))
+
+(defn- do-with-dashboard
+  [dashboard-id dashboard thunk]
+  (if dashboard-id
+    (thunk dashboard-id)
+    (mt/with-temp [:model/Dashboard {dashboard-id :id} (merge {:name default-dashboard-name} dashboard)]
+      (thunk dashboard-id))))
+
+(defn do-with-dashboard-notification
+  [{:keys [dashboard-id dashboard card dashcard dashcards notification-dashboard notification subscriptions handlers]}
+   thunk]
+  (do-with-dashboard
+   dashboard-id dashboard
+   (fn [dashboard-id']
+     (do-with-dashcards
+      dashboard-id'
+      (or dashcards
+          (when-not dashboard-id [{:card card :dashcard dashcard}]))
+      (fn [subscription-dashcards]
+        (do-with-temp-notification
+         {:notification  (merge {:payload      (merge {:dashboard_id                     dashboard-id'
+                                                       :dashboard_subscription_dashcards subscription-dashcards}
+                                                      notification-dashboard)
+                                 :payload_type :notification/dashboard
+                                 :creator_id   (mt/user->id :crowberto)}
+                                notification)
+          :subscriptions subscriptions
+          :handlers      handlers}
+         thunk))))))
+
+(defmacro with-dashboard-notification
+  "Macro that sets up a dashboard notification for testing. By default it creates a Dashboard holding a Card, and a
+  payload that sends that Card.
+    (with-dashboard-notification
+      [notification {:dashboard              {:name \"My Dashboard\"}
+                     :card                   {:name \"My Card\"}
+                     :dashcard               {:size_x 4}
+                     :notification-dashboard {:skip_if_empty true}
+                     :notification           {:creator_id 1}
+                     :subscriptions          []
+                     :handlers               []}]
+
+  `:dashcards`, in place of `:card` and `:dashcard`, creates one Card and DashboardCard for each of its entries, each
+  `{:card {...} :dashcard {...}}` plus the options `:include_csv`, `:include_xls`, `:format_rows` and
+  `:pivot_results` of its NotificationDashboardCard; `[]` creates none. `:dashboard-id` sends an existing Dashboard
+  instead of creating one, with no dashcards unless `:dashcards` has some."
+  [[bindings props] & body]
+  `(do-with-dashboard-notification ~props (fn [~bindings] ~@body)))
+
+(def default-cron-subscription
+  "A cron subscription that never fires, for notifications sent by [[send-dashboard-notification!]]."
+  {:type          :notification-subscription/cron
+   :cron_schedule "0 0 0 1 1 ? 2099"})
+
+(defn email-handler
+  "An email handler sending to `recipients`, each a User id or a raw email address, with the handler `details`
+  (`:subject`, `:attachment_only`, `:include_pdf`) when given."
+  [recipients & [details]]
+  (cond-> {:channel_type :channel/email
+           :recipients   (mapv (fn [recipient]
+                                 (if (string? recipient)
+                                   {:type :notification-recipient/raw-value :details {:value recipient}}
+                                   {:type :notification-recipient/user :user_id recipient}))
+                               recipients)}
+    details (assoc :details details)))
+
+(defn slack-handler
+  "A Slack handler sending to #general, with the handler `details` (`:include_pdf`) when given."
+  [& [details]]
+  (cond-> {:channel_type :channel/slack
+           :recipients   [{:type    :notification-recipient/raw-value
+                           :details {:value "#general"}}]}
+    details (assoc :details details)))
+
+(defn send-dashboard-notification!
+  "Send the stored `notification` as the SendNotification job does for its first subscription, and return a map of
+  channel type -> messages sent to that channel."
+  [notification]
+  (let [subscription-id (-> notification :subscriptions first :id)]
+    (assert subscription-id "the notification needs a subscription, such as default-cron-subscription")
+    (with-captured-channel-send!
+      (#'notification.task.send/send-notification* subscription-id))))
 
 (defn do-with-system-event-notification!
   [{:keys [event notification subscriptions handlers]} thunk]

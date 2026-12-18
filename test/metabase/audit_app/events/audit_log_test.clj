@@ -205,28 +205,6 @@
             :details     {}}
            (mt/latest-audit-log-entry "install")))))
 
-(deftest subscription-unsubscribe-event-test
-  (testing :subscription-unsubscribe
-    (mt/with-test-user :rasta
-      (events/publish-event! :event/subscription-unsubscribe {:object {:email "test"}})
-      (is (= {:topic       :subscription-unsubscribe
-              :user_id     (mt/user->id :rasta)
-              :model       "Pulse"
-              :model_id    nil
-              :details     {:email "test"}}
-             (mt/latest-audit-log-entry "subscription-unsubscribe"))))))
-
-(deftest subscription-unsubscribe-undo-event-test
-  (testing :subscription-unsubscribe-undo
-    (mt/with-test-user :rasta
-      (events/publish-event! :event/subscription-unsubscribe-undo {:object {:email "test"}})
-      (is (= {:topic       :subscription-unsubscribe-undo
-              :user_id     (mt/user->id :rasta)
-              :model       "Pulse"
-              :model_id    nil
-              :details     {:email "test"}}
-             (mt/latest-audit-log-entry "subscription-unsubscribe-undo"))))))
-
 (deftest subscription-send-event-test
   (testing :subscription-send
     (mt/with-premium-features #{:audit-app}
@@ -238,11 +216,38 @@
                                                                      :filters    []}}))
         (is (= {:topic       :subscription-send
                 :user_id     (mt/user->id :lucky)
-                :model       "Pulse"
+                :model       "Notification"
                 :model_id    id
                 :details     {:recipients [[{:email "test"}]]
                               :filters    []}}
                (mt/latest-audit-log-entry "subscription-send" id)))))))
+
+(deftest notification-send-event-model-test
+  (testing ":subscription-send and :alert-send record :model/Notification when the event names no model"
+    (mt/with-model-cleanup [:model/AuditLog]
+      (mt/with-test-user :rasta
+        (doseq [topic [:event/subscription-send :event/alert-send]]
+          (events/publish-event! topic {:id      7
+                                        :user-id (mt/user->id :lucky)
+                                        :object  {:recipients [] :filters []}})
+          (is (= "Notification" (:model (mt/latest-audit-log-entry (name topic) 7)))))))))
+
+(deftest audit-log-resolves-pulse-and-notification-subscription-rows-test
+  (testing "v_audit_log keys a pulse row as pulse_<id> and a Notification subscription row as notification_<id>"
+    (mt/with-model-cleanup [:model/AuditLog]
+      (let [insert! (fn [topic model id]
+                      (t2/insert! :model/AuditLog {:topic topic :model model :model_id id :user_id (mt/user->id :rasta)
+                                                   :details {}}))
+            view-row (fn [topic id]
+                       (t2/query-one {:select [:topic :entity_type :entity_qualified_id]
+                                      :from   [:v_audit_log]
+                                      :where  [:and [:= :topic topic] [:= :entity_id id]]}))]
+        (insert! "subscription-update" "Pulse" 424242)
+        (insert! "subscription-update" "Notification" 424243)
+        (is (= {:topic "subscription-update" :entity_type "pulse" :entity_qualified_id "pulse_424242"}
+               (view-row "subscription-update" 424242)))
+        (is (= {:topic "subscription-update" :entity_type "notification" :entity_qualified_id "notification_424243"}
+               (view-row "subscription-update" 424243)))))))
 
 (deftest alert-send-event-test
   (testing :alert-send
@@ -250,27 +255,17 @@
       (let [id 1]
         (mt/with-test-user :rasta
           (events/publish-event! :event/alert-send {:id      id
+                                                    :model   :model/Notification
                                                     :user-id (mt/user->id :lucky)
                                                     :object  {:recipients [[{:email "test"}]]
                                                               :filters    []}}))
         (is (= {:topic       :alert-send
                 :user_id     (mt/user->id :lucky)
-                :model       "Pulse"
+                :model       "Notification"
                 :model_id    id
                 :details     {:recipients [[{:email "test"}]]
                               :filters    []}}
                (mt/latest-audit-log-entry "alert-send" id)))))))
-
-(deftest alert-unsubscribe-event-test
-  (testing :alert-unsubscribe
-    (mt/with-test-user :rasta
-      (events/publish-event! :event/alert-unsubscribe {:object {:email "test"}})
-      (is (= {:topic       :alert-unsubscribe
-              :user_id     (mt/user->id :rasta)
-              :model       "Pulse"
-              :model_id    nil
-              :details     {:email "test"}}
-             (mt/latest-audit-log-entry "alert-unsubscribe"))))))
 
 (deftest segment-create-event-test
   (testing :segment-create
@@ -872,13 +867,11 @@
 (deftest permission-failure-stores-small-details-test
   (mt/with-temp [:model/Collection collection {:name "Refused collection"}
                  :model/Dashboard  dashboard  {:name "Refused dashboard"}
-                 :model/Pulse      pulse      {:name "Refused pulse"}
                  :model/Card      card      {:name "Refused card"}]
     (failure-call-count! :event/write-permission-failure collection)
     (let [baseline (failure-call-count! :event/write-permission-failure collection)]
       (doseq [[model object topic] [["Dashboard" dashboard :write-permission-failure]
-                                    ["User" (mt/fetch-user :lucky) :update-permission-failure]
-                                    ["Pulse" pulse :write-permission-failure]]]
+                                    ["User" (mt/fetch-user :lucky) :update-permission-failure]]]
         (testing model
           (is (= baseline (failure-call-count! (keyword "event" (name topic)) object)))
           (is (= {} (:details (mt/latest-audit-log-entry topic (:id object)))))))
@@ -889,16 +882,14 @@
 
 (deftest bookkeeping-updates-record-nothing-test
   (mt/with-temp [:model/User            {user-id :id}  {}
-                 :model/Pulse           {pulse-id :id} {:name "Pulse"}
                  :model/PermissionsGroup {group-id :id} {}]
     (let [{key-id :id} (mt/user-http-request :crowberto :post 200 "api-key" {:group_id group-id :name "Bookkept key"})]
       (mt/with-current-user (mt/user->id :rasta)
         (let [before (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
           (t2/update! :model/User :id user-id {:last_login (java.time.OffsetDateTime/now)})
-          (t2/update! :model/Pulse :id pulse-id {:collection_position 1})
           (t2/update! :model/Card :id (t2/select-one-pk :model/Card) {:view_count 3})
           (t2/update! :model/ApiKey :id key-id {:last_used_at (java.time.OffsetDateTime/now)})
-          (is (= [] (t2/select :model/AuditLog :id [:> before] :model [:in ["User" "Pulse" "Card" "ApiKey"]]))))))))
+          (is (= [] (t2/select :model/AuditLog :id [:> before] :model [:in ["User" "Card" "ApiKey"]]))))))))
 
 (defn- audit-statement-count!
   "The statements that the audit log runs for a user's update of the `column` of `n` new rows of `model` in one batch."

@@ -49,7 +49,7 @@
             (testing "it posts to the conversation that asked for it, when its condition is met"
               (is (=? {:payload  {:card_id card-id :send_condition :goal_above :send_once true}
                        :handlers [{:channel_type :channel/slack
-                                   :recipients   [{:details {:value "#data-team"}}]}]}
+                                   :recipients   [{:details {:value "#data-team" :channel_id "C123"}}]}]}
                       alert)))
             (testing "the result names the alert that was created"
               (is (= (str "Created alert " (:id alert) " on question \"Revenue\" (ID " card-id

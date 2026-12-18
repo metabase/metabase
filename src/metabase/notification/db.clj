@@ -34,6 +34,26 @@
    [:send_condition  {:optional true} [:maybe [:or :keyword :string]]]
    [:disable_links   {:optional true} [:maybe :boolean]]])
 
+(def ^:private NotificationDashboardRow
+  "A whole NotificationDashboard row for insert."
+  [:map {:closed true}
+   [:dashboard_id   {:optional true} [:maybe ::lib.schema.id/dashboard]]
+   [:parameters     {:optional true} [:maybe [:sequential :map]]]
+   [:skip_if_empty  {:optional true} [:maybe :boolean]]
+   [:disable_links  {:optional true} [:maybe :boolean]]])
+
+(def ^:private NotificationDashboardCardRow
+  "A whole NotificationDashboardCard row for insert."
+  [:map {:closed true}
+   [:notification_dashboard_id {:optional true} [:maybe ms/PositiveInt]]
+   [:card_id                   {:optional true} [:maybe ::lib.schema.id/card]]
+   [:dashboard_card_id         {:optional true} [:maybe ms/PositiveInt]]
+   [:position                  {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:include_csv               {:optional true} [:maybe :boolean]]
+   [:include_xls               {:optional true} [:maybe :boolean]]
+   [:format_rows               {:optional true} [:maybe :boolean]]
+   [:pivot_results             {:optional true} [:maybe :boolean]]])
+
 (def ^:private NotificationHandlerRow
   "A whole NotificationHandler row for insert."
   [:map {:closed true}
@@ -41,7 +61,8 @@
    [:notification_id {:optional true} [:maybe ms/PositiveInt]]
    [:channel_id      {:optional true} [:maybe ms/PositiveInt]]
    [:template_id     {:optional true} [:maybe ms/PositiveInt]]
-   [:active          {:optional true} [:maybe :boolean]]])
+   [:active          {:optional true} [:maybe :boolean]]
+   [:details         {:optional true} [:maybe :map]]])
 
 (def ^:private NotificationRecipientRow
   "A whole NotificationRecipient row for insert."
@@ -63,13 +84,13 @@
 
 (def ^:private PartModel
   "The models of the parts of a Notification that an update of it writes."
-  [:enum :model/NotificationCard :model/NotificationSubscription :model/NotificationHandler
-   :model/NotificationRecipient :model/ChannelTemplate])
+  [:enum :model/NotificationCard :model/NotificationDashboard :model/NotificationDashboardCard
+   :model/NotificationSubscription :model/NotificationHandler :model/NotificationRecipient :model/ChannelTemplate])
 
 (def ^:private PartRow
   "A row of a model of [[PartModel]], with the columns an update of a Notification writes."
-  [:or NotificationCardRow NotificationSubscriptionRow NotificationHandlerRow NotificationRecipientRow
-   ::channel.schema/channel-template.update])
+  [:or NotificationCardRow NotificationDashboardRow NotificationDashboardCardRow NotificationSubscriptionRow
+   NotificationHandlerRow NotificationRecipientRow ::channel.schema/channel-template.update])
 
 (def ^:private AdminFilters
   "The filters accepted by [[admin-notifications-page]] and [[admin-notifications-count]]."
@@ -79,12 +100,15 @@
    [:creator_active              {:optional true} [:maybe :boolean]]
    [:creatorless                 {:optional true} [:maybe :boolean]]
    [:card_id                     {:optional true} [:maybe ::lib.schema.id/card]]
+   [:dashboard_id                {:optional true} [:maybe ::lib.schema.id/dashboard]]
+   [:payload_type                {:optional true} [:maybe [:enum :notification/card :notification/dashboard]]]
    [:recipient_notification_ids  {:optional true} [:maybe [:or [:set ms/PositiveInt] [:sequential ms/PositiveInt]]]]
    [:channel                     {:optional true} [:maybe [:or :string [:sequential :string]]]]
    [:last_send_status            {:optional true} [:maybe [:enum :failing :successful]]]
    [:last_check_status           {:optional true} [:maybe [:enum :failing :successful]]]
    [:query                       {:optional true} [:maybe :string]]
-   [:sort_column                 {:optional true} [:maybe [:enum :id :last_send :last_check :card_name :creator_name :updated_at]]]
+   [:sort_column                 {:optional true} [:maybe [:enum :id :last_send :last_check :card_name :dashboard_name :creator_name
+                                                           :updated_at]]]
    [:sort_direction              {:optional true} [:maybe [:enum :asc :desc]]]])
 
 ;;; --------------------------------------------- Notification ---------------------------------------------
@@ -111,20 +135,17 @@
 
 (mu/defn notifications-matching
   "Reducible Notifications, optionally narrowed to `creator-id`, `creator-or-recipient-id` (a User who is either the
-  creator or a recipient), `recipient-id`, `card-id`, and `payload-type`; active Notifications only unless
-  `include-inactive?` or `legacy-active` (a boolean, overriding both) is given. `legacy-user-id` narrows to a User
-  who is either the creator or a recipient."
-  [{:keys [creator-id creator-or-recipient-id recipient-id card-id payload-type include-inactive? legacy-active
-           legacy-user-id]}
+  creator or a recipient), `recipient-id`, `card-id`, `dashboard-id`, and `payload-type`; active Notifications only unless
+  `include-inactive?` is given."
+  [{:keys [creator-id creator-or-recipient-id recipient-id card-id dashboard-id payload-type include-inactive?]}
    :- [:map {:closed true}
        [:creator-id               {:optional true} [:maybe ::lib.schema.id/user]]
        [:creator-or-recipient-id  {:optional true} [:maybe ms/PositiveInt]]
        [:recipient-id             {:optional true} [:maybe ms/PositiveInt]]
        [:card-id                  {:optional true} [:maybe ::lib.schema.id/card]]
+       [:dashboard-id             {:optional true} [:maybe ms/PositiveInt]]
        [:payload-type             {:optional true} [:maybe [:or :keyword :string]]]
-       [:include-inactive?        {:optional true} [:maybe :boolean]]
-       [:legacy-active            {:optional true} [:maybe :boolean]]
-       [:legacy-user-id           {:optional true} [:maybe ::lib.schema.id/user]]]]
+       [:include-inactive?        {:optional true} [:maybe :boolean]]]]
   (t2/reducible-select
    :model/Notification
    (cond-> {:select-distinct [:notification.*]
@@ -155,33 +176,32 @@
            [:= :notification.payload_type "notification/card"]])
          (sql.helpers/where [:= :nc.card_id card-id]))
 
-     (and (nil? legacy-active) (not (true? include-inactive?)))
+     dashboard-id
+     (-> (sql.helpers/left-join
+          [(t2/table-name :model/NotificationDashboard) :nd]
+          [:and
+           [:= :nd.id :notification.payload_id]
+           [:= :notification.payload_type "notification/dashboard"]])
+         (sql.helpers/where [:= :nd.dashboard_id dashboard-id]))
+
+     (not (true? include-inactive?))
      (sql.helpers/where [:= :notification.active true])
 
      payload-type
-     (sql.helpers/where [:= :notification.payload_type (u/qualified-name payload-type)])
-
-     (some? legacy-active)
-     (sql.helpers/where [:= :notification.active legacy-active])
-
-     legacy-user-id
-     (-> (sql.helpers/left-join
-          [(t2/table-name :model/NotificationHandler) :nh] [:= :nh.notification_id :notification.id])
-         (sql.helpers/left-join
-          [(t2/table-name :model/NotificationRecipient) :nr] [:= :nr.notification_handler_id :nh.id])
-         (sql.helpers/where [:or
-                             [:= :nr.user_id legacy-user-id]
-                             [:= :notification.creator_id legacy-user-id]])))))
+     (sql.helpers/where [:= :notification.payload_type (u/qualified-name payload-type)]))))
 
 (mu/defn notifications-by-id
   "The Notifications with `notification-ids`."
   [notification-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/Notification :id [:in %]) notification-ids))
 
-(mu/defn card-notifications
-  "The card Notifications among `notification-ids`."
+(mu/defn admin-notifications
+  "The card and dashboard Notifications among `notification-ids`."
   [notification-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/Notification :id [:in %] :payload_type :notification/card) notification-ids))
+  (mdb/select-batched #(t2/select :model/Notification
+                                  :id [:in %]
+                                  :payload_type [:in [:notification/card :notification/dashboard]])
+                      notification-ids))
 
 (mu/defn active-card-notifications-for-cards
   "The active card Notifications attached to the Cards with `card-ids`."
@@ -195,6 +215,25 @@
                                                                               [:= :nc.id (u/qualified-key (t2/table-name :model/Notification) :payload_id)]
                                                                               [:in :nc.card_id %]]}]})
                       card-ids))
+
+(mu/defn active-dashboard-notifications-for-dashboards
+  "The active dashboard Notifications attached to the Dashboards with `dashboard-ids`, in id order."
+  [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
+  (sort-by :id
+           (mdb/select-batched #(t2/select :model/Notification
+                                           :active true
+                                           :payload_type :notification/dashboard
+                                           {:where [:exists ^:allow-subquery {:select [1]
+                                                                              :from   [[(t2/table-name :model/NotificationDashboard) :nd]]
+                                                                              :where  [:and
+                                                                                       [:= :nd.id (u/qualified-key (t2/table-name :model/Notification) :payload_id)]
+                                                                                       [:in :nd.dashboard_id %]]}]})
+                               dashboard-ids)))
+
+(mu/defn dashboard-for-broken-subscriptions
+  "The id, name, creator id and parameters of the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one [:model/Dashboard :id :name :description :creator_id :parameters] :id dashboard-id))
 
 (mu/defn active-system-event-notifications
   "The active Notifications subscribed to the system event named `event-name`."
@@ -279,6 +318,141 @@
                                                  (change-log/log-rows! :model/NotificationCard :delete :id payload-ids)
                                                  (t2/delete! :model/NotificationCard :id payload-ids))) notification-ids))
 
+;;; ----------------------------------------- NotificationDashboard -----------------------------------------
+
+(mu/defn notification-dashboards
+  "The NotificationDashboards with `notification-dashboard-ids`."
+  [notification-dashboard-ids :- [:set ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/NotificationDashboard :id [:in %]) notification-dashboard-ids))
+
+(mu/defn notification-dashboard-cards
+  "The NotificationDashboardCards of the NotificationDashboards with `notification-dashboard-ids`, ordered by their
+  position."
+  [notification-dashboard-ids :- [:set ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/NotificationDashboardCard
+                                  :notification_dashboard_id [:in %]
+                                  {:order-by [[:notification_dashboard_id :asc] [:position :asc] [:id :asc]]})
+                      notification-dashboard-ids))
+
+(mu/defn notification-dashboard-exists?
+  "Whether a NotificationDashboard with `notification-dashboard-id` exists."
+  [notification-dashboard-id :- ms/PositiveInt]
+  (t2/exists? :model/NotificationDashboard :id notification-dashboard-id))
+
+(mu/defn notification-dashboard-dashboard-id
+  "The `:dashboard_id` of the NotificationDashboard with `notification-dashboard-id`, or nil."
+  [notification-dashboard-id :- ms/PositiveInt]
+  (t2/select-one-fn :dashboard_id :model/NotificationDashboard :id notification-dashboard-id))
+
+(mu/defn insert-notification-dashboards!
+  "Insert the NotificationDashboard `rows` with one statement per distinct set of columns and return the inserted
+  instances in their order."
+  [rows :- [:sequential {:min 1} NotificationDashboardRow]]
+  (u/prog1 (mdb/insert-returning-instances! :model/NotificationDashboard rows)
+    (change-log/log-changes! :model/NotificationDashboard :insert <>)))
+
+(mu/defn insert-notification-dashboard-cards!
+  "Insert the NotificationDashboardCard `rows` with one statement per distinct set of columns and return the inserted
+  instances in their order."
+  [rows :- [:sequential {:min 1} NotificationDashboardCardRow]]
+  (u/prog1 (mdb/insert-returning-instances! :model/NotificationDashboardCard rows)
+    (change-log/log-changes! :model/NotificationDashboardCard :insert <>)))
+
+(mu/defn dashboard-notification-cards-for-dashboards
+  "The `:dashboard-id`, `:notification-id`, `:notification-dashboard-id` and `:card-id` of each dashboard Notification,
+  active or not, of the Dashboards with `dashboard-ids`, with the `:card-id` of each of its NotificationDashboardCards,
+  nil for one that has none."
+  [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
+  (mdb/select-batched #(mdb/query {:select-distinct [[:nd.dashboard_id :dashboard-id] [:n.id :notification-id]
+                                                     [:nd.id :notification-dashboard-id] [:ndc.card_id :card-id]]
+                                   :from            [[(t2/table-name :model/Notification) :n]]
+                                   :join            [[(t2/table-name :model/NotificationDashboard) :nd]
+                                                     [:and [:= :n.payload_id :nd.id] [:= :n.payload_type "notification/dashboard"]]]
+                                   :left-join       [[(t2/table-name :model/NotificationDashboardCard) :ndc]
+                                                     [:= :ndc.notification_dashboard_id :nd.id]]
+                                   :where           [:in :nd.dashboard_id %]})
+                      dashboard-ids))
+
+(mu/defn max-notification-dashboard-card-positions
+  "A map of NotificationDashboard id to the largest position of its NotificationDashboardCards, for the ones among
+  `notification-dashboard-ids` that have any."
+  [notification-dashboard-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (into {}
+        (map (juxt :notification_dashboard_id :max))
+        (mdb/select-batched #(mdb/query {:select   [:notification_dashboard_id [[:max :position] :max]]
+                                         :from     [(t2/table-name :model/NotificationDashboardCard)]
+                                         :where    [:in :notification_dashboard_id %]
+                                         :group-by [:notification_dashboard_id]})
+                            notification-dashboard-ids)))
+
+(mu/defn dashcards-with-cards-for-dashboards
+  "The `:id`, `:dashboard_id` and `:card_id` of the DashboardCards showing a Card on the Dashboards with
+  `dashboard-ids`, in id order."
+  [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
+  (vec (sort-by :id (mdb/select-batched #(mdb/query {:select [:dc.id :dc.dashboard_id :dc.card_id]
+                                                     :from   [[(t2/table-name :model/DashboardCard) :dc]]
+                                                     :where  [:and
+                                                              [:in :dc.dashboard_id %]
+                                                              [:not= :dc.card_id nil]]})
+                                        dashboard-ids))))
+
+(mu/defn delete-notification-dashboard-cards!
+  "Delete the NotificationDashboardCards of the NotificationDashboards with `notification-dashboard-ids`, writing no
+  change log."
+  [notification-dashboard-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (doseq [chunk (partition-all mdb/delete-partition-size notification-dashboard-ids)]
+    (t2/delete! :model/NotificationDashboardCard :notification_dashboard_id [:in (vec chunk)]))
+  nil)
+
+(mu/defn dashboard-notification-ids-for-dashboards
+  "The IDs of the dashboard Notifications attached to the Dashboards with `dashboard-ids`."
+  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
+  (if (seq dashboard-ids)
+    (mdb/select-batched-set #(t2/select-pks-set :model/Notification
+                                                :payload_type :notification/dashboard
+                                                :payload_id [:in ^:allow-subquery {:select [:id]
+                                                                                   :from   [(t2/table-name :model/NotificationDashboard)]
+                                                                                   :where  [:in :dashboard_id %]}]) dashboard-ids)
+    #{}))
+
+(mu/defn delete-notification-dashboard-cards-for-dashcards!
+  "Delete the NotificationDashboardCards of the DashboardCards with `dashcard-ids`, in one statement per partition of ids,
+  logging them to the change log first, and return the number deleted."
+  [dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   (fn [chunk]
+                     (change-log/log-rows! :model/NotificationDashboardCard :delete :dashboard_card_id [:in chunk])
+                     (t2/delete! :model/NotificationDashboardCard :dashboard_card_id [:in chunk]))
+                   dashcard-ids))
+
+(mu/defn log-notification-dashboard-cards-in-tabs!
+  "Log to the change log the deletion of the NotificationDashboardCards of the DashboardCards on the DashboardTabs with
+  `tab-ids`, which the delete of the tabs deletes with them."
+  [tab-ids :- [:sequential ms/PositiveInt]]
+  (doseq [chunk (partition-all mdb/delete-partition-size tab-ids)]
+    (change-log/log-rows! :model/NotificationDashboardCard :delete
+                          :dashboard_card_id [:in ^:allow-subquery {:select [:id]
+                                                                    :from   [(t2/table-name :model/DashboardCard)]
+                                                                    :where  [:in :dashboard_tab_id (vec chunk)]}]))
+  nil)
+
+(mu/defn delete-notification-dashboards-for-notifications!
+  "Delete the NotificationDashboards that are the payloads of the dashboard Notifications with `notification-ids`, in
+  one statement per partition of ids, returning the number deleted. The database deletes their NotificationDashboardCards
+  with them, so both are logged to the change log first."
+  [notification-ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   (fn [chunk]
+                     (let [payload-ids [:in ^:allow-subquery {:select [:payload_id]
+                                                              :from   [(t2/table-name :model/Notification)]
+                                                              :where  [:and
+                                                                       [:in :id (vec chunk)]
+                                                                       [:= :payload_type "notification/dashboard"]]}]]
+                       (change-log/log-rows! :model/NotificationDashboardCard :delete :notification_dashboard_id payload-ids)
+                       (change-log/log-rows! :model/NotificationDashboard :delete :id payload-ids)
+                       (t2/delete! :model/NotificationDashboard :id payload-ids)))
+                   notification-ids))
+
 ;;; --------------------------------------- NotificationSubscription ---------------------------------------
 
 (mu/defn subscription
@@ -312,14 +486,43 @@
 ;;; ------------------------------------ NotificationHandler / Recipient ------------------------------------
 
 (mu/defn handlers-for-notifications
-  "The NotificationHandlers of the Notifications with `notification-ids`."
+  "The NotificationHandlers of the Notifications with `notification-ids`, each Notification's in id order."
   [notification-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/NotificationHandler :notification_id [:in %]) notification-ids))
+  (mdb/select-batched #(t2/select :model/NotificationHandler :notification_id [:in %] {:order-by [[:id :asc]]})
+                      notification-ids))
+
+(mu/defn existing-handler-ids
+  "The set of `handler-ids` whose NotificationHandler still exists, nil when none does."
+  [handler-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched-set #(t2/select-pks-set :model/NotificationHandler :id [:in %]) handler-ids))
 
 (mu/defn handlers-for-channels
   "The NotificationHandlers that send to the Channels with `channel-ids`."
   [channel-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/NotificationHandler :channel_id [:in %]) channel-ids))
+
+(mu/defn dashboard-notification-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of active dashboard Notifications with an active NotificationHandler that sends to the Channel with
+  `channel-id`, whose Dashboard is not archived."
+  [channel-id :- ms/PositiveInt]
+  (let [notification-col #(u/qualified-key (t2/table-name :model/Notification) %)]
+    (t2/count :model/Notification
+              {:where [:and
+                       [:= (notification-col :active) true]
+                       [:= (notification-col :payload_type) "notification/dashboard"]
+                       [:exists ^:allow-subquery {:select [1]
+                                                  :from   [[(t2/table-name :model/NotificationDashboard) :nd]]
+                                                  :join   [[(t2/table-name :model/Dashboard) :d] [:= :d.id :nd.dashboard_id]]
+                                                  :where  [:and
+                                                           [:= :nd.id (notification-col :payload_id)]
+                                                           [:= :d.archived false]]}]
+                       ;; not a join, which counts a Notification once per handler on the Channel
+                       [:exists ^:allow-subquery {:select [1]
+                                                  :from   [[(t2/table-name :model/NotificationHandler) :nh]]
+                                                  :where  [:and
+                                                           [:= :nh.notification_id (notification-col :id)]
+                                                           [:= :nh.channel_id channel-id]
+                                                           [:= :nh.active true]]}]]})))
 
 (mu/defn handler-notification-ids-for-email
   "The set of Notification IDs of the handlers whose recipients (joined to their user) have an exact, lower-cased
@@ -347,6 +550,16 @@
   [handlers :- [:sequential {:min 1} NotificationHandlerRow]]
   (u/prog1 (mdb/insert-returning-instances! :model/NotificationHandler handlers)
     (change-log/log-changes! :model/NotificationHandler :insert <>)))
+
+(mu/defn notification-ids-for-legacy-pulse
+  "The set of IDs of the dashboard Notifications migrated from the Pulse with `pulse-id`; a Pulse with several
+  schedules became several."
+  [pulse-id :- ms/PositiveInt]
+  (t2/select-fn-set :id :model/Notification
+                    :payload_type :notification/dashboard
+                    :payload_id [:in ^:allow-subquery {:select [:id]
+                                                       :from   (t2/table-name :model/NotificationDashboard)
+                                                       :where  [:= :legacy_pulse_id pulse-id]}]))
 
 (mu/defn recipients-for-handlers
   "The NotificationRecipients of the NotificationHandlers with `handler-ids` (nil entries are ignored)."
@@ -417,6 +630,11 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Channel :id [:in %] :active true) channel-ids))
 
+(mu/defn channel-types-by-id
+  "A map of ID to type of the Channels, active or not, with `channel-ids`."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id :type :model/Channel :id [:in %]) channel-ids))
+
 (mu/defn channel-templates-by-id
   "A map of ID to ChannelTemplate for `template-ids`."
   [template-ids :- [:sequential ms/PositiveInt]]
@@ -435,15 +653,15 @@
   [:date-add [:now] (- admin-run-lookback-days) :day])
 
 (mu/defn terminal-alert-runs
-  "Up to `limit` TaskRuns of `run-type` for the Notification with `notification-id` that reached one of `statuses`
+  "Up to `limit` TaskRuns of `run-types` for the Notification with `notification-id` that reached one of `statuses`
   within the admin lookback window, newest first."
-  [run-type        :- :string
+  [run-types       :- [:sequential :string]
    notification-id :- ms/PositiveInt
    statuses        :- [:sequential :string]
    limit           :- ms/PositiveInt]
   (t2/select [:model/TaskRun :id :status :started_at]
              {:where    [:and
-                         [:= :run_type run-type]
+                         [:in :run_type run-types]
                          [:= :notification_id notification-id]
                          [:in :status statuses]
                          [:> :started_at (admin-lookback-cutoff)]]
@@ -451,10 +669,10 @@
               :limit    limit}))
 
 (mu/defn channel-send-history-reducible
-  "Reducible TaskHistory rows of `task` for the runs of `run-type` for the Notification with `notification-id`
+  "Reducible TaskHistory rows of `task` for the runs of `run-types` for the Notification with `notification-id`
   started within the admin lookback window, newest run first with `tr.id` as the tiebreaker so each run's rows stay
   adjacent, capped at 500 rows."
-  [run-type        :- :string
+  [run-types       :- [:sequential :string]
    notification-id :- ms/PositiveInt
    task            :- :string]
   (t2/reducible-select :model/TaskHistory
@@ -463,7 +681,7 @@
                         :from     [[(t2/table-name :model/TaskHistory) :th]]
                         :join     [[(t2/table-name :model/TaskRun) :tr] [:= :tr.id :th.run_id]]
                         :where    [:and
-                                   [:= :tr.run_type        run-type]
+                                   [:in :tr.run_type       run-types]
                                    [:= :tr.notification_id notification-id]
                                    [:= :th.task            task]
                                    [:> :tr.started_at      (admin-lookback-cutoff)]]
@@ -500,24 +718,31 @@
 
 ;;; --------------------------------------------- Admin listing ---------------------------------------------
 
-(def ^:private admin-run-type-alert "alert")
+(def ^:private admin-run-types ["alert" "subscription"])
 (def ^:private admin-task-channel-send "channel-send")
 (def ^:private admin-terminal-statuses ["success" "failed" "abandoned"])
+
+(def ^:private admin-notification-run-type
+  "The `task_run.run_type` of the notification's own sends: old subscription runs can carry a pulse id that equals a
+  notification id."
+  [:case
+   [:= :notification.payload_type "notification/card"]      "alert"
+   [:= :notification.payload_type "notification/dashboard"] "subscription"])
 
 (defn- latest-run-per-notification
   [lookback]
   ^:allow-subquery
-  {:select [:id :notification_id :status :started_at :ended_at]
+  {:select [:id :notification_id :run_type :status :started_at :ended_at]
    :from   [[^:allow-subquery
-             {:select [:id :notification_id :status :started_at :ended_at
+             {:select [:id :notification_id :run_type :status :started_at :ended_at
                        [[:over [[:row_number]
                                 ^:allow-subquery
-                                {:partition-by [:notification_id]
+                                {:partition-by [:notification_id :run_type]
                                  :order-by     [[:started_at :desc]]}]]
                         :rn]]
               :from   [(t2/table-name :model/TaskRun)]
               :where  [:and
-                       [:= :run_type admin-run-type-alert]
+                       [:in :run_type admin-run-types]
                        [:is-not :notification_id nil]
                        [:in :status admin-terminal-statuses]
                        [:> :started_at lookback]]}
@@ -528,6 +753,7 @@
   [lookback]
   ^:allow-subquery
   {:select [:lr.notification_id
+            :lr.run_type
             [:lr.run_id          :id]
             [:lr.tick_started_at :started_at]
             [[:case
@@ -543,16 +769,17 @@
              :has_failure]]
    :from   [[^:allow-subquery
              {:select [:tr2.notification_id
+                       :tr2.run_type
                        [:tr2.id         :run_id]
                        [:tr2.started_at :tick_started_at]
                        [[:over [[:row_number]
                                 ^:allow-subquery
-                                {:partition-by [:tr2.notification_id]
+                                {:partition-by [:tr2.notification_id :tr2.run_type]
                                  :order-by     [[:tr2.started_at :desc]]}]]
                         :rn]]
               :from   [[(t2/table-name :model/TaskRun) :tr2]]
               :where  [:and
-                       [:= :tr2.run_type admin-run-type-alert]
+                       [:in :tr2.run_type admin-run-types]
                        [:is-not :tr2.notification_id nil]
                        [:in :tr2.status admin-terminal-statuses]
                        [:> :tr2.started_at lookback]
@@ -569,12 +796,13 @@
   "Maps the public `sort_column` enum to the SQL expression used in `ORDER BY`. Uses raw expressions rather than the
   SELECT aliases because H2 does not resolve aliases inside expressions."
   []
-  {:id           :notification.id
-   :last_send    :ls.started_at
-   :last_check   :lc.started_at
-   :card_name    :c.name
-   :creator_name [:coalesce :cu.last_name :cu.first_name :cu.email]
-   :updated_at   :notification.updated_at})
+  {:id             :notification.id
+   :last_send      :ls.started_at
+   :last_check     :lc.started_at
+   :card_name      :c.name
+   :dashboard_name :d.name
+   :creator_name   [:coalesce :cu.last_name :cu.first_name :cu.email]
+   :updated_at     :notification.updated_at})
 
 (defn- admin-channel-exists
   [channels]
@@ -592,12 +820,13 @@
   (let [wildcard (funnysql.util/like-substring query)]
     [:or
      [:like [:lower :c.name]        wildcard]
+     [:like [:lower :d.name]        wildcard]
      [:like [:lower :cu.first_name] wildcard]
      [:like [:lower :cu.last_name]  wildcard]
      [:like [:lower :cu.email]      wildcard]]))
 
 (defn- admin-list-where-clauses
-  [{:keys [active creator_id creator_active creatorless card_id recipient_notification_ids channel
+  [{:keys [active creator_id creator_active creatorless card_id dashboard_id recipient_notification_ids channel
            last_send_status last_check_status query]}]
   (keep
    identity
@@ -609,6 +838,7 @@
       [:and [:is-not :notification.creator_id nil] [:= :cu.is_active true]])
     (when creator_id    [:= :notification.creator_id creator_id])
     (when card_id       [:= :nc.card_id card_id])
+    (when dashboard_id  [:= :nd.dashboard_id dashboard_id])
     (when (seq channel) (admin-channel-exists channel))
     (when last_send_status
       (case last_send_status
@@ -627,7 +857,7 @@
     (when-not (str/blank? query) (admin-query-where-clause query))]))
 
 (defn- admin-base-list-query
-  [{:keys [skip-run-joins?] :as filters}]
+  [{:keys [skip-run-joins? payload_type] :as filters}]
   (let [lookback (admin-lookback-cutoff)]
     (reduce
      sql.helpers/where
@@ -639,6 +869,7 @@
                                :notification.payload_type
                                :notification.payload_id
                                [:c.name                                           :card_name]
+                               [:d.name                                           :dashboard_name]
                                [:cu.is_active                                     :creator_is_active]
                                [[:coalesce :cu.last_name :cu.first_name :cu.email] :creator_name]]
                         (not skip-run-joins?)
@@ -650,17 +881,33 @@
                                [:ls.has_failure                                   :ls_has_failure]]))
               :from   [[(t2/table-name :model/Notification) :notification]]
               :where  [:and
-                       [:= :notification.payload_type "notification/card"]
+                       (if payload_type
+                         [:= :notification.payload_type (u/qualified-name payload_type)]
+                         [:in :notification.payload_type ["notification/card" "notification/dashboard"]])
                        [:is-not :notification.payload_id nil]]}
 
        true
-       (-> (sql.helpers/left-join [(t2/table-name :model/NotificationCard) :nc] [:= :nc.id :notification.payload_id])
+       (-> (sql.helpers/left-join [(t2/table-name :model/NotificationCard) :nc]
+                                  [:and
+                                   [:= :nc.id :notification.payload_id]
+                                   [:= :notification.payload_type "notification/card"]])
            (sql.helpers/left-join [(t2/table-name :model/Card) :c]        [:= :c.id :nc.card_id])
+           (sql.helpers/left-join [(t2/table-name :model/NotificationDashboard) :nd]
+                                  [:and
+                                   [:= :nd.id :notification.payload_id]
+                                   [:= :notification.payload_type "notification/dashboard"]])
+           (sql.helpers/left-join [(t2/table-name :model/Dashboard) :d]   [:= :d.id :nd.dashboard_id])
            (sql.helpers/left-join [(t2/table-name :model/User) :cu]         [:= :cu.id :notification.creator_id]))
 
        (not skip-run-joins?)
-       (-> (sql.helpers/left-join [(latest-run-per-notification lookback)       :lc] [:= :lc.notification_id :notification.id])
-           (sql.helpers/left-join [(latest-send-tick-per-notification lookback) :ls] [:= :ls.notification_id :notification.id])))
+       (-> (sql.helpers/left-join [(latest-run-per-notification lookback) :lc]
+                                  [:and
+                                   [:= :lc.notification_id :notification.id]
+                                   [:= :lc.run_type admin-notification-run-type]])
+           (sql.helpers/left-join [(latest-send-tick-per-notification lookback) :ls]
+                                  [:and
+                                   [:= :ls.notification_id :notification.id]
+                                   [:= :ls.run_type admin-notification-run-type]])))
      (admin-list-where-clauses filters))))
 
 (defn- admin-order-by-clauses
@@ -739,6 +986,16 @@
   "The Dashboard with `dashboard-id`, or nil."
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one :model/Dashboard :id dashboard-id))
+
+(mu/defn dashboard-archived? :- :boolean
+  "Whether the Dashboard with `dashboard-id` exists and is archived."
+  [dashboard-id :- [:maybe ::lib.schema.id/dashboard]]
+  (t2/exists? :model/Dashboard :id dashboard-id :archived true))
+
+(mu/defn dashboards
+  "The Dashboards with `dashboard-ids`, a non-empty collection."
+  [dashboard-ids :- [:set {:min 1} ::lib.schema.id/dashboard]]
+  (mdb/select-batched #(t2/select :model/Dashboard :id [:in %]) dashboard-ids))
 
 (mu/defn dashboard-name
   "The name of the Dashboard with `dashboard-id`."

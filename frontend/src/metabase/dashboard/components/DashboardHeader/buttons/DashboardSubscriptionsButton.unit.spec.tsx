@@ -3,10 +3,8 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
@@ -60,7 +58,7 @@ const setup = ({
     is_superuser: isAdmin,
   });
 
-  setupSubscriptionsEndpoint([]);
+  setupListDashboardNotificationsEndpoint({ dashboard_id: dashboard.id }, []);
   setupUserRecipientsEndpoint({ users: [] });
   setupNotificationChannelsEndpoints({
     email: { configured: hasEmailSetup },
@@ -313,7 +311,7 @@ describe("DashboardSubscriptionsButton", () => {
       // With the permission, the button appears once the channel setup loads.
       // Without it, the channel setup is never requested.
       await waitForRequestsToSettle();
-      expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
+      expect(fetchMock.callHistory.called("path:/api/channel/form-input")).toBe(
         false,
       );
       expect(

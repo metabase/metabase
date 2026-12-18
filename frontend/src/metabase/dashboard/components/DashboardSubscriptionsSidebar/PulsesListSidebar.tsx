@@ -5,10 +5,16 @@ import { Sidebar } from "metabase/common/components/Sidebar";
 import { Label } from "metabase/common/components/type/Label";
 import { Subhead } from "metabase/common/components/type/Subhead";
 import CS from "metabase/css/core/index.css";
-import { getEditableSubscriptionChannel } from "metabase/notifications/pulse/subscription-editing";
+import {
+  getCronSchedule,
+  getEditableHandler,
+  getListedHandler,
+  parseCronSchedule,
+} from "metabase/notifications/dashboard-subscription";
 import {
   buildFilterText,
   buildRecipientText,
+  formatSubscriptionCronDelivery,
   formatSubscriptionDelivery,
 } from "metabase/notifications/pulse/subscription-formatting";
 import { connect } from "metabase/redux";
@@ -26,9 +32,10 @@ import {
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   ChannelApiResponse,
-  ChannelType,
-  DashboardSubscription,
+  DashboardNotification,
+  DashboardNotificationHandler,
   IconName,
+  User,
 } from "metabase-types/api";
 
 import { getParameters } from "../../selectors";
@@ -36,11 +43,15 @@ import { getParameters } from "../../selectors";
 import S from "./PulsesListSidebar.module.css";
 
 type PulsesListSidebarOwnProps = {
-  pulses: DashboardSubscription[];
+  pulses: DashboardNotification[];
+  users: User[];
   formInput: ChannelApiResponse;
   createSubscription: () => void;
   onCancel: () => void;
-  editPulse: (pulse: DashboardSubscription, channelType: ChannelType) => void;
+  editPulse: (
+    pulse: DashboardNotification,
+    handler: DashboardNotificationHandler,
+  ) => void;
 };
 
 type PulsesListSidebarStateProps = {
@@ -60,6 +71,7 @@ export const PulsesListSidebar = connect(mapStateToProps)(_PulsesListSidebar);
 
 function _PulsesListSidebar({
   pulses,
+  users,
   formInput,
   createSubscription,
   onCancel,
@@ -108,11 +120,9 @@ function _PulsesListSidebar({
       </div>
       <div className={cx(CS.my2, CS.mx4)}>
         {pulses.map((pulse) => {
-          const editableChannel = getEditableSubscriptionChannel(
-            pulse,
-            formInput,
-          );
-          const canEdit = editableChannel != null;
+          const shownHandler = getListedHandler(pulse.handlers);
+          const editableHandler = getEditableHandler(shownHandler, formInput);
+          const canEdit = editableHandler != null;
 
           return (
             <Card
@@ -124,8 +134,7 @@ function _PulsesListSidebar({
               shadow="none"
               withBorder
               onClick={() =>
-                editableChannel != null &&
-                editPulse(pulse, editableChannel.channel_type)
+                editableHandler != null && editPulse(pulse, editableHandler)
               }
             >
               <div
@@ -144,18 +153,31 @@ function _PulsesListSidebar({
                 >
                   <Icon
                     name={
-                      pulse.channels[0].channel_type === "email"
+                      shownHandler?.channel_type === "channel/email"
                         ? "mail"
                         : "slack"
                     }
                     className={CS.mr1}
                     size={12}
                   />
-                  <Label className={cx(CS.hoverChild, CS.hoverInherit)} mb="0">
-                    {formatSubscriptionDelivery(pulse.channels[0])}
-                  </Label>
+                  {shownHandler != null && (
+                    <Label
+                      className={cx(CS.hoverChild, CS.hoverInherit)}
+                      mb="0"
+                    >
+                      {getDeliveryText(
+                        shownHandler,
+                        pulse.subscriptions[0]?.cron_schedule,
+                      )}
+                    </Label>
+                  )}
                 </div>
-                <PulseDetails pulse={pulse} parameters={parameters} />
+                <PulseDetails
+                  pulse={pulse}
+                  handler={shownHandler}
+                  users={users}
+                  parameters={parameters}
+                />
               </div>
             </Card>
           );
@@ -165,24 +187,45 @@ function _PulsesListSidebar({
   );
 }
 
-function getEmailSubject({
-  channels: [firstChannel],
-}: DashboardSubscription): string {
-  return firstChannel.channel_type === "email"
-    ? (firstChannel.details?.subject ?? "")
+function getDeliveryText(
+  handler: DashboardNotificationHandler,
+  cron: string | undefined,
+): string {
+  const schedule = parseCronSchedule(cron);
+  if (schedule == null && cron != null) {
+    return formatSubscriptionCronDelivery(handler, cron);
+  }
+  return formatSubscriptionDelivery(handler, schedule ?? getCronSchedule(cron));
+}
+
+function getEmailSubject(
+  handler: DashboardNotificationHandler | undefined,
+): string {
+  return handler?.channel_type === "channel/email"
+    ? (handler.details?.subject ?? "")
     : "";
 }
 
 type PulseDetailsProps = {
-  pulse: DashboardSubscription;
+  pulse: DashboardNotification;
+  handler: DashboardNotificationHandler | undefined;
+  users: User[];
   parameters: UiParameter[];
 };
 
-function PulseDetails({ pulse, parameters }: PulseDetailsProps) {
+function PulseDetails({
+  pulse,
+  handler,
+  users,
+  parameters,
+}: PulseDetailsProps) {
   const items: PulseDetailsItemProps[] = [
-    { icon: "string", text: getEmailSubject(pulse) },
-    { icon: "group", text: buildRecipientText(pulse) },
-    { icon: "filter", text: buildFilterText(pulse, parameters) },
+    { icon: "string", text: getEmailSubject(handler) },
+    { icon: "group", text: buildRecipientText(handler, users) },
+    {
+      icon: "filter",
+      text: buildFilterText(pulse.payload.parameters ?? [], parameters),
+    },
   ];
 
   return (

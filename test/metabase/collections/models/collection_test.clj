@@ -1297,7 +1297,7 @@
                (flags)))))))
 
 (deftest nested-collection-archiving-objects-test
-  (doseq [model [:model/Card :model/Dashboard :model/NativeQuerySnippet :model/Pulse]]
+  (doseq [model [:model/Card :model/Dashboard :model/NativeQuerySnippet]]
     (testing (format "Test that archiving applies to %ss" (name model))
       ;; object is in E; archiving E should cause object to be archived
       (with-collection-hierarchy! [{:keys [e], :as _collections} (when (= model :model/NativeQuerySnippet)
@@ -1316,7 +1316,7 @@
                (t2/select-one-fn :archived model :id (u/the-id object)))))))))
 
 (deftest nested-collection-unarchiving-objects-test
-  (doseq [model [:model/Card :model/Dashboard :model/NativeQuerySnippet :model/Pulse]]
+  (doseq [model [:model/Card :model/Dashboard :model/NativeQuerySnippet]]
     (testing (format "Test that unarchiving applies to %ss" (name model))
       ;; object is in E; unarchiving E should cause object to be unarchived
       (with-collection-hierarchy! [{:keys [e], :as _collections} (when (= model :model/NativeQuerySnippet)
@@ -1785,12 +1785,10 @@
   (testing "When deleting a Collection, should delete things that used to be in that collection"
     (mt/with-temp [:model/Collection {coll-id :id}      {}
                    :model/Card       {card-id :id}      {:collection_id coll-id}
-                   :model/Dashboard  {dashboard-id :id} {:collection_id coll-id}
-                   :model/Pulse      {pulse-id :id}     {:collection_id coll-id}]
+                   :model/Dashboard  {dashboard-id :id} {:collection_id coll-id}]
       (collection/delete-collections! [coll-id])
       (is (not (t2/exists? :model/Card :id card-id)))
-      (is (not (t2/exists? :model/Dashboard :id dashboard-id)))
-      (is (not (t2/exists? :model/Pulse :id pulse-id))))
+      (is (not (t2/exists? :model/Dashboard :id dashboard-id))))
     (mt/with-temp [:model/Collection         {coll-id :id}    {:namespace "snippets"}
                    :model/NativeQuerySnippet {snippet-id :id} {:collection_id coll-id}]
       (collection/delete-collections! [coll-id])

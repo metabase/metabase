@@ -616,9 +616,6 @@
    "dashboard-tab"     {:db-model :model/DashboardTab       :alias :dashboard-tab}
    "dimension"         {:db-model :model/Dimension          :alias :dimension}
    "permissions-group" {:db-model :model/PermissionsGroup   :alias :permissions-group}
-   "pulse"             {:db-model :model/Pulse              :alias :pulse}
-   "pulse-card"        {:db-model :model/PulseCard          :alias :pulse-card}
-   "pulse-channel"     {:db-model :model/PulseChannel       :alias :pulse-channel}
    "timeline"          {:db-model :model/Timeline           :alias :timeline}
    "transform"         {:db-model :model/Transform          :alias :transform}
    "user"              {:db-model :model/User               :alias :user}})

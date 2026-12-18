@@ -23,9 +23,9 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
+   [metabase.notification.broken-subscriptions :as notification.broken-subscriptions]
    [metabase.parameters.params :as params]
    [metabase.parameters.schema :as parameters.schema]
-   [metabase.pulse.broken-subscriptions :as pulse.broken-subscriptions]
    [metabase.queries.core :as queries]
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
@@ -563,7 +563,7 @@
               (events/publish-event! :event/collection-touch {:collection-id (:collection_id updates) :user-id api/*current-user-id*}))
             ;; Handle broken subscriptions, if any, when parameters changed
             (when parameters
-              (reset! archived (pulse.broken-subscriptions/handle-broken-subscriptions!
+              (reset! archived (notification.broken-subscriptions/handle-broken-dashboard-notifications!
                                 id original-params))))))
       (let [dashboard (dashboards.db/dashboard id)]
         (when-let [[current-dashcards current-tabs dashcards new-tabs] @tracked]
@@ -574,7 +574,7 @@
 
 (defn archived-subscriptions
   "The subscriptions archived by the [[update-dashboard!]] call that returned `dashboard`, as
-  [[pulse.broken-subscriptions/handle-broken-subscriptions!]] returns them.
+  [[notification.broken-subscriptions/handle-broken-dashboard-notifications!]] returns them.
   Returns nil when that call archived none, or when `dashboard` didn't come from it."
   [dashboard]
   (::archived-subscriptions (meta dashboard)))

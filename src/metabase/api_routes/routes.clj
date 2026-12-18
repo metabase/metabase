@@ -55,7 +55,6 @@
    [metabase.permissions-rest.api]
    [metabase.premium-features.rest.api]
    [metabase.public-sharing-rest.api]
-   [metabase.pulse.api]
    [metabase.queries-rest.api]
    [metabase.query-processor.api]
    [metabase.request.core :as request]
@@ -206,7 +205,6 @@
 (def ^:private route-map
   {"/action"               (+auth 'metabase.actions-rest.api)
    "/activity"             (+auth 'metabase.activity-feed.api)
-   "/alert"                (+auth metabase.pulse.api/alert-routes)
    "/analytics"            (+auth 'metabase.analytics.api)
    "/analytics-proxy"      (+public-exceptions metabase.analytics.api.proxy/routes)
    "/api-key"              (+auth 'metabase.api-keys.api)
@@ -280,7 +278,6 @@
    "/preview_embed"        (+auth metabase.embedding-rest.api/preview-embedding-routes)
    "/public"               (+public-exceptions (+without-current-user metabase.public-sharing-rest.api/routes))
    "/public-link-refusal"  (+auth metabase.public-sharing-rest.api/refusal-routes)
-   "/pulse"                metabase.pulse.api/pulse-routes
    "/revision"             (+auth 'metabase.revisions.api)
    "/search"               (+auth metabase.search.api/routes)
    "/segment"              (+auth 'metabase.segments.rest.api)

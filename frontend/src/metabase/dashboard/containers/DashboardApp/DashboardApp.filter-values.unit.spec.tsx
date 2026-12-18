@@ -12,11 +12,9 @@ import {
   setupDatabasesEndpoints,
   setupParameterValuesEndpoints,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -453,7 +451,10 @@ describe("DashboardApp > filter values", () => {
     }
 
     it("should clear the static list when the type changes and restore it when the type changes back", async () => {
-      setupSubscriptionsEndpoint([]);
+      setupListDashboardNotificationsEndpoint(
+        { dashboard_id: DASHBOARD_ID },
+        [],
+      );
       // The values of the connected Email column, for the source modal preview
       setupParameterValuesEndpoints({
         values: [["borer-hudson@yahoo.com"]],

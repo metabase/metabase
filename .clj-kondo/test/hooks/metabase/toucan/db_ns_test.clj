@@ -165,7 +165,7 @@
   (testing "a write to the table of a tracked model is reported"
     (are [form] (=? [{:message #"This write skips the model.*"}] (raw-write-findings form))
       '(t2/update! (t2/table-name :model/Card) :id id {:name "x"})
-      '(t2/delete! (t2/table-name :model/PulseChannelRecipient) :pulse_channel_id id)
+      '(t2/delete! (t2/table-name :model/NotificationRecipient) :notification_handler_id id)
       '(t2/insert! :report_card {:name "x"})
       '(t2/insert-returning-pk! (t2/table-name :model/User) user)
       '(t2/query {:update :tenant, :set {:is_active false}})

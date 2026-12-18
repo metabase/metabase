@@ -13,7 +13,7 @@ import { useSelector } from "metabase/redux";
 import { Box, FixedSizeIcon, Group, Stack, Text } from "metabase/ui";
 import { isNotFalsy } from "metabase/utils/types";
 import type {
-  Notification,
+  CardNotification,
   NotificationCardSendCondition,
   NotificationChannel,
   NotificationHandlerEmail,
@@ -26,13 +26,13 @@ import S from "./AlertListItem.module.css";
 import { AlertListItemActionButton } from "./AlertListItemActionButton";
 
 type AlertListItemProps = {
-  alert: Notification;
+  alert: CardNotification;
   canEdit: boolean;
   users: User[] | undefined;
   httpChannelsConfig: NotificationChannel[] | undefined;
-  onEdit: (alert: Notification) => void;
-  onUnsubscribe: (alert: Notification) => void;
-  onDelete: (alert: Notification) => void;
+  onEdit: (alert: CardNotification) => void;
+  onUnsubscribe: (alert: CardNotification) => void;
+  onDelete: (alert: CardNotification) => void;
 };
 
 export const AlertListItem = ({
@@ -166,7 +166,7 @@ const formatEmailHandlerInfo = (
 
   const usersMap = _.indexBy(users, "id");
 
-  const emailRecipients = emailHandler.recipients
+  const emailRecipients = (emailHandler.recipients ?? [])
     .map((recipient) => {
       if (recipient.type === "notification-recipient/raw-value") {
         return recipient.details.value;
@@ -195,7 +195,7 @@ const formatEmailHandlerInfo = (
 };
 
 const formatSlackHandlerInfo = (handler: NotificationHandlerSlack) => {
-  return handler.recipients[0]?.details.value;
+  return handler.recipients?.[0]?.details.value;
 };
 
 const formatHttpHandlersInfo = (

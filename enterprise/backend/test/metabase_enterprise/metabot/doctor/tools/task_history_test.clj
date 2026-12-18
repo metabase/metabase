@@ -11,13 +11,11 @@
    [metabase.notification.core :as notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.send :as pulse.send]
    [metabase.task-history.core :as task-history]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
-   [metabase.util.json :as json]
-   [toucan2.core :as t2]))
+   [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
 
@@ -125,12 +123,9 @@
          (testing "a time that it cannot read gives the form to use"
            (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z: yesterday"
                   (run-tool doctor.task-history/task-history-tool {:since "yesterday"}))))
-         (testing (str "a notification_id with no run_type of a notification is refused, as an alert and a "
-                       "subscription can have the same id")
-           (doseq [args [{:notification_id 42} {:notification_id 42 :run_type "sync"}]]
-             (is (= (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
-                         "have the same id.")
-                    (run-tool doctor.task-history/task-history-tool args))))))))))
+         (testing "a notification_id needs no run_type, as the id of an alert is not the id of a subscription"
+           (is (= ["channel-send" "notification-send"] (tasks {:notification_id 42})))
+           (is (= [] (tasks {:notification_id 42 :run_type "subscription"})))))))))
 
 (deftest task-history-no-match-test
   (testing "when no row matches, it lists the task names"
@@ -324,30 +319,27 @@
 
 (deftest notification-task-history-subscription-with-no-slack-token-test
   (testing (str "with no Slack app token, a dashboard subscription with a table shows success although nothing went out, "
-                "with one notification-send row for each channel, in one run")
+                "with one notification-send row for the send and one channel-send row for each channel, in one run")
     (mt/with-temporary-setting-values [slack-app-token nil]
       (notification.tu/with-notification-testing-setup!
         (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
-          (mt/with-temp [:model/Card          {card-id :id}      {:name          "Plover counts"
-                                                                  :display       :table
-                                                                  :dataset_query (mt/native-query {:query "SELECT 7 AS plovers, 2 AS nests"})}
-                         :model/Dashboard     {dashboard-id :id} {:name "Plover board"}
-                         :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id :card_id card-id}
-                         :model/Pulse         {pulse-id :id}     {:name "Plover report" :dashboard_id dashboard-id}
-                         :model/PulseCard     _                  {:pulse_id          pulse-id
-                                                                  :card_id           card-id
-                                                                  :dashboard_card_id dashcard-id
-                                                                  :position          0}
-                         :model/PulseChannel  _                  {:pulse_id     pulse-id
-                                                                  :channel_type "slack"
-                                                                  :details      {:channel "#plovers"}}
-                         :model/PulseChannel  _                  {:pulse_id     pulse-id
-                                                                  :channel_type "slack"
-                                                                  :details      {:channel "#terns"}}]
-            (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
+          (notification.tu/with-dashboard-notification
+            [notification {:dashboard     {:name "Plover board"}
+                           :card          {:name          "Plover counts"
+                                           :display       :table
+                                           :dataset_query (mt/native-query {:query "SELECT 7 AS plovers, 2 AS nests"})}
+                           :subscriptions [notification.tu/default-cron-subscription]
+                           :handlers      (mapv (fn [channel]
+                                                  {:channel_type :channel/slack
+                                                   :recipients   [{:type    :notification-recipient/raw-value
+                                                                   :details {:value channel}}]})
+                                                ["#plovers" "#terns"])}]
+            ;; not `send-dashboard-notification!`, which replaces the send of each channel
+            (notification.tu/with-javascript-visualization-stub
+              (notification/send-notification! notification :notification/sync? true))
             (let [sends (rows (run-tool doctor.task-history/notification-task-history-tool
-                                        {:run_type "subscription" :notification_id pulse-id}))]
-              (is (= {["channel-send" "success"] 2, ["notification-send" "success"] 2}
+                                        {:run_type "subscription" :notification_id (:id notification)}))]
+              (is (= {["channel-send" "success"] 2, ["notification-send" "success"] 1}
                      (frequencies (map (juxt :task :status) sends))))
               (is (= 1 (count (distinct (map :run_id sends))))))))))))
 

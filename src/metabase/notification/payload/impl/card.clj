@@ -92,6 +92,7 @@
   (when-not skipped?
     (events/publish-event! :event/alert-send
                            {:id      id
+                            :model   :model/Notification
                             :user-id creator_id
                             :object  (m/assoc-some
                                       {:recipients (notification.dashboard/handlers->audit-recipients handlers)

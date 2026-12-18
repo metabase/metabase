@@ -15,6 +15,7 @@ import type {
 import { CHANNEL_VALUES } from "../NotificationsAdminPage/constants";
 import type {
   FilterDraft,
+  NotificationPayloadType,
   NotificationsUrlState,
 } from "../NotificationsAdminPage/types";
 import {
@@ -42,6 +43,7 @@ export const NotificationsFilters = ({ state, onChange }: Props) => {
       creator_active: draft.creator_active,
       last_send_status: draft.last_send_status,
       recipient_email: draft.recipient_email.trim(),
+      payload_type: draft.payload_type,
       page: 0,
     });
   };
@@ -52,6 +54,7 @@ export const NotificationsFilters = ({ state, onChange }: Props) => {
       creator_active: null,
       last_send_status: null,
       recipient_email: "",
+      payload_type: null,
       page: 0,
     });
   };
@@ -80,6 +83,13 @@ export const NotificationsFilters = ({ state, onChange }: Props) => {
     }));
   };
 
+  const togglePayloadType = (payloadType: NotificationPayloadType) => {
+    setDraft((prev) => ({
+      ...prev,
+      payload_type: prev.payload_type === payloadType ? null : payloadType,
+    }));
+  };
+
   return (
     <ListFilterPopover
       hasActiveFilters={hasActiveFilters(state)}
@@ -87,6 +97,21 @@ export const NotificationsFilters = ({ state, onChange }: Props) => {
       onApply={handleApply}
       onClear={handleClear}
     >
+      <FilterSection label={t`Type`}>
+        <FilterPill
+          icon="alert"
+          label={t`Alert`}
+          selected={draft.payload_type === "notification/card"}
+          onClick={() => togglePayloadType("notification/card")}
+        />
+        <FilterPill
+          icon="subscription"
+          label={t`Subscription`}
+          selected={draft.payload_type === "notification/dashboard"}
+          onClick={() => togglePayloadType("notification/dashboard")}
+        />
+      </FilterSection>
+
       <FilterSection label={t`Channel`}>
         {CHANNEL_VALUES.map((channel) => (
           <FilterPill

@@ -1,43 +1,51 @@
-import { type JSX, useCallback } from "react";
+import { type JSX, useState } from "react";
 import { t } from "ttag";
 
 import { ActionButton } from "metabase/common/components/ActionButton";
-import { cleanPulse } from "metabase/pulse";
-import type {
-  Channel,
-  ChannelSpecs,
-  DashboardSubscriptionData,
-} from "metabase-types/api";
+import { useDispatch } from "metabase/redux";
+import { addUndo } from "metabase/redux/undo";
+import type { SendNotificationResponse } from "metabase-types/api";
 
-type SendTestPulseProps<T extends DashboardSubscriptionData> = {
-  channel: Channel;
-  channelSpecs: Partial<ChannelSpecs>;
-  pulse: T;
-  testPulse: (pulse: T) => Promise<unknown>;
+type SendTestPulseProps = {
+  testPulse: () => Promise<SendNotificationResponse | undefined>;
   disabled: boolean;
   normalText: string;
   successText: string;
 };
 
-export function SendTestPulse<T extends DashboardSubscriptionData>({
-  channel,
-  channelSpecs,
-  pulse,
+/**
+ * Sends a subscription once. A send the server skips, like one of empty
+ * results, shows a warning with the reason instead of the success text.
+ */
+export function SendTestPulse({
   testPulse,
   disabled,
   normalText,
   successText,
-}: SendTestPulseProps<T>): JSX.Element {
-  const onTestPulseChannel = useCallback(() => {
-    const channelPulse = { ...pulse, channels: [channel] };
-    const cleanedPulse = cleanPulse(channelPulse, channelSpecs, false);
+}: SendTestPulseProps): JSX.Element {
+  const dispatch = useDispatch();
+  // a new key remounts the button, back to its normal text
+  const [buttonKey, setButtonKey] = useState(0);
 
-    return testPulse(cleanedPulse);
-  }, [pulse, channel, channelSpecs, testPulse]);
+  const handleSend = async () => {
+    const result = await testPulse();
+    if (result?.status === "skipped") {
+      dispatch(
+        addUndo({
+          variant: "warning",
+          message: result.skip_reason
+            ? t`No subscription to send (${result.skip_reason})`
+            : t`No subscription to send.`,
+        }),
+      );
+      setButtonKey((key) => key + 1);
+    }
+  };
 
   return (
     <ActionButton
-      actionFn={onTestPulseChannel}
+      key={buttonKey}
+      actionFn={handleSend}
       disabled={disabled}
       normalText={normalText}
       activeText={t`Sending…`}

@@ -324,10 +324,10 @@
   [id]
   (when-not (int? id)
     (common/throw-teaching-error (message/msg ["Alerts take a numeric id — they have no entity_id."])))
-  (let [notification (mcp.db/notification-by-payload-type id :notification/card)]
+  (let [notification (some-> (mcp.db/notification-by-payload-type id :notification/card) (t2/hydrate :payload))]
     (when-not (and notification (mi/can-read? (t2/hydrate notification :can_read)) (mi/can-write? (t2/hydrate notification :can_write)))
       (common/throw-not-found :alert id))
-    (notification.api/get-notification id)))
+    (notification.api/fetch-notification id)))
 
 (defn- update!
   [id {:keys [condition schedule active] :as args}]

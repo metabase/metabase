@@ -2,7 +2,7 @@ const { H } = cy;
 import { USERS, USER_GROUPS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { COLLECTION_GROUP_ID } from "e2e/support/cypress_sample_instance_data";
-import type { CardId, DashboardId } from "metabase-types/api";
+import type { CardId, DashCardId, DashboardId } from "metabase-types/api";
 
 const { normal, admin, nocollection } = USERS;
 const { ADMIN_GROUP } = USER_GROUPS;
@@ -308,7 +308,8 @@ describe("scenarios > admin > people", () => {
     H.getCurrentUser().then(({ body: { id: user_id } }) => {
       H.createQuestionAndDashboard({
         questionDetails: getQuestionDetails(),
-      }).then(({ body: { card_id, dashboard_id } }) => {
+        dashboardDetails: { name: "Dashboard" },
+      }).then(({ body: { id: dashcard_id, card_id, dashboard_id } }) => {
         if (card_id == null) {
           throw new Error("The dashboard card has no question");
         }
@@ -319,11 +320,8 @@ describe("scenarios > admin > people", () => {
           send_condition: "has_result",
           cron_schedule: "0 0 9 * * ?",
         });
-        // `H.createPulse` types its cards and channels as full objects; the API takes these partial ones.
-        cy.request(
-          "POST",
-          "/api/pulse",
-          getPulseDetails({ card_id, dashboard_id }),
+        H.createDashboardSubscription(
+          getSubscriptionDetails({ card_id, dashboard_id, dashcard_id }),
         );
       });
     });
@@ -556,29 +554,25 @@ function getQuestionDetails() {
   };
 }
 
-function getPulseDetails({
+function getSubscriptionDetails({
   card_id,
   dashboard_id,
+  dashcard_id,
 }: {
   card_id: CardId;
   dashboard_id: DashboardId;
+  dashcard_id: DashCardId;
 }) {
   return {
-    name: "Dashboard",
     dashboard_id,
-    cards: [
+    dashcards: [
       {
-        id: card_id,
+        card_id,
+        dashboard_card_id: dashcard_id,
         include_csv: false,
         include_xls: false,
       },
     ],
-    channels: [
-      {
-        enabled: true,
-        channel_type: "slack",
-        schedule_type: "hourly",
-      },
-    ],
+    handler: { channel_type: "channel/slack" as const, recipients: [] },
   };
 }

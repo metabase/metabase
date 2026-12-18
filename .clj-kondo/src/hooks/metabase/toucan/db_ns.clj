@@ -172,15 +172,13 @@
    :model/NativeQuerySnippet         :native_query_snippet
    :model/Notification               :notification
    :model/NotificationCard           :notification_card
+   :model/NotificationDashboard      :notification_dashboard
+   :model/NotificationDashboardCard  :notification_dashboard_card
    :model/NotificationHandler        :notification_handler
    :model/NotificationRecipient      :notification_recipient
    :model/NotificationSubscription   :notification_subscription
    :model/PermissionsGroup           :permissions_group
    :model/PermissionsGroupMembership :permissions_group_membership
-   :model/Pulse                      :pulse
-   :model/PulseCard                  :pulse_card
-   :model/PulseChannel               :pulse_channel
-   :model/PulseChannelRecipient      :pulse_channel_recipient
    :model/Table                      :metabase_table
    :model/Tenant                     :tenant
    :model/User                       :core_user})

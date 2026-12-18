@@ -4,7 +4,6 @@ import { indexBy } from "underscore";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import type { ENTERPRISE_PLUGIN_NAME } from "__support__/enterprise-typed";
 import {
-  setupAlertsEndpoints,
   setupBookmarksEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
@@ -17,8 +16,8 @@ import {
   setupDatabasesEndpoints,
   setupLastDownloadFormatEndpoints,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { createMockDashboardState } from "__support__/state";
 import { screen } from "__support__/ui";
 import { SdkInternalNavigationProvider } from "embedding-sdk-bundle/components/private/SdkInternalNavigation/SdkInternalNavigationProvider";
@@ -200,8 +199,6 @@ export const setupSdkDashboard = async ({
     tableDashcard,
     tableCardQueryResponse,
   );
-
-  setupAlertsEndpoints(tableCard, []);
 
   setupNotificationChannelsEndpoints({
     email: { configured: isEmailConfigured },

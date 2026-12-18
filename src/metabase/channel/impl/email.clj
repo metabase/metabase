@@ -88,18 +88,6 @@
                            :email                   non-user-email
                            :notification-handler-id notification-handler-id})))
 
-(defn- pulse-unsubscribe-url-for-non-user
-  "Given a `dashboard-subscription-id` and a `non-user-email`, returns a URL that can be used to unsubscribe from a
-  pulse for a non-logged in user. If `dashboard-subscription-id` is `nil`, returns `nil`, since
-  there is nothing to unsubscribe from."
-  [dashboard-subscription-id non-user-email]
-  (when dashboard-subscription-id
-    (str (urls/unsubscribe-url)
-         "?"
-         (codec/form-encode {:hash     (messages/generate-pulse-unsubscribe-hash dashboard-subscription-id non-user-email)
-                             :email    non-user-email
-                             :pulse-id dashboard-subscription-id}))))
-
 (defn- render-part
   [timezone part options]
   (case (:type part)
@@ -292,8 +280,9 @@
       nil)))
 
 (mu/defmethod channel/render-notification [:channel/email :notification/dashboard] :- [:sequential EmailMessage]
-  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_only include_pdf subject attachment_dir]}]
-  (let [{:keys [dashboard_parts
+  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients details attachment_dir]}]
+  (let [{:keys [attachment_only include_pdf subject]} details
+        {:keys [dashboard_parts
                 dashboard_subscription
                 parameters
                 top_level_parameters
@@ -354,12 +343,18 @@
                                                     :dashboard_content  dashboard-content
                                                     :icon_cid           (:content-id icon-attachment)
                                                     :dashboard_has_tabs (some-> dashboard :tabs seq)
-                                                    :management_text    (if (nil? non-user-email)
-                                                                          "Manage your subscriptions"
-                                                                          "Unsubscribe")
-                                                    :management_url     (if (nil? non-user-email)
-                                                                          (urls/notification-management-url)
-                                                                          (pulse-unsubscribe-url-for-non-user (:id dashboard_subscription) non-user-email))
+                                                    ;; links only for a saved notification: an unsaved send's recipients may name
+                                                    ;; another notification's handler
+                                                    :management_text    (when (:id dashboard_subscription)
+                                                                          (if (nil? non-user-email)
+                                                                            "Manage your subscriptions"
+                                                                            "Unsubscribe"))
+                                                    :management_url     (when (:id dashboard_subscription)
+                                                                          (if (nil? non-user-email)
+                                                                            (urls/notification-management-url)
+                                                                            (when-let [handler-id (:notification_handler_id
+                                                                                                   (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
+                                                                              (notification-unsubscribe-url-for-non-user handler-id non-user-email))))
                                                     :filters            (when-not attachment_only
                                                                           (some-> (seq top_level_parameters)
                                                                                   (render.util/render-parameters)))})

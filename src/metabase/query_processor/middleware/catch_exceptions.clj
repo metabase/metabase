@@ -150,7 +150,7 @@
 
 (mu/defn- query-execution-info :- :map
   [query-execution :- ::query-execution-info]
-  (dissoc query-execution :result_rows :hash :executor_id :dashboard_id :pulse_id :native :start_time_millis))
+  (dissoc query-execution :result_rows :hash :executor_id :dashboard_id :native :start_time_millis))
 
 (def ^:private ExtraInfo
   [:map {:closed true}

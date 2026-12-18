@@ -264,17 +264,6 @@ window.SAMPLE_CONTEXTS = {
     ],
   },
 
-  warn_deprecate_pulse: {
-    emailType: "notification",
-    logoHeader: true,
-    userName: "Meredith Palmer",
-    instanceURL: "http://localhost:3000",
-    pulses: [
-      { name: "Weekly Sales Pulse", url: "http://localhost:3000/pulse/23" },
-      { name: "Support Ticket Volume", url: "http://localhost:3000/pulse/31" },
-    ],
-  },
-
   // ---- Comments & collaboration ----
 
   comment_created: {
