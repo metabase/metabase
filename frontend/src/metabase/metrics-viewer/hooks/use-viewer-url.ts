@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import { t } from "ttag";
 
 import { useToast } from "metabase/common/hooks";
@@ -30,6 +30,12 @@ export interface LoadSourcesRequest {
   measureIds: MeasureId[];
 }
 
+/**
+ * DSN-785 prototype: a viewer inside a side panel, next to the page's own one,
+ * keeps its state to itself instead of syncing it with the URL.
+ */
+export const DetachedViewerContext = createContext(false);
+
 export function useViewerUrl(
   state: MetricsViewerPageState,
   initialize: (state: MetricsViewerPageState) => void,
@@ -44,9 +50,14 @@ export function useViewerUrl(
   const navigate = useNavigate();
   const [sendToast] = useToast();
   const lastHashRef = useRef<string | null>(null);
+  const isDetached = useContext(DetachedViewerContext);
 
   // sync URL to state
   useEffect(() => {
+    if (isDetached) {
+      setInitialLoadComplete(true);
+      return;
+    }
     try {
       let hash = location.hash.slice(1);
       let serializedState: SerializedMetricsViewerPageState;
@@ -148,6 +159,7 @@ export function useViewerUrl(
       });
     }
   }, [
+    isDetached,
     location,
     initialize,
     onLoadSources,
@@ -158,6 +170,9 @@ export function useViewerUrl(
 
   // sync state to URL
   useEffect(() => {
+    if (isDetached) {
+      return;
+    }
     // don't update URL until state is fully resolved
     // definitions are loaded and there are no outstanding SerializedDefinitionInfos
     const definitionValues = Object.values(state.definitions);
@@ -184,12 +199,22 @@ export function useViewerUrl(
     const hash = encodeState(serializedState);
     if (hash !== undefined && hash !== lastHashRef.current) {
       lastHashRef.current = hash;
-      const url = Urls.metricsViewer(hash);
+      // DSN-785 prototype (branch never merges): embedded under /prototypes
+      // or in a metric's Definition or V7 Overview (Data Studio or main app), keep the state on the
+      // current page instead of jumping to /explore.
+      const isPrototype =
+        window.location.pathname.startsWith("/prototypes") ||
+        /^(\/data-studio\/library\/metrics\/(new|[^/]+\/query)|\/metric\/[^/]+(\/query)?\/?$)/.test(
+          window.location.pathname,
+        );
+      const url = isPrototype
+        ? `${window.location.pathname}${window.location.search}#${hash}`
+        : Urls.metricsViewer(hash);
       if (!window.location.hash) {
         navigate(url, { replace: true });
       } else {
         navigate(url);
       }
     }
-  }, [state, navigate]);
+  }, [isDetached, state, navigate]);
 }

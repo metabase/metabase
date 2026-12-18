@@ -18,13 +18,17 @@ interface CardSourceSubSectionProps {
   card: Card;
   urls: CardSourceUrls;
   mt?: StackProps["mt"];
+  /** Prototype: a metric over measures of several tables lists them all. */
+  tableNames?: string[];
 }
 
 export function CardSourceSubSection({
   card,
   urls,
   mt,
+  tableNames,
 }: CardSourceSubSectionProps) {
+  const hasManyTables = tableNames != null && tableNames.length > 1;
   const { data: database } = useGetDatabaseQuery(
     { id: card.database_id! },
     { skip: !card.database_id },
@@ -59,7 +63,10 @@ export function CardSourceSubSection({
             )}
           </MetadataRow>
         )}
-        {table && (
+        {hasManyTables && (
+          <MetadataRow icon="table">{tableNames.join(", ")}</MetadataRow>
+        )}
+        {table && !hasManyTables && (
           <MetadataRow icon="table">
             {tableUrl ? (
               <MetadataRowLink to={tableUrl}>

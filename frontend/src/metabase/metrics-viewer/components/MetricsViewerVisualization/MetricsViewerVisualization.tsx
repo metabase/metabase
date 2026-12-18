@@ -16,6 +16,7 @@ import { getGridColumns } from "metabase/metrics-viewer/utils/grid-columns";
 import { Center, Flex, SimpleGrid, Stack, useElementSize } from "metabase/ui";
 import Visualization from "metabase/visualizations/components/Visualization";
 import type { OnBrush } from "metabase/visualizations/types";
+import type { VisualizationGridSize } from "metabase/viz-core";
 import { datasetContainsNoResults } from "metabase-lib/v1/queries/utils/dataset";
 import type { CardId } from "metabase-types/api";
 
@@ -24,11 +25,13 @@ import { useMetricsViewerContext } from "../../context";
 import S from "./MetricsViewerVisualization.module.css";
 
 type MetricsViewerVisualizationProps = {
+  gridSize?: VisualizationGridSize;
   onBrush?: OnBrush;
   chartColumnLabelsByEntityIndex?: Map<number, DimensionPillBarItem>;
 };
 
 export function MetricsViewerVisualization({
+  gridSize,
   onBrush,
   chartColumnLabelsByEntityIndex,
 }: MetricsViewerVisualizationProps) {
@@ -127,6 +130,7 @@ export function MetricsViewerVisualization({
             >
               <DebouncedFrame className={S.chartWrapper}>
                 <Visualization
+                  gridSize={gridSize}
                   className={S.chart}
                   rawSeries={[series]}
                   isQueryBuilder={false}
@@ -148,6 +152,7 @@ export function MetricsViewerVisualization({
       ) : (
         <DebouncedFrame className={S.chartWrapper}>
           <Visualization
+            gridSize={gridSize}
             className={S.chart}
             rawSeries={rawSeries}
             isQueryBuilder={false}

@@ -1,4 +1,7 @@
+import { useContext } from "react";
+
 import { useMetricsViewerContext } from "metabase/metrics-viewer/context";
+import { DetachedViewerContext } from "metabase/metrics-viewer/hooks/use-viewer-url";
 import { Box } from "metabase/ui";
 import type { DimensionMetadata, MetricDefinition } from "metabase-lib/metric";
 
@@ -20,8 +23,10 @@ export function MetricControls({
   canToggleColumnLabels,
 }: MetricControlsProps) {
   const { activeDimensionBreakout } = useMetricsViewerContext();
+  // Prototype: the side panel's chart (detached viewer) has no axis controls.
+  const isDetached = useContext(DetachedViewerContext);
 
-  if (!activeDimensionBreakout) {
+  if (!activeDimensionBreakout || isDetached) {
     return null;
   }
 

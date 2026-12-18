@@ -35,6 +35,9 @@ interface NotebookCellItemProps {
   rightContainerStyle?: React.CSSProperties;
   children?: React.ReactNode;
   onClick?: React.MouseEventHandler;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  role?: string;
+  tabIndex?: number;
   "data-testid"?: string;
   ref?: React.Ref<HTMLDivElement>;
   className?: string;
@@ -131,8 +134,22 @@ interface NotebookCellAddProps extends NotebookCellItemProps {
 
 export const NotebookCellAdd = forwardRef<HTMLDivElement, NotebookCellAddProps>(
   function NotebookCellAdd({ initialAddText, ...props }, ref) {
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.currentTarget.click();
+      }
+    };
+
     return (
-      <NotebookCellItem {...props} inactive={!!initialAddText} ref={ref}>
+      <NotebookCellItem
+        role="button"
+        tabIndex={props.disabled ? -1 : 0}
+        onKeyDown={handleKeyDown}
+        {...props}
+        inactive={!!initialAddText}
+        ref={ref}
+      >
         {initialAddText || <Icon name="add" className={CS.textWhite} />}
       </NotebookCellItem>
     );

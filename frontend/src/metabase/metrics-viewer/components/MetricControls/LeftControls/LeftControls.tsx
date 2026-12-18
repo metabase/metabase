@@ -2,6 +2,7 @@ import cx from "classnames";
 import { useCallback } from "react";
 import { t } from "ttag";
 
+import { useIsV7 } from "metabase/common/metrics/definition-prototype";
 import { trackStackedSeriesEnabled } from "metabase/metrics-viewer/analytics";
 import { useMetricsViewerContext } from "metabase/metrics-viewer/context";
 import type { MetricsViewerDisplayType } from "metabase/metrics-viewer/types";
@@ -46,7 +47,10 @@ export function LeftControls({ showStackSeries }: LeftControlsProps) {
     [updateActiveDimensionBreakout],
   );
 
-  if (!dimensionBreakout || dimensionBreakout.type === "scalar") {
+  // Prototype (V7): no chart type picker.
+  const isV7 = useIsV7();
+
+  if (!dimensionBreakout || dimensionBreakout.type === "scalar" || isV7) {
     return null;
   }
 
