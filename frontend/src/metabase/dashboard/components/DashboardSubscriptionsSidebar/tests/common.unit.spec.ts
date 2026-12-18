@@ -1111,6 +1111,29 @@ describe("DashboardSubscriptionsSidebar", () => {
       });
     });
 
+    it("should warn, and not say the email was sent, when the server skips a test send", async () => {
+      setup({ sendResponse: { status: "skipped", skip_reason: "No results" } });
+
+      await userEvent.click(await screen.findByText("Email it"));
+      await userEvent.click(
+        await screen.findByPlaceholderText(
+          "Enter user names or email addresses",
+        ),
+      );
+      await userEvent.click(
+        await screen.findByText(`${user.first_name} ${user.last_name}`),
+      );
+      await userEvent.click(await screen.findByText("Send email now"));
+
+      expect(
+        await screen.findByText("No subscription to send (No results)"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Email sent")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Send email now" }),
+      ).toBeInTheDocument();
+    });
+
     it("should not enable 'Done' without a recipient, and keep 'Send email now' enabled when the frequency change clears the time (metabase#17657)", async () => {
       setup();
 

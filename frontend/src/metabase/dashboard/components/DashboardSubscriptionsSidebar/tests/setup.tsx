@@ -14,6 +14,7 @@ import { createMockDashboardState, createMockState } from "__support__/state";
 import type { Screen } from "__support__/ui";
 import { renderWithProviders, screen, within } from "__support__/ui";
 import { getNextId } from "__support__/utils";
+import { UndoListing } from "metabase/common/components/UndoListing";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { isEmbeddingSdk as mockIsEmbeddingSdk } from "metabase/embedding-sdk/config";
 import type { SelectedTabId } from "metabase/redux/store";
@@ -24,6 +25,7 @@ import type {
   DashboardCard,
   DashboardNotification,
   DashboardTab,
+  SendNotificationResponse,
   TokenFeatures,
   User,
   UserListResult,
@@ -146,6 +148,7 @@ type SetupOpts = {
   };
   notificationListDelay?: number;
   recipients?: UserListResult[];
+  sendResponse?: SendNotificationResponse;
 };
 
 export function setup({
@@ -164,6 +167,7 @@ export function setup({
   currentUser,
   notificationListDelay = 0,
   recipients = [user],
+  sendResponse,
 }: SetupOpts = {}) {
   const dashboard = createMockDashboard({
     dashcards,
@@ -250,7 +254,7 @@ export function setup({
     return notification;
   });
 
-  setupSendUnsavedNotificationEndpoint();
+  setupSendUnsavedNotificationEndpoint(sendResponse);
 
   const features = createMockTokenFeatures(tokenFeatures);
   const storeSettings = mockSettings({ "token-features": features });
@@ -264,6 +268,7 @@ export function setup({
   renderWithProviders(
     <MockDashboardContext dashboard={dashboard} setSharing={setSharing}>
       <DashboardSubscriptionsSidebar />
+      <UndoListing />
     </MockDashboardContext>,
     {
       storeInitialState: createMockState({

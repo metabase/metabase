@@ -44,6 +44,7 @@ import {
   DataPermissionValue,
   type NotificationDashboardHandlerEmail,
   type ScheduleSettings,
+  type SendNotificationResponse,
   type SubscriptionSupportingCard,
   type User,
 } from "metabase-types/api";
@@ -72,7 +73,7 @@ interface AddEditEmailSidebarProps {
   onHandlerChange: (handler: NotificationDashboardHandlerEmail) => void;
   onRecipientsChange: (recipients: RecipientPickerValue[]) => void;
   onScheduleChange: (schedule: ScheduleSettings) => void;
-  testPulse: () => Promise<unknown>;
+  testPulse: () => Promise<SendNotificationResponse | undefined>;
   toggleSkipIfEmpty: () => void;
   setNotification: (notification: DashboardNotificationDraft) => void;
   handleArchive: () => void;

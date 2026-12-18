@@ -51,6 +51,7 @@ import type {
   NotificationDashboardHandlerEmail,
   NotificationHandlerSlack,
   ScheduleSettings,
+  SendNotificationResponse,
   SubscriptionSupportingCard,
   UpdateDashboardNotificationRequest,
   User,
@@ -156,7 +157,9 @@ interface DashboardSubscriptionsSidebarInnerProps {
       | CreateDashboardNotificationRequest
       | UpdateDashboardNotificationRequest,
   ) => Promise<unknown>;
-  testPulse: (request: CreateDashboardNotificationRequest) => Promise<unknown>;
+  testPulse: (
+    request: CreateDashboardNotificationRequest,
+  ) => Promise<{ payload: SendNotificationResponse }>;
   updateEditingPulse: (pulse: DashboardSubscriptionDraft) => void;
   cancelEditingPulse: () => void;
   notifications?: DashboardNotification[];
@@ -409,8 +412,10 @@ function DashboardSubscriptionsSidebarInner({
     (handler: DashboardNotificationHandler) => {
       const p = pulseRef.current;
       return p != null
-        ? testPulseFn(getTestSendRequest(p, handler, dashboardCards))
-        : Promise.resolve();
+        ? testPulseFn(getTestSendRequest(p, handler, dashboardCards)).then(
+            ({ payload }) => payload,
+          )
+        : Promise.resolve(undefined);
     },
     [testPulseFn, dashboardCards],
   );
@@ -637,7 +642,9 @@ interface AddEditEmailSidebarWithHooksProps {
     ) => DashboardNotificationHandler,
   ) => void;
   onScheduleChange: (schedule: ScheduleSettings) => void;
-  testPulse: (handler: DashboardNotificationHandler) => Promise<unknown>;
+  testPulse: (
+    handler: DashboardNotificationHandler,
+  ) => Promise<SendNotificationResponse | undefined>;
   toggleSkipIfEmpty: () => void;
   setNotification: (notification: DashboardNotificationDraft) => void;
   users: User[];
