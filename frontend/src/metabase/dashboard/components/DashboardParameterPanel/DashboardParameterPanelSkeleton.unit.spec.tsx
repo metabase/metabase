@@ -1,49 +1,31 @@
-import {
-  createMockDashboardState,
-  createMockStoreDashboard,
-} from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import {
-  createMockDashboardCard,
-  createMockParameter,
-} from "metabase-types/api/mocks";
+import type { DashboardSketch } from "metabase/dashboard/dashboard-sketch";
 
 import { DashboardParameterPanelSkeleton } from "./DashboardParameterPanelSkeleton";
 
-const PARAMETERS = [
-  createMockParameter({ id: "a", slug: "a" }),
-  createMockParameter({ id: "b", slug: "b" }),
-  createMockParameter({ id: "c", slug: "c" }),
-];
+const SKETCH: DashboardSketch = {
+  title: "Xxxxx",
+  isFixedWidth: true,
+  hasLastEditInfo: true,
+  tabs: [],
+  parameters: [
+    { id: "a", slug: "a", name: "Xxxx" },
+    { id: "b", slug: "b", name: "Xxxxxxx" },
+  ],
+  cards: [],
+};
 
-// Parameter "c" sits inline on this card rather than in the header.
-const DASHCARD = createMockDashboardCard({ id: 10, inline_parameters: ["c"] });
+type SetupOpts = {
+  sketch?: DashboardSketch | null;
+  hideParameters?: string;
+};
 
-function setup({
-  isCached = true,
-  hideParameters,
-}: { isCached?: boolean; hideParameters?: string } = {}) {
+function setup({ sketch = SKETCH, hideParameters }: SetupOpts = {}) {
   renderWithProviders(
     <DashboardParameterPanelSkeleton
-      dashboardId={1}
+      sketch={sketch}
       hideParameters={hideParameters}
     />,
-    {
-      storeInitialState: {
-        dashboard: createMockDashboardState({
-          dashboards: isCached
-            ? {
-                1: createMockStoreDashboard({
-                  id: 1,
-                  parameters: PARAMETERS,
-                  dashcards: [DASHCARD.id],
-                }),
-              }
-            : {},
-          dashcards: { [DASHCARD.id]: DASHCARD },
-        }),
-      },
-    },
   );
 }
 
@@ -51,7 +33,7 @@ const getPlaceholders = () =>
   screen.getByTestId("dashboard-parameters-skeleton-filters").children;
 
 describe("DashboardParameterPanelSkeleton", () => {
-  it("draws one placeholder per header filter, leaving out inline ones", () => {
+  it("draws one placeholder per header filter", () => {
     setup();
 
     expect(getPlaceholders()).toHaveLength(2);
@@ -63,8 +45,16 @@ describe("DashboardParameterPanelSkeleton", () => {
     expect(getPlaceholders()).toHaveLength(1);
   });
 
-  it("draws nothing on a fresh page load", () => {
-    setup({ isCached: false });
+  it("draws nothing when every filter is hidden", () => {
+    setup({ hideParameters: "a,b" });
+
+    expect(
+      screen.queryByTestId("dashboard-parameters-skeleton"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("draws nothing when the layout isn't known", () => {
+    setup({ sketch: null });
 
     expect(
       screen.queryByTestId("dashboard-parameters-skeleton"),

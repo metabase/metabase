@@ -33,19 +33,32 @@ const MIN_BONE_SIZE = 1;
 const MEDIA_SELECTOR =
   "canvas, iframe, img, input, meter, picture, progress, select, svg, textarea, video";
 
-const BORDER_SIDES = ["Top", "Right", "Bottom", "Left"] as const;
+const BORDER_SIDES = ["top", "right", "bottom", "left"] as const;
 
-const isTransparent = (color: string) =>
-  color === "transparent" || /[,/]\s*0\)$/.test(color);
+/** Whether a computed color, like `rgba(0, 0, 255, 0)`, has no alpha. */
+function isTransparent(color: string): boolean {
+  if (color === "transparent") {
+    return true;
+  }
+  const channels = color.match(/\(([^)]*)\)/)?.[1].split(/[\s,/]+/) ?? [];
+
+  return channels.length === 4 && parseFloat(channels[3]) === 0;
+}
 
 /** Whether the element paints a background, a full border or a shadow. */
 function hasSurface(style: CSSStyleDeclaration): boolean {
-  const hasBorder = BORDER_SIDES.every(
-    (side) =>
-      style[`border${side}Style`] !== "none" &&
-      parseFloat(style[`border${side}Width`]) > 0 &&
-      !isTransparent(style[`border${side}Color`]),
-  );
+  const hasBorder = BORDER_SIDES.every((side) => {
+    const borderStyle = style.getPropertyValue(`border-${side}-style`);
+    const width = style.getPropertyValue(`border-${side}-width`);
+    const color = style.getPropertyValue(`border-${side}-color`);
+
+    return (
+      borderStyle !== "" &&
+      borderStyle !== "none" &&
+      parseFloat(width) > 0 &&
+      !isTransparent(color)
+    );
+  });
 
   return (
     hasBorder ||
