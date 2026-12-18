@@ -17,12 +17,14 @@
    [metabase.sync.sync :as sync.sync]
    [metabase.test :as mt]
    [metabase.test.data :as data]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
    [toucan2.core :as t2])
   (:import
    (com.mchange.v2.resourcepool CannotAcquireResourceException)
    (java.net ConnectException)
+   (java.nio.channels ClosedByInterruptException)
    (java.sql SQLException SQLTimeoutException)))
 
 (set! *warn-on-reflection* true)
@@ -490,6 +492,100 @@
                      :fingerprint_version sync.interface/*latest-fingerprint-version*}
                     (t2/select-one [:model/Field :fingerprint :fingerprint_version] :id (u/the-id gone-fd))))))))))
 
+(defn- interrupt-and-throw!
+  "Set the interrupt flag of this thread, as an interrupt that reaches a JDBC driver does, and throw an ordinary query
+  error with no interrupt in its chain."
+  []
+  (.interrupt (Thread/currentThread))
+  (throw (SQLException. "the statement was closed")))
+
+(deftest ^:mb/driver-tests fingerprint-sample-vm-error-or-interrupt-stops-the-pass-test
+  (mt/test-driver :h2
+    (doseq [[description throw! stops?]
+            [["an OutOfMemoryError"                   #(throw (OutOfMemoryError. "out of memory"))  true]
+             ["a StackOverflowError"                  #(throw (StackOverflowError.))                true]
+             ["an interrupt"                          #(throw (InterruptedException. "interrupted")) true]
+             ["a wrapped interrupt"                   #(throw (ex-info "wrapped" {} (InterruptedException. "interrupted"))) true]
+             ["a channel closed by an interrupt"      #(throw (SQLException. "closed" (ClosedByInterruptException.))) true]
+             ["an error on an interrupted thread"     interrupt-and-throw!                          true]
+             ["an AssertionError"                     #(throw (AssertionError. "a bug in the driver")) false]
+             ["an ordinary query error"               #(throw (SQLException. "table does not exist")) false]]]
+      (testing (str "sampling a Table fails with " description)
+        (mt/with-temp [:model/Database db        {:engine :h2}
+                       :model/Table    before    {:db_id (u/the-id db) :name "A_BEFORE"}
+                       :model/Table    failing   {:db_id (u/the-id db) :name "B_FAILING"}
+                       :model/Table    after     {:db_id (u/the-id db) :name "C_AFTER"}
+                       :model/Field    before-f  {:table_id (u/the-id before) :base_type :type/Text :fingerprint_version 0}
+                       :model/Field    _         {:table_id (u/the-id failing) :base_type :type/Text :fingerprint_version 0}
+                       :model/Field    after-f   {:table_id (u/the-id after) :base_type :type/Text :fingerprint_version 0}]
+          (let [sampled (atom [])
+                thrown  (try
+                          (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                                      (fn [database table fields]
+                                                        (swap! sampled conj (:name table))
+                                                        (if (= (u/the-id table) (u/the-id failing))
+                                                          (throw!)
+                                                          (stub-sample-fingerprints database table fields)))]
+                            (fingerprint-db! (driver.u/lib-database (u/the-id db)))
+                            nil)
+                          (catch Throwable e e)
+                          (finally (Thread/interrupted)))]
+            (testing "the Tables before it are saved"
+              (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (u/the-id before-f)))))
+            (if stops?
+              (do
+                (testing "the pass throws it"
+                  (is (some? thrown)))
+                (testing "no Table after the failing one is sampled"
+                  (is (= ["A_BEFORE" "B_FAILING"] @sampled)))
+                (testing "the Fields of the failing Table are left for the next sync"
+                  (is (= 0 (t2/select-one-fn :fingerprint_version :model/Field :table_id (u/the-id failing))))))
+              (testing "the pass goes on"
+                (is (nil? thrown))
+                (is (= ["A_BEFORE" "B_FAILING" "C_AFTER"] @sampled))
+                (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (u/the-id after-f))))))))))))
+
+(deftest ^:mb/driver-tests fingerprinter-out-of-memory-stops-the-pass-test
+  (mt/test-driver :h2
+    (testing "an OutOfMemoryError that a fingerprinter caught for one Field stops the pass and saves nothing for that Table"
+      (mt/with-temp [:model/Database db        {:engine :h2}
+                     :model/Table    failing   {:db_id (u/the-id db) :name "A_FAILING"}
+                     :model/Table    after     {:db_id (u/the-id db) :name "B_AFTER"}
+                     :model/Field    ok-f      {:table_id (u/the-id failing) :name "OK" :base_type :type/Text :fingerprint_version 0}
+                     :model/Field    oom-f     {:table_id (u/the-id failing) :name "OOM" :base_type :type/Text :fingerprint_version 0}
+                     :model/Field    _         {:table_id (u/the-id after) :base_type :type/Text :fingerprint_version 0}]
+        (let [oom     (OutOfMemoryError. "out of memory")
+              sampled (atom [])]
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/read-sample
+                                      (fn [_database table fields _rff _opts]
+                                        (swap! sampled conj (:name table))
+                                        {:method :first-rows
+                                         :result (mapv #(if (= (u/the-id %) (u/the-id oom-f)) oom stub-fingerprint)
+                                                       fields)})]
+            (is (= oom (try (fingerprint-db! (driver.u/lib-database (u/the-id db)))
+                            (catch Throwable e e)))))
+          (is (= ["A_FAILING"] @sampled))
+          (is (= [0 0] (t2/select-fn-vec :fingerprint_version :model/Field
+                                         :id [:in [(u/the-id ok-f) (u/the-id oom-f)]]))))))))
+
+(deftest ^:mb/driver-tests fingerprint-save-error-of-one-table-is-thrown-test
+  (mt/test-driver :h2
+    (testing "an Error of saving the fingerprints of a group of one Table is thrown, and leaves its Fields for the next sync"
+      (mt/with-temp [:model/Database db    {:engine :h2}
+                     :model/Table    table {:db_id (u/the-id db) :name "T1"}
+                     :model/Field    field {:table_id (u/the-id table) :base_type :type/Text :fingerprint_version 0}]
+        (let [oom   (OutOfMemoryError. "out of memory")
+              saves (atom 0)
+              save! (dynamic-redefs/original-fn #'sync.fingerprint/save-fingerprints!)]
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints stub-sample-fingerprints
+                                      sync.fingerprint/save-fingerprints!  (fn [rows fields]
+                                                                             (when (= 1 (swap! saves inc))
+                                                                               (throw oom))
+                                                                             (save! rows fields))]
+            (is (= oom (try (fingerprint-db! (driver.u/lib-database (u/the-id db)))
+                            (catch Throwable e e)))))
+          (is (= 0 (t2/select-one-fn :fingerprint_version :model/Field :id (u/the-id field)))))))))
+
 (deftest ^:mb/driver-tests fingerprint-save-error-is-not-retried-per-table-test
   (mt/test-driver :h2
     (testing "an Error of saving the fingerprints of all Tables is thrown without saving those of each Table"
@@ -787,15 +883,17 @@
 
 (deftest catalog-error-leaves-fields-for-the-next-pass-test
   (mt/test-driver :h2
-    (doseq [[description throwable] [["an Error" (AssertionError. "a bug in the driver")]
-                                     ["an interrupt" (InterruptedException. "interrupted")]]]
+    (doseq [[description throwable stops?] [["an Error" (AssertionError. "a bug in the driver") false]
+                                            ["an interrupt" (InterruptedException. "interrupted") true]]]
       (testing (str description " in the catalog call leaves the table's Fields for the next pass to fingerprint")
         (mt/with-temp-copy-of-db
           (t2/update! :model/Database :id (mt/id) {:engine ::catalog})
           (t2/update! :model/Field {:table_id (mt/id :venues)}
                       {:fingerprint nil :fingerprint_version 0 :last_analyzed nil})
           (reset! catalog-answer (fn [_fields] (throw throwable)))
-          (fingerprint-pass!)
+          (if stops?
+            (is (= throwable (try (fingerprint-pass!) (catch Throwable e e))))
+            (fingerprint-pass!))
           (reset! catalog-answer (answer-for #{"NAME"} name-answer))
           (fingerprint-pass!)
           (is (= 9999 (get-in (t2/select-one-fn :fingerprint :model/Field :id (mt/id :venues :name))
