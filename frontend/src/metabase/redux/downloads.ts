@@ -30,6 +30,7 @@ import { getCardKey } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type {
   CardDisplayType,
+  CardId,
   DashCardId,
   Dashboard,
   DashboardId,
@@ -55,6 +56,8 @@ export interface DownloadQueryResultsOpts {
   documentId?: number;
   params?: Record<string, unknown>;
   visualizationSettings?: VisualizationSettings;
+  /** The saved question that an ad-hoc `question` is an unsaved edit of. */
+  editedQuestionId?: CardId;
 }
 
 interface DownloadQueryResultsParams {
@@ -449,9 +452,14 @@ const getAdHocQuestionParams = (
   display: CardDisplayType,
   visualizationSettings: VisualizationSettings | undefined,
   exportParams: ExportParams,
+  editedQuestionId: CardId | undefined,
 ): DownloadQueryResultsParams => ({
   method: "POST",
   url: `/api/dataset/${type}`,
+  params:
+    editedQuestionId != null
+      ? new URLSearchParams({ "question-id": String(editedQuestionId) })
+      : undefined,
   body: {
     query: _.omit(result?.json_query ?? {}, "constraints"),
     display,
@@ -474,6 +482,7 @@ export const getDatasetParams = ({
   params = {},
   result,
   visualizationSettings,
+  editedQuestionId,
 }: DownloadQueryResultsOpts): DownloadQueryResultsParams => {
   const cardId = question.id();
 
@@ -569,6 +578,7 @@ export const getDatasetParams = ({
       question.display(),
       visualizationSettings,
       exportParams,
+      editedQuestionId,
     );
   }
 

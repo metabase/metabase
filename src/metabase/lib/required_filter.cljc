@@ -2,10 +2,14 @@
   "A Table's required filter and default segment: finding a query whose first stage has no filter on the required field,
   and adding the defaults to a new query."
   (:require
+   #?@(:clj  ([java-time.api :as t]
+              [metabase.util.date-2 :as u.date])
+       :cljs ([metabase.util.time :as u.time]))
    [metabase.lib.fe-util :as lib.fe-util]
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.remove-replace :as lib.remove-replace]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -53,6 +57,57 @@
     (when-let [field (required-field query table)]
       (when-not (perf/some #(refers-to-field? % field) (lib.filter/filters query 0))
         {:table table, :field field}))))
+
+(mu/defn required-filter-clause? :- :boolean
+  "Whether `filter-clause`, a filter of stage `stage-number` of `query`, is the required filter: `query` has no
+  violation, and removing the clause gives one."
+  [query         :- ::lib.schema/query
+   stage-number  :- :int
+   filter-clause :- ::lib.schema.expression/boolean]
+  (boolean
+   (and (zero? (lib.util/canonical-stage-index query stage-number))
+        ;; Only a clause on the required field can be the one that satisfies the rule, and a query that has one has no
+        ;; violation. Checking that first keeps the removal below off every other clause, and off every query on a
+        ;; Table with no rule.
+        (some->> (starting-table query) (required-field query) (refers-to-field? filter-clause))
+        (required-filter-violation (lib.remove-replace/remove-clause query stage-number filter-clause)))))
+
+#?(:clj
+   (defn- ->instant
+     "`timestamp`, an ISO-8601 string or a `java.time` value, as an `Instant`. A value with no offset is read as UTC."
+     ^java.time.Instant [timestamp]
+     (let [timestamp (cond-> timestamp (string? timestamp) (u.date/parse "UTC"))]
+       (if (instance? java.time.LocalDateTime timestamp)
+         (.toInstant ^java.time.LocalDateTime timestamp java.time.ZoneOffset/UTC)
+         (t/instant timestamp)))))
+
+(defn- before?
+  "Whether `a` is before `b`, two ISO-8601 timestamps, or on the JVM also `java.time` values. A timestamp with no offset
+  is read as UTC."
+  [a b]
+  #?(:clj  (.isBefore (->instant a) (->instant b))
+     :cljs (.isBefore ^js (u.time/coerce-to-timestamp a) (u.time/coerce-to-timestamp b))))
+
+(defn pre-existing-for-table?
+  "Whether a saved question is pre-existing for `table`, the Lib metadata of a Table: its stored query's first stage
+  reads from `table` (`stored-source-table-id`), and it was created at `created-at`, before the Table's
+  `:required-filter-set-at`."
+  [{set-at :required-filter-set-at, table-id :id} created-at stored-source-table-id]
+  (boolean
+   (and set-at
+        created-at
+        (before? created-at set-at)
+        (= table-id stored-source-table-id))))
+
+(mu/defn pre-existing-question? :- :boolean
+  "Whether a saved question created at `created-at`, with the stored query `stored-query`, is pre-existing for the
+  Table that the first stage of `query`, an edit of the question, reads from. See [[pre-existing-for-table?]]."
+  [query        :- ::lib.schema/query
+   created-at   :- [:maybe :string]
+   stored-query :- ::lib.schema/query]
+  (boolean
+   (when-let [table (starting-table query)]
+     (pre-existing-for-table? table created-at (lib.util/source-table-id stored-query)))))
 
 (mu/defn required-filter-violation-error
   "A 400 that names the Table of `violation`, and names its field in the message and ex-data only when

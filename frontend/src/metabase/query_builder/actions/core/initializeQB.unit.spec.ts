@@ -13,6 +13,10 @@ import { createMockEntitiesState } from "__support__/store";
 import { cardApi, databaseApi, snippetApi } from "metabase/api";
 import * as rtkEndpointUtils from "metabase/api/utils/run-rtk-endpoint";
 import * as CardLib from "metabase/common/utils/card";
+import {
+  DEFAULT_SEGMENT_ID,
+  createRequiredFilterDatabase,
+} from "metabase/querying/required-filter/test-utils";
 import * as questionActions from "metabase/questions/actions";
 import { setErrorPage } from "metabase/redux/app";
 import * as sharedQB from "metabase/redux/query-builder";
@@ -27,6 +31,7 @@ import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type {
   Card,
+  Database,
   DatabaseId,
   Segment,
   TableId,
@@ -63,6 +68,7 @@ type BaseSetupOpts = {
   hasDataPermissions?: boolean;
   pendingMetabotCard?: PendingMetabotCard | null;
   isSegmentLoaded?: boolean;
+  database?: Database;
 };
 
 const SEGMENT = createMockSegment();
@@ -74,13 +80,14 @@ async function baseSetup({
   hasDataPermissions = true,
   pendingMetabotCard = null,
   isSegmentLoaded = true,
+  database = createSampleDatabase(),
 }: BaseSetupOpts) {
   jest.useFakeTimers();
   const createState = (segments: Segment[]) =>
     createMockState({
       qb: createMockQueryBuilderState({ pendingMetabotCard }),
       entities: createMockEntitiesState({
-        databases: hasDataPermissions ? [createSampleDatabase()] : [],
+        databases: hasDataPermissions ? [database] : [],
         segments,
       }),
       currentUser:
@@ -1182,6 +1189,47 @@ describe("QB Actions > initializeQB", () => {
     it("does not lock question display", async () => {
       const { result } = await setupOrdersTable();
       expect(result.card.displayIsLocked).toBeFalsy();
+    });
+
+    describe("on a Table with a required filter", () => {
+      const getFilterNames = (query: Lib.Query) =>
+        Lib.filters(query, 0).map(
+          (filter) => Lib.displayInfo(query, 0, filter).displayName,
+        );
+
+      it("starts with the default segment and the default filter, and runs", async () => {
+        const runQuestionQuerySpy = jest.spyOn(querying, "runQuestionQuery");
+        const { query } = await setupOrdersTable({
+          database: createRequiredFilterDatabase(),
+        });
+        expect(getFilterNames(query)).toEqual([
+          "Big orders",
+          "Created At is in the previous 30 days",
+        ]);
+        expect(runQuestionQuerySpy).toHaveBeenCalledTimes(1);
+      });
+
+      it("adds the default segment once when the URL names it", async () => {
+        const { query } = await setupOrdersTable({
+          database: createRequiredFilterDatabase(),
+          segment: DEFAULT_SEGMENT_ID,
+        });
+        expect(getFilterNames(query)).toEqual([
+          "Big orders",
+          "Created At is in the previous 30 days",
+        ]);
+      });
+
+      it("does not run when the rule has no default value", async () => {
+        const runQuestionQuerySpy = jest.spyOn(querying, "runQuestionQuery");
+        const { query } = await setupOrdersTable({
+          database: createRequiredFilterDatabase({
+            required_filter_default: null,
+          }),
+        });
+        expect(getFilterNames(query)).toEqual(["Big orders"]);
+        expect(runQuestionQuerySpy).not.toHaveBeenCalled();
+      });
     });
 
     it("does not show qbnewb modal", async () => {

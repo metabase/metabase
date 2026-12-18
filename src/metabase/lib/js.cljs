@@ -1262,6 +1262,43 @@
            :offsetUnit  (some-> offset-unit name)
            :options     (cljs-map->js-obj options)})))
 
+(defn- required-filter-violation->js
+  [{:keys [table field]}]
+  #js {:table table, :column field})
+
+(defn ^:export apply-new-query-defaults
+  "Adds the default segment and the required filter to a new query that starts from a Table. Returns
+  `{query, needsValue}`; `needsValue` is the violation, `{table, column}`, when the rule has no default value."
+  [a-query]
+  (let [{defaulted :query, :keys [needs-value]} (lib.core/apply-new-query-defaults a-query)]
+    #js {:query      defaulted
+         :needsValue (some-> needs-value required-filter-violation->js)}))
+
+(defn ^:export apply-required-filter-default
+  "Adds the required filter with its default value to a query that starts from a Table. Returns `{query, needsValue}`
+  as [[apply-new-query-defaults]] does, and adds no default segment."
+  [a-query]
+  (let [{defaulted :query, :keys [needs-value]} (lib.core/apply-required-filter-default a-query)]
+    #js {:query      defaulted
+         :needsValue (some-> needs-value required-filter-violation->js)}))
+
+(defn ^:export required-filter-violation
+  "Returns `{table, column}` when `a-query` starts from a Table whose required filter is in effect and has no
+  first-stage filter on the required field, or `null`."
+  [a-query]
+  (some-> (lib.core/required-filter-violation a-query) required-filter-violation->js))
+
+(defn ^:export required-filter-clause?
+  "Whether `a-filter-clause` is the required filter of `a-query`. See [[lib.core/required-filter-clause?]]."
+  [a-query stage-number a-filter-clause]
+  (lib.core/required-filter-clause? a-query stage-number a-filter-clause))
+
+(defn ^:export pre-existing-question?
+  "Whether a saved question created at `created-at`, with the stored query `stored-query`, is exempt from the required
+  filter of the Table that `a-query` starts from. See [[lib.core/pre-existing-question?]]."
+  [a-query created-at stored-query]
+  (lib.core/pre-existing-question? a-query created-at stored-query))
+
 (defn ^:export exclude-date-filter-clause
   "Creates an exclude date filter clause based on FE-friendly filter parts. It should be possible to destructure each
    created expression with [[exclude-date-filter-parts]]."

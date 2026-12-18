@@ -20,9 +20,11 @@ import {
   within,
 } from "__support__/ui";
 import { Api } from "metabase/api";
+import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
-import type { RowValues } from "metabase-types/api";
+import type { RowValues, Table } from "metabase-types/api";
 import {
   createMockColumn,
   createMockDatabase,
@@ -221,17 +223,22 @@ function setup({
   isTableEditingEnabled = true,
   isTableWritable = true,
   initialRoute = EDIT_PATH,
+  tableOpts,
+  hasFieldsInStore = true,
 }: {
   isAdmin?: boolean;
   isTableEditingEnabled?: boolean;
   isTableWritable?: boolean;
   initialRoute?: string;
+  tableOpts?: Partial<Table>;
+  /** False starts with the Table in the store but not its fields, as when the Table loads before them. */
+  hasFieldsInStore?: boolean;
 } = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 1000 });
   // Edit mode builds its filter and sort URLs from `window.location`.
   window.history.pushState({}, "", EDIT_PATH);
 
-  const table = { ...TABLE, is_writable: isTableWritable };
+  const table = { ...TABLE, is_writable: isTableWritable, ...tableOpts };
   const database = createMockDatabase({
     id: DB_ID,
     name: "Writable DB",
@@ -266,7 +273,13 @@ function setup({
       initialRoute,
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: isAdmin }),
-        entities: createMockEntitiesState({ databases: [database] }),
+        entities: createMockEntitiesState({
+          databases: [
+            hasFieldsInStore
+              ? database
+              : { ...database, tables: [{ ...table, fields: undefined }] },
+          ],
+        }),
       }),
     },
   );
@@ -691,6 +704,80 @@ describe("EditTableDataContainer", () => {
           screen.queryByTestId("filters-visibility-control"),
         ).not.toBeInTheDocument(),
       );
+    });
+  });
+
+  describe("on a Table with a required filter", () => {
+    const UPDATED_AT_ID = checkNotNull(
+      COLUMNS.find(({ name }) => name === "updated_at"),
+    ).id;
+    const RULE = createRequiredFilterRule({
+      tableId: TABLE_ID,
+      fieldId: UPDATED_AT_ID,
+    });
+
+    it("adds the default filter, which can't be removed", async () => {
+      await setupGrid({ tableOpts: RULE });
+
+      const query = JSON.parse(
+        String(fetchMock.callHistory.lastCall("dataset")?.options.body),
+      );
+      expect(query.stages[0].filters).toEqual([
+        [
+          "time-interval",
+          expect.anything(),
+          ["field", expect.anything(), UPDATED_AT_ID],
+          -30,
+          "day",
+        ],
+      ]);
+      const filtersPanel = screen.getByTestId("qb-filters-panel");
+      expect(
+        within(filtersPanel).getByText("Updated At is in the previous 30 days"),
+      ).toBeInTheDocument();
+      expect(
+        within(filtersPanel).queryByRole("button", { name: "Remove" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("sends one query, with the default filter, once the Table's fields have loaded", async () => {
+      const tableMetadata = defer<Table>();
+      const table = { ...TABLE, ...RULE };
+      fetchMock.get(`path:/api/table/${TABLE_ID}`, {
+        ...table,
+        fields: undefined,
+      });
+      fetchMock.get(
+        `path:/api/table/${TABLE_ID}/query_metadata`,
+        () => tableMetadata.promise,
+      );
+      setup({ tableOpts: RULE, hasFieldsInStore: false });
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.called(`path:/api/table/${TABLE_ID}`),
+        ).toBe(true),
+      );
+      expect(fetchMock.callHistory.calls("dataset")).toHaveLength(0);
+
+      tableMetadata.resolve(table);
+
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls("dataset")).toHaveLength(1),
+      );
+      const query = JSON.parse(
+        String(fetchMock.callHistory.lastCall("dataset")?.options.body),
+      );
+      expect(query.stages[0].filters).toHaveLength(1);
+    });
+
+    it("shows that the table needs a filter and sends no query when the rule has no default value", async () => {
+      setup({ tableOpts: { ...RULE, required_filter_default: null } });
+
+      expect(
+        await screen.findByText("This table needs a filter"),
+      ).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("dataset")).toHaveLength(0);
     });
   });
 

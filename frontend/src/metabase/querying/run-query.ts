@@ -7,6 +7,7 @@ import type Question from "metabase-lib/v1/Question";
 import { normalizeParameters } from "metabase-lib/v1/parameters/utils/parameter-values";
 import { getPivotOptions } from "metabase-lib/v1/queries/utils/pivot-options";
 import type {
+  CardId,
   CardQueryRequest,
   DashboardCardQueryRequest,
   Dataset,
@@ -31,6 +32,8 @@ type RunQuestionQueryOptions = {
   ignoreCache?: boolean;
   // Ability to override or add extra query params to the request, used by Embedding SDK
   queryParamsOverride?: Record<string, unknown>;
+  /** The saved question that `question` is an unsaved edit of. */
+  editedQuestionId?: CardId;
 };
 
 type SavedCardQueryOptions = {
@@ -88,7 +91,7 @@ let adhocDatasetQueryCounter = 0;
 export function runAdhocDatasetQuery(
   dispatch: Dispatch,
   question: Question,
-  body: JsonQuery & { ignore_cache?: boolean },
+  body: JsonQuery & { ignore_cache?: boolean; question_id?: CardId },
   signal?: AbortSignal,
 ): Promise<Dataset> {
   const isPivot = shouldUsePivotEndpoint(question);
@@ -179,6 +182,7 @@ export async function runQuestionQuery(
     token,
     ignoreCache = false,
     queryParamsOverride = {},
+    editedQuestionId,
   }: RunQuestionQueryOptions,
 ): Promise<[Dataset]> {
   fetchGoalSourceResults(
@@ -214,7 +218,11 @@ export async function runQuestionQuery(
       runAdhocDatasetQuery(
         dispatch,
         question,
-        { ...question.datasetQuery(), parameters },
+        {
+          ...question.datasetQuery(),
+          parameters,
+          question_id: editedQuestionId,
+        },
         signal,
       ),
     ),

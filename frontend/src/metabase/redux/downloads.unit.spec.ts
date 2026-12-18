@@ -180,6 +180,23 @@ describe("getDatasetParams - ad-hoc question", () => {
     expect(downloadParams.url).toBe("/api/dataset/csv");
     expect(downloadParams.body).toMatchObject({ display: "object" });
   });
+
+  it("sends the edited question as question-id, and nothing for a new question", () => {
+    const question = new Question(
+      createMockCard({ id: undefined }),
+      createMockMetadata(),
+    );
+    const getParams = (editedQuestionId?: number) =>
+      getDatasetParams({
+        type: "csv",
+        question,
+        result: createMockDataset(),
+        editedQuestionId,
+      }).params;
+
+    expect(new URLSearchParams(getParams(12)).get("question-id")).toBe("12");
+    expect(getParams()).toBeUndefined();
+  });
 });
 
 describe("readDownloadBlob", () => {

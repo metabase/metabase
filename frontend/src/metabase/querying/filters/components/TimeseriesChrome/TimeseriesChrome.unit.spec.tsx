@@ -1,6 +1,11 @@
 import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen } from "__support__/ui";
+import {
+  type RequiredFilterState,
+  getRequiredFilterState,
+} from "metabase/querying/required-filter";
+import { createNewRequiredFilterQuestion } from "metabase/querying/required-filter/test-utils";
 import * as Lib from "metabase-lib";
 import {
   DEFAULT_TEST_QUERY,
@@ -20,14 +25,15 @@ import { TimeseriesChrome } from "./TimeseriesChrome";
 
 interface SetupOpts {
   query?: Lib.Query;
+  question?: Question;
+  requiredFilter?: RequiredFilterState;
 }
 
 function setup({
   query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+  question = new Question(createMockCard(), SAMPLE_METADATA).setQuery(query),
+  requiredFilter,
 }: SetupOpts = {}) {
-  const question = new Question(createMockCard(), SAMPLE_METADATA).setQuery(
-    query,
-  );
   const stageIndex = -1;
   const updateQuestion = jest.fn();
 
@@ -39,11 +45,48 @@ function setup({
     );
   };
 
+  const getNextFilterNames = () => {
+    const nextQuestion = updateQuestion.mock.calls[0][0];
+    const nextQuery = nextQuestion.query();
+    return Lib.filters(nextQuery, stageIndex).map(
+      (filter) => Lib.displayInfo(nextQuery, stageIndex, filter).displayName,
+    );
+  };
+
   renderWithProviders(
-    <TimeseriesChrome question={question} updateQuestion={updateQuestion} />,
+    <TimeseriesChrome
+      question={question}
+      updateQuestion={updateQuestion}
+      requiredFilter={requiredFilter}
+    />,
   );
 
-  return { getNextBreakouts };
+  return { updateQuestion, getNextBreakouts, getNextFilterNames };
+}
+
+/** A new question on Orders with its required filter, counted by Created At: Month. */
+function createRequiredFilterTimeseriesQuestion() {
+  const { question } = createNewRequiredFilterQuestion();
+  const query = Lib.aggregateByCount(question.query(), 0);
+  const createdAt = Lib.breakoutableColumns(query, 0).find(
+    (column) => Lib.displayInfo(query, 0, column).name === "CREATED_AT",
+  );
+  if (createdAt == null) {
+    throw new Error("Created At is not breakoutable");
+  }
+  const month = Lib.availableTemporalBuckets(query, 0, createdAt).find(
+    (bucket) => Lib.displayInfo(query, 0, bucket).shortName === "month",
+  );
+  return question.setQuery(
+    Lib.breakout(query, 0, Lib.withTemporalBucket(createdAt, month ?? null)),
+  );
+}
+
+async function clearDateFilter(from: string) {
+  await userEvent.click(screen.getByTestId("timeseries-filter-button"));
+  await userEvent.click(await screen.findByDisplayValue(from));
+  await userEvent.click(screen.getByRole("option", { name: "All time" }));
+  await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 }
 
 describe("TimeseriesChrome", () => {
@@ -185,5 +228,26 @@ describe("TimeseriesChrome", () => {
       { displayName: "Created At: Quarter" },
       { displayName: "Created At: Year" },
     ]);
+  });
+  it("should not remove the required filter when All time is picked", async () => {
+    const question = createRequiredFilterTimeseriesQuestion();
+    const { updateQuestion } = setup({
+      question,
+      requiredFilter: getRequiredFilterState(question, null),
+    });
+
+    await clearDateFilter("Previous");
+
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should remove the date filter when All time is picked where the rule is not applied", async () => {
+    const { getNextFilterNames } = setup({
+      question: createRequiredFilterTimeseriesQuestion(),
+    });
+
+    await clearDateFilter("Previous");
+
+    expect(getNextFilterNames()).toEqual(["Big orders"]);
   });
 });

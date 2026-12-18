@@ -5,7 +5,7 @@ import { useEffectOnce } from "react-use";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import { useDispatch } from "metabase/redux";
 import type Question from "metabase-lib/v1/Question";
-import type { Dataset, RawSeries } from "metabase-types/api";
+import type { CardId, Dataset, RawSeries } from "metabase-types/api";
 
 export type QuestionResultLoaderChildrenProps = {
   results: Dataset[] | null;
@@ -21,6 +21,7 @@ type QuestionResultLoaderProps = {
   question: Question | null | undefined;
   onLoad?: (results: Dataset[]) => void;
   keepPreviousWhileLoading?: boolean;
+  editedQuestionId?: CardId;
   children: (state: QuestionResultLoaderChildrenProps) => ReactNode;
 };
 
@@ -46,6 +47,7 @@ export function QuestionResultLoader({
   question,
   onLoad,
   keepPreviousWhileLoading = false,
+  editedQuestionId,
   children,
 }: QuestionResultLoaderProps) {
   const dispatch = useDispatch();
@@ -79,6 +81,7 @@ export function QuestionResultLoader({
         const queryResults = await runQuestionQuery(questionToLoad, {
           dispatch,
           signal: cancelControllerRef.current.signal,
+          editedQuestionId,
         });
 
         setLoading(false);
@@ -92,7 +95,7 @@ export function QuestionResultLoader({
         setError(err);
       }
     },
-    [dispatch],
+    [dispatch, editedQuestionId],
   );
 
   // A function to pass to the child to allow the component to call `loadResult` again
