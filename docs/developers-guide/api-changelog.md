@@ -39,9 +39,13 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/collection/:id/items` and `GET /api/collection/root/items` no longer accept `pulse` in `models`, and
   return `400 Bad Request` for it. Their results no longer include pulses.
 - Notifications returned by `GET /api/notification`, `GET /api/notification/:id`, `POST /api/notification` and
-  `PUT /api/notification/:id` have two booleans: `caller_is_recipient`, whether the caller is a user recipient, and
-  `has_other_recipients`, whether any recipient (a user, a group, an email address or a Slack channel) is not the
-  caller. Both count the recipients hidden from the caller.
+  `PUT /api/notification/:id` have three booleans:
+  - `caller_is_recipient`, whether the caller is a user recipient;
+  - `has_other_recipients`, whether any other recipient exists: another user, a group, an email address or a Slack
+    channel. A group that contains the caller and an email address equal to the caller's count as other recipients.
+    Both flags count the recipients hidden from the caller, and only the recipients of active handlers;
+  - `can_write`, whether the caller may update the notification with `PUT /api/notification/:id`, archiving it
+    included.
 - Notification handlers in the request bodies and responses of `/api/notification` have an optional `details` object,
   or `null`, of options that depend on the handler's channel. Other keys are ignored, and an update replaces it whole.
 - `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and `GET /api/notification`
@@ -79,7 +83,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   They leave out user recipients outside the caller's tenant (internal users see only internal users), all user
   recipients but the caller for a sandboxed or impersonated caller, and, for a sandboxed, impersonated or tenant
   caller, the group recipients of groups it is not in.
-  A `PUT` keeps the recipients hidden from the caller.
+  A `PUT` keeps the recipients hidden from the caller. The `recipient_id` and `creator_or_recipient_id` filters of
+  `GET /api/notification` follow the same rule: for a user hidden from the caller they match nothing.
 - In `GET /api/notification` and `GET /api/notification/:id`, the `payload` of a dashboard notification has
   `dashboard`, with the `id`, `name` and `archived` of its dashboard, for every caller who can read the notification.
 
