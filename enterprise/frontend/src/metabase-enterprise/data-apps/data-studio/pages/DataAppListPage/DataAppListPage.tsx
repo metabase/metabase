@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { SkeletonSwap } from "metabase/common/components/Skeletons";
+import {
+  LoadingSkeleton,
+  MeasuredSkeleton,
+  SkeletonSwap,
+  useRememberedEmptiness,
+} from "metabase/common/components/Skeletons";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
@@ -24,6 +29,13 @@ import { DataAppTable } from "./DataAppTable";
 export function DataAppListPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const { data: apps = [], isLoading, error } = useListDataAppsQuery();
+  const { wasEmpty, rememberEmptiness } = useRememberedEmptiness();
+
+  useEffect(() => {
+    if (!isLoading && !error) {
+      rememberEmptiness(apps.length === 0);
+    }
+  }, [isLoading, error, apps.length, rememberEmptiness]);
 
   if (error) {
     return <LoadingAndErrorWrapper loading={false} error={error} />;
@@ -49,14 +61,22 @@ export function DataAppListPage() {
       <SkeletonSwap
         loading={isLoading}
         skeleton={
-          <Stack style={{ overflow: "hidden" }}>
-            {searchInput}
-            <Flex direction="column" flex={1} mih={0}>
-              <Card withBorder p={0}>
-                <TreeTableSkeleton columnWidths={[0.3, 0.3, 0.15, 0.2, 0.05]} />
-              </Card>
-            </Flex>
-          </Stack>
+          wasEmpty ? (
+            <MeasuredSkeleton>
+              <DataAppGuideCard />
+            </MeasuredSkeleton>
+          ) : (
+            <LoadingSkeleton style={{ overflow: "hidden" }}>
+              {searchInput}
+              <Flex direction="column" flex={1} mih={0}>
+                <Card withBorder p={0}>
+                  <TreeTableSkeleton
+                    columnWidths={[0.3, 0.3, 0.15, 0.2, 0.05]}
+                  />
+                </Card>
+              </Flex>
+            </LoadingSkeleton>
+          )
         }
       >
         {apps.length === 0 ? (
