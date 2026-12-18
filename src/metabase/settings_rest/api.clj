@@ -3,6 +3,7 @@
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.channel.settings :as channel.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
@@ -64,7 +65,9 @@
    request]
   (api/check-no-dropped-entries (:body request) settings)
   (with-setting-access-control
-    (setting/set-many! (update-keys settings #(keyword (u/->kebab-case-en %)))))
+    (let [changes (update-keys settings #(keyword (u/->kebab-case-en %)))]
+      (channel.settings/check-smtp-settings changes)
+      (setting/set-many! changes)))
   (add-settings-last-updated-cookie api/generic-204-no-content))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -92,5 +95,6 @@
    _query-params
    {:keys [value]} :- [:map {:closed true} [:value SettingValue]]]
   (with-setting-access-control
+    (channel.settings/check-smtp-settings {key value})
     (setting/set! key value))
   (add-settings-last-updated-cookie api/generic-204-no-content))

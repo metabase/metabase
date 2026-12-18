@@ -9,6 +9,7 @@
    [metabase-enterprise.serialization.v2.models :as serdes.models]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.transient-error :as transient-error]
+   [metabase.channel.settings :as channel.settings]
    [metabase.models.interface :as mi]
    [metabase.models.serialization :as serdes]
    [metabase.search.core :as search]
@@ -143,6 +144,13 @@
     (let [model (t2.model/resolve-model (symbol model-name))]
       (serdes/has-entity-id? model))))
 
+(def ^:private skipped-settings
+  "Settings an import never sets. A real export never contains the SMTP settings, and setting the server from an
+  archive would send the stored password to it."
+  (into #{}
+        (mapcat keys)
+        [channel.settings/smtp-setting-keys channel.settings/smtp-override-setting-keys]))
+
 (defn- load-one!
   "Loads a single entity, specified by its `:serdes/meta` abstract path, into the appdb, doing some bookkeeping to
   avoid cycles.
@@ -225,8 +233,11 @@
               (fn []
                 (try
                   (binding [mi/*deserializing?* true]
-                    (t2/with-transaction [_tx]
-                      (serdes/load-one! ingested local-or-nil)))
+                    (if (and (= "Setting" (:model (peek (:serdes/meta ingested))))
+                             (skipped-settings (u/->kebab-case-en (keyword (:key ingested)))))
+                      (log/warnf "Skipping Setting %s: an import does not set it" (:key ingested))
+                      (t2/with-transaction [_tx]
+                        (serdes/load-one! ingested local-or-nil))))
                   (catch Throwable e
                     (serdes/reset-import-cache!)
                     (throw e)))))
