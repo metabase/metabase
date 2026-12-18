@@ -481,6 +481,120 @@ describe("Visualizations > PivotTable > Visualization", () => {
     },
   );
 
+  it("keeps a usable multi-column pivoted area and unclipped inner scrollbar when main horizontal overflow is active (metabase#88841)", async () => {
+    const scrollBarSize = 15;
+    jest.spyOn(domUtils, "getScrollBarSize").mockReturnValue(scrollBarSize);
+
+    // 12 row columns (24 + 12 * 80 = 984px) overflow even a 1000px container,
+    // triggering main horizontal scrolling with less than one column left for body.
+    const extraRowColumns = Array.from({ length: 12 }, (_, idx) =>
+      createMockColumn({
+        name: `ROW_COL_${idx}`,
+        display_name: `Row Column ${idx}`,
+        base_type: "type/Text",
+        effective_type: "type/Text",
+        source: "breakout",
+        field_ref: ["field", 1000 + idx, null],
+      }),
+    );
+
+    const data = createMockPivotData({
+      breakouts: [...extraRowColumns, createdAtColumn],
+      aggregations: [countColumn],
+      rows: months
+        .slice(0, 6)
+        .map((month, index) => [
+          ...extraRowColumns.map((_, i) => `val-${i}`),
+          month,
+          index + 1,
+        ]),
+      pivot_rows: extraRowColumns.map((_, i) => i),
+      pivot_cols: [extraRowColumns.length],
+    });
+
+    renderWithProviders(
+      <Visualization
+        isDashboard={false}
+        rawSeries={[
+          {
+            card: createMockCard({
+              display: "pivot",
+              visualization_settings: {
+                "pivot_table.column_split": {
+                  rows: extraRowColumns.map((col) => col.name),
+                  columns: ["CREATED_AT"],
+                  values: ["count"],
+                },
+              },
+            }),
+            data: createMockDatasetData(data),
+          },
+        ]}
+      />,
+    );
+
+    const body = await screen.findByLabelText(PIVOT_TABLE_BODY_LABEL);
+    const topHeader = screen.getByLabelText("pivot-table-top-header");
+
+    // The pivoted body area should still reserve MIN_USABLE_BODY_WIDTH (240px),
+    // not collapse to a single 100px column.
+    expect(parseInt(body.style.width, 10)).toBe(240);
+    expect(within(topHeader).getByText("January 2022")).toBeInTheDocument();
+    expect(within(topHeader).getByText("February 2022")).toBeInTheDocument();
+
+    // Body height must reserve space for the outer horizontal scrollbar
+    // (1000px container - 30px top header - 15px outer scrollbar) so the
+    // inner horizontal scrollbar is not clipped.
+    expect(parseInt(body.style.height, 10)).toBe(1000 - 30 - scrollBarSize);
+
+    jest.restoreAllMocks();
+  });
+
+  it("caps overflow body width to full body width when there is only a single value column (metabase#88841)", async () => {
+    const extraRowColumns = Array.from({ length: 12 }, (_, idx) =>
+      createMockColumn({
+        name: `SINGLE_VAL_ROW_${idx}`,
+        display_name: `Single Val Row ${idx}`,
+        base_type: "type/Text",
+        effective_type: "type/Text",
+        source: "breakout",
+        field_ref: ["field", 2000 + idx, null],
+      }),
+    );
+
+    const data = createMockPivotData({
+      breakouts: extraRowColumns,
+      aggregations: [countColumn],
+      rows: [[...extraRowColumns.map((_, i) => `val-${i}`), 42]],
+      pivot_rows: extraRowColumns.map((_, i) => i),
+      pivot_cols: [],
+    });
+
+    renderWithProviders(
+      <Visualization
+        isDashboard={false}
+        rawSeries={[
+          {
+            card: createMockCard({
+              display: "pivot",
+              visualization_settings: {
+                "pivot_table.column_split": {
+                  rows: extraRowColumns.map((col) => col.name),
+                  columns: [],
+                  values: ["count"],
+                },
+              },
+            }),
+            data: createMockDatasetData(data),
+          },
+        ]}
+      />,
+    );
+
+    const body = await screen.findByLabelText(PIVOT_TABLE_BODY_LABEL);
+    expect(parseInt(body.style.width, 10)).toBe(100);
+  });
+
   it("shows an error for the results of a native query", async () => {
     renderWithProviders(
       <Visualization

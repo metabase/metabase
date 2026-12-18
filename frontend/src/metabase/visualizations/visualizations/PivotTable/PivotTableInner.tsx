@@ -52,6 +52,7 @@ import {
   getCellWidthsForSection,
   getLeftHeaderWidths,
   getTopHeaderRowsCount,
+  getWidthForRange,
   leftHeaderCellSizeAndPositionGetter,
   topHeaderCellSizeAndPositionGetter,
 } from "./utils";
@@ -287,12 +288,12 @@ const PivotTableInner = forwardRef<HTMLDivElement, VisualizationProps>(
 
     useEffect(() => {
       const availableBodyWidth = width - leftHeaderWidth;
-      const fullBodyWidth = sumArray(
-        getCellWidthsForSection(
-          valueHeaderWidths,
-          pivoted?.valueIndexes ?? [],
-          0,
-        ),
+      const totalBodyColumnCount =
+        (pivoted?.columnCount ?? 0) * (pivoted?.valueIndexes?.length ?? 0);
+      const fullBodyWidth = getWidthForRange(
+        valueHeaderWidths,
+        0,
+        totalBodyColumnCount,
       );
 
       const minUsableBodyWidth = Math.min(MIN_USABLE_BODY_WIDTH, fullBodyWidth);
@@ -306,6 +307,7 @@ const PivotTableInner = forwardRef<HTMLDivElement, VisualizationProps>(
     }, [
       totalLeftHeaderWidths,
       valueHeaderWidths,
+      pivoted?.columnCount,
       pivoted?.valueIndexes,
       width,
       leftHeaderWidths,
@@ -337,7 +339,13 @@ const PivotTableInner = forwardRef<HTMLDivElement, VisualizationProps>(
     const topHeaderRows = getTopHeaderRowsCount(columnIndexes, valueIndexes);
 
     const topHeaderHeight = topHeaderRows * CELL_HEIGHT;
-    const bodyHeight = height - topHeaderHeight;
+    const outerHorizontalScrollBarSize = shouldOverflow
+      ? getScrollBarSize()
+      : 0;
+    const bodyHeight = Math.max(
+      0,
+      height - topHeaderHeight - outerHorizontalScrollBarSize,
+    );
     const verticalScrollBarSize =
       rowCount * CELL_HEIGHT > bodyHeight ? getScrollBarSize() : 0;
     const topHeaderWidth =
