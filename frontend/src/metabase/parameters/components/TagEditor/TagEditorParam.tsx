@@ -23,8 +23,8 @@ import type {
   Field,
   FieldId,
   Parameter,
+  ParameterValueOrArray,
   ParameterValuesConfig,
-  RowValue,
   TableId,
   TemplateTag,
   TemplateTagId,
@@ -83,7 +83,10 @@ interface OwnProps {
     tag: TemplateTag,
     config: ParameterValuesConfig,
   ) => void;
-  setParameterValue: (tagId: TemplateTagId, value: RowValue) => void;
+  setParameterValue: (
+    tagId: TemplateTagId,
+    value: ParameterValueOrArray | null,
+  ) => void;
   parametersAreUserVisible?: boolean;
 }
 

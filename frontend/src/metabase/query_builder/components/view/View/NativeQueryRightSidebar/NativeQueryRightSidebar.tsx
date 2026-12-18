@@ -11,12 +11,11 @@ import type {
   CollectionId,
   EmbeddingParameterVisibility,
   NativeQuerySnippet,
-  RowValue,
   TemplateTag,
-  TemplateTagId,
 } from "metabase-types/api";
 
 import { setTemplateTagConfig } from "../../../../actions";
+import { setParameterValue } from "../../../../store/actions";
 import { getOriginalQuestion } from "../../../../store/selectors";
 import { QuestionInfoSidebar } from "../../sidebars/QuestionInfoSidebar";
 import { QuestionSettingsSidebar } from "../../sidebars/QuestionSettingsSidebar";
@@ -41,7 +40,6 @@ interface NativeQueryRightSidebarProps {
   isShowingQuestionSettingsSidebar: boolean;
   setQuery: (query: Lib.Query) => void;
   setTemplateTag: (tag: TemplateTag) => void;
-  setParameterValue: (tagId: TemplateTagId, value: RowValue) => void;
   getEmbeddedParameterVisibility: (
     slug: string,
   ) => EmbeddingParameterVisibility;
@@ -86,6 +84,9 @@ export const NativeQueryRightSidebar = (
           originalQuestion={originalQuestion}
           setTemplateTagConfig={(tag, config) =>
             dispatch(setTemplateTagConfig(tag, config))
+          }
+          setParameterValue={(tagId, value) =>
+            dispatch(setParameterValue(tagId, value))
           }
           onClose={toggleTemplateTagsEditor}
         />

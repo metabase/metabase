@@ -1,11 +1,8 @@
 import { useEffect, useRef } from "react";
 import _ from "underscore";
 
-import type {
-  DatasetColumn,
-  DatasetData,
-  VisualizationSettings,
-} from "metabase-types/api";
+import type { OnUpdateVisualizationSettings } from "metabase/visualizations/types";
+import type { DatasetColumn, DatasetData } from "metabase-types/api";
 
 const getColumnNames = (cols: DatasetColumn[]) => cols.map((col) => col.name);
 
@@ -27,9 +24,7 @@ const remapWidthsByName = (
  * navigation, are already aligned and are left alone.
  */
 export function useSyncColumnWidths(
-  onUpdateVisualizationSettings: (
-    settingsUpdate: Partial<VisualizationSettings>,
-  ) => void,
+  onUpdateVisualizationSettings: OnUpdateVisualizationSettings,
   data?: DatasetData,
   columnWidths?: number[],
 ) {
@@ -56,10 +51,14 @@ export function useSyncColumnWidths(
     }
 
     const widths = remapWidthsByName(previousCols, previousWidths, data.cols);
-    onUpdateVisualizationSettings({
-      "table.column_widths": widths.some((width) => width != null)
-        ? widths
-        : undefined,
-    });
+    onUpdateVisualizationSettings(
+      {
+        "table.column_widths": widths.some((width) => width != null)
+          ? widths
+          : undefined,
+      },
+      undefined,
+      { isAutomatic: true },
+    );
   }, [data, columnWidths, onUpdateVisualizationSettings]);
 }
