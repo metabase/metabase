@@ -128,8 +128,8 @@
                          limit))
 
 (mu/defn fingerprint-origins-of-tables :- [:sequential [:map {:closed true}
-                                                         [:table_id           ::lib.schema.id/table]
-                                                         [:fingerprint_origin :string]]]
+                                                        [:table_id           ::lib.schema.id/table]
+                                                        [:fingerprint_origin :string]]]
   "The Table id and the stored `fingerprint_origin` text of each Field of the Tables with `table-ids` that sync
   fingerprints and that has a fingerprint origin. Reads the table, not the model, which does not return the column."
   [table-ids :- ::table-ids]
