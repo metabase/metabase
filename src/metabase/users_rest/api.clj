@@ -24,6 +24,7 @@
    [metabase.sso.core :as sso]
    [metabase.system.core :as system]
    [metabase.tenants.core :as tenants]
+   [metabase.transforms.core :as transforms]
    [metabase.users-rest.db :as users-rest.db]
    [metabase.users.core :as users]
    [metabase.users.models.user :as user]
@@ -186,6 +187,7 @@
   Also takes `group_id`, which filters on group id.
 
   If the user is a sandboxed user, only return themselves regardless of the query parameters."
+  {:paging [:limit :offset]}
   [_route-params
    {:keys [status query group_id include_deactivated tenant_id tenancy is_data_analyst can_access_data_studio] :as params}
    :- [:map {:closed true}
@@ -254,6 +256,7 @@
    - If user-visibility is :all or the user is an admin, include all users.
    - If user-visibility is :group, include only users in the same group (excluding the all users group).
    - If user-visibility is :none or the user is sandboxed, include only themselves."
+  {:paging [:limit :offset]}
   []
   ;; defining these functions so the branching logic below can be as clear as possible
   (letfn [(recipient-tenant-filter [] (cond
@@ -299,6 +302,12 @@
     (update user :permissions assoc
             :can_create_queries        can-create-queries
             :can_create_native_queries can-create-native-queries)))
+
+(defn- add-transforms-permissions
+  "Adds `:can_create_transforms` to the current `user`'s permissions: whether their role and transforms permissions
+  allow creating a transform."
+  [user]
+  (assoc-in user [:permissions :can_create_transforms] (transforms/current-user-can-create-transforms?)))
 
 (defenterprise maybe-add-advanced-permissions
   "If `advanced-permissions` is enabled, add to `user` a permissions map."
@@ -368,7 +377,7 @@
    [:can_access_monitoring     {:optional true} :boolean]
    [:can_access_data_model     {:optional true} :boolean]
    [:can_access_db_details     {:optional true} :boolean]
-   [:can_access_transforms     {:optional true} :boolean]
+   [:can_create_transforms     :boolean]
    [:is_data_analyst           {:optional true} :boolean]
    [:is_group_manager          {:optional true} :boolean]])
 
@@ -422,6 +431,7 @@
       add-has-question-and-dashboard
       add-first-login
       add-query-permissions
+      add-transforms-permissions
       maybe-add-advanced-permissions
       maybe-add-sso-source
       add-custom-homepage-info
@@ -686,12 +696,6 @@
 ;;; |                         Forcing a Password Reset -- POST /api/user/force-password-reset                        |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- sso-user?
-  "Whether `user` signs in through an SSO provider that is still enabled. They get no reset link: it would let them
-  bypass the provider."
-  [{:keys [sso_source]}]
-  (boolean (and sso_source (sso/sso-source-enabled? sso_source))))
-
 (def ^:private max-concurrent-reset-emails
   "How many forced-reset emails may be sent at once, so a burst of resets doesn't open a burst of SMTP connections."
   4)
@@ -753,7 +757,7 @@
         email?            (and send-email? (channel.settings/email-configured?))
         to-email          (filterv #(and email?
                                          (contains? password-user-ids (:id %))
-                                         (not (sso-user? %)))
+                                         (sso/forced-reset-emails-link? (:sso_source %)))
                                    users)]
     (run! record-forced-password-reset! users)
     (doseq [user to-email]

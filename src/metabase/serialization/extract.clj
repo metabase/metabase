@@ -1,14 +1,10 @@
 (ns metabase.serialization.extract
   "Extraction: rows of a store as entities, a batch at a time."
   (:require
-   [metabase.serialization.entity :as serialization.entity]))
+   [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]))
 
 (set! *warn-on-reflection* true)
-
-(defn- extraction-error [model row e]
-  (ex-info (format "Error extracting %s %s" (name model) (:id row))
-           (assoc (ex-data e) :model model :id (:id row))
-           e))
 
 (defn- isolated
   "What `f`, a fn of a batch of `rows` returning one result for each, returns for `rows`, retrying a failed batch one
@@ -18,7 +14,7 @@
     (f rows)
     (catch Exception e
       (if (<= (count rows) 1)
-        (mapv #(extraction-error model % e) rows)
+        (mapv #(serialization.error/extract-error model (:id %) e) rows)
         (into [] (mapcat #(isolated f model [%])) rows)))))
 
 (defn extract-batch
@@ -32,6 +28,6 @@
               (serialization.entity/validate-export model entity)
               entity
               (catch Exception e
-                (extraction-error model row e)))))
+                (serialization.error/extract-error model (:id row) e)))))
         rows
         (isolated #(serialization.entity/serialize-rows model store %) model rows)))

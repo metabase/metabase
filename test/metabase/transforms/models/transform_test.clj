@@ -392,7 +392,7 @@
     (mt/with-temp [:model/Transform    {transform-id :id} {}
                    :model/TransformRun {run-id :id}       {:transform_id        transform-id
                                                            :transform_name      "heartbeat"
-                                                           :transform_entity_id "eid"
+                                                           :transform_entity_id "transformtransformtra"
                                                            :status              "started"
                                                            :is_active           true
                                                            :run_method          "manual"

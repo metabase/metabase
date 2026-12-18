@@ -1,0 +1,18 @@
+card_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+expectations:
+  unexpected: true
+inputs:
+  unexpected: true
+name:
+  unexpected: true
+now:
+  unexpected: true
+serdes/meta:
+- model: CardTest

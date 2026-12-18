@@ -49,6 +49,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
+import { LibrarySwitch } from "./LibrarySwitch";
 import { MainCollectionList } from "./MainCollectionList";
 import { MarkOfficialSwitch } from "./MarkOfficialSwitch";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
@@ -57,6 +58,7 @@ import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
 import { TestConnectionButton } from "./TestConnectionButton";
 import { TokenInput } from "./TokenInput";
+import { TransformsSwitch } from "./TransformsSwitch";
 import { TurnOffButton } from "./TurnOffButton";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
@@ -70,6 +72,7 @@ import {
 const ROOT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   id: "root",
   models: ["collection"],
+  "include-library": true,
 };
 
 const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
@@ -427,10 +430,16 @@ function CollectionsSection({
   tenantCollections,
 }: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const library = regularCollections.find(({ type }) => type === "library");
+  const mainCollections = regularCollections.filter(
+    ({ type }) => type !== "library",
+  );
 
   return (
     <>
-      <MainCollectionList collections={regularCollections} />
+      {library && <LibrarySwitch library={library} />}
+      <TransformsSwitch />
+      <MainCollectionList collections={mainCollections} />
       {isTenantsEnabled && (
         <TenantCollectionList collections={tenantCollections} />
       )}

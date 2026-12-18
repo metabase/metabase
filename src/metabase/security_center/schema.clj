@@ -1,6 +1,7 @@
 (ns metabase.security-center.schema
   "Malli schemas for the Security Center module."
   (:require
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -61,34 +62,44 @@
   the fingerprint of the channel settings it was sent with."
   [:map-of [:enum :email :slack] :string])
 
+(def ^:private properties
+  "The schema of each property of a SecurityAdvisory."
+  {:advisory_id             :string
+   :severity                [:or :keyword :string]
+   :title                   :string
+   :description             :string
+   :advisory_url            :string
+   :remediation             :string
+   :affected_versions       ::affected-versions
+   :matching_query          ::security-advisory.matching-query
+   :published_at            ms/TemporalInstant
+   :fetched_at              ms/TemporalInstant
+   :match_status            [:or :keyword :string]
+   :last_evaluated_at       ms/TemporalInstant
+   :acknowledged_by         :int
+   :acknowledged_at         ms/TemporalInstant
+   :last_notified_at        ms/TemporalInstant
+   :updated_at              ms/TemporalInstant
+   :download_jar_urls       ::download-jar-urls
+   :notification_deliveries ::notification-deliveries
+   :id                      ms/PositiveInt})
+
 (mr/def ::security-advisory
   "A SecurityAdvisory as selected from the app DB: every column of `:security_advisory`."
-  [:merge
-   ::security-advisory.update
-   [:map {:closed true}
-    [:id                ms/PositiveInt]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:advisory_id :severity :title :description :advisory_url :remediation :affected_versions
+               :matching_query :published_at :fetched_at :match_status :last_evaluated_at :acknowledged_by
+               :acknowledged_at :last_notified_at :updated_at :download_jar_urls :notification_deliveries]}))
 
 (mr/def ::security-advisory.update
   "What an update (or insert) of a SecurityAdvisory accepts: every column of `:security_advisory` except `id`, all optional."
-  [:map {:closed true}
-   [:advisory_id       {:optional true} [:maybe :string]]
-   [:severity          {:optional true} [:maybe [:or :keyword :string]]]
-   [:title             {:optional true} [:maybe :string]]
-   [:description       {:optional true} [:maybe :string]]
-   [:advisory_url      {:optional true} [:maybe :string]]
-   [:remediation       {:optional true} [:maybe :string]]
-   [:affected_versions {:optional true} [:maybe ::affected-versions]]
-   [:matching_query    {:optional true} [:maybe ::security-advisory.matching-query]]
-   [:published_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:fetched_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:match_status      {:optional true} [:maybe [:or :keyword :string]]]
-   [:last_evaluated_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:acknowledged_by   {:optional true} [:maybe :int]]
-   [:acknowledged_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:last_notified_at  {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:download_jar_urls {:optional true} [:maybe ::download-jar-urls]]
-   [:notification_deliveries {:optional true} [:maybe ::notification-deliveries]]])
+  (mu/map-of
+   properties
+   {:optional [:advisory_id :severity :title :description :advisory_url :remediation :affected_versions
+               :matching_query :published_at :fetched_at :match_status :last_evaluated_at :acknowledged_by
+               :acknowledged_at :last_notified_at :updated_at :download_jar_urls :notification_deliveries]}))
 
 ;;; Health checks
 
