@@ -349,6 +349,6 @@
         (is (re-find #"(?m)^2026-01-01T00:00:04Z ERROR metabase\.pulse: could not send$" out))))))
 
 (deftest ^:parallel read-task-logs-missing-task-test
-  (is (= (str "There is no task " Integer/MAX_VALUE ". Call database_status for the task ids of the tasks of a "
-              "database.")
+  (is (= (str "There is no task " Integer/MAX_VALUE ". Call database_status, task_history or "
+              "notification_task_history for task ids.")
          (run-task-logs {:task_id Integer/MAX_VALUE}))))
