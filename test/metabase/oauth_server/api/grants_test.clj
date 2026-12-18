@@ -172,7 +172,7 @@
       (testing "but still revokes the tokens written after the first revoke"
         (is (some? (t2/select-one-fn :revoked_at :model/OAuthAccessToken
                                      :token (oidc-util/hash-token access_token)))))
-      (is (= 1 (t2/count :model/OAuthClientEvent :oauth_client_id (:id client) :event_type "revoked"))))))
+      (is (= 1 (t2/count :model/OAuthClientEvent :oauth_client_id (:id client) :event_type "grant_revoked"))))))
 
 (deftest cannot-revoke-another-users-grant-test
   (let [client                               (oauth-server.tu/create-client!)
@@ -182,7 +182,7 @@
       (oauth-server.tu/current-user-with-bearer access_token)
       (is (string? (:access_token (oauth-server.tu/refresh! client refresh_token)))))
     (testing "no revocation was recorded"
-      (is (not (t2/exists? :model/OAuthClientEvent :oauth_client_id (:id client) :event_type "revoked"))))))
+      (is (not (t2/exists? :model/OAuthClientEvent :oauth_client_id (:id client) :event_type "grant_revoked"))))))
 
 (deftest revoke-is-idempotent-test
   (let [client (oauth-server.tu/create-client!)]
@@ -191,7 +191,7 @@
     (is (= {:revoked 0} (revoke! :rasta (:client_id client))))
     (is (= {:revoked 0} (revoke! :rasta (str (random-uuid))))
         "an unknown client revokes nothing")
-    (is (= 1 (t2/count :model/OAuthClientEvent :oauth_client_id (:id client) :event_type "revoked")))))
+    (is (= 1 (t2/count :model/OAuthClientEvent :oauth_client_id (:id client) :event_type "grant_revoked")))))
 
 (defn- connect!
   "Give `user` grants to `n` new clients, each approved and holding an access and a refresh token."
@@ -281,11 +281,11 @@
       (grant! :rasta client)
       (revoke! :rasta (:client_id client))
       (is (=? {:total 1
-               :data  [{:event_type "revoked"
+               :data  [{:event_type "grant_revoked"
                         :client_id  (:client_id client)
                         :user_id    (mt/user->id :rasta)}]}
               (mt/user-http-request :crowberto :get 200 "oauth/authorizations"
-                                    :client-id (:client_id client) :event-type "revoked")))
+                                    :client-id (:client_id client) :event-type "grant_revoked")))
       (testing "and in the audit log"
         (is (=? {:user_id (mt/user->id :rasta), :details {:client-id (:client_id client)}}
                 (mt/latest-audit-log-entry :oauth-grant-revoked)))))))

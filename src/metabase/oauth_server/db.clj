@@ -98,7 +98,7 @@
   [:or [:= :expiry nil] [:> :expiry now]])
 
 (defn- revocations-in-force
-  "The query for the `revoked` OAuthClientEvents of the User `user-id` for the client `client-id` that no later
+  "The query for the `grant_revoked` OAuthClientEvents of the User `user-id` for the client `client-id` that no later
   `approved` event of theirs for the client follows. Each argument is a value or a column of an enclosing statement. The
   User's grant to the client is revoked while this has a row."
   [user-id client-id]
@@ -110,7 +110,7 @@
    :where  [:and
             [:= :revocation.user_id user-id]
             [:= :revoked_client.client_id client-id]
-            [:= :revocation.event_type "revoked"]
+            [:= :revocation.event_type "grant_revoked"]
             [:not [:exists ^:allow-subquery {:select [:approval.id]
                                              :from   [[(t2/table-name :model/OAuthClientEvent) :approval]]
                                              :where  [:and

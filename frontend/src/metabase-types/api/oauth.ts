@@ -4,7 +4,7 @@ export type OAuthClientEventType =
   | "registered"
   | "approved"
   | "denied"
-  | "revoked";
+  | "grant_revoked";
 
 /** One row of the OAuth client audit log. Client columns are `null` once the client is deleted. */
 export interface OAuthAuthorization {
