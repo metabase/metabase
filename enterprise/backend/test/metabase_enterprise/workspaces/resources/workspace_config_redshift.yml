@@ -1,8 +1,6 @@
-# Redshift workspace - 2-slot identifiers (Postgres-family).
+# Redshift workspace.
 #
-# Redshift emits `schema.table` (qualified-name-components is [:schema], inherited
-# from :postgres). Same wire shape as Postgres; the SSL-enabled JDBC connection
-# and port 5439 are the only details that differ from a vanilla Postgres workspace.
+# The same shape as a Postgres workspace. The JDBC connection with SSL and port 5439 are the only details that differ.
 version: 1
 config:
   databases:

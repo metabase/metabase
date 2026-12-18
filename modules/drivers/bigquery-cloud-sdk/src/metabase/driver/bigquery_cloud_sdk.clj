@@ -1223,6 +1223,10 @@
                               :workspace                        false}]
   (defmethod driver/database-supports? [:bigquery-cloud-sdk feature] [_driver _feature _db] supported?))
 
+(defmethod driver.sql/table-qualification-style :bigquery-cloud-sdk
+  [_driver]
+  :table-qualification-style/db-schema-table)
+
 (defmethod driver.sql/db-slot-value :bigquery-cloud-sdk
   [_driver database]
   (:project-id (:details database)))

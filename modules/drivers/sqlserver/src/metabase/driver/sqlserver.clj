@@ -92,6 +92,10 @@
                               :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
+(defmethod driver.sql/table-qualification-style :sqlserver
+  [_driver]
+  :table-qualification-style/db-schema-table)
+
 (defmethod driver.sql/db-slot-value :sqlserver
   [_driver database]
   (:db (:details database)))

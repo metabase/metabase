@@ -91,7 +91,8 @@
       fields
       (let [effective-table (effective-table remap-table table)]
         (set/union fields (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
-                                           #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))
+                                           #(sql-jdbc.sync/describe-nested-field-columns
+                                             driver database effective-table)))))))
 
 (mu/defn table-fields-metadata :- [:set ::sync.schema/table-metadata-field]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the

@@ -35,7 +35,7 @@
                  (driver.u/lib-database db-id)))))
 
 (defn- with-provisioned-workspace-db!
-  "Make `db-id` write to `output-schema`, so `db-workspace-schema` returns
+  "Make `db-id` write to `output-schema`, so `db-workspace-namespace` returns
    it, run `f`, undo it on the way out.
    Enables `:workspaces` for the duration."
   [db-id output-schema f]
@@ -217,7 +217,8 @@
                          (swap! calls conj (set schema-names))
                          [{:fk-table-schema "mb_iso_ws" :fk-table-name "orders_copy" :fk-column-name "USER_ID"
                            :pk-table-schema "PUBLIC"    :pk-table-name "PEOPLE"      :pk-column-name "ID"}])]
-           (is (=? [{:fk-table-schema "PUBLIC" :fk-table-name "ORDERS" :pk-table-schema "PUBLIC" :pk-table-name "PEOPLE"}]
+           (is (=? [{:fk-table-schema "PUBLIC" :fk-table-name "ORDERS"
+                     :pk-table-schema "PUBLIC" :pk-table-name "PEOPLE"}]
                    (into [] (fetch-metadata/fk-metadata (driver.u/lib-database db-id) :schema-names ["PUBLIC"])))))
          (is (= [#{"PUBLIC" "mb_iso_ws"}] @calls)))))))
 
@@ -260,7 +261,7 @@
                  (is false (str "unexpected path " (:path call))))))))))))
 
 (deftest add-transform-target-mapping!-requires-workspaced-db-test
-  (testing "throws with a clear error when db is not workspaced (db-workspace-schema returns nil)"
+  (testing "throws with a clear error when db is not workspaced (db-workspace-namespace returns nil)"
     (clean-db-fixture!
      (mt/id)
      (fn []

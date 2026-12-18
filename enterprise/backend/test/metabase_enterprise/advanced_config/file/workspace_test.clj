@@ -116,22 +116,49 @@
            (advanced-config.file.workspace/apply-workspace-section!
             (workspace-section "nonexistent-db")))))))
 
-(deftest db-workspace-schema-resolves-after-loading-test
-  (testing "after loading, db-workspace-schema returns the configured output schema"
+(deftest db-workspace-namespace-resolves-after-loading-test
+  (testing "after loading, db-workspace-namespace returns the configured output schema"
     (mt/with-empty-h2-app-db!
       (mt/with-temp [:model/Database {db-id :id} {:name "ws-test-db" :engine :postgres}]
         (advanced-config.file.workspace/apply-workspace-section!
          (workspace-section "ws-test-db"))
-        (is (= "mb__isolation_44490_1933" (ws/db-workspace-schema db-id)))))))
+        (is (= {:schema "mb__isolation_44490_1933"} (ws/db-workspace-namespace db-id)))))))
 
-(deftest db-workspace-schema-returns-nil-when-no-load-test
-  (testing "without a config.yml load, db-workspace-schema returns nil — manager-side rows are not consulted"
-    ;; This database has no `database-workspace-schema`, so `db-workspace-schema` has
+(deftest db-workspace-namespace-returns-nil-when-no-load-test
+  (testing "without a config.yml load, db-workspace-namespace returns nil — manager-side rows are not consulted"
+    ;; This database has no `database-workspace-schema`, so `db-workspace-namespace` has
     ;; nothing to derive a value from. The use-fixtures :each tear-down turns
     ;; `workspaces-enabled` off and deletes the remap rows after each test.
     (mt/with-empty-h2-app-db!
       (mt/with-temp [:model/Database {db-id :id} {:name "ws-test-db" :engine :postgres}]
-        (is (nil? (ws/db-workspace-schema db-id)))))))
+        (is (nil? (ws/db-workspace-namespace db-id)))))))
+
+(deftest output-without-schema-is-refused-test
+  (let [section (fn [output]
+                  {:name      "ws"
+                   :databases {:ws-test-db {:input_schemas ["public"]
+                                            :output        output}}})]
+    (testing "an output with no schema is refused"
+      (doseq [output [{} {:db "ws_alice"}]]
+        (testing (pr-str output)
+          (is (not (s/valid? :metabase-enterprise.advanced-config.file.workspace/config-file-spec
+                             (section output)))))))
+    (testing "an output with a schema is valid"
+      (is (s/valid? :metabase-enterprise.advanced-config.file.workspace/config-file-spec
+                    (section {:schema "ws_alice"}))))))
+
+(deftest output-db-next-to-schema-is-ignored-test
+  (testing "an output with db next to schema, as older builds wrote for SQL Server, is valid and its db is ignored"
+    (let [section {:name      "ws"
+                   :databases {:sqlserver-prod {:input_schemas ["dbo"]
+                                                :output        {:db "AnalyticsDB" :schema "ws_alice"}}}}]
+      (is (s/valid? :metabase-enterprise.advanced-config.file.workspace/config-file-spec section))
+      (mt/with-empty-h2-app-db!
+        (mt/with-temp [:model/Database {db-id :id} {:name    "sqlserver-prod"
+                                                    :engine  :sqlserver
+                                                    :details {:db "AnalyticsDB"}}]
+          (advanced-config.file.workspace/apply-workspace-section! section)
+          (is (= {:schema "ws_alice"} (ws/db-workspace-namespace db-id))))))))
 
 (deftest oss-rejects-workspace-section-without-premium-token-test
   (testing "OSS instances need the :config-text-file token to load a :workspace section (no special bring-up carve-out)"
@@ -179,8 +206,8 @@
             :config {:workspace (workspace-section "ws-test-db")}})
           (is (true? (ws/workspace-mode?))
               "the workspace section should have been applied")
-          (is (= "mb__isolation_44490_1933"
-                 (ws/db-workspace-schema db-id))))))))
+          (is (= {:schema "mb__isolation_44490_1933"}
+                 (ws/db-workspace-namespace db-id))))))))
 
 (deftest workspaces-gate-is-scoped-to-workspace-section-test
   (testing "without :workspaces, other non-:workspace sections still load (gate is :workspace-scoped)"
@@ -202,7 +229,7 @@
 ;;;
 ;;;   - the YAML parses
 ;;;   - the `:workspace` section validates against the spec
-;;;   - after the loader applies it, `db-workspace-schema` returns the per-driver
+;;;   - after the loader applies it, `db-workspace-namespace` returns the per-driver
 ;;;     expected output schema
 ;;;
 ;;; If a driver's wire format drifts, the corresponding fixture and this test
@@ -256,14 +283,14 @@
                 (str driver " fixture must satisfy the section spec")))
           ;; a Database row needs its driver on the classpath
           (when (workspaces.tu/driver-loadable? (:engine expectations))
-            (testing "after apply-workspace-section!, `db-workspace-schema` returns the fixture's output schema"
+            (testing "after apply-workspace-section!, `db-workspace-namespace` returns the fixture's output schema"
               (mt/with-empty-h2-app-db!
                 (mt/with-temp [:model/Database {db-id :id} {:name    (:db-name expectations)
                                                             :engine  (:engine expectations)
                                                             :details (:details expectations)}]
                   (advanced-config.file.workspace/apply-workspace-section! section)
-                  (is (= (:schema (:output expectations)) (ws/db-workspace-schema db-id))
-                      (str driver " db-workspace-schema matches fixture")))))))))))
+                  (is (= (select-keys (:output expectations) [:schema]) (ws/db-workspace-namespace db-id))
+                      (str driver " db-workspace-namespace matches fixture")))))))))))
 
 ;;; ----------------------------------------- settings form ----------------------------------------
 ;;;
@@ -284,7 +311,7 @@
                                  :settings {:database-workspace-schema "ws_alice"}}]}})
         (let [db-id (t2/select-one-pk :model/Database :name "ws-settings-db")]
           (is (true? (ws/workspace-mode?)))
-          (is (= "ws_alice" (ws/db-workspace-schema db-id))))))))
+          (is (= {:schema "ws_alice"} (ws/db-workspace-namespace db-id))))))))
 
 (deftest databases-section-schema-change-deletes-remappings-test
   (testing "databases[].settings changing database-workspace-schema of an existing database deletes its remap rows"
@@ -374,7 +401,7 @@
             (t2/insert! :model/TableRemapping row)
             (boot!)
             (is (true? (ws/workspace-mode?)))
-            (is (= "ws_old" (ws/db-workspace-schema db-id)))
+            (is (= {:schema "ws_old"} (ws/db-workspace-namespace db-id)))
             (is (= ["ws_old"] (t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id)))
             (testing "control: a later boot of the same config keeps a row"
               (when-not (t2/exists? :model/TableRemapping :database_id db-id)
@@ -441,5 +468,5 @@
                 (is (= :ok (advanced-config.file/initialize! (config {:database-workspace-schema "ws_l"}))))
                 (is (= ["ws_l"] (rows))))
               (is (= :ok (advanced-config.file/initialize! (config {:database-enable-actions true}))))
-              (is (= "ws_l" (ws/db-workspace-schema db-id)) "premise: the boot leaves the section's schema")
+              (is (= {:schema "ws_l"} (ws/db-workspace-namespace db-id)) "premise: the boot leaves the section's schema")
               (is (= ["ws_l"] (rows))))))))))

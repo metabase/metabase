@@ -1,5 +1,5 @@
-## A remapping names the same catalog on both sides, the one its Database connects to, so the two catalog columns say
-## nothing. Each unique constraint loses its catalog column.
+## On the engines that still have workspaces, both catalog columns hold the catalog that the row's Database connects
+## to, or "", so they say nothing that database_id does not. Each unique constraint loses its catalog column.
 ##
 ## The order keeps one unique constraint that starts with `database_id` at every step, because MySQL serves
 ## fk_table_remapping_database_id from its index.
@@ -8,7 +8,7 @@ databaseChangeLog:
   - changeSet:
       id: yybk6d
       author: nvoxland
-      comment: Keep the newest of the table_remapping rows that differ only in catalog and have the same source
+      comment: Keep only the newest table_remapping row of each source table, whatever its catalog or copy
       changes:
         - sql:
             sql: >-
@@ -27,7 +27,7 @@ databaseChangeLog:
   - changeSet:
       id: setivq
       author: nvoxland
-      comment: Keep the newest of the table_remapping rows that differ only in catalog and have the same target
+      comment: Keep only the newest table_remapping row of each copy, whatever its catalog or source
       changes:
         - sql:
             sql: >-

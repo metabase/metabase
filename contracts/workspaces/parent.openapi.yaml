@@ -461,7 +461,8 @@ paths:
 
             No `error-code`, SQL Server (#86801), when one database's teardown is the only failure: another session
             held a lock that a drop needs for more than 30 s. Retry once that session ends. The 409 comes only when
-            the lock timeout (error 1222) is the first statement error of the teardown; otherwise the answer is that first error.
+            the lock timeout (error 1222) is the first statement error of the teardown; otherwise the answer is that
+            first error.
           x-pr: [86789, 86587, 86801]
           content:
             application/json:
@@ -1066,7 +1067,7 @@ components:
           items: { type: string }
           description: |
             Every schema with an active synced table at create. The parent refuses (400) to create on a database
-            that has not synced any (#86612).
+            that has no active synced table (#86612).
         output_namespace:
           type: string
           description: |

@@ -618,7 +618,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:schema "PUBLIC" :table "VENUES"} {:schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
@@ -641,7 +642,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:schema "PUBLIC" :table "VENUES"} {:schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
@@ -661,7 +663,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:schema "PUBLIC" :table "VENUES"} {:schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
@@ -681,7 +684,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:schema "PUBLIC" :table "VENUES"} {:schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [run-once    (fn [query]
                             (let [captured (atom nil)
@@ -731,7 +735,8 @@
     (mt/with-premium-features #{}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:schema "PUBLIC" :table "VENUES"} {:schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
