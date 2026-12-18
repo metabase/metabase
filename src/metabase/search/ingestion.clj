@@ -528,6 +528,12 @@
     (update! [] pairs)
     (update-worktree-tables! nil (table-ids pairs))))
 
+(defn- shared-update?
+  "Whether the re-index `message` is for documents only the default worktree's index holds: those of Databases, which
+  every remote sync worktree shares."
+  [[search-model]]
+  (and (shared-search-models search-model) (not= "table" search-model)))
+
 (defn- own-updates
   "The re-index messages `updates`, kept, in a remote sync worktree other than the default one, to the
   documents its index holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]].
@@ -537,7 +543,7 @@
     [updates (constantly true)]
     ;; The worktree's own Tables can be too many for one `IN` list, so they filter the documents, not the statement.
     (let [own (delay (into #{} (map str) (search.db/own-table-ids (mdb/worktree-id))))]
-      [(remove (fn [[search-model]] (and (shared-search-models search-model) (not= "table" search-model))) updates)
+      [(remove shared-update? updates)
        (fn [{:keys [model id]}]
          (or (not= "table" model) (contains? @own (str id))))])))
 
@@ -568,8 +574,14 @@
      (update-worktree-tables! (table-ids indexed-pairs) (table-ids to-delete)))))
 
 (defn- ingest-updates!
-  "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve."
+  "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve.
+  In a remote sync worktree other than the default one, a change to a row every worktree shares, such as a Database
+  renamed there, re-indexes the default worktree's document of it, since the worktree's index holds none."
   [updates]
+  (when (mdb/non-default-worktree?)
+    (when-let [shared (not-empty (filter shared-update? updates))]
+      (mdb/with-default-worktree-scope
+        (reindex! shared))))
   (apply reindex! (own-updates updates)))
 
 ;; Each chunk's survivor check and re-index are statements of their own, so their `IN` lists stay this size however

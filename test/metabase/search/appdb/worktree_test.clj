@@ -608,6 +608,24 @@
                  (testing "a failed statement finding the Tables each worktree holds leaves the caller's transaction usable"
                    (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]})))))))))))))
 
+(deftest ^:synchronized worktree-database-changes-reach-main-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Database {db-id :id} {:name "Worktree rename before"}]
+        (written! :model/Database db-id)
+        (let [main-index (search.index/active-table)]
+          (do-with-worktree-index!
+           (fn [_worktree-id]
+             (t2/update! :model/Database :id db-id {:name "Worktree rename after"})
+             (written! :model/Database db-id)
+             (testing "a Database renamed in a worktree, which every worktree shares, renames main's document of it"
+               (is (= "Worktree rename after"
+                      (mdb/with-default-worktree-scope
+                        (t2/select-one-fn :name main-index :model "database" :model_id (str db-id))))))
+             (testing "and the worktree's index still holds no Database documents"
+               (is (empty? (indexed-ids (search.index/active-table) "database")))))))))))
+
 (deftest ^:synchronized queued-updates-apply-in-their-worktree-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
