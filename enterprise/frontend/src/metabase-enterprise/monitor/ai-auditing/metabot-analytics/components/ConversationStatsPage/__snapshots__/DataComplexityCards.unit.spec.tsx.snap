@@ -4,6 +4,7 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
 <div>
   <div>
     <div
+      data-orientation="vertical"
       data-with-border="true"
     >
       <button
@@ -40,6 +41,7 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
       </button>
     </div>
     <div
+      data-orientation="vertical"
       data-with-border="true"
     >
       <button
@@ -76,6 +78,7 @@ exports[`DataComplexityCards renders the data complexity cards 1`] = `
       </button>
     </div>
     <div
+      data-orientation="vertical"
       data-with-border="true"
     >
       <button
@@ -166,8 +169,8 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
             Size of this layer
           </div>
           <div
-            data-size="sm"
-            data-variant="filled"
+            data-size="lg"
+            data-variant="light"
           >
             <span>
               Complexity score 18
@@ -210,8 +213,8 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
                     width="14"
                   />
                   <div
-                    data-size="sm"
-                    data-variant="filled"
+                    data-size="lg"
+                    data-variant="light"
                   >
                     <span>
                       10
@@ -271,8 +274,8 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
                     width="14"
                   />
                   <div
-                    data-size="sm"
-                    data-variant="filled"
+                    data-size="lg"
+                    data-variant="light"
                   >
                     <span>
                       8
@@ -310,8 +313,8 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
             Areas of ambiguity
           </div>
           <div
-            data-size="sm"
-            data-variant="filled"
+            data-size="lg"
+            data-variant="light"
           >
             <span>
               Complexity score 0
@@ -354,8 +357,8 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
                     width="14"
                   />
                   <div
-                    data-size="sm"
-                    data-variant="filled"
+                    data-size="lg"
+                    data-variant="light"
                   >
                     <span>
                       0
@@ -415,8 +418,8 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
                     width="14"
                   />
                   <div
-                    data-size="sm"
-                    data-variant="filled"
+                    data-size="lg"
+                    data-variant="light"
                   >
                     <span>
                       0
@@ -476,8 +479,8 @@ exports[`DataComplexityCards renders the data complexity cards 2`] = `
                     width="14"
                   />
                   <div
-                    data-size="sm"
-                    data-variant="filled"
+                    data-size="lg"
+                    data-variant="light"
                   >
                     <span>
                       0

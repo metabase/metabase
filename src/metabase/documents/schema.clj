@@ -40,7 +40,7 @@
    :name                ::document.name
    :document            ::document.document
    :content_type        [:string {:decode/normalize lib.schema.common/normalize-string-key}]
-   :creator_id          ::lib.schema.id/user
+   :creator_id          ::models.schema/creator-id
    :collection_id       ::lib.schema.id/collection
    :archived            [:boolean {:default false}]
    :archived_directly   [:boolean {:default false}]

@@ -177,6 +177,20 @@ summary: Breaking changes to the Metabase API, listed by release.
   `GET /api/measure/` no longer returns `dimensions` and `dimension_mappings`, and neither do the Measures of a Table
   returned by other endpoints. Get them from `GET /api/measure/:id`.
 
+- The `/api/ee/apps/generate` endpoints now generate a data app's TypeScript files from the questions and actions of
+  its YAML files, with no deprecation period. metabase-cli (`@metabase/cli`) 0.6.1 and earlier send the old requests,
+  so they can't generate the files of a data app on Metabase 67. The old requests to the `POST` endpoints return
+  `400 Bad Request`.
+  - `GET /api/ee/apps/generate/schema`, which returned an app's `src/metabase.schema.ts`, is removed.
+  - `POST /api/ee/apps/generate/queries` takes `queries`, the app's questions, each with the `name` to export it
+    under, its `entity_id` and its `query`. It returns the text of `src/metabase.queries.ts` as `text/plain`. It no
+    longer takes `collection` or `defineQuery` definitions, and no longer returns the questions' YAML files.
+  - `POST /api/ee/apps/generate/actions` takes `actions`, the app's implicit actions, each with the `name` to export
+    it under, its `entity_id`, its `kind`, its `table_id` and optionally its `visualization_settings`, whose hidden
+    fields it leaves out of the parameters and whose defaults make a parameter optional, as a run of the action does.
+    It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
+    `defineAction` definitions, and no longer returns the actions' YAML files.
+
 ## Metabase 0.66.2
 
 - `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
@@ -187,6 +201,21 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
   `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
+
+- `GET /api/user/current` no longer returns `permissions.can_access_transforms`. It returns
+  `permissions.can_create_transforms` in every edition: `true` when the user is an admin, or a member of the Data
+  Analysts group who holds the transforms permission on some database while the `advanced-permissions` feature is
+  available.
+
+- These endpoints now return `403 Forbidden` to a user who has the transforms permission but is neither an admin nor a
+  member of the Data Analysts group while the `advanced-permissions` feature is available. Before, the transforms
+  permission alone was enough. `GET /api/database/:id/syncable_schemas` still accepts users who can manage the
+  database, and every user for the attached data warehouse.
+
+  - `GET /api/ee/transforms-python/library/:path`
+  - `PUT /api/ee/transforms-python/library/:path`
+  - `POST /api/ee/transforms-python/test-run`
+  - `GET /api/database/:id/syncable_schemas`
 
 ## Metabase 0.66.0
 

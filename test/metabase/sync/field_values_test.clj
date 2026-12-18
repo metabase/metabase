@@ -6,6 +6,7 @@
    [java-time.api :as t]
    [metabase.analyze.core :as analyze]
    [metabase.driver.util :as driver.u]
+   [metabase.logger.core :as logger]
    [metabase.query-processor :as qp]
    [metabase.sync.analyze.test-util :as analyze.tu]
    [metabase.sync.core :as sync]
@@ -20,7 +21,9 @@
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.field-values :as field-values]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -812,3 +815,43 @@
           (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values! (mt/id)))))
           (is (= [{:rescan? false}] (opts! #(sync/update-field-values-for-table! table))))
           (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values-for-table! table)))))))))
+
+(deftest update-field-values-for-table-log-context-test
+  (let [table (t2/select-one :model/Table :id (mt/id :venues))]
+    (doseq [[description scan!]
+            {"the scan of one table"
+             #(sync.field-values/update-field-values-for-table! table)
+             "the rescan of one table"
+             #(sync.field-values/rescan-field-values-for-table! table)
+             "the scan of a group of tables, which the scans of one table and of a database go through"
+             #(#'sync.field-values/update-field-values-for-tables! (driver.u/lib-database (mt/id)) [table]
+                                                                   {:rescan? false})}]
+      (testing (str description " runs with the database in the log context")
+        (let [seen (atom nil)]
+          (with-redefs-fn {#'sync.field-values/fields-to-scan
+                           (fn [& _]
+                             (reset! seen (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
+                             {})}
+            scan!)
+          (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))))
+
+(deftest update-field-values-for-on-demand-dbs-log-context-test
+  (testing "the warning of an on-demand fetch that fails names the database of its Table"
+    (mt/with-temp [:model/Database db-1    {:engine :h2 :is_on_demand true}
+                   :model/Database db-2    {:engine :h2 :is_on_demand true}
+                   :model/Table    table-1 {:db_id (u/the-id db-1) :active true}
+                   :model/Table    table-2 {:db_id (u/the-id db-2) :active true}
+                   :model/Field    field-1 {:table_id         (u/the-id table-1)
+                                            :base_type        :type/Text
+                                            :has_field_values :auto-list}
+                   :model/Field    field-2 {:table_id         (u/the-id table-2)
+                                            :base_type        :type/Text
+                                            :has_field_values :auto-list}]
+      (mt/with-dynamic-fn-redefs [qp/process-query (fn [_query] (throw (ex-info "fetch failed" {})))]
+        (sync.field-values/update-field-values-for-on-demand-dbs! (map u/the-id [field-1 field-2])))
+      (doseq [[db table] [[db-1 table-1] [db-2 table-2]]]
+        (is (= [{"db-id" (str (u/the-id db)), "db-name" (:name db)}]
+               (for [{:keys [msg context]} (logger/messages)
+                     :when (and (str/starts-with? (str msg) "Error fetching union distinct values")
+                                (str/includes? (str msg) (:name table)))]
+                 (select-keys context ["db-id" "db-name"]))))))))

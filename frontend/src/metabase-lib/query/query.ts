@@ -10,6 +10,7 @@ import type {
   TableId,
   TestNativeQuerySpec,
   TestQuerySpec,
+  TestStageSpec,
 } from "metabase-types/api";
 
 import type {
@@ -199,6 +200,10 @@ export function createTestQuery(
   querySpec: TestQuerySpec,
 ): Query {
   return ML.test_query(metadataProvider, querySpec);
+}
+
+export function appendTestStage(query: Query, stageSpec: TestStageSpec): Query {
+  return ML.append_test_stage(query, stageSpec);
 }
 
 export function createTestNativeQuery(

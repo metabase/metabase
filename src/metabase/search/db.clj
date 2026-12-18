@@ -300,19 +300,14 @@
   [table :- [:or :keyword :string]]
   (t2/delete! table))
 
-(mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`.
-  Rows are found first and deleted by primary key. On MySQL and MariaDB, a delete by `(model, model_id)` that matches
-  no row locks the gap where the row would be until the transaction ends, so concurrent index writers deadlock."
-  [table      :- [:or :keyword :string]
-   model      :- [:or :keyword :string]
-   model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size
-                   (fn [batch]
-                     (if-let [row-ids (seq (t2/select-fn-vec :id table :model model :model_id [:in batch]))]
-                       (t2/delete! table :id [:in row-ids])
-                       0))
-                   model-ids))
+(mu/defn delete-index-batch! :- nat-int?
+  "Delete one batch of search index rows and return the number deleted."
+  [target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]]
+  ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
+  (t2/query-one {:delete-from target
+                 :where       [:and [:= :model model] [:in :model_id ids]]}))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
@@ -363,24 +358,26 @@
            pos?)))
 
 (mu/defn orphan-index-table-names
-  "The `:table_name`s of search index tables in the current schema with no SearchIndexMetadata."
+  "The `:table_name`s of search index tables in the current schema with no SearchIndexMetadata in any worktree."
   []
-  (t2/query {:select [:ist.table_name]
-             :from   [[:information_schema.tables :ist]]
-             :where  [:and
-                      [:= :ist.table_schema (current-schema)]
-                      [:or
-                       [:like [:lower :ist.table_name] "search\\_index\\_\\_%"]
-                       ;; legacy table names
-                       [:in [:lower :ist.table_name]
-                        ["search_index" "search_index_next" "search_index_retired"]]]
-                      ;; Exclude temp tables — they are managed by with-temp-index-table
-                      [:not-like [:lower :ist.table_name] "%\\_temp"]
-                      [:not [:exists ^:allow-subquery {:select [1]
-                                                       :from   [[(t2/table-name :model/SearchIndexMetadata) :sim]]
-                                                       :where  [:and
-                                                                [:= :sim.engine "appdb"]
-                                                                [:= [:lower :sim.index_name] [:lower :ist.table_name]]]}]]]}))
+  (mdb/with-all-worktrees-scope
+    (t2/query {:select [:ist.table_name]
+               :from   [[:information_schema.tables :ist]]
+               :where  [:and
+                        [:= :ist.table_schema (current-schema)]
+                        [:or
+                         [:like [:lower :ist.table_name] "search\\_index\\_\\_%"]
+                         ;; legacy table names
+                         [:in [:lower :ist.table_name]
+                          ["search_index" "search_index_next" "search_index_retired"]]]
+                        ;; Exclude temp tables — they are managed by with-temp-index-table
+                        [:not-like [:lower :ist.table_name] "%\\_temp"]
+                        [:not [:exists ^:allow-subquery
+                               {:select [1]
+                                :from   [[(t2/table-name :model/SearchIndexMetadata) :sim]]
+                                :where  [:and
+                                         [:= :sim.engine "appdb"]
+                                         [:= [:lower :sim.index_name] [:lower :ist.table_name]]]}]]]})))
 
 (mu/defn pg-class-estimate
   "The planner's `:reltuples` and `:relpages` estimate for `table-name` (Postgres only), or nil."
@@ -449,14 +446,16 @@
              :status [:in [:active :pending]]))
 
 (mu/defn delete-expired-pending-index-metadata!
-  "Delete the pending SearchIndexMetadata rows of `lang-code` created before `created-before`."
+  "Delete the pending SearchIndexMetadata rows of `lang-code` created before `created-before`, in every worktree, since
+  a worktree that abandoned its pending index may never create another."
   [lang-code      :- :string
    created-before :- ms/TemporalInstant]
-  (t2/delete! :model/SearchIndexMetadata
-              {:where [:and
-                       [:= :lang_code lang-code]
-                       [:= :status "pending"]
-                       [:< :created_at created-before]]}))
+  (mdb/with-all-worktrees-scope
+    (t2/delete! :model/SearchIndexMetadata
+                {:where [:and
+                         [:= :lang_code lang-code]
+                         [:= :status "pending"]
+                         [:< :created_at created-before]]})))
 
 (mu/defn pending-index-metadata-exists?
   "Whether a pending SearchIndexMetadata row of `engine`, `version`, and `lang-code` exists."
@@ -507,28 +506,30 @@
   (t2/select-one-fn :index_name :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :active))
 
 (mu/defn recent-index-versions
-  "The `:version`s of the `limit` most recently updated SearchIndexMetadata versions."
+  "The `:version`s of the `limit` most recently updated SearchIndexMetadata versions, across every worktree."
   [limit :- ms/PositiveInt]
-  (t2/query {:select   [:version]
-             :from     [(t2/table-name :model/SearchIndexMetadata)]
-             :group-by [:version]
-             ;; use pk as a tie-breaker
-             :order-by [[[:max :updated_at] :desc]
-                        [[:max :id] :desc]]
-             :limit    limit}))
+  (mdb/with-all-worktrees-scope
+    (t2/query {:select   [:version]
+               :from     [(t2/table-name :model/SearchIndexMetadata)]
+               :group-by [:version]
+               ;; use pk as a tie-breaker
+               :order-by [[[:max :updated_at] :desc]
+                          [[:max :id] :desc]]
+               :limit    limit})))
 
 (mu/defn delete-obsolete-index-metadata!
   "Delete the SearchIndexMetadata rows whose version is not in `recent-versions`, or not in `keep-versions` and last
-  updated before `updated-before`."
+  updated before `updated-before`, in every worktree."
   [recent-versions :- [:sequential :string]
    keep-versions   :- [:sequential :string]
    updated-before  :- ms/TemporalInstant]
-  (t2/query-one {:delete-from [(t2/table-name :model/SearchIndexMetadata)]
-                 :where       [:or
-                               [:not-in :version recent-versions]
-                               [:and
-                                [:not-in :version keep-versions]
-                                [:< :updated_at updated-before]]]}))
+  (mdb/with-all-worktrees-scope
+    (t2/query-one {:delete-from [(t2/table-name :model/SearchIndexMetadata)]
+                   :where       [:or
+                                 [:not-in :version recent-versions]
+                                 [:and
+                                  [:not-in :version keep-versions]
+                                  [:< :updated_at updated-before]]]})))
 
 (mu/defn user-common-names
   "A map of User id to common name for the Users with `user-ids`."

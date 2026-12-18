@@ -14,7 +14,6 @@
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.queries.core :as queries]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.revisions.sql :as revisions.sql]
@@ -97,21 +96,10 @@
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
   (mdb/select-batched #(t2/select [:model/Dashboard :id :collection_id] :id [:in %]) dashboard-ids))
 
-(mu/defn dashboards
-  "The Dashboards with `dashboard-ids`."
-  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
-  (mdb/select-batched #(t2/select :model/Dashboard :id [:in %]) dashboard-ids))
-
 (mu/defn insert-dashboards!
   "Insert the Dashboard `rows` and return the inserted instances, in the order of the rows."
   [rows :- [:sequential ::dashboards.schema/dashboard.create]]
   (mdb/insert-returning-instances! :model/Dashboard rows))
-
-(mu/defn update-dashboards!
-  "Apply `changes` to the Dashboards with `dashboard-ids`, returning the number updated."
-  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]
-   changes       :- (mut/dissoc ::dashboards.schema/dashboard.update :id)]
-  (mdb/sum-batched mdb/update-partition-size #(t2/update! :model/Dashboard :id [:in %] changes) dashboard-ids))
 
 (mu/defn dashboards-by-ids
   "The Dashboards with `dashboard-ids`, by id."
@@ -223,11 +211,6 @@
   "The Actions with `ids`."
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/Action :id [:in %]) ids))
-
-(mu/defn card-query-columns
-  "The query-relevant columns of the Card with `card-id`, or nil."
-  [card-id :- ::lib.schema.id/card]
-  (queries/card-query-info card-id))
 
 (mu/defn card-collection-ids :- [:map-of ::lib.schema.id/card [:maybe ::lib.schema.id/collection]]
   "A map of Card id to the id of its Collection, nil for the root, for the Cards with `card-ids`."

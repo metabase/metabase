@@ -172,7 +172,7 @@
            permissions
            public-sharing
            util}
-   :model-imports #{:model/Action :model/Card :model/Database}}
+   :model-imports #{:model/Action :model/Card}}
 
   activity-feed
   {:team "UX West"
@@ -1565,7 +1565,10 @@
   logger
   {:team "Gadget"
    :api  #{metabase.logger.core metabase.logger.init}
-   :uses #{util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   logger.rest
   {:team "Gadget"
@@ -2055,7 +2058,6 @@
            change-log
            channel
            dashboards
-           driver
            dynamic-goals
            embedding
            events
@@ -2329,7 +2331,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -2581,6 +2582,7 @@
            query-processor.cache-backend
            query-processor.pivot
            request
+           serialization
            server
            settings
            sync.analyze
@@ -3040,6 +3042,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -3249,6 +3252,7 @@
    :uses #{api
            app-db
            lib.schema
+           logger
            models
            permissions
            premium-features
@@ -3649,6 +3653,7 @@
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants
@@ -4276,7 +4281,6 @@
            api
            api-scope
            app-db
-           audit-app
            collections
            data-apps
            dependencies
@@ -4285,17 +4289,15 @@
            lib.be
            lib.schema
            lib.types
-           metabot
-           metrics
            models
            permissions
            premium-features
+           query-processor
            remote-sync
            search
            serialization
            server
            settings
-           system
            util
            util.graph
            enterprise/dependencies}
@@ -4303,14 +4305,10 @@
                     :model/Card
                     :model/Collection
                     :model/DataPermissions
-                    :model/Database
-                    :model/Field
-                    :model/Measure
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Table
-                    :model/TableUserSettings
                     :model/User}
    :model-exports #{:model/DataApp}}
 
@@ -4693,11 +4691,23 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
+           global-system
+           logger
            metabot
+           notification
+           permissions
            premium-features
+           pulse
            queries
+           request
+           settings
+           sso
+           sso.auth-identity
            task.history
+           users
+           users.tenants
            util
            util.config
            warehouses
@@ -5042,6 +5052,7 @@
            api
            app-db
            appearance
+           channel
            collections
            lib.schema
            logger

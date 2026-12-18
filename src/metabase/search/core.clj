@@ -41,6 +41,7 @@
  [search.engine
   model-set]
  [search.impl
+  available-models
   search
   ranked-results
   search-results
