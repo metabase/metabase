@@ -77,7 +77,9 @@
            ;; The dialect preload's synthetic call sends `ids` too (`skills/dialect-preload-parts`)
            :args [:map {:closed true}
                   [:ids [:sequential {:min 1 :error/message "must be an array of at least one skill id"}
-                         skill-id-schema]]]))
+                         skill-id-schema]]]
+           ;; the same skills in another order, or one twice, are the same call
+           :metabot/retry-args-fn #(update % :ids set)))
 
   (batched-args [_ {:keys [ids]}]
     (mapv (fn [id] {:id id}) ids))

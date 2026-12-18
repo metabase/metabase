@@ -570,7 +570,7 @@
     (let [response (fn [n id]
                      [(merge {:type :tool-input, :id (str "t" n)}
                              (if id
-                               {:function "load_skill", :arguments {:ids [id]}}
+                               {:function "load_skill", :arguments {:ids (if (vector? id) id [id])}}
                                {:function "ask_for_sql_clarification", :arguments {:question "Which table?"}}))])
           run      (fn [ids]
                      (run-turn! :sql "Write a query" (mapv response (range) ids)
@@ -583,6 +583,10 @@
           (is (= 3 (count (filter #(and (= :tool-output (:type %))
                                         (str/includes? (get-in % [:result :output]) "already in the system prompt"))
                                   (:parts turn)))))))
+      (testing "the same skills in another order count as the same call"
+        (is (=? {:llm-calls 3, :finish-reason :terminal-error}
+                (turn-outcome (run (take 4 (cycle [["read-resource" "create-sql-query"]
+                                                   ["create-sql-query" "read-resource"]])))))))
       (testing "changing arguments resets the count and the model can recover"
         (is (=? {:llm-calls 5, :finish-reason :terminal-tool}
                 (turn-outcome (run ["missing" "missing" "read-resource" "read-resource" nil]))))))))
