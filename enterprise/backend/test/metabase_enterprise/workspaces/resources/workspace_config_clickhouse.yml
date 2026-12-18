@@ -1,7 +1,10 @@
 # ClickHouse workspace.
 #
-# The warehouse calls its top level a "database". A table of the warehouse has that name as its schema, as a
-# Postgres table has its schema.
+# ClickHouse emits 2-part `db.table` natively (qualified-name-components is
+# [:schema]). The warehouse calls its top level a "database" but the slot
+# in our addressing scheme is named :schema - slot names follow AST
+# positions, not warehouse vocabulary. ClickHouse's "database" lives at
+# the same AST position as Postgres's "schema."
 version: 1
 config:
   databases:
