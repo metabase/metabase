@@ -3,6 +3,7 @@
    [buddy.sign.jwt :as jwt]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.http-actions.cache :as http-cache]
    [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu
@@ -231,6 +232,23 @@
         (is (not= (http-cache/cache-key 1 rendered response nil) (http-cache/cache-key 2 rendered response nil)))
         (is (not= (http-cache/cache-key 1 rendered response 1) (http-cache/cache-key 1 rendered response 2)))
         (is (not= (http-cache/cache-key 1 rendered response nil) (http-cache/cache-key 1 rendered response 1)))))))
+
+(deftest cleared-test
+  (doseq [[desc clear!] [["the endpoint"
+                          #(mt/user-http-request :crowberto :post 200 (format "ee/http-action/%d/cache/invalidate" %))]
+                         ["a clear dated before the entry, as a node whose clock runs behind dates it"
+                          #(t2/update! :model/Action :id % {:cache_invalidated_at (t/minus (t/offset-date-time)
+                                                                                           (t/hours 1))})]]]
+    (testing desc
+      (with-read-deal [action requests]
+        (call! :rasta 200 action {"deal_id" 5})
+        (clear! (:id action))
+        (testing "an entry stored before the clear is a miss"
+          (is (= "Acme 2" (:name (:body (call! :rasta 200 action {"deal_id" 5})))))
+          (is (= 2 (count @requests))))
+        (testing "and one stored after it is served"
+          (is (= "Acme 2" (:name (:body (call! :rasta 200 action {"deal_id" 5})))))
+          (is (= 2 (count @requests))))))))
 
 (defn- parked? [^Thread thread]
   (contains? #{Thread$State/WAITING Thread$State/TIMED_WAITING} (.getState thread)))

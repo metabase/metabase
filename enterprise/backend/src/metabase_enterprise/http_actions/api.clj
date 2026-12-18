@@ -8,6 +8,7 @@
    [metabase-enterprise.http-actions.resolve :as resolve]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :as actions]
+   [metabase.actions.models :as actions.models]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
    [metabase.api-scope.data-app :as api-scope]
@@ -15,6 +16,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.core :as data-apps]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.api-error :as api-error]
    [metabase.util.i18n :refer [tru]]
@@ -94,6 +96,16 @@
     {:status 200
      ;; the grant the superuser check above earns
      :body   (execute/test-http-action! action (update-keys parameters name) {:http-grant :admin-test})}))
+
+(api.macros/defendpoint :post "/:id/cache/invalidate" :- [:map {:closed true}
+                                                          [:cache_invalidated_at ms/TemporalInstant]]
+  "Clear the result cache of the HTTP action with `id`, its id or entity id, on every node, and answer the time of the
+  clear. Superusers only, though HTTP actions are read-only, as the time is runtime state that no export holds."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id [:or ::actions.schema/id ms/NanoIdString]]]]
+  (api/check-superuser)
+  {:cache_invalidated_at (api/check-404 (actions.models/invalidate-http-action-cache!
+                                         (eid-translation/->id-or-404 :action id)))})
 
 (defn- admin-key-preview?
   "Whether `request` comes from a data app's dev preview that a superuser's API key authenticates, in a request the
