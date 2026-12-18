@@ -88,9 +88,11 @@
             (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]})))))
         (testing "any caller of do-with-active-table recovers from a gone index, and the transaction goes on"
           (t2/with-transaction [_conn]
-            (mc/reset! (search.index/indexes-handle) {:active gone})
+            (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active gone}})
             (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms!
-                                        (fn [] (mc/reset! (search.index/indexes-handle) {:active table}))]
+                                        (fn []
+                                          (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active table}})
+                                          {:active table})]
               (is (= {:count [{:n 0}], :ok [{:ok 1}]}
                      {:count (search.index/do-with-active-table
                               #(t2/query {:select [[[:count :*] :n]], :from [%], :where [:= :model "no-such-model"]}))

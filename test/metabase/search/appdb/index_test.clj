@@ -961,7 +961,7 @@
                        (search.db/drop-search-index-table-if-exists! table-name)
                        (t2/with-connection [conn (mdb/app-db)]
                          (search-index-metadata/delete-search-index-metadata-for-index! conn (name table-name))))]
-        (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+        (mc/with-bindings {(search.index/indexes-handle) {}}
           (let [interrupted (search.index/maybe-create-pending!)]
             (try
               ;; As if the process creating it had not yet created its full-text indexes.
@@ -987,7 +987,7 @@
 (deftest ^:synchronized incomplete-pending-index-is-not-activated-test
   (when (= :mysql (mdb/db-type))
     (testing "A pending index without some of its indexes is not activated"
-      (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+      (mc/with-bindings {(search.index/indexes-handle) {}}
         (let [pending (search.index/maybe-create-pending!)]
           (try
             (t2/query [(format "DROP INDEX %1$s_text_idx ON %1$s" (name pending))])
