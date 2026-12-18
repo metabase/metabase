@@ -6,8 +6,10 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.events :as deps.events]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase-enterprise.http-request.models :as http-request.models]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
+   [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.events.test-util :as events.tu]
@@ -401,6 +403,137 @@
               (is (=? one-update? (marks #(card/update-cards! [{:id (:id card) :collection_id collection-id}])))))
             (testing "deleting a card"
               (is (=? one-update? (marks #(card/delete-cards! [(:id card)])))))))))))
+
+(deftest http-request-writes-mark-in-one-statement-test
+  (mt/with-premium-features #{:dependencies}
+    (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable :model/Dependency]
+      (mt/with-temp [:model/HttpService {service-id :id service-eid :entity_id} {:name    "Marked"
+                                                                                 :request {:url "https://marked.example.com"}}
+                     :model/HttpService {other-id :id}                         {:name    "Unmarked"
+                                                                                :request {:url "https://other.example.com"}}
+                     :model/Action      {action-id :id}                        {:type        :http_action
+                                                                                :http_action {:request {:method "GET"}}}]
+        (let [marks    (fn [write!]
+                         (computed! :http-action-service service-id)
+                         (computed! :http-action-service other-id)
+                         (computed! :action action-id)
+                         {:statements (filterv (partial re-find #"(?i)\bdependency_status\b")
+                                               (deps.test/app-db-statements write!))
+                          :service?   (pending? :http-action-service service-id)
+                          :other?     (pending? :http-action-service other-id)
+                          :action?    (pending? :action action-id)})
+              nothing? {:statements [] :service? false :other? false :action? false}
+              edge!    (fn [from-type from-id to-type to-id]
+                         (t2/insert! :model/Dependency {:from_entity_type from-type :from_entity_id from-id
+                                                        :to_entity_type   to-type   :to_entity_id   to-id}))]
+          (testing "creating a secret or a variable marks its service stale, and deleting one the service that depends
+                   on it, in one statement, and no other service nor any HTTP action, and changing only its value or
+                   its name marks nothing"
+            (let [service-update? {:statements [#"(?is)UPDATE\b.*"] :service? true :other? false :action? false}]
+              (doseq [[kind entity-type create! update! delete! row new-value]
+                      [["a secret"
+                        :http-action-secret
+                        http-request.models/create-http-request-secrets!
+                        http-request.models/update-http-request-secrets!
+                        http-request.models/delete-http-request-secrets!
+                        {:service_entity_id service-eid
+                         :name              "crm_api_token"
+                         :value             "token-123"
+                         :allowed_hosts     ["https://crm.example.com"]}
+                        "token-456"]
+                       ["a variable"
+                        :http-action-variable
+                        http-request.models/create-http-request-variables!
+                        http-request.models/update-http-request-variables!
+                        http-request.models/delete-http-request-variables!
+                        {:service_entity_id service-eid :name "crm_base_url" :value "https://crm.example.com"}
+                        "https://other.example.com"]]]
+                (testing kind
+                  (let [id (atom nil)]
+                    (is (=? service-update? (marks #(reset! id (:id (first (create! [row])))))))
+                    (is (=? nothing? (marks #(update! [{:id @id :value new-value}]))))
+                    (is (=? nothing? (marks #(update! [{:id @id :name "renamed"}]))))
+                    (edge! :http-action-service service-id entity-type @id)
+                    (is (=? service-update? (marks #(delete! [@id])))))))))
+          (testing "creating a service marks every HTTP action stale, and deleting one the actions that depend on it, in
+                   one statement, and no service, and changing it marks nothing"
+            (let [actions-update? {:statements [#"(?is)UPDATE\b.*"] :service? false :other? false :action? true}
+                  id              (atom nil)]
+              (is (=? actions-update?
+                      (marks #(reset! id (:id (first (http-request.models/create-http-services!
+                                                      [{:name "Created" :request {:url "https://created.example.com"}}])))))))
+              (is (=? nothing? (marks #(http-request.models/update-http-services!
+                                        [{:id @id :request {:url "https://changed.example.com"}}]))))
+              (edge! :action action-id :http-action-service @id)
+              (is (=? actions-update? (marks #(http-request.models/delete-http-services! [@id])))))))))))
+
+(deftest http-request-writes-mark-per-worktree-test
+  (testing "creating or deleting a secret or a variable, which every worktree shares, marks stale the service of its
+           entity id in the worktree that writes it only, and no HTTP action; changing its value or its name marks
+           nothing"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
+        (mt/with-temp [:model/RemoteSyncWorktree {other :id} {:branch     (mt/random-name)
+                                                              :is_default false
+                                                              :creator_id (mt/user->id :rasta)}]
+          (let [eid       "workservice0000000001"
+                service   {:entity_id eid :name "Shared" :request {:url "https://shared.example.com"}}
+                action    {:name        "Shared action"
+                           :type        :http_action
+                           :http_action {:service eid :request {:method "GET" :path "/x"}}}
+                scopes    {:main mdb/default-worktree-id :other other}
+                in        (fn [scope f] (mdb/with-worktree-scope (scopes scope) (f)))
+                rows      (into {} (for [scope [:main :other]]
+                                     [scope (in scope #(hash-map
+                                                        :service (t2/insert-returning-pk! :model/HttpService service)
+                                                        :action  (t2/insert-returning-pk! :model/Action action)))]))
+                types     {:service :http-action-service :action :action}
+                each      (for [scope [:main :other] k [:service :action]] [scope k])
+                stale?    (fn [[scope k]] (in scope #(pending? (types k) (get-in rows [scope k]))))
+                marked    (fn [scope write!]
+                            (doseq [[s k] each] (in s #(computed! (types k) (get-in rows [s k]))))
+                            (in scope write!)
+                            (set (filter stale? each)))
+                edges!    (fn [entity-type id]
+                            (doseq [scope [:main :other]]
+                              (in scope #(t2/insert! :model/Dependency
+                                                     {:from_entity_type :http-action-service
+                                                      :from_entity_id   (get-in rows [scope :service])
+                                                      :to_entity_type   entity-type
+                                                      :to_entity_id     id}))))]
+            (try
+              (doseq [[kind entity-type create! update! delete! row value]
+                      [["a secret" :http-action-secret
+                        http-request.models/create-http-request-secrets!
+                        http-request.models/update-http-request-secrets!
+                        http-request.models/delete-http-request-secrets!
+                        {:service_entity_id eid :name "shared_token" :value "token-123"
+                         :allowed_hosts     ["https://shared.example.com"]}
+                        "token-456"]
+                       ["a variable" :http-action-variable
+                        http-request.models/create-http-request-variables!
+                        http-request.models/update-http-request-variables!
+                        http-request.models/delete-http-request-variables!
+                        {:service_entity_id eid :name "shared_url" :value "https://a.example.com"}
+                        "https://b.example.com"]]
+                      writer [:main :other]]
+                (testing [kind writer]
+                  (let [id (atom nil)]
+                    (is (= #{[writer :service]} (marked writer #(reset! id (:id (first (create! [row])))))))
+                    (is (= #{} (marked writer #(update! [{:id @id :value value}]))))
+                    (is (= #{} (marked writer #(update! [{:id @id :name (str (:name row) "_renamed")}]))))
+                    ;; the edges the dependency job stores in each worktree, which a deletion marks through
+                    (edges! entity-type @id)
+                    (is (= #{[writer :service]} (marked writer #(delete! [@id])))))))
+              (finally
+                (mdb/with-all-worktrees-scope
+                  (t2/delete! :model/Dependency :from_entity_type "http-action-service"
+                              :from_entity_id [:in (map :service (vals rows))])
+                  (t2/delete! :model/DependencyStatus :entity_type "http-action-service"
+                              :entity_id [:in (map :service (vals rows))])
+                  (t2/delete! :model/DependencyStatus :entity_type "action" :entity_id [:in (map :action (vals rows))])
+                  (t2/delete! :model/Action :id [:in (map :action (vals rows))])
+                  (t2/delete! :model/HttpService :id [:in (map :service (vals rows))]))))))))))
 
 (deftest entity-delete-test
   (testing "the dependency job drops the dependencies and status of a deleted entity"

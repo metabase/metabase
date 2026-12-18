@@ -1,5 +1,6 @@
 (ns metabase-enterprise.http-request.test-util
   (:require
+   [metabase-enterprise.http-request.usages :as usages]
    [metabase.util.json :as json]
    [ring.adapter.jetty :as jetty])
   (:import
@@ -40,3 +41,14 @@
       (f (str "http://127.0.0.1:" (.. server getURI getPort)) requests)
       (finally
         (.stop server)))))
+
+(defn do-with-usages!
+  "Calls `thunk` with [[usages/usages]] answering that one action, `{:id 1 :name \"createTicket\"}`, names each service
+  of `service-names` and uses, of it, the names of its `kind->names`, such as `{eid {:secrets [\"admin_token\"]}}`."
+  [service-names thunk]
+  (let [item {:id 1 :name "createTicket"}]
+    (with-redefs [usages/usages (constantly (update-vals service-names
+                                                         (fn [kind->names]
+                                                           (-> (update-vals kind->names #(zipmap % (repeat [item])))
+                                                               (assoc :action-count 1)))))]
+      (thunk))))

@@ -4,6 +4,7 @@
    [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util.yaml :as yaml]
    [potemkin :as p]
@@ -77,6 +78,11 @@
   "The HTTP action of [[request-discount-yaml]]."
   []
   (yaml/parse-string @request-discount-yaml))
+
+(defn load-request-discount!
+  "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
+  []
+  (first (serialization/load :model/Action [(request-discount-entity)])))
 
 (defn saved!
   "`action`, an HTTP action, created as an import creates it, as the model selects it."

@@ -60,3 +60,16 @@
                :let  [twice (twice-ignoring-case (map :name (get definition k)))]
                :when twice]
            [[k] (tru "Each name is listed once, ignoring case: {0}." twice)])))))
+
+(defn names
+  "The names of the secrets and variables that `service`, as stored, lists or its request uses, and with `usages`, what
+  [[metabase-enterprise.http-request.usages/usages]] answers, those its actions use: `{:secrets #{...} :variables
+  #{...}}`."
+  ([{:keys [request secrets variables]}]
+   (let [used (render/template-names (assoc request :method "GET"))]
+     {:secrets   (into (set (:secrets used)) (map :name) secrets)
+      :variables (into (set (:variables used)) (map :name) variables)}))
+  ([service usages]
+   (merge-with into
+               (names service)
+               (update-vals (select-keys (get usages (:entity_id service)) [:secrets :variables]) (comp set keys)))))

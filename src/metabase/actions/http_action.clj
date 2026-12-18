@@ -50,9 +50,30 @@
   [definition]
   definition)
 
+(defenterprise export-dependencies
+  "The `[model id]` of the service each of the Actions `actions` names, a set for each: none without enterprise code,
+  which holds services."
+  metabase-enterprise.http-actions.resolve
+  [actions]
+  (mapv (constantly #{}) actions))
+
+(defenterprise import-dependencies
+  "The `[model ref]` of the service each of the Action `entities` names, a set for each: none without enterprise code,
+  which holds services."
+  metabase-enterprise.http-actions.resolve
+  [entities]
+  (mapv (constantly #{}) entities))
+
 (defenterprise computed-parameters
   "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
   every Action. None without the data apps feature."
   metabase-enterprise.http-actions.parameter
   [_http-action-map]
   [])
+
+(defenterprise dependencies-by-id
+  "The dependencies of each of the HTTP `actions`, by its id, as `{entity-type #{entity-id}}`: the service it names,
+  read for all of them at once. None without the data apps feature."
+  metabase-enterprise.http-actions.resolve
+  [_actions]
+  {})
