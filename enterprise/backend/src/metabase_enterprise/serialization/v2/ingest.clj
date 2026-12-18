@@ -79,22 +79,26 @@
   "Returns {:entities {key File}, :errors [Exception...]}.
   Dotfiles are silently skipped (editor temp files, see #41567).
   Non-dotfile YAML parse failures are collected in :errors, and so is each key that more than one file holds: of those
-  files, the first by path is the key's."
+  files, the first by path is the key's. Each error is logged, so an import that continues on errors reports it."
   [^File root-dir]
-  (let [errors (atom [])
-        keyed  (sort-by (comp :path second)
-                        (for [^File file (file-seq root-dir)
-                              :when (ingestible-file? root-dir file)
-                              :let  [k (file-key! root-dir file errors)]
-                              :when k]
-                          [k {:file file :path (relative-path root-dir file)}]))
-        by-key (group-by first keyed)]
+  (let [errors     (atom [])
+        keyed      (sort-by (comp :path second)
+                            (for [^File file (file-seq root-dir)
+                                  :when (ingestible-file? root-dir file)
+                                  :let  [k (file-key! root-dir file errors)]
+                                  :when k]
+                              [k {:file file :path (relative-path root-dir file)}]))
+        by-key     (group-by first keyed)
+        duplicates (into []
+                         (keep (fn [[k files]]
+                                 (when (< 1 (count files))
+                                   (duplicate-error k (mapv (comp :path second) files)))))
+                         by-key)]
+    ;; As [[file-key!]] logs a file that does not read.
+    (doseq [e duplicates]
+      (log/warn (ex-message e)))
     {:entities (update-vals by-key (comp :file second first))
-     :errors   (into @errors
-                     (keep (fn [[k files]]
-                             (when (< 1 (count files))
-                               (duplicate-error k (mapv (comp :path second) files)))))
-                     by-key)}))
+     :errors   (into @errors duplicates)}))
 
 (defn- populate-cache! [cache errors-atom ingest-fn]
   (when-not @cache
