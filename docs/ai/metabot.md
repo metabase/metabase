@@ -118,7 +118,7 @@ You can also edit existing SQL. Place your cursor in the query, press **Cmd/Ctrl
 
 When you summarize or group in the [summarize sidebar](../questions/query-builder/summarizing-and-grouping.md), you can describe the formula you want, and Metabot will write it:
 
-![Generate a formula in the summarize sidebar](https://cdn.metabase.com/docs/977c242b840c4a7ba3d09bee0a61b417d2c83327a43164fa456dda2c0e35756e/generate-formula.png)
+![Generate a formula in the summarize sidebar](https://cdn.metabase.com/docs/977c242b840c4a7ba3d09bee0a61b417d2c83327a43164fa456dda2c0e35756e/generate-formula.png?w=1280&h=550)
 
 1. In the **Summarize by** or **Group by** box (**Values**, **Rows**, or **Columns** in a pivot table), type a description, like "revenue per customer."
 2. If no column or metric matches what you typed, select **Generate**, followed by your description.
@@ -130,7 +130,7 @@ To see the **Generate** option, [Metabot must be on](./settings.md#enable-metabo
 
 In the [chat sidebar](#the-metabot-chat-sidebar), ask Metabot to build a dashboard, change one, or move one to the trash. For example, "Create a dashboard about customer churn," or "Add the Orders by month question below the Revenue chart on this dashboard." "This dashboard" means the dashboard you have open.
 
-![Metabot creates a dashboard about revenue by product category, and the dashboard opens next to the chat sidebar](https://cdn.metabase.com/docs/7254ea61e0f08f5933ea1b53e9fb7ab9381bd25faeec7d59cb4664fca315f308/metabot-creates-dashboard.png)
+![Metabot creates a dashboard about revenue by product category, and the dashboard opens next to the chat sidebar](https://cdn.metabase.com/docs/7254ea61e0f08f5933ea1b53e9fb7ab9381bd25faeec7d59cb4664fca315f308/metabot-creates-dashboard.png?w=2880&h=1896)
 
 Metabot can:
 
@@ -151,7 +151,7 @@ Metabot can only change dashboards that you can edit. On Pro and Enterprise plan
 
 After each change, Metabot tells you what it changed, and links to the dashboard. In the chat sidebar, Metabase opens the dashboard when Metabot finishes its reply, unless Metabot moved it to the trash. If you already have the dashboard open, it reloads to show the change, unless you're editing the dashboard.
 
-![Metabot adds a product category filter to the open dashboard, and lists the cards it connected the filter to](https://cdn.metabase.com/docs/d293cc1fa00908524f74478bb8d0fb178a5d3a9728c629b5e0669d23f9a1078e/metabot-edits-dashboard.png)
+![Metabot adds a product category filter to the open dashboard, and lists the cards it connected the filter to](https://cdn.metabase.com/docs/d293cc1fa00908524f74478bb8d0fb178a5d3a9728c629b5e0669d23f9a1078e/metabot-edits-dashboard.png?w=2880&h=1696)
 
 Metabot also tells you when a change affects more than the cards you asked about:
 
