@@ -494,6 +494,13 @@
                 (error (assoc cohorts :habit.values "count"))))
         (is (=? {:cohorts.return-rule ["disallowed key"]}
                 (error (assoc (habit-analysis) :cohorts.return-rule "exactly"))))
+        (testing "Cohorts can show the periods after the last event, and Habit can't"
+          (doseq [show? [true false]]
+            (is (not (error (assoc cohorts :cohorts.show-empty-periods show?)))))
+          (is (=? {:cohorts.show-empty-periods [some?]}
+                  (error (assoc cohorts :cohorts.show-empty-periods "yes"))))
+          (is (=? {:cohorts.show-empty-periods ["disallowed key"]}
+                  (error (assoc (habit-analysis) :cohorts.show-empty-periods true)))))
         (testing "nor a granularity or a breakout that the kind doesn't have"
           (is (=? {:granularity [some?]}
                   (error (assoc cohorts :granularity "year"))))

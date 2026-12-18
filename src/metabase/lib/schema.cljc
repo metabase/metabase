@@ -947,4 +947,5 @@
                [:cohorts.start {:optional true} [:maybe ::product-analysis.event]]
                [:cohorts.return {:optional true} [:maybe ::product-analysis.event]]
                [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]
+               [:cohorts.show-empty-periods {:optional true} :boolean]
                [:granularity [:enum {:decode/normalize keyword} :day :week :month]]]]]])

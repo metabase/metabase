@@ -15,6 +15,12 @@ import type {
 
 const DEFAULT_DATE_RANGE = "past90days";
 
+/**
+ * The section of a setting the date range's popover shows. Its changes are
+ * applied with the date range.
+ */
+export const DATE_RANGE_SECTION = "date-range";
+
 /** The settings every analysis has, with the options its kind allows. */
 export const getCommonSettings = ({
   counting,

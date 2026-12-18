@@ -14,13 +14,16 @@ import { isOneOf } from "metabase-types/guards";
 import { getTableQuery } from "../base-query";
 import { findColumnByUniqueKey } from "../columns";
 import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
+import { SwitchWidget } from "../components/SwitchWidget";
 import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
+import { getDateRangeFilter, parseDateRange } from "../date-range";
 import { isJsEventDefinition, readEventDefinition } from "../event-definition";
 
-import { getCommonSettings } from "./common-settings";
+import { DATE_RANGE_SECTION, getCommonSettings } from "./common-settings";
 import type {
   AnalysisConfig,
   AnalysisContext,
+  CohortsSettings,
   CommonSettingsOptions,
 } from "./types";
 import { withWidgetProps } from "./with-widget-props";
@@ -124,6 +127,25 @@ const getEventWidgetProps = ({ table, metadataProvider }: AnalysisContext) => ({
   emptyLabel: t`Any event`,
 });
 
+// Without bounds, the planner always ends the table at the last period that
+// has an event, whatever the setting says.
+const hasDateRangeBounds = (
+  { table, metadataProvider }: AnalysisContext,
+  settings: CohortsSettings,
+): boolean => {
+  const query = getTableQuery(metadataProvider, table.id);
+  const timestamp = findColumnByUniqueKey(query, settings["columns.timestamp"]);
+  return (
+    timestamp !== undefined &&
+    // A range that is still being picked can be one that can't be stored.
+    parseDateRange(settings.date_range) !== undefined &&
+    Lib.productAnalyticsDateRangeHasBounds(
+      query,
+      getDateRangeFilter(timestamp, settings.date_range),
+    )
+  );
+};
+
 export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   options: COHORTS_OPTIONS,
   settings: {
@@ -156,6 +178,22 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
         data: getReturnRuleItems(settings.granularity),
       }),
     }),
+    "cohorts.show_empty_periods": withWidgetProps(
+      "cohorts.show_empty_periods",
+      {
+        widget: SwitchWidget,
+        getSection: () => DATE_RANGE_SECTION,
+        getDefault: () => false,
+        isValid: (_context, settings) =>
+          typeof settings["cohorts.show_empty_periods"] === "boolean",
+        getHidden: (context, settings) =>
+          !hasDateRangeBounds(context, settings),
+        getProps: () => ({
+          label: t`Show periods after the last event`,
+          description: t`The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.`,
+        }),
+      },
+    ),
   },
   getPlannerState: (settings, commonState) => ({
     ...commonState,
@@ -163,6 +201,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     "cohorts.start": readEventDefinition(settings["cohorts.start"]),
     "cohorts.return": readEventDefinition(settings["cohorts.return"]),
     "cohorts.return_rule": settings["cohorts.return_rule"],
+    "cohorts.show_empty_periods": settings["cohorts.show_empty_periods"],
   }),
   // The return type is spelled out so that a key the analysis doesn't have is
   // an error: a returned object is only checked for extra keys against one.
@@ -172,6 +211,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     "cohorts.start": settings["cohorts.start"],
     "cohorts.return": settings["cohorts.return"],
     "cohorts.return_rule": settings["cohorts.return_rule"],
+    "cohorts.show_empty_periods": settings["cohorts.show_empty_periods"],
   }),
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: () => "cohort",

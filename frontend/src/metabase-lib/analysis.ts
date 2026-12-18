@@ -37,7 +37,8 @@ type HabitAnalysisState = CommonAnalysisState &
   };
 
 type CohortsAnalysisState = CommonAnalysisState &
-  Pick<CohortsAnalysis, "kind" | "cohorts.return_rule"> & {
+  Pick<CohortsAnalysis, "kind" | "cohorts.return_rule"> &
+  Required<Pick<CohortsAnalysis, "cohorts.show_empty_periods">> & {
     "cohorts.start": AnalysisEvent | null;
     "cohorts.return": AnalysisEvent | null;
   };
@@ -89,4 +90,12 @@ export function productAnalyticsRequiredFeatures(
 ): DatabaseFeature[] {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
   return ML.analysis_required_features(kind) as DatabaseFeature[];
+}
+
+export function productAnalyticsDateRangeHasBounds(
+  query: Query,
+  dateRange: ExpressionClause,
+): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
+  return ML.analysis_date_range_has_bounds(query, dateRange) as boolean;
 }

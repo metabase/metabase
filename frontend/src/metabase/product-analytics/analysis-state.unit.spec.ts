@@ -388,6 +388,7 @@ describe("getAnalysisState for Cohorts", () => {
     "cohorts.start": null,
     "cohorts.return": null,
     "cohorts.return_rule": "exactly",
+    "cohorts.show_empty_periods": false,
     breakout: null,
   };
 
@@ -407,7 +408,10 @@ describe("getAnalysisState for Cohorts", () => {
     );
 
   it("gives the planner the kind's own settings, and no breakout", () => {
-    const state = getState({ "cohorts.return_rule": "or-later" });
+    const state = getState({
+      "cohorts.return_rule": "or-later",
+      "cohorts.show_empty_periods": true,
+    });
 
     expect(state).toMatchObject({
       kind: "cohorts",
@@ -415,6 +419,7 @@ describe("getAnalysisState for Cohorts", () => {
       "cohorts.start": null,
       "cohorts.return": null,
       "cohorts.return_rule": "or-later",
+      "cohorts.show_empty_periods": true,
     });
     expect(state).not.toHaveProperty("breakout");
   });

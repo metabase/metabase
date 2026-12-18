@@ -6968,40 +6968,46 @@
                              (-> (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))
                                  :data :rows comparable-cohort-cells)))
               range-end  (month-number "2021-06")]
-          (testing "any event starts a cohort and counts as a return"
+          (testing "any event starts a cohort and counts as a return, up to the last order before the range's end"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start?      any?
-                                                   :return?     any?
-                                                   :return-rule :exactly
-                                                   :last-period range-end}))
-                   (cells-of (orders-cohorts-analysis)))))
+                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
+                   (cells-of (orders-cohorts-analysis))))
+            (testing "or up to the range's end, with the empty periods shown"
+              (is (= (comparable-cohort-cells
+                      (expected-cohort-cells orders {:start?      any?
+                                                     :return?     any?
+                                                     :return-rule :exactly
+                                                     :last-period range-end}))
+                     (cells-of (assoc (orders-cohorts-analysis) :cohorts.show_empty_periods true))))))
           (testing "\"or later\" counts a person in every period up to their last return"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start?      any?
-                                                   :return?     any?
-                                                   :return-rule :or-later
-                                                   :last-period range-end}))
+                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :or-later}))
                    (cells-of (assoc (orders-cohorts-analysis) :cohorts.return_rule "or-later")))))
           (testing "a start event and a return event"
             (doseq [return-rule [:exactly :or-later]]
               (is (= (comparable-cohort-cells
                       (expected-cohort-cells orders {:start?      #(> (:quantity %) 4)
                                                      :return?     #(< (:quantity %) 3)
-                                                     :return-rule return-rule
-                                                     :last-period range-end}))
+                                                     :return-rule return-rule}))
                      (cells-of (assoc (orders-cohorts-analysis)
                                       :cohorts.start       {:name "Big order", :conditions [(lib/> quantity 4)]}
                                       :cohorts.return      {:name nil, :conditions [(lib/< quantity 3)]}
                                       :cohorts.return_rule (name return-rule)))))))
-          (testing "a range that ends in the future observes the cohorts up to the current period"
+          (testing "a range that ends in the future observes the cohorts up to the last order"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start?      any?
-                                                   :return?     any?
-                                                   :return-rule :exactly
-                                                   :last-period (month-number
-                                                                 (str (java.time.LocalDate/now
-                                                                       java.time.ZoneOffset/UTC)))}))
-                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~2100-12-31")))))
+                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
+                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~2100-12-31"))))
+            (testing "or up to the current period, with the empty periods shown"
+              (is (= (comparable-cohort-cells
+                      (expected-cohort-cells orders {:start?      any?
+                                                     :return?     any?
+                                                     :return-rule :exactly
+                                                     :last-period (month-number
+                                                                   (str (java.time.LocalDate/now
+                                                                         java.time.ZoneOffset/UTC)))}))
+                     (cells-of (assoc (orders-cohorts-analysis)
+                                      :date_range                 "2016-01-01~2100-12-31"
+                                      :cohorts.show_empty_periods true))))))
           (testing "a range open at its end observes them up to the last event"
             (is (= (comparable-cohort-cells
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
@@ -7010,8 +7016,7 @@
             (let [gappy (lib/filter base-query (lib/or (lib/< created-at "2018-01-01")
                                                        (lib/>= created-at "2018-04-01")))]
               (is (= (comparable-cohort-cells
-                      (expected-cohort-cells (orders-of gappy) {:start? any?, :return? any?, :return-rule :exactly
-                                                                :last-period range-end}))
+                      (expected-cohort-cells (orders-of gappy) {:start? any?, :return? any?, :return-rule :exactly}))
                      (cells-of (assoc (orders-cohorts-analysis) :base_query gappy))))))
           (testing "the saved analysis keeps its Cohorts settings"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
@@ -7020,6 +7025,14 @@
                        :cohorts.start {:name "Big order", :conditions [[:> {} some? 4]]}}
                       (t2/select-one-fn :product_analysis :model/Card :id card-id)))
               (is (=? {:product_analysis {:kind "cohorts", :cohorts.return_rule "exactly"}}
+                      (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
+          (testing "the saved analysis keeps whether it shows the periods after the last event"
+            (doseq [show? [true false]
+                    :let  [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
+                                                                 :cohorts.show_empty_periods show?))]]
+              (is (=? {:cohorts.show-empty-periods show?}
+                      (t2/select-one-fn :product_analysis :model/Card :id card-id)))
+              (is (=? {:product_analysis {:cohorts.show_empty_periods show?}}
                       (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
           (testing "the settings every kind has on the page, but Cohorts doesn't save, are dropped"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :counting "person", :breakout nil))]

@@ -59,9 +59,13 @@ describe("getProductAnalysis", () => {
   });
 
   it("gives a Cohorts analysis its own settings, without a breakout", () => {
-    const { kind, ...savedSettings } = createMockCohortsAnalysis({
+    const { kind, ...mockSettings } = createMockCohortsAnalysis({
       "cohorts.return_rule": "or-later",
     });
+    const savedSettings = {
+      ...mockSettings,
+      "cohorts.show_empty_periods": true,
+    };
 
     // Typed as the kind's own analysis, not as any kind's.
     const analysis: CohortsAnalysis = getProductAnalysis({

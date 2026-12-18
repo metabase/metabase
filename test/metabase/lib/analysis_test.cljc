@@ -411,8 +411,9 @@
 
 (deftest ^:parallel cohorts-date-range-end-test
   (let [created-at (meta/field-metadata :orders :created-at)
-        plan       (fn [date-range]
-                     (let [query (analysis/->mbql (assoc (make-cohorts-analysis) :date-range date-range))]
+        plan       (fn [date-range & [show-empty-periods?]]
+                     (let [query (analysis/->mbql (cond-> (assoc (make-cohorts-analysis) :date-range date-range)
+                                                    show-empty-periods? (assoc :cohorts.show-empty-periods true)))]
                        {:valid?   (mr/validate ::lib.schema/query query)
                         :reads    (table-reads query)
                         :activity (-> query :ctes first :query :stages second :expressions)
@@ -423,30 +424,50 @@
                                       [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]
                                       [:interval {} -1 :second]]]
                      [:case {} [[[:> {} last-moment [:now {}]] [:now {}]]] last-moment])]
-    (testing "a range with bounds observes the cohorts to its end, and reads the events once less than without bounds"
-      (is (=? {:valid?   true
-               :reads    2
-               :activity [[:window {:lib/expression-name "cohort"} some? some?]]
-               :offsets  {:source-sequence {:column-name "offset"}
-                          :joins           absent
-                          :filters         [[:<= {}
-                                             [:field {} "offset"]
-                                             [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
-               :people   [{:aggregation [[:min {:name "cohort"} some?]]}
-                          {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
-                                          [:field {} "cohort"] until :week]]}
-                          some?]}
-              (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
-    (testing "a range open at its end observes them up to the last event"
-      (is (=? {:valid?   true
-               :reads    3
-               :activity [some? [:window {:lib/expression-name "last"} some? {}]]
-               :offsets  {:joins [{:alias "bounds"}]}
-               :people   [{:aggregation [some? [:max {:name "last"} some?]]}
-                          {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
-                                          [:field {} "cohort"] [:field {} "last"] :week]]}
-                          some?]}
-              (plan (lib/> created-at "2024-01-01")))))))
+    (testing (str "a range with bounds observes the cohorts to its end, to now or to the last event, whichever is "
+                  "earliest, and reads the events once less than without bounds")
+      (let [to-until [:datetime-diff {} [:field {} "cohort"] until :week]
+            to-last  [:datetime-diff {} [:field {} "cohort"] [:field {} "last"] :week]]
+        (is (=? {:valid?   true
+                 :reads    2
+                 :activity [[:window {:lib/expression-name "cohort"} some? some?]
+                            [:window {:lib/expression-name "last"} some? {}]]
+                 :offsets  {:source-sequence {:column-name "offset"}
+                            :joins           absent
+                            :filters         [[:<= {}
+                                               [:field {} "offset"]
+                                               [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
+                 :people   [{:aggregation [[:min {:name "cohort"} some?] [:max {:name "last"} some?]]}
+                            {:expressions [[:case {:lib/expression-name "max_offset"}
+                                            [[[:< {} to-until to-last] to-until]]
+                                            to-last]]}
+                            some?]}
+                (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
+      (testing "or, with the empty periods shown, to its end or to now"
+        (is (=? {:valid?   true
+                 :reads    2
+                 :activity [[:window {:lib/expression-name "cohort"} some? some?]]
+                 :offsets  {:source-sequence {:column-name "offset"}
+                            :joins           absent
+                            :filters         [[:<= {}
+                                               [:field {} "offset"]
+                                               [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
+                 :people   [{:aggregation [[:min {:name "cohort"} some?]]}
+                            {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
+                                            [:field {} "cohort"] until :week]]}
+                            some?]}
+                (plan (lib/between created-at "2024-01-01" "2024-03-31") true)))))
+    (testing "a range open at its end observes them up to the last event, also with the empty periods shown"
+      (doseq [show-empty-periods? [false true]]
+        (is (=? {:valid?   true
+                 :reads    3
+                 :activity [some? [:window {:lib/expression-name "last"} some? {}]]
+                 :offsets  {:joins [{:alias "bounds"}]}
+                 :people   [{:aggregation [some? [:max {:name "last"} some?]]}
+                            {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
+                                            [:field {} "cohort"] [:field {} "last"] :week]]}
+                            some?]}
+                (plan (lib/> created-at "2024-01-01") show-empty-periods?)))))))
 
 (deftest ^:parallel cohorts-unsupported-database-test
   (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}]
