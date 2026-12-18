@@ -59,14 +59,12 @@ export function SuggestionItem({
   const hasDescription = !isEmpty(description);
 
   return (
-    <Flex
+    <Box
       ref={ref}
       component="li"
       role="option"
       aria-selected={isSelected}
       className={S.item}
-      align="center"
-      gap={7}
       mih="2rem"
       px="sm"
       flex="none"
@@ -130,6 +128,6 @@ export function SuggestionItem({
           {option.matchedAlias}
         </Box>
       )}
-    </Flex>
+    </Box>
   );
 }

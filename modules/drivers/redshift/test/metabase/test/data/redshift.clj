@@ -44,6 +44,11 @@
   [_driver _feature _database]
   false)
 
+;; Redshift rejects SAVEPOINT, so the driver's `do-with-test-connection` can't recover from a failed statement.
+(defmethod driver/database-supports? [:redshift :test/transforms-testing-continues-after-error]
+  [_driver _feature _database]
+  false)
+
 ;; we don't need to add test extensions here because redshift derives from Postgres and thus already has test
 ;; extensions
 
@@ -170,10 +175,10 @@
 ;;; `MB_REDSHIFT_TEST_HOST_SLOT`
 ;;;
 ;;; The jobs of one CI run slow each other down when they land on the same cluster, and a random pick puts three or
-;;; more of the six on one cluster in most runs while another sits idle. So `drivers.yml` gives each job a slot, and
-;;; jobs in different slots get different clusters. The cluster a slot maps to moves on by one with every run and
-;;; every attempt of a run, so that over time each job uses every cluster, and a rerun does not go back to a cluster
-;;; that is having a bad time.
+;;; more of the six on one cluster in most runs while another sits idle. So `drivers.yml` gives each job a slot of its
+;;; own, and the slots wrap around at the number of hosts: jobs share a cluster only when there are more jobs than
+;;; hosts. The cluster a slot maps to moves on by one with every run and every attempt of a run, so that over time each
+;;; job uses every cluster, and a rerun does not go back to a cluster that is having a bad time.
 
 (defonce ^:private hosts
   (delay
@@ -199,7 +204,17 @@
                (slot-host hosts 0 48327689328 3))))
       (testing "more slots than hosts wrap around"
         (is (= (slot-host hosts 1 7 1)
-               (slot-host hosts 5 7 1)))))))
+               (slot-host hosts 5 7 1)))))
+    (testing "the number of hosts decides how many of the six slots share one"
+      (are [host-count expected] (= expected
+                                    (mapv #(slot-host (vec (range host-count)) % 0 0) (range 6)))
+        1 [0 0 0 0 0 0]
+        2 [0 1 0 1 0 1]
+        3 [0 1 2 0 1 2]
+        4 [0 1 2 3 0 1]
+        5 [0 1 2 3 4 0]
+        6 [0 1 2 3 4 5]
+        7 [0 1 2 3 4 5]))))
 
 (defn- test-run-host
   "The host to test against. With `MB_REDSHIFT_TEST_HOSTS`, the one that [[slot-host]] gives this job when CI says

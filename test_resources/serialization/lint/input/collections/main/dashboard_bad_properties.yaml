@@ -1,0 +1,1664 @@
+embedding_params:
+  text:
+    unexpected: true
+  unexpected: true
+parameters:
+- id:
+    unexpected: true
+- {}
+- id: text
+  type:
+    unexpected: true
+- id: text
+  target:
+    unexpected: true
+- id: text
+  target:
+  - unexpected: true
+- id: text
+  target:
+  - text-tag
+  - unexpected: true
+- unexpected: true
+- id: text
+  unexpected: true
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  parameter_mappings:
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - unexpected: true
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        display-name:
+          unexpected: true
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type:
+          unexpected: true
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        include-current:
+          unexpected: true
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit:
+          unexpected: true
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        join-alias:
+          unexpected: true
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        name:
+          unexpected: true
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit:
+          unexpected: true
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        source-field:
+          unexpected: true
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        source-field-join-alias:
+          unexpected: true
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        source-field-name:
+          unexpected: true
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name:
+          unexpected: true
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+          unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width:
+            unexpected: true
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value:
+            unexpected: true
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value:
+            unexpected: true
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins:
+            unexpected: true
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          strategy:
+            unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning: {}
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        lib/source-name:
+          unexpected: true
+  - parameter_id: text
+    target:
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - field
+    - unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - base-type: type/DateTime
+      binning:
+        bin-width: 1
+        max-value: 1
+        min-value: 1
+        num-bins: 1
+        strategy: bin-width
+      default:
+      - field
+      - base-type: type/Integer
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      effective-type: type/DateTime
+      inherited-temporal-unit: day
+      original-temporal-unit: day
+      temporal-unit: day
+      unexpected: true
+      lib/original-binning:
+        bin-width: 1
+        max-value: 1
+        min-value: 1
+        num-bins: 1
+        strategy: bin-width
+  - parameter_id: text
+    target:
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - dimension
+    - unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        unexpected: true
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type:
+          unexpected: true
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+          unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width:
+            unexpected: true
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value:
+            unexpected: true
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value:
+            unexpected: true
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins:
+            unexpected: true
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          strategy:
+            unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning: {}
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        case-sensitive:
+          unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        database-type:
+          unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+          unexpected: true
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type: type/Integer
+          unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - base-type:
+            unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+      - binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: num-bins
+        default:
+        - upper
+        - unexpected: true
+        - text
+        inherited-temporal-unit: day-of-month
+        original-temporal-unit: day-of-month
+        temporal-unit: day-of-month
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: num-bins
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+      - binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: num-bins
+        default:
+        - upper
+        - unexpected: true
+        - text
+        inherited-temporal-unit: day-of-month
+        original-temporal-unit: day-of-month
+        temporal-unit: day-of-month
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: num-bins
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+      - binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: num-bins
+        default:
+        - upper
+        - {}
+        - unexpected: true
+        inherited-temporal-unit: day-of-month
+        original-temporal-unit: day-of-month
+        temporal-unit: day-of-month
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: num-bins
+  - parameter_id: text
+    target:
+    - dimension
+    - - unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - template-tag
+      - unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - template-tag
+      - id: text
+        unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - template-tag
+      - id:
+          unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - template-tag
+      - {}
+    - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - template-tag
+      - unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - template-tag
+      - id: text
+        unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    unexpected: true
+  - parameter_id:
+      unexpected: true
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+  - target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+  - parameter_id: text
+    target:
+      unexpected: true
+  - parameter_id: text
+  - parameter_id: text
+    target:
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - unexpected: true
+      - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - unexpected: true
+  - unexpected: true
+  series:
+  - unexpected: true
+  - card_id:
+      unexpected: true
+    position: 0
+  - position: 0
+  - card_id: card_0000000000000000
+    position:
+      unexpected: true
+  - card_id: card_0000000000000000
+- col: 1
+  size_x: 2
+  size_y: 2
+- row: 0
+  col:
+    unexpected: true
+  size_x: 2
+  size_y: 2
+- row: 0
+  size_x: 2
+  size_y: 2
+- row: 0
+  col: 1
+  size_x:
+    unexpected: true
+  size_y: 2
+- row: 0
+  col: 1
+  size_y: 2
+- row: 0
+  col: 1
+  size_x: 2
+  size_y:
+    unexpected: true
+- row: 0
+  col: 1
+  size_x: 2
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  inline_parameters:
+    unexpected: true
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  inline_parameters:
+  - unexpected: true
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  parameter_mappings:
+    unexpected: true
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  series:
+    unexpected: true
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  dashboard_tab_id:
+    unexpected: true
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters:
+  - unexpected: true
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters:
+  - field
+  - unexpected: true
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  visualization_settings: unexpected
+- entity_id:
+    unexpected: true
+  row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+- row:
+    unexpected: true
+  col: 1
+  size_x: 2
+  size_y: 2
+- unexpected: true
+- card_id:
+    unexpected: true
+  row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  action_id:
+    unexpected: true
+tabs:
+- entity_id: tab_00000000000000100
+  position: 0
+- entity_id: tab_00000000000000100
+  name: Tab 0
+  position:
+    unexpected: true
+- entity_id: tab_00000000000000100
+  name: Tab 0
+- entity_id:
+    unexpected: true
+  name: Tab 0
+  position: 0
+- name: Tab 0
+  position: 0
+- entity_id: tab_00000000000000100
+  name:
+    unexpected: true
+  position: 0
+- unexpected: true

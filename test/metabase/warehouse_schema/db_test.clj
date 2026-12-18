@@ -1,6 +1,7 @@
 (ns metabase.warehouse-schema.db-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
@@ -33,7 +34,15 @@
         (let [ids [id-1 id-2 id-3 id-4 id-5]]
           (is (= 5 (warehouse-schema.db/set-fields-active! ids false)))
           (is (= 5 (mt/with-partition-size 2 (warehouse-schema.db/set-fields-active! ids true))))
-          (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids]))))))))
+          (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids])))
+          (doseq [id ids]
+            (t2/insert! :model/FieldValues {:field_id id :type :full :values ["a"]}))
+          (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))]
+            (is (= 5 (mt/with-partition-size 2
+                       (warehouse-schema.db/stamp-full-field-values-scanned! ids scanned-at))))
+            (is (= #{(t/instant scanned-at)}
+                   (into #{} (map t/instant)
+                         (t2/select-fn-set :last_scanned_at :model/FieldValues :field_id [:in ids]))))))))))
 
 (deftest fk-target-lookups-in-worktree-test
   (when config/ee-available?
@@ -56,6 +65,8 @@
           (testing "a worktree finds each Field by the FK target it reads, stored or user-set, once"
             (is (= (sort [stored moved-in added reset])
                    (sort (map :id (warehouse-schema.db/fields-targeting [target]))))))
+          (testing "the ids of the targeting Fields are one SELECT: MySQL runs an IN over a UNION once for each row read"
+            (is (nil? (:union-all (warehouse-schema.db/targeting-field-ids-query [target])))))
           (testing "a worktree's Fields keep fk_target_field_id and drop the view's stored and user-set FK targets"
             (is (= #{:fk_target_field_id}
                    (into #{}

@@ -492,7 +492,7 @@ select 10 as size, 2 as x, 5 as y`;
 
 /** Removes a column from the multiselect named "Enter column names" */
 async function removeTooltipColumn(label: string) {
-  const columnsInput = within(getSettingsSidebar()).getByRole("textbox", {
+  const columnsInput = within(getSettingsSidebar()).getByRole("combobox", {
     name: "Enter column names",
   });
   // the pills share the group of the input, which has no role

@@ -105,7 +105,7 @@ export const ToolStep = ({
         )}
       </UnstyledButton>
       {hasResults && (
-        <Collapse in={open}>
+        <Collapse expanded={open}>
           <SearchResultsList step={step} animate={animate} />
         </Collapse>
       )}

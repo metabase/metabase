@@ -102,7 +102,6 @@ const PROP_TO_SCALE = {
   gap: "spacing",
   rowGap: "spacing",
   columnGap: "spacing",
-  gutter: "spacing",
   spacing: "spacing",
   h: "spacing",
   w: "spacing",

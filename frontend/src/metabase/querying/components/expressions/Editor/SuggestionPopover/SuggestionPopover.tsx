@@ -48,7 +48,6 @@ export function SuggestionPopover({
       closeOnEscape
       middlewares={{ shift: true, flip: false, size: true }}
       floatingStrategy="fixed"
-      positionDependencies={[doc, enclosingFn, head]}
     >
       <Popover.Target>
         <Box w={2} h={2} />

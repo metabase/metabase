@@ -272,29 +272,34 @@
                      (contains? slug->id k)  (get slug->id k)
                      :else                   k)))))
 
+(mu/defn visible-parameter-ids :- [:set ::lib.schema.parameter/id]
+  "The ids of the parameters of `action` that its form settings don't hide: the only ones a run takes a value for, and
+  the only ones whose values [[fetch-values]] returns."
+  [action :- ::actions.schema/action.executable]
+  (let [hidden-ids (into #{}
+                         (keep #(when (:hidden %) (:id %)))
+                         (vals (get-in action [:visualization_settings :fields])))]
+    (into #{} (comp (map :id) (remove hidden-ids)) (:parameters action))))
+
+(mu/defn parameter-defaults :- RequestParameters
+  "The map from the id of each parameter of `action` that has a default in its form settings, hidden or not, to that
+  default, which a run writes when it is given no value for the parameter."
+  [action :- ::actions.schema/action.executable]
+  (let [field-settings (get-in action [:visualization_settings :fields])]
+    (into {}
+          (keep (fn [{param-id :id}]
+                  (when-let [default-value (get-in field-settings [param-id :defaultValue])]
+                    [param-id default-value])))
+          (:parameters action))))
+
 (mu/defn- with-default-values :- RequestParameters
   "`request-parameters`, of shape `{<parameter-id> <value>}`, with the default value of each parameter of `action` that
   `request-parameters` leaves out and that has a default. Throws a 400 when `request-parameters` gives a value for a
   hidden parameter or for no parameter of `action`."
   [action             :- ::actions.schema/action.executable
    request-parameters :- RequestParameters]
-  (let [;; if a value is supplied for a hidden parameter, it should raise an error
-        field-settings         (get-in action [:visualization_settings :fields])
-        hidden-param-ids       (->> (vals field-settings)
-                                    (filter :hidden)
-                                    (map :id))
-        destination-param-ids  (set/difference (set (map :id (:parameters action))) (set hidden-param-ids))
-        _ (check-no-extra-parameters request-parameters destination-param-ids)
-        ;; add default values for missing parameters (including hidden ones)
-        all-param-ids          (set (map :id (:parameters action)))
-        provided-param-ids     (set (keys request-parameters))
-        missing-param-ids      (set/difference all-param-ids provided-param-ids)
-        missing-param-defaults (into {}
-                                     (keep (fn [param-id]
-                                             (when-let [default-value (get-in field-settings [param-id :defaultValue])]
-                                               [param-id default-value])))
-                                     missing-param-ids)]
-    (merge missing-param-defaults request-parameters)))
+  (check-no-extra-parameters request-parameters (visible-parameter-ids action))
+  (merge (parameter-defaults action) request-parameters))
 
 (mu/defn parameter-values :- RequestParameters
   "Returns the values of the parameters of `action` for a run from an `/api/action` execute endpoint with
@@ -369,11 +374,7 @@
                      (qp.card/query-for-card (actions.db/card model-id) prefetch-parameters nil nil)
                      (pk-row-query arg-map pk-field-id))
                    info)))
-        ;; only expose values for fields that are not hidden
-        hidden-param-ids (keep #(when (:hidden %) (:id %))
-                               (vals (get-in action [:visualization_settings :fields])))
-        exposed-param-ids (-> (set (map :id (:parameters action)))
-                              (set/difference (set hidden-param-ids)))]
+        exposed-param-ids (visible-parameter-ids action)]
     (m/filter-keys
      #(contains? exposed-param-ids %)
      (zipmap

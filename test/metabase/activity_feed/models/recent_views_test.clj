@@ -85,15 +85,16 @@
       (mt/with-temp [:model/Database {db-id :id} {}
                      :model/Card {card-id         :id} {:type "model" :name "name" :display "display" :collection_id coll-id :database_id db-id}]
         (recent-views/update-users-recent-views! (mt/user->id :rasta) :model/Card card-id :view)
-        (is (= [{:description nil,
-                 :can_write true,
-                 :name "name",
+        (is (= [{:can_write         true
+                 :curated           false
+                 :database_id       db-id
+                 :description       nil
+                 :id                card-id
+                 :model             :dataset
+                 :moderated_status  nil
+                 :name              "name"
                  :parent_collection {:id coll-id, :name "my coll", :authority_level nil}
-                 :moderated_status nil,
-                 :id card-id,
-                 :timestamp String
-                 :model :dataset
-                 :database_id db-id}]
+                 :timestamp         String}]
                (mt/with-test-user :rasta
                  (mapv fixup
                        (recent-views (mt/user->id :rasta))))))))))
@@ -288,6 +289,7 @@
                        :name "my model",
                        :description "this is my model",
                        :model :dataset,
+                       :curated false
                        :can_write true,
                        :moderated_status nil,
                        :parent_collection {:id "ID", :name "parent", :authority_level nil}

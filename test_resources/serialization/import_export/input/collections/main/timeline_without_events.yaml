@@ -1,0 +1,7 @@
+creator_id: user@example.com
+entity_id: timeline_000000000003
+events: []
+icon: cake
+name: Timeline without events
+serdes/meta:
+- model: Timeline

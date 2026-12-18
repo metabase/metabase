@@ -1,0 +1,9 @@
+name: TABLE_FIELD_ORDER_SMART
+display_name: Table Field Order Smart
+db_id: Fixture Database
+active: false
+field_order: smart
+serdes/meta:
+- model: Table
+data_authority: unconfigured
+data_layer: internal

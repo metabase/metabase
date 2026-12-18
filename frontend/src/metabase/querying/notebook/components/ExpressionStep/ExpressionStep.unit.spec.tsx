@@ -10,6 +10,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import * as FormulaEditor from "metabase/querying/components/FormulaEditor";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -20,6 +21,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep } from "../../test-utils";
+import type { NotebookQueryUpdateOptions } from "../../types";
 import { NotebookEditorProvider } from "../NotebookEditorProvider";
 
 import { ExpressionStep } from "./ExpressionStep";
@@ -37,7 +39,10 @@ function setup({
   isLastOpened = false,
   readOnly = false,
 }: SetupOpts = {}) {
-  const onQueryChange = jest.fn<void, [Lib.Query]>();
+  const onQueryChange = jest.fn<
+    void,
+    [Lib.Query, NotebookQueryUpdateOptions | undefined]
+  >();
   setupDatabaseEndpoints(createSampleDatabase());
 
   // feeds each updated query back into the step, as the notebook does
@@ -49,9 +54,12 @@ function setup({
       stageIndex,
     });
 
-    const handleUpdateQuery = async (nextQuery: Lib.Query) => {
+    const handleUpdateQuery = async (
+      nextQuery: Lib.Query,
+      options?: NotebookQueryUpdateOptions,
+    ) => {
       setCurrentQuery(nextQuery);
-      onQueryChange(nextQuery);
+      onQueryChange(nextQuery, options);
     };
 
     return (
@@ -257,6 +265,114 @@ describe("Notebook Editor > Expression Step", () => {
       operator: "+",
       args: [2, 2],
     });
+  });
+
+  it("should rename the custom columns whose names are made from the formula of a renamed custom column", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Total + 1",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            {
+              name: "Total + 1 * 2",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+            {
+              name: "Doubled",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { getRecentExpressionNames, onQueryChange } = setup({ query });
+
+    await renameExpression("Total + 1", "Base");
+
+    await waitFor(() => {
+      expect(getRecentExpressionNames()).toEqual([
+        "Base",
+        "Base * 2",
+        "Doubled",
+      ]);
+    });
+    expect(onQueryChange.mock.lastCall?.[1]).toEqual({
+      isInPlaceColumnChange: true,
+    });
+  });
+
+  it("should keep a renamed custom column when renaming the other custom columns fails", async () => {
+    jest
+      .spyOn(FormulaEditor, "renameDependentFormulas")
+      .mockRejectedValue(new Error("chunk failure"));
+    const consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Total + 1",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            {
+              name: "Total + 1 * 2",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Total + 1" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { getRecentExpressionNames } = setup({ query });
+
+    await renameExpression("Total + 1", "Base");
+
+    await waitFor(() => {
+      expect(getRecentExpressionNames()).toEqual(["Base", "Total + 1 * 2"]);
+    });
+    expect(consoleError).toHaveBeenCalledWith(new Error("chunk failure"));
+    jest.restoreAllMocks();
   });
 
   it("should rename a column named after its formula when the formula changes", async () => {

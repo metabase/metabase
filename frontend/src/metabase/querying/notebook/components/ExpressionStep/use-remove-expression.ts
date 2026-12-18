@@ -11,7 +11,6 @@ import {
 import { hasEditableClause, removesDependents } from "./removed-dependents";
 
 type UseRemoveExpressionOptions = {
-  query: Lib.Query;
   stageIndex: number;
   stepEditor: ReturnType<typeof useStepEditor>;
   updateQuery: (query: Lib.Query) => Promise<void>;
@@ -24,7 +23,6 @@ type UseRemoveExpressionOptions = {
  * about discarding a changed draft.
  */
 export function useRemoveExpression({
-  query,
   stageIndex,
   stepEditor,
   updateQuery,
@@ -37,7 +35,7 @@ export function useRemoveExpression({
 
   // Lib merges an empty first stage into the next one, which moves each later stage and
   // its step one index down
-  const movesStep = (nextQuery: Lib.Query) =>
+  const movesStep = (query: Lib.Query, nextQuery: Lib.Query) =>
     stageIndex > 0 && Lib.stageCount(nextQuery) < Lib.stageCount(query);
 
   const removesEditedClause = (nextQuery: Lib.Query) =>
@@ -48,15 +46,17 @@ export function useRemoveExpression({
     activeEditor?.target.type === "edit" &&
     !hasEditableClause(nextQuery, activeEditor.target.clause);
 
-  const removeExpression = (clause: Lib.ExpressionClause) => {
+  const removeExpression = (query: Lib.Query, index: number) => {
+    const expressions = Lib.expressions(query, stageIndex);
+    const clause = expressions[index];
     const nextQuery = Lib.removeClause(query, stageIndex, clause);
     const remove = () => {
       updateQuery(nextQuery);
       onRemove();
     };
     const closesEditor =
-      Lib.expressions(query, stageIndex).length === 1 ||
-      movesStep(nextQuery) ||
+      expressions.length === 1 ||
+      movesStep(query, nextQuery) ||
       removesEditedClause(nextQuery);
 
     if (!removesDependents(query, nextQuery)) {

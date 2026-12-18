@@ -49,7 +49,7 @@ const IncrementalTransformSettingsWrapper = ({
       remoteSyncReadOnly={remoteSyncReadOnly}
       targetTableId={transform.table?.id}
       extraActions={
-        !readOnly && transform.last_checkpoint_value != null ? (
+        transform.can_run && transform.last_checkpoint_value != null ? (
           <ResetCheckpointSection transform={transform} />
         ) : undefined
       }

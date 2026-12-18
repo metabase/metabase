@@ -13,7 +13,11 @@ import {
   useFocusAfterClose,
 } from "../ClauseStep";
 import { NotebookCell } from "../NotebookCell";
-import { useNotebookEditor, useStepEditor } from "../NotebookEditorProvider";
+import {
+  useFormulaUpdate,
+  useNotebookEditor,
+  useStepEditor,
+} from "../NotebookEditorProvider";
 
 import { CustomColumnEditor } from "./CustomColumnEditor";
 import { ExpressionAddButton } from "./ExpressionAddButton";
@@ -37,6 +41,12 @@ export const ExpressionStep = ({
   draftPreview,
 }: NotebookStepProps): JSX.Element => {
   const { query, stageIndex } = step;
+  const { updateFormula, removeAfterRename } = useFormulaUpdate(
+    query,
+    stageIndex,
+    "expression",
+    updateQuery,
+  );
   const tc = useTranslateContent();
   const { isDirty, isDiscardPending } = useNotebookEditor();
   const stepEditor = useStepEditor(step.id, draftPreview);
@@ -72,7 +82,6 @@ export const ExpressionStep = ({
   };
 
   const { removeExpression, confirmationModal } = useRemoveExpression({
-    query,
     stageIndex,
     stepEditor,
     updateQuery,
@@ -82,14 +91,17 @@ export const ExpressionStep = ({
   // cancels a delayed click, which would replace the action that an open prompt confirms
   const canOpen = !readOnly && !isDiscardPending && confirmationModal === null;
 
-  const getRename = (
-    clause: Lib.ExpressionClause,
-    name: string,
-  ): PillRename => ({
+  const handleRemove = (index: number) =>
+    removeAfterRename((currentQuery) => removeExpression(currentQuery, index));
+
+  const getRename = (index: number, name: string): PillRename => ({
     name,
     onStart: stepEditor.startRename,
     onRename: (name) =>
-      updateQuery(renameExpression(query, stageIndex, clause, name)),
+      updateFormula(
+        renameExpression(query, stageIndex, expressions[index], name),
+        index,
+      ),
   });
 
   const getDraftRename = (session: number): PillRename => ({
@@ -121,13 +133,11 @@ export const ExpressionStep = ({
                   isSelected={stepEditor.isEdited(clause)}
                   hasUnappliedChanges={stepEditor.isEdited(clause) && isDirty}
                   readOnly={readOnly}
-                  rename={readOnly ? undefined : getRename(clause, displayName)}
+                  rename={readOnly ? undefined : getRename(index, displayName)}
                   onOpen={
                     canOpen ? () => stepEditor.toggleClause(clause) : undefined
                   }
-                  onRemove={
-                    readOnly ? undefined : () => removeExpression(clause)
-                  }
+                  onRemove={readOnly ? undefined : () => handleRemove(index)}
                 />
               </ClauseStepDndItem>
             );
@@ -159,7 +169,9 @@ export const ExpressionStep = ({
           customName={customName}
           reportTimezone={reportTimezone}
           draftPreview={draftPreview}
-          updateQuery={updateQuery}
+          updateQuery={(nextQuery) =>
+            updateFormula(nextQuery, expressions.findIndex(stepEditor.isEdited))
+          }
           onDraftNameChange={setDraftName}
         />
       )}

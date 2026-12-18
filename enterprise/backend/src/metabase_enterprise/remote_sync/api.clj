@@ -174,6 +174,12 @@
                                                        :report report})))))]
       {:status :success :task_id (:id task)})))
 
+(api.macros/defendpoint :get "/has-synced-content" :- ::remote-sync.schema/has-synced-content-response
+  "Whether the app DB holds any content in the scope of a Git sync pull, even when Git sync is not configured."
+  []
+  (api/check-superuser)
+  {:has_synced_content (sync/has-synced-content?)})
+
 (api.macros/defendpoint :get "/is-dirty" :- ::remote-sync.schema/is-dirty-response
   "Whether the synced content of this instance changed since the last sync; always false in the `folder` mode, whose
   folder keeps no history."
@@ -319,12 +325,14 @@
        [:git-sync-auto-import {:optional true} [:maybe :boolean]]
        [:git-sync-branch-read-only {:optional true} [:maybe :boolean]]
        [:git-sync-mark-official {:optional true} [:maybe :boolean]]
+       [:git-sync-transforms {:optional true} [:maybe :boolean]]
        [:remote-sync-url {:optional true} [:maybe :string]]
        [:remote-sync-token {:optional true} [:maybe :string]]
        [:remote-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]
        [:remote-sync-branch {:optional true} [:maybe :string]]
        [:remote-sync-auto-import {:optional true} [:maybe :boolean]]
        [:remote-sync-branch-read-only {:optional true} [:maybe :boolean]]
+       [:remote-sync-transforms {:optional true} [:maybe :boolean]]
        [:collections {:optional true} [:maybe [:map-of pos-int? :boolean]]]]]
   (api/check-superuser)
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
@@ -334,7 +342,7 @@
       (let [default-branch (remote-sync.settings/default-branch settings)]
         (t2/with-transaction [_conn]
           (remote-sync.settings/save! (dissoc settings :collections) default-branch)
-          (remote-sync.settings/set-synced-collections! collections)))
+          (remote-sync.settings/set-synced-content! collections (:git-sync-transforms settings))))
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e)
                         (if-let [dependencies (:unsynced-dependencies (ex-data e))]

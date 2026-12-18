@@ -112,7 +112,7 @@
                                              :exclusions  [org.clojure/data.avl]}
   medley/medley                             {:mvn/version "1.4.0"}              ; lightweight lib of useful functions
   metabase/connection-pool                  {:mvn/version "1.2.0"}              ; simple wrapper around C3P0. JDBC connection pools
-  metabase/saml20-clj                       {:mvn/version "4.3.0"
+  metabase/saml20-clj                       {:mvn/version "4.3.1"
                                              :exclusions [; EE SAML integration TODO: bump version when we release the library
                                                           org.bouncycastle/bcpkix-jdk15on
                                                           org.bouncycastle/bcprov-jdk15on
@@ -120,7 +120,10 @@
                                                           org.bouncycastle/bcprov-jdk18on]}
   metabase/throttle                         {:mvn/version "1.0.3"}              ; Tools for throttling access to API endpoints and other code pathways
   methodical/methodical                     {:mvn/version "1.0.127"}            ; drop-in replacements for Clojure multimethods and adds several advanced features
-  metosin/malli                             {:mvn/version "0.20.3"}             ; Data-driven Schemas for Clojure/Script and babashka
+  ;; Data-driven Schemas for Clojure/Script and babashka.
+  ;; Points to a commit until a proper version is released.
+  metosin/malli                             {:git/url "https://github.com/metosin/malli"
+                                             :sha "fafce47298f89b947fd5de584cdc64cffff25964"}
   net.carcdr/oidc-provider                  {:mvn/version "0.6.2"}              ; OAuth/OIDC server abstract implementation
   net.cgrand/macrovich                      {:mvn/version "0.2.2"}              ; utils for writing macros for both Clojure & ClojureScript
   net.redhogs.cronparser/cron-parser-core   {:mvn/version "3.5"                 ; describe Cron schedule in human-readable language
@@ -159,7 +162,7 @@
   org.bouncycastle/bcprov-jdk18on           {:mvn/version "1.87"}
   org.clj-commons/claypoole                 {:mvn/version "1.2.2"}              ; Threadpool tools for Clojure
   org.clj-commons/dirigiste                 {:mvn/version "1.0.4"}              ; Instrumented object pooling
-  org.clj-commons/hickory                   {:mvn/version "0.7.7"               ; Parse HTML into Clojure data structures
+  org.clj-commons/hickory                   {:mvn/version "0.7.8"               ; Parse HTML into Clojure data structures
                                              :exclusions [org.jsoup/jsoup]}
   org.clojars.pntblnk/clj-ldap              {:mvn/version "0.0.17"}             ; LDAP client
   org.clojure/clojure                       {:mvn/version "1.12.7"}
@@ -466,9 +469,9 @@
   :ci
   {:jvm-opts ["-Xmx12g"
               "-Xms12g"
-              ;; normally CircleCI sets `CI` as an env var, so this is mostly to replicate that locally. Hawk will not
-              ;; print the progress bar in output when this is set. Progress bars aren't very CI friendly
-              "-Dci=TRUE"]}
+              ;; Replicates the `CI` env var that CI systems set, for local runs.
+              ;; Hawk skips its progress bar when it is set, since progress bars don't suit CI output.
+              "-Dci=true"]}
 
   ;; include EE source code.
   :ee
@@ -525,7 +528,6 @@
     cljs-bean/cljs-bean                {:mvn/version "1.9.0"}
     com.lambdaisland/glogi             {:mvn/version "1.3.169"}
     io.github.metabase/hawk            {:mvn/version "1.0.20"}
-    org.clojars.mmb90/cljs-cache       {:mvn/version "0.1.4"}
     org.clojure/clojurescript          {:mvn/version "1.12.134"}
     refactor-nrepl/refactor-nrepl      {:mvn/version "3.11.0"}
     ;; keep it in sync with package.json

@@ -5,10 +5,10 @@ import { t } from "ttag";
 import { ExpandingContent } from "metabase/common/components/ExpandingContent";
 import CS from "metabase/css/core/index.css";
 import { Box } from "metabase/ui";
-import type * as Lib from "metabase-lib";
 
 import type {
   NotebookStep as INotebookStep,
+  NotebookQueryUpdate,
   NotebookStepAction,
   NotebookStepType,
 } from "../../types";
@@ -31,7 +31,7 @@ interface NotebookStepProps {
   reportTimezone: string;
   readOnly?: boolean;
   openStep: (id: string) => void;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: NotebookQueryUpdate;
 }
 
 const INLINE_EDITOR_STEP_TYPES: readonly NotebookStepType[] = [

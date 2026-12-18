@@ -137,7 +137,12 @@ See the `backend-model-rules` skill.
 
 ### Drivers
 
-- [ ] New multimethods documented in `docs/developers-guide/driver-changelog.md`
+- [ ] New multimethods documented in `docs/developers-guide/driver-changelog.md`, in a few lines that tell a driver
+      author what to do
+- [ ] A supported feature is an entry in the driver's `[[feature supported?]]` map, not `(= driver :x)`, unless a
+      child driver that exists today must not inherit it
+- [ ] Tests of a catalog, metadata or sync query that a driver sends run it on the engine and check what it returns,
+      not the SQL text
 - [ ] Passes `driver` argument to other driver methods (no hardcoded driver names)
 - [ ] Minimal logic in `read-column-thunk`
 

@@ -9,7 +9,7 @@ import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
 import { ClauseStep, InlineClauseItem, type PillRename } from "../ClauseStep";
-import { useStepEditor } from "../NotebookEditorProvider";
+import { useFormulaUpdate, useStepEditor } from "../NotebookEditorProvider";
 
 import { AggregationPopover } from "./AggregationPopover";
 import { CustomAggregationEditor } from "./CustomAggregationEditor";
@@ -36,6 +36,12 @@ export function AggregateStep({
   editorSlot,
 }: AggregateStepProps) {
   const { question, stageIndex } = step;
+  const { updateFormula, removeAfterRename } = useFormulaUpdate(
+    query,
+    stageIndex,
+    "aggregation",
+    updateQuery,
+  );
   const isMetric = question.type() === "metric";
   const tc = useTranslateContent();
   const { locale } = useLocale();
@@ -67,33 +73,45 @@ export function AggregateStep({
     updateQuery(nextQuery);
   };
 
-  const handleRemoveAggregation = (clause: Lib.AggregationClause) =>
+  const handleRemoveAggregation = (
+    clause: Lib.AggregationClause,
+    index: number,
+  ) =>
     stepEditor.removeClause(clause, () =>
-      updateQuery(Lib.removeClause(query, stageIndex, clause)),
+      removeAfterRename((currentQuery) => {
+        const currentClause = Lib.aggregations(currentQuery, stageIndex)[index];
+        return updateQuery(
+          Lib.removeClause(currentQuery, stageIndex, currentClause),
+        );
+      }),
     );
 
-  const getRename = (aggregation: Lib.AggregationClause): PillRename => ({
+  const getRename = (
+    aggregation: Lib.AggregationClause,
+    index: number,
+  ): PillRename => ({
     name: Lib.displayInfo(query, stageIndex, aggregation).displayName,
     onStart: stepEditor.startRename,
     onRename: (name) =>
-      updateQuery(
+      updateFormula(
         Lib.replaceClause(
           query,
           stageIndex,
           aggregation,
           Lib.withExpressionName(aggregation, name),
         ),
+        index,
       ),
   });
 
-  const getInlineItem = (aggregation: Lib.AggregationClause) =>
+  const getInlineItem = (aggregation: Lib.AggregationClause, index: number) =>
     isInlineAggregation(query, stageIndex, aggregation)
       ? {
           clause: aggregation,
           name: renderAggregationName(aggregation),
           isActive: stepEditor.isEdited(aggregation),
           onOpen: () => stepEditor.toggleClause(aggregation),
-          rename: getRename(aggregation),
+          rename: getRename(aggregation, index),
         }
       : undefined;
 
@@ -120,7 +138,9 @@ export function AggregateStep({
       draftName={editorDraftName}
       reportTimezone={reportTimezone}
       draftPreview={draftPreview}
-      updateQuery={updateQuery}
+      updateQuery={(nextQuery) =>
+        updateFormula(nextQuery, aggregations.findIndex(stepEditor.isEdited))
+      }
     />
   );
 
@@ -141,7 +161,7 @@ export function AggregateStep({
             stageIndex={stageIndex}
             clause={aggregation}
             clauseIndex={index}
-            onQueryChange={updateQuery}
+            onQueryChange={(nextQuery) => updateFormula(nextQuery, index)}
             onClose={onClose}
             onOpenExpressionEditor={(clauseName) => {
               onClose();
