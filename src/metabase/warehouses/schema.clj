@@ -76,6 +76,7 @@
    :cache_ttl                       :int
    :initial_sync_status             [:string {:decode/normalize lib.schema.common/normalize-string-key}]
    :initial_sync_error              :string
+   :field_values_scan_due_at        ms/TemporalInstant
    :creator_id                      ::models.schema/creator-id
    :settings                        ::database.settings
    :dbms_version                    ::database.dbms-version
@@ -112,7 +113,7 @@
     :optional [:created_at :updated_at :name :description :details :engine :is_sample :is_full_sync
                :points_of_interest :caveats :metadata_sync_schedule :cache_field_values_schedule :timezone
                :default_schema :is_on_demand :auto_run_queries :refingerprint :cache_ttl :initial_sync_status
-               :initial_sync_error :creator_id :settings :dbms_version :is_audit :uploads_enabled
+               :initial_sync_error :field_values_scan_due_at :creator_id :settings :dbms_version :is_audit :uploads_enabled
                :uploads_schema_name :uploads_table_prefix :is_attached_dwh :router_database_id :provider_name
                :write_data_details :admin_details :is_stub :features :can-manage :can_upload :can_write :can_query
                :tables :native_permissions :router_user_attribute :router_anonymous_access_granted :schedules
@@ -126,7 +127,7 @@
     :optional [:created_at :updated_at :name :description :details :engine :is_sample :is_full_sync
                :points_of_interest :caveats :metadata_sync_schedule :cache_field_values_schedule :timezone
                :default_schema :is_on_demand :auto_run_queries :refingerprint :cache_ttl :initial_sync_status
-               :initial_sync_error :creator_id :settings :dbms_version :is_audit :uploads_enabled
+               :initial_sync_error :field_values_scan_due_at :creator_id :settings :dbms_version :is_audit :uploads_enabled
                :uploads_schema_name :uploads_table_prefix :is_attached_dwh :router_database_id :provider_name
                :write_data_details :admin_details :is_stub]}))
 
