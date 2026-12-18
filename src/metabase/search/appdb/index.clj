@@ -184,14 +184,16 @@
   "Whether there is an active or pending index table of the worktree this thread works in.
   When none is tracked, this reads the database first, since another node may have built one since the last sync."
   []
-  (boolean (or (active-table)
-               (pending-table)
-               ;; Every worktree's writers share the slot lock and most worktrees have no index, so read without it, and
-               ;; sync only when the read finds a table.
-               (let [{:keys [active pending]} (database-indexes)]
-                 (when (or active pending)
-                   (let [{:keys [active pending]} (sync-tracking-atoms!)]
-                     (or active pending)))))))
+  (let [{:keys [active pending]} (tracked)]
+    (boolean (or (when (or active pending)
+                   (or (active-table) (pending-table)))
+                 ;; Nothing is tracked, maybe because the state is stale or not loaded yet. Every worktree's writers share
+                 ;; the slot lock and most worktrees have no index, so read without it, and sync only when the read finds a
+                 ;; table.
+                 (let [{:keys [active pending]} (database-indexes)]
+                   (when (or active pending)
+                     (let [{:keys [active pending]} (sync-tracking-atoms!)]
+                       (or active pending))))))))
 
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"
