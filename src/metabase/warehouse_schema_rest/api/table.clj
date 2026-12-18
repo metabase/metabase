@@ -141,11 +141,13 @@
        [:include_editable_data_model {:optional true} [:maybe :boolean]]]]
   (let [api-perm-check-fn (if include_editable_data_model
                             schema.table/check-data-model-perms
-                            api/read-check)]
-    (-> (api/check-404 (warehouse-schema-rest.db/table id))
-        api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
-        schema.table/present-table)))
+                            api/read-check)
+        hydrations        (cond-> [:db :pk_field :collection]
+                            (premium-features/any-transforms-enabled?) (conj :transform))]
+    (as-> (api/check-404 (warehouse-schema-rest.db/table id)) table
+      (api-perm-check-fn table)
+      (apply t2/hydrate table hydrations)
+      (schema.table/present-table table))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
