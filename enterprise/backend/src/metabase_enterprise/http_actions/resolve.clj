@@ -6,6 +6,7 @@
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions :refer [errors-summary]]
+   [metabase.actions.schema :as actions.schema]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -163,17 +164,76 @@
            (if (string? service) #{[:model/HttpService service]} #{}))
         entities))
 
-;;; --------------------------------------------------- Usages -----------------------------------------------------
+;;; --------------------------------------------------- Status -----------------------------------------------------
+
+(defn- service-names
+  "The names each of the effective `definitions` uses, by its service: `{service-eid {:secrets names :variables names}}`, as
+  [[http-request/set-names]] takes them."
+  [definitions]
+  (reduce (fn [m {:keys [service secrets variables]}]
+            (update m service (partial merge-with into) {:secrets secrets :variables variables}))
+          {}
+          definitions))
 
 (defn- try-resolve
-  "[[resolved]] of `action` given `services`, or nil when it refuses the action's definition or its service is
-  missing. Any other error propagates."
+  "[[resolved]] of `action` given `services`, or `{:broken message}` when it refuses the action's definition or its
+  service is missing. Any other error propagates."
   [action services]
   (try
     (resolved action services)
     (catch ExceptionInfo e
-      (when-not (:definition-errors (ex-data e))
+      (if (:definition-errors (ex-data e))
+        {:broken (ex-message e)}
         (throw e)))))
+
+(defn- resolved-status
+  "The status of an HTTP action that [[try-resolve]] answered `resolved`, given `set-names`, what
+  [[http-request/set-names]] answers."
+  [{:keys [definition variable-defaults broken]} set-names]
+  (if broken
+    {:status :broken :reasons [broken]}
+    (let [reasons (http-request/setup-reasons
+                   {:service-eid    (:service definition)
+                    :used           (select-keys definition [:secrets :variables])
+                    :defaults       (set (keys variable-defaults))
+                    :sign-identity? (get-in definition [:request :sign_identity])
+                    :set-names      set-names})]
+      {:status (if (seq reasons) :needs-setup :ok) :reasons reasons})))
+
+(defn- resolved-template-names
+  "The names of the parameters, secrets and variables that the request of an HTTP action that [[try-resolve]] answered
+  `resolved` uses, merged with its service's, each sorted, or nil when it is broken."
+  [{:keys [definition broken]}]
+  (when-not broken
+    (update-vals (select-keys (http-request/template-names (:request definition)) [:params :secrets :variables])
+                 (comp vec sort))))
+
+(mu/defn- described :- [:sequential [:map {:closed true}
+                                     [:status         ::actions.schema/http-action.status]
+                                     [:template_names [:maybe ::actions.schema/http-action.template-names]]]]
+  "`{:status :template_names}` of each of the HTTP `actions`, in order. `:status` says whether it can run on this
+  instance, `{:status :reasons}`: `:broken` when its service is missing or its definition doesn't pass the checks,
+  `:needs-setup` when a secret or variable it uses has no value on its service (a variable with a default has one) or
+  its identity can't be signed, else `:ok`. `:template_names` is its [[resolved-template-names]]. Reads the services
+  and the set names of all of them at once."
+  [actions :- [:sequential :map]]
+  (let [services  (services-of actions)
+        results   (mapv #(try-resolve % services) actions)
+        set-names (http-request/set-names (service-names (keep :definition results)))]
+    (mapv (fn [result]
+            {:status         (resolved-status result set-names)
+             :template_names (resolved-template-names result)})
+          results)))
+
+(defenterprise with-statuses
+  "`actions` with the `:status` and `:template_names` that [[described]] gives each HTTP action among them."
+  :feature :data-apps
+  [actions]
+  (let [http-actions (filterv actions/http-type? actions)
+        id->extra    (zipmap (map :id http-actions) (described http-actions))]
+    (mapv #(cond-> % (actions/http-type? %) (merge (id->extra (:id %)))) actions)))
+
+;;; --------------------------------------------------- Usages -----------------------------------------------------
 
 (defn- definitions
   "The definition each of the HTTP `actions` runs, merged with its service among `services`, the services by entity id,

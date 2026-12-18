@@ -8,6 +8,7 @@
    [metabase-enterprise.http-request.response :refer [map-response]]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.send :refer [check-secret-origins send!]]
+   [metabase-enterprise.http-request.service]
    [metabase-enterprise.http-request.usages]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -28,7 +29,10 @@
  [metabase-enterprise.http-request.send
   error
   request-headers]
+ [metabase-enterprise.http-request.service
+  setup-reasons]
  [metabase-enterprise.http-request.usages
+  set-names
   usages])
 
 (def ^:private default-timeout-ms 10000)

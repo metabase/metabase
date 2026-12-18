@@ -13,6 +13,7 @@ import { Modal, PREVENT_AUTOCOMPLETE_CLIPPING_MODAL_PROPS } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type Question from "metabase-lib/v1/Question";
 import type { WritebackAction } from "metabase-types/api";
+import { isHttpAction } from "metabase-types/guards";
 
 interface OwnProps {
   params: {
@@ -51,7 +52,8 @@ function ActionCreatorModal({
   useEffect(() => {
     if (loading === false) {
       const notFound = actionId && !action;
-      const hasModelMismatch = action != null && action.model_id !== modelId;
+      const hasModelMismatch =
+        action != null && (isHttpAction(action) || action.model_id !== modelId);
 
       if (notFound || action?.archived) {
         const nextLocation = Urls.modelDetail(model.card(), "actions");

@@ -10,6 +10,7 @@ import type {
   ParametersForActionExecution,
   WritebackActionId,
 } from "metabase-types/api";
+import { isHttpAction } from "metabase-types/guards";
 
 import { executeAction } from "../../actions";
 import { useActionInitialValues } from "../../hooks/use-action-initial-values";
@@ -39,10 +40,11 @@ export const ActionExecuteModal = ({
   const {
     error: errorAction,
     isLoading: isLoadingAction,
-    data: action,
+    data,
   } = useGetActionQuery(
     actionId != null && opened ? { id: actionId } : skipToken,
   );
+  const action = data === undefined || isHttpAction(data) ? undefined : data;
 
   const {
     error: errorInitialValues,

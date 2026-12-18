@@ -13,6 +13,7 @@ import type {
   WritebackAction,
   WritebackActionId,
 } from "metabase-types/api";
+import { isHttpAction } from "metabase-types/guards";
 
 import { ActionContextProvider } from "./ActionContextProvider";
 import {
@@ -52,9 +53,11 @@ export function ActionCreator({
 }: ActionCreatorProps) {
   const isAdmin = useSelector(getUserIsAdmin);
   const { data: databases } = useListDatabasesQuery();
-  const { data: initialAction } = useGetActionQuery(
+  const { data } = useGetActionQuery(
     actionId != null ? { id: actionId } : skipToken,
   );
+  const initialAction =
+    data === undefined || isHttpAction(data) ? undefined : data;
   // This is needed in case we already have an action and pass it from the outside
   const contextAction = action || initialAction;
   const savedAction = initialAction ?? action;
