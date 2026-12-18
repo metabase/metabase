@@ -107,7 +107,8 @@
         (common/throw-teaching-error
          (if-let [text (common/exception-message e)]
            (message/msg ["\"definition\" could not be resolved: %s %s"] (common/ellipsize text 300) hint)
-           (message/msg ["\"definition\" could not be resolved. %s"] hint)))
+           (message/msg ["\"definition\" could not be resolved. %s"] hint))
+         {::common/error-category :invalid-query})
         (throw e)))))
 
 ;;; ------------------------------------------------ Query handles -------------------------------------------------
@@ -141,6 +142,14 @@
       (common/throw-teaching-error (message/msg [(str "Query handle contents are invalid — run "
                                                       "the query again to get a fresh handle.")])))))
 
+(defn throw-query-handle-not-found
+  "Throw the teaching error for a query handle that doesn't resolve for the caller: unknown, expired, or minted by
+   another user. A 404, so usage logging records it as `not_found`; it answers the same JSON-RPC code as a 400."
+  []
+  (common/throw-teaching-error
+   (message/msg ["Query handle not found — it may have expired; run the query again."])
+   {:status-code 404}))
+
 (defn resolve-query-handle!
   "Resolve `handle` for `user-id` and re-run the fresh-query guards on the stored query, so a
    handle can never smuggle native SQL past the MBQL-scoped tools or grant access the caller has
@@ -153,8 +162,7 @@
   [mcp-session-id user-id handle]
   (let [{:keys [encoded_query prompt]}
         (or (mcp.session/resolve-query-handle mcp-session-id user-id handle)
-            (common/throw-teaching-error (message/msg [(str "Query handle not found — it may "
-                                                            "have expired; run the query again.")])))
+            (throw-query-handle-not-found))
         query (decode-stored-query encoded_query)]
     (query-guards/reject-native-query! query)
     (query-guards/validate-serialized-query! query)
@@ -180,8 +188,7 @@
   [mcp-session-id user-id handle]
   (let [{:keys [encoded_query prompt]}
         (or (mcp.session/resolve-query-handle mcp-session-id user-id handle)
-            (common/throw-teaching-error (message/msg [(str "Query handle not found — it may "
-                                                            "have expired; run the query again.")])))
+            (throw-query-handle-not-found))
         query (decode-stored-query encoded_query)]
     (query-guards/validate-serialized-query! query)
     (query-guards/check-token-query-permissions! query)
@@ -216,4 +223,5 @@
      (message/msg [(str "%s is disabled on this instance — an admin can "
                         "re-enable it with the mcp-execute-sql-enabled setting.")]
                   subject)
-     {:status-code 403})))
+     ;; An admin's setting, not the caller's permissions: record it as an unavailable feature.
+     {:status-code 403 ::common/error-category :feature-unavailable})))

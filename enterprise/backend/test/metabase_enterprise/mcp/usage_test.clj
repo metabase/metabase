@@ -174,6 +174,15 @@
             (is (= "claude" (:client_name row)))))
         (finally (cleanup-calls! :tool_name tool) (cleanup! sid))))))
 
+(deftest ^:parallel record-mcp-tool-call!-records-error-category-test
+  (let [tool (str "query-" (mt/random-name))]
+    (try
+      (usage/record-mcp-tool-call! {:tool-name tool :user-id (mt/user->id :rasta) :status "error" :duration-ms 3
+                                    :error-code -32602 :error-category "query_failed"})
+      (is (=? {:status "error" :error_code -32602 :error_category "query_failed"}
+              (t2/select-one :model/McpToolCallLog :tool_name tool)))
+      (finally (cleanup-calls! :tool_name tool)))))
+
 (deftest ^:parallel record-mcp-tool-call!-client-identity-test
   (testing "client identity is resolved in priority order: _meta clientInfo -> session -> nothing"
     (mt/with-premium-features #{:audit-app}
@@ -393,7 +402,8 @@
                  (is (some? row))
                  (is (= "error" (:status row)))
                  ;; unknown tool -> JSON-RPC "method not found"; error_code is non-PII, always recorded
-                 (is (= -32601 (:error_code row))))))
+                 (is (= -32601 (:error_code row)))
+                 (is (= "unknown_tool" (:error_category row))))))
            (testing "DELETE is refused: v2 does not support client-initiated termination"
              ;; v1 tore the session down here and stamped `ended_at` on the way out. The v2 transport
              ;; answers 405 instead, so nothing on this path ends the session row. `record-mcp-session-end!`

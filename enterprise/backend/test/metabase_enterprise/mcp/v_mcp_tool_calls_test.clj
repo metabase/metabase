@@ -1,10 +1,11 @@
 (ns metabase-enterprise.mcp.v-mcp-tool-calls-test
   "Tests for the `v_mcp_tool_calls` SQL view. Identity is denormalized onto each tool-call row
-  (no session join), and the view derives `client_display_name` / `error_type` / `user_display_name`
-  from it."
+  (no session join), and the view derives `client_display_name` / `error_type` / `error_category` /
+  `user_display_name` from it."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
+   [metabase.mcp.v2.common :as mcp.common]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -83,3 +84,19 @@
                                          :error_code code :created_at (t/offset-date-time)}]
         (is (= expected (:error_type (find-row (query-view [id]) id)))
             (format "error_code %d should map to %s" code (pr-str expected)))))))
+
+;; The view exposes error_category as stored; the analytics frontend labels it.
+(deftest error-category-passes-through-test
+  (testing "every stored error_category comes through the view unchanged"
+    (doseq [category mcp.common/error-categories
+            :let [stored (mcp.common/error-category->db category)]]
+      (mt/with-temp
+        [:model/McpToolCallLog {id :id} {:tool_name "query" :status "error" :duration_ms 1
+                                         :error_code -32602 :error_category stored
+                                         :created_at (t/offset-date-time)}]
+        (is (= stored (:error_category (find-row (query-view [id]) id)))))))
+  (testing "a row without a category (written before the column existed, or a success) has none"
+    (mt/with-temp
+      [:model/McpToolCallLog {id :id} {:tool_name "query" :status "error" :duration_ms 1
+                                       :error_code -32602 :created_at (t/offset-date-time)}]
+      (is (nil? (:error_category (find-row (query-view [id]) id)))))))

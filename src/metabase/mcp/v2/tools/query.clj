@@ -42,6 +42,7 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.models.interface :as mi]
    [metabase.query-processor.card :as qp.card]
+   [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -130,6 +131,13 @@
     (message/msg ["Query failed: %s"] error)
     (message/msg ["Query failed: unknown error"])))
 
+(defn- throw-query-failure
+  "Throw the teaching error for a query the QP or its database refused, with the QP's `error` text. A refusal for
+   missing permissions (`permissions-error?`) is recorded as `permission_denied`, any other as `query_failed`."
+  [error permissions-error?]
+  (common/throw-teaching-error (query-failure-message error)
+                               {::common/error-category (if permissions-error? :permission-denied :query-failed)}))
+
 (defn- execute-page!
   "Run [[query-execution/execute-page!]] as an `:agent` query, turning a caller-facing failure into a teaching error."
   [serialized-query row-limit]
@@ -140,9 +148,9 @@
   (try
     (query-execution/execute-page! serialized-query row-limit :agent)
     (catch clojure.lang.ExceptionInfo e
-      (let [{:keys [error query-error caller-facing?]} (ex-data e)]
+      (let [{:keys [error query-error caller-facing? permissions-error?]} (ex-data e)]
         (if (and (= :query-failed error) caller-facing?)
-          (common/throw-teaching-error (query-failure-message query-error))
+          (throw-query-failure query-error permissions-error?)
           (throw e))))))
 
 (defn- last-stage
@@ -601,7 +609,7 @@ Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/t
                                    (qp (update query :info merge info) nil)))))]
     (when-not (= (:status result) :completed)
       (if (query-execution/caller-facing-failure? result)
-        (common/throw-teaching-error (query-failure-message (:error result)))
+        (throw-query-failure (:error result) (qp.error-type/permission-error? (:error_type result)))
         (throw (ex-info (str "Query failed: " (:error result)) {}))))
     result))
 

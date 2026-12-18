@@ -105,12 +105,12 @@
 (defenterprise record-mcp-tool-call!
   "EE: write one `mcp_tool_call_log` row per `tools/call`, with client identity + PII denormalized
   onto the row (resolved at call time via [[resolve-client-identity]]) so `v_mcp_tool_calls` needs
-  no join to `mcp_session_log`. `error_code` (JSON-RPC code) is non-PII and always recorded on
-  failure; `error_message` and the `ip_address`/`user_agent`/`sanitized_user_agent` columns are
+  no join to `mcp_session_log`. `error_code` (JSON-RPC code) and `error_category` are non-PII and
+  always recorded on failure; `error_message` and the `ip_address`/`user_agent`/`sanitized_user_agent` columns are
   PII — stored only when `analytics-pii-retention-enabled` is on. `tool-name` is truncated and
   falls back to a sentinel when blank/missing, so a malformed call still records a row."
   :feature :none
-  [{:keys [tool-name user-id session-id status duration-ms error-code error-message
+  [{:keys [tool-name user-id session-id status duration-ms error-code error-category error-message
            client-info tenant-id user-agent ip-address]}]
   (try
     (let [{:keys [client_name client_version]} (resolve-client-identity client-info session-id)
@@ -130,6 +130,7 @@
                :status          status
                :duration_ms     duration-ms
                :error_code      error-code
+               :error_category  error-category
                :error_message   (when (analytics.settings/analytics-pii-retention-enabled)
                                   (truncate error-message error-message-max-length))}
               pii)))
