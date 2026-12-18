@@ -52,6 +52,8 @@ To copy the table to your clipboard or download it as a CSV, Excel, or JSON file
 
 Click the back arrow at the top left to return to the dashboard.
 
+You can also access all the data shown on a dashboard card by clicking the **...** menu in its top right corner.
+
 ## Filter the dashboard to focus on the data you care about
 
 Filters at the top of the dashboard narrow down the data that all connected cards show.
