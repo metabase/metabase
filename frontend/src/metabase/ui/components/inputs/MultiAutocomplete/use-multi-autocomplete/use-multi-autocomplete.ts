@@ -31,6 +31,7 @@ type UseMultiAutocompleteProps = {
   dropdownOpened?: boolean;
   defaultDropdownOpened?: boolean;
   selectFirstOptionOnChange?: boolean;
+  allowEditValues?: boolean;
   parseValue: (rawValue: string) => string | null;
   onChange: (newValues: string[]) => void;
   onSearchChange?: (newValue: string) => void;
@@ -56,6 +57,7 @@ export function useMultiAutocomplete({
   dropdownOpened,
   defaultDropdownOpened,
   selectFirstOptionOnChange,
+  allowEditValues = true,
   parseValue,
   onChange,
   onSearchChange,
@@ -192,6 +194,10 @@ export function useMultiAutocomplete({
     event: MouseEvent<HTMLDivElement>,
     valueIndex: number,
   ) => {
+    if (!allowEditValues) {
+      return;
+    }
+
     const selectedValue = values[valueIndex];
     const pillRect = event.currentTarget.getBoundingClientRect();
 
