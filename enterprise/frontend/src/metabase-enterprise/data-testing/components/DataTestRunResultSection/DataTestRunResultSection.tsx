@@ -98,7 +98,7 @@ function ExpectationResult({ expectation, testUrl }: ExpectationResultProps) {
           <Badge
             variant="light"
             color={isFailedDataTestRunStatus(status) ? "negative" : "positive"}
-            size="sm"
+            size="lg"
             flex="none"
           >
             {formatDataTestRunStatus(status)}
@@ -257,7 +257,7 @@ function DiffTable({ name, columns, rows }: DiffTableProps) {
           <Badge
             variant="light"
             color={DIFF_ROW_KINDS[row.original.kind].color}
-            size="sm"
+            size="lg"
           >
             {String(getValue())}
           </Badge>
