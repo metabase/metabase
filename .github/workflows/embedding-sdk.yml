@@ -30,10 +30,10 @@ jobs:
         frontend_sources embedding_documentation embedding_sdk_components
         embedding_sdk_host_sample_apps
 
-  embedding-sdk-cli-snippets-type-check:
+  embedding-sdk-cli-and-docs-checks:
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-cli-snippets-type-check'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-cli-and-docs-checks'] }}
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -44,42 +44,8 @@ jobs:
         with:
           name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ github.workspace }}/resources/embedding-sdk
-      - name: Run frontend embedding SDK snippets type check
+      - name: Run frontend embedding SDK CLI snippets type check
         run: bun run embedding-sdk:cli-snippets:type-check
-
-  embedding-sdk-docs-snippets-type-check:
-    needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_documentation') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-docs-snippets-type-check'] }}
-    timeout-minutes: 20
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-      - name: Retrieve Embedding SDK dist artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ github.workspace }}/resources/embedding-sdk
-      - name: Run frontend embedding SDK snippets type check
-        run: bun run embedding-sdk:docs-snippets:type-check
-
-  embedding-sdk-api-documentation-generation-validation:
-    needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-api-documentation-generation-validation'] }}
-    timeout-minutes: 20
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-      - name: Retrieve Embedding SDK dist artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ github.workspace }}/resources/embedding-sdk
       - name: Generate documentation to check for generation errors
         id: docs-generation
         continue-on-error: true
@@ -113,6 +79,23 @@ jobs:
         if: ${{ steps.docs-generation.outcome == 'failure' }}
         run: exit 1
 
+  embedding-sdk-docs-snippets-type-check:
+    needs: [gate, runners]
+    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_documentation') }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-docs-snippets-type-check'] }}
+    timeout-minutes: 20
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+      - name: Retrieve Embedding SDK dist artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ github.workspace }}/resources/embedding-sdk
+      - name: Run frontend embedding SDK snippets type check
+        run: bun run embedding-sdk:docs-snippets:type-check
+
   # See `Component e2e tests` in `enterprise/frontend/src/embedding-sdk-package/dev.md`
   embedding-sdk-component-tests:
     name: "SDK component tests"
@@ -135,9 +118,8 @@ jobs:
   embedding-sdk-tests-result:
     needs:
       - gate
-      - embedding-sdk-cli-snippets-type-check
+      - embedding-sdk-cli-and-docs-checks
       - embedding-sdk-docs-snippets-type-check
-      - embedding-sdk-api-documentation-generation-validation
       - embedding-sdk-component-tests
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}

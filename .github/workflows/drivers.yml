@@ -71,8 +71,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
+      # Only Babashka + .m2 cache are needed for mage -driver-decisions (no JDK 25, Clojure CLI, or uv).
+      - name: Cache spec
+        id: cache-spec
+        run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Restore M2 cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.m2-path }}
+          key: ${{ steps.cache-spec.outputs.m2-key }}
+          restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
       - name: Fetch base branch
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref != ''
         env:
