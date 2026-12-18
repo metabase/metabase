@@ -338,6 +338,66 @@
                   (sql-jdbc.conn/connection-details->spec :athena {:region "us-west-2"})
                   :AwsCredentialsProviderClass)))))))
 
+(deftest ^:parallel assume-role-credential-handling-test
+  (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly false)]
+    (testing "Without a role ARN, the credential chain is used as before"
+      (let [spec (sql-jdbc.conn/connection-details->spec :athena {:region "us-west-2", :role_arn ""})]
+        (is (= "DefaultChain" (:CredentialsProvider spec)))
+        (is (not (contains? spec :CredentialsProviderArguments)))))
+    (testing "A role ARN selects the assume-role provider, with the region and optional external ID as arguments"
+      (let [arn "arn:aws:iam::123456789012:role/example-athena-role"]
+        (is (=? {:CredentialsProvider          "metabase.driver.athena.AssumeRoleCredentialsProvider"
+                 :CredentialsProviderArguments (str arn ",us-west-2")}
+                (sql-jdbc.conn/connection-details->spec :athena {:region "us-west-2", :role_arn arn})))
+        (is (=? {:CredentialsProvider          "metabase.driver.athena.AssumeRoleCredentialsProvider"
+                 :CredentialsProviderArguments (str arn ",us-west-2,toucan-42")}
+                (sql-jdbc.conn/connection-details->spec
+                 :athena {:region "us-west-2", :role_arn arn, :external_id "toucan-42"})))
+        (testing "and the detail keys are not passed on as connection properties"
+          (is (not-any? (set (keys (sql-jdbc.conn/connection-details->spec
+                                    :athena {:region "us-west-2", :role_arn arn, :external_id "toucan-42"})))
+                        [:role_arn :external_id])))))
+    (testing "Invalid role settings are refused"
+      (doseq [[details message] [[{:role_arn "example-athena-role"} #"IAM role ARN must look like"]
+                                 [{:role_arn "arn:aws:iam::123456789012:user/pigeon"} #"IAM role ARN must look like"]
+                                 [{:role_arn   "arn:aws:iam::123456789012:role/example-athena-role"
+                                   :access_key "abc123"}
+                                  #"Leave the access key"]
+                                 [{:role_arn    "arn:aws:iam::123456789012:role/example-athena-role"
+                                   :external_id "a,b"}
+                                  #"External ID may not contain a comma"]]]
+        (testing (pr-str details)
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo message
+                                (sql-jdbc.conn/connection-details->spec
+                                 :athena (assoc details :region "us-west-2"))))))))
+  (testing "A role ARN is refused when hosted"
+    (mt/with-dynamic-fn-redefs [premium-features/is-hosted? (constantly true)]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not supported on Metabase Cloud"
+                            (sql-jdbc.conn/connection-details->spec
+                             :athena {:region   "us-west-2"
+                                      :role_arn "arn:aws:iam::123456789012:role/example-athena-role"}))))))
+
+(deftest ^:parallel metabase-only-details-not-passed-as-connection-properties-test
+  (let [spec (sql-jdbc.conn/connection-details->spec
+              :athena {:region                      "us-west-2"
+                       :catalog                     "birds"
+                       :engine                      :athena
+                       :schema-filters-type         "inclusion"
+                       :schema-filters-patterns     "toucans"
+                       :include-user-id-and-hash    true
+                       :advanced-options            true
+                       :auto_run_queries            true
+                       :let-user-control-scheduling false
+                       :refingerprint               false
+                       :additional-options          "LogLevel=4"})]
+    (is (= "birds" (:Catalog spec)))
+    (is (not-any? (set (keys spec))
+                  [:engine :schema-filters-type :schema-filters-patterns :include-user-id-and-hash :advanced-options
+                   :auto_run_queries :let-user-control-scheduling :refingerprint :additional-options
+                   :MetadataRetrievalMethod]))
+    (testing "additional options are still appended to the URL"
+      (is (str/ends-with? (:subname spec) ";LogLevel=4")))))
+
 (deftest ^:parallel page-test
   (testing ":page clause places OFFSET *before* LIMIT"
     (is (= [["SELECT"

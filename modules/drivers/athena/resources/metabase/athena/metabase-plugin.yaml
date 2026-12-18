@@ -36,6 +36,15 @@ driver:
         - name: secret_key
           display-name: Secret key
           helper-text: Leave this empty to authorize using AWS Credentials Provider Chain (Instance Profiles or IAM Roles for Tasks)
+    - name: role_arn
+      display-name: IAM role ARN
+      placeholder: "arn:aws:iam::123456789012:role/example-athena-role"
+      helper-text: Optional. Metabase assumes this role (using its own AWS credentials) to run queries in that account.
+      required: false
+    - name: external_id
+      display-name: External ID
+      helper-text: Optional. The external ID the role's trust policy requires, if any.
+      required: false
     - name: hostname
       display-name: Full hostname
       placeholder: "Optional"
