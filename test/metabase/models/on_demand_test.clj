@@ -27,7 +27,7 @@
                                 (fn [field & _]
                                   (swap! updated-field-names conj (:name field)))
                                 sync.field-values/sync-fields-grouped-by-table!
-                                (fn [fields]
+                                (fn [fields & _]
                                   (swap! updated-field-names into (map :name fields)))]
       (f updated-field-names)
       @updated-field-names)))

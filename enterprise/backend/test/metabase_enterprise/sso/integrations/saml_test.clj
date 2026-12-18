@@ -64,11 +64,6 @@
 (def ^:private default-idp-cert           (slurp "test_resources/sso/auth0-public-idp.cert"))
 (def ^:private slo-idp-cert               (slurp "test_resources/sso/idp.cert"))
 
-(def call-with-default-saml-config!
-  "Execute a function with default SAML configuration set up.
-   Delegates to [[sso.test-setup/call-with-default-saml-config!]]."
-  sso.test-setup/call-with-default-saml-config!)
-
 (defmacro with-default-saml-config! [& body]
   `(sso.test-setup/call-with-default-saml-config!
     (fn []
@@ -83,12 +78,6 @@
   ^String [^bytes some-bytes]
   (when some-bytes
     (String. some-bytes "UTF-8")))
-
-(def call-with-login-attributes-cleared!
-  "If login_attributes remain after these tests run, depending on the order that the tests run, lots of tests will
-  fail as the login_attributes data from this tests is unexpected in those other tests.
-  Delegates to [[sso.test-setup/call-with-login-attributes-cleared!]]."
-  sso.test-setup/call-with-login-attributes-cleared!)
 
 (defmacro with-saml-default-setup!
   "Set up default SAML configuration for tests.

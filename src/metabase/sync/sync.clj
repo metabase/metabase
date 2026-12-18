@@ -46,8 +46,9 @@
      [:steps      [:maybe [:sequential sync-util/StepNameWithMetadata]]]]]])
 
 (def ^:private phase->fn
-  {:metadata     sync-metadata/sync-db-metadata!
-   :analyze      analyze/analyze-db!
+  "The function of each phase of a Database sync, called with the Database id and the scan options."
+  {:metadata     (fn [database-id _opts] (sync-metadata/sync-db-metadata! database-id))
+   :analyze      (fn [database-id _opts] (analyze/analyze-db! database-id))
    :field-values sync.field-values/update-field-values!})
 
 (defn- scan-phases [scan initial-sync-complete?]
@@ -62,11 +63,11 @@
     :else
     [:metadata :analyze :field-values]))
 
-(defn- do-phase! [database-id phase]
+(defn- do-phase! [database-id opts phase]
   (tracing/with-span :sync (str "sync." (name phase)) {:db/id      database-id
                                                        :sync/phase (name phase)}
     (let [f      (phase->fn phase)
-          result (f database-id)]
+          result (f database-id opts)]
       (if (instance? Throwable result)
         ;; do nothing if we're configured to just move on.
         (when-not sync-util/*log-exceptions-and-continue?*
@@ -79,34 +80,38 @@
 
   By default, does a `:full` sync that performs all the different sync operations consecutively. You may instead
   specify only a `:schema` sync that will sync just the schema but skip analysis. A `:full` sync skips the FieldValues
-  scan when the `:initial_sync_status` of the Database is not `\"complete\"`.
+  scan when the `:initial_sync_status` of the Database is not `\"complete\"`. Each phase gets the `:reason` of the
+  sync, `:changed` when not given.
 
   Please note that this function is *not* what is called by the scheduled tasks; those call different steps
   independently. This function is called when a Database is first added."
   ([database-id :- ::lib.schema.id/database]
    (sync-database! database-id nil))
 
-  ([database-id                      :- ::lib.schema.id/database
-    {:keys [scan], :or {scan :full}} :- ::sync.schema/sync-database-options]
+  ([database-id                                       :- ::lib.schema.id/database
+    {:keys [scan reason], :or {scan :full reason :changed}} :- ::sync.schema/sync-database-options]
    (let [database (driver.u/lib-database database-id)]
      (tracing/with-span :sync "sync.database" {:db/id database-id}
        (sync-util/sync-operation :sync database (format "Sync %s" (sync-util/name-for-logging database))
          (->> (scan-phases scan (= "complete" (sync.db/database-initial-sync-status database-id)))
-              (keep (partial do-phase! database-id))
+              (keep (partial do-phase! database-id {:reason reason}))
               (doall)))))))
 
 (mu/defn sync-table!
-  "Perform all the different sync operations synchronously for a given `table`. Since often called on a sequence of
-  tables, caller should check if can connect."
-  [table :- ::warehouse-schema.schema/table]
-  (database-routing/with-anonymous-router-access
-    (let [database (driver.u/lib-database (:db_id table))]
-      (driver.u/with-database-log-context database
-        (sync-metadata/sync-table-metadata! database table)
-        (analyze/analyze-table! table)
-        (sync.field-values/update-field-values-for-table! database table)
-        (sync.updates/set-initial-table-sync-complete! table)
-        table))))
+  "Perform all the different sync operations synchronously for a given `table`, with `opts`, whose `:reason` is
+  `:changed` when not given. Since often called on a sequence of tables, caller should check if can connect."
+  ([table :- ::warehouse-schema.schema/table]
+   (sync-table! table nil))
+  ([table                                 :- ::warehouse-schema.schema/table
+    {:keys [reason], :or {reason :changed}} :- ::sync.schema/sync-options]
+   (database-routing/with-anonymous-router-access
+     (let [database (driver.u/lib-database (:db_id table))]
+       (driver.u/with-database-log-context database
+         (sync-metadata/sync-table-metadata! database table)
+         (analyze/analyze-table! table)
+         (sync.field-values/update-field-values-for-table! database table {:reason reason})
+         (sync.updates/set-initial-table-sync-complete! table)
+         table)))))
 
 (mu/defn start-initial-sync!
   "Start the first sync of `database`, which a user created through the API when `previous-database` is nil, or
