@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { useContext } from "react";
 
 import {
@@ -7,14 +8,23 @@ import {
   setupHttpServicesEndpoints,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { mockGetBoundingClientRect, renderWithProviders } from "__support__/ui";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  within,
+} from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { getDataStudioActionRoutes } from "metabase/data-studio/actions/routes";
 import { PLUGIN_DATA_APPS, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
-import type { HttpService } from "metabase-types/api";
+import type {
+  HttpRequestSecret,
+  HttpRequestVariable,
+  HttpService,
+} from "metabase-types/api";
 import { createMockCollection, createMockUser } from "metabase-types/api/mocks";
 
+import { getServiceRoutes } from "../../../routes";
 import { HttpActionPage } from "../HttpActionPage";
 
 export type SetupHttpActionPageOpts = {
@@ -39,7 +49,7 @@ function DependencyGraphPageStub() {
  * Turns the dependencies plugin on, with a stub of the graph page that says where the graph starts and the URL it
  * navigates under; `reinitialize` turns it off.
  */
-function setupDependencyGraphStub() {
+export function setupDependencyGraphStub() {
   PLUGIN_DEPENDENCIES.isEnabled = true;
   PLUGIN_DEPENDENCIES.DependencyGraphPage = DependencyGraphPageStub;
 }
@@ -82,4 +92,45 @@ export function setupHttpActionPage({
   );
 
   return { router };
+}
+
+type SetupServiceRoutesOpts = {
+  initialRoute: string;
+  services: HttpService[];
+  /** The secrets and variables of the service with id 1. */
+  secrets?: HttpRequestSecret[];
+  variables?: HttpRequestVariable[];
+};
+
+/** Renders the routes under `/data-studio/services` at `initialRoute`, for an admin. */
+export function setupServiceRoutes({
+  initialRoute,
+  services,
+  secrets = [],
+  variables = [],
+}: SetupServiceRoutesOpts) {
+  mockGetBoundingClientRect({ width: 1000, height: 1000 });
+  setupHttpServicesEndpoints(services);
+  setupHttpRequestItemsEndpoints(1, "secret", secrets);
+  setupHttpRequestItemsEndpoints(1, "variable", variables);
+
+  return renderWithProviders(
+    <Route path="/data-studio/services">{getServiceRoutes(Outlet)}</Route>,
+    {
+      withRouter: true,
+      withUndos: true,
+      initialRoute,
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+      }),
+    },
+  );
+}
+
+/** Clicks the one button in `container` with the accessible name `name`; fails when there is none or more than one. */
+export async function clickButton(
+  container: HTMLElement,
+  name: string | RegExp,
+) {
+  await userEvent.click(within(container).getByRole("button", { name }));
 }
