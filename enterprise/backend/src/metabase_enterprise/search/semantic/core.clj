@@ -135,6 +135,8 @@
                                      (cond->> (fallback-results search-ctx fallback)
                                        ;; The in-place engine returns a reducible (but not seqable) result that needs to
                                        ;; be realized before we concat and dedup with the semantic engine results.
+                                       ;; Only a test makes it the fallback, since it left the engine precedence; this
+                                       ;; goes with the engine in 0.68.0.
                                        (= :search.engine/in-place fallback)
                                        (into [] (comp (map t2.realize/realize)
                                                       (take total-limit))))

@@ -190,7 +190,7 @@
 
 (def ^:private in-place-deprecation
   "The notice that the in-place engine is deprecated."
-  "The in-place search engine is deprecated and will be removed in Metabase 68.")
+  "The in-place search engine is deprecated and will be removed in Metabase 0.68.0.")
 
 (defn warn-in-place-requested!
   "Warn, once per process, that a search asked for the deprecated in-place engine."
@@ -201,6 +201,8 @@
 
 (def ^:private legacy-engine-names
   "Renamed engines that may still arrive via old configuration or long-lived cookies."
+  ;; When the in-place engine is removed in 0.68.0, `search_engine=in-place` must still be served, by the default
+  ;; engine, as the API changelog promises, rather than rejected as unknown.
   {"fulltext" "appdb"})
 
 (defn canonical-engine

@@ -74,6 +74,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   `PUT /api/setting/:key`, in `config.yml`, and as env vars such as `MB_REMOTE_SYNC_URL`. Where a request or a
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
+
 - The in-place search engine is deprecated and will be removed in Metabase 0.68.0. `GET /api/search` still accepts
   `search_engine=in-place` and logs a warning; from 0.68.0 it will serve such a request with the default engine.
   `MB_SEARCH_ENGINE=in-place` logs a warning at startup. In a remote sync worktree, `GET /api/search` no longer falls

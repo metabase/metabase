@@ -375,7 +375,6 @@
     metabase.search.test-util/with-appdb-search-if-available-otherwise-legacy
     {:namespaces [metabase-enterprise.data-apps.search-test
                   metabase-enterprise.tenants.search-test
-                  metabase.agent-api.api-test
                   metabase.mcp.v2.tools.search-test
                   metabase.search.api-test
                   metabase.search.filter-test
@@ -1123,7 +1122,12 @@
 
   ;; The in-place search engine is deprecated as a whole, so its namespaces and their tests may require each other.
   search-in-place-namespaces
-  {:linters {:deprecated-namespace {:level :off}}}
+  {:linters {:deprecated-namespace {:exclude [metabase.search.in-place.engine
+                                              metabase.search.in-place.filter
+                                              metabase.search.in-place.legacy
+                                              metabase.search.in-place.scoring
+                                              metabase.search.in-place.search-model
+                                              metabase.search.in-place.util]}}}
 
   jdbc-namespaces
   {:linters {:discouraged-namespace {clojure.java.jdbc {:level :off}

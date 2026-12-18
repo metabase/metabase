@@ -190,7 +190,7 @@
     (with-engines {:supported all-engines :configured :appdb}
       (is (= [:search.engine/appdb] (search.engine/active-engines)))))
   (testing "an in-place default activates nothing"
-    (with-engines {:supported #{:search.engine/in-place}}
+    (with-engines {:supported #{:search.engine/in-place} :configured :in-place}
       (is (= [] (search.engine/active-engines)))))
   (testing "additional engines are activated alongside the default, with their dependencies"
     (with-engines {:supported all-engines :configured :appdb :additional ["semantic"]}
@@ -231,7 +231,7 @@
   (testing "configuring the in-place engine warns at startup that it is deprecated"
     (with-engines {:supported all-engines :configured :in-place}
       (is (=? [{:level   :warn
-                :message (str "The in-place search engine is deprecated and will be removed in Metabase 68. "
+                :message (str "The in-place search engine is deprecated and will be removed in Metabase 0.68.0. "
                               "Unset MB_SEARCH_ENGINE to use the default engine.")}]
               (mt/with-log-messages-for-level [messages :warn]
                 (search.engine/warn-in-place-configured!)
