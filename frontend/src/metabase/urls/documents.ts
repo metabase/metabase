@@ -33,12 +33,3 @@ export function documentWithAnchor(
   const siteUrl = MetabaseSettings.get("site-url");
   return `${siteUrl}${document({ id, name })}#${blockId}`;
 }
-
-export type DocumentCommentsOpts = {
-  id: DocumentId;
-  name?: string;
-};
-
-export function documentComments({ id, name }: DocumentCommentsOpts) {
-  return `${document({ id, name })}/comments/all`;
-}

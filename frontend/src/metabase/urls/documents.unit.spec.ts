@@ -2,7 +2,6 @@ import { mockSettings } from "__support__/settings";
 
 import {
   document,
-  documentComments,
   documentWithAnchor,
   newDocument,
   publicDocument,
@@ -33,14 +32,6 @@ describe("urls > documents", () => {
 
       expect(publicDocument("abc-123-uuid")).toBe(
         "https://metabase.example.com/public/document/abc-123-uuid",
-      );
-    });
-  });
-
-  describe("documentComments", () => {
-    it("returns the all-comments URL of the document", () => {
-      expect(documentComments({ id: 7, name: "Notes" })).toBe(
-        "/document/7-notes/comments/all",
       );
     });
   });

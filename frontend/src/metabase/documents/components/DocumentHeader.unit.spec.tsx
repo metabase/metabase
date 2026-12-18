@@ -85,6 +85,8 @@ const setup = ({
   );
 
   renderWithProviders(header, {
+    withRouter: true,
+    initialRoute: `/document/${defaultDocument.id}-test-document`,
     storeInitialState: {
       currentUser: createMockUser({ is_superuser: isAdmin }),
       settings: {

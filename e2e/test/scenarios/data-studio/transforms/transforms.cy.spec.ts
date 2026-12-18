@@ -794,7 +794,7 @@ LIMIT
       H.DataStudio.Transforms.getEditDefinitionLink().should(
         "have.attr",
         "href",
-        "/data-studio/transforms/1/edit",
+        "/data-studio/transforms/1-mbql-transform/edit",
       );
 
       cy.log("visit edit mode");
@@ -835,7 +835,7 @@ LIMIT
       H.DataStudio.Transforms.getEditDefinitionLink().should(
         "have.attr",
         "href",
-        "/data-studio/transforms/1/edit",
+        "/data-studio/transforms/1-sql-transform/edit",
       );
 
       cy.log("visit edit mode");
@@ -881,7 +881,7 @@ LIMIT
         H.DataStudio.Transforms.getEditDefinitionLink().should(
           "have.attr",
           "href",
-          "/data-studio/transforms/1/edit",
+          "/data-studio/transforms/1-python-transform/edit",
         );
 
         cy.log("sidebar should be hidden in read-only mode");
@@ -2501,7 +2501,7 @@ def transform(animals):
 
         cy.location("pathname", { timeout: TRANSFORM_DETAIL_TIMEOUT }).should(
           "match",
-          /^\/data-studio\/transforms\/\d+$/,
+          /^\/data-studio\/transforms\/\d+-python-transform$/,
         );
         cy.findByTestId("transforms-header", {
           timeout: TRANSFORM_DETAIL_TIMEOUT,
