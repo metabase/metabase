@@ -1,42 +1,36 @@
-import {
-  createMockDashboardState,
-  createMockStoreDashboard,
-} from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
-import type { StoreDashboardTab } from "metabase/redux/store";
-import { createMockDashboardTab } from "metabase-types/api/mocks";
+import type { DashboardSketch } from "metabase/dashboard/dashboard-sketch";
 
 import { DashboardHeaderSkeleton } from "./DashboardHeaderSkeleton";
 
+const createSketch = (
+  sketch: Partial<DashboardSketch> = {},
+): DashboardSketch => ({
+  title: "Xxxxx xxxxxxxx",
+  isFixedWidth: true,
+  hasLastEditInfo: true,
+  tabs: [],
+  parameters: [],
+  cards: [],
+  ...sketch,
+});
+
 type SetupOpts = {
-  tabs?: StoreDashboardTab[];
+  sketch?: DashboardSketch | null;
   titled?: boolean;
-  isCached?: boolean;
 };
 
-function setup({ tabs = [], titled = true, isCached = true }: SetupOpts = {}) {
+function setup({ sketch = createSketch(), titled = true }: SetupOpts = {}) {
   renderWithProviders(
-    <DashboardHeaderSkeleton dashboardId={1} titled={titled} />,
-    {
-      storeInitialState: {
-        dashboard: createMockDashboardState({
-          dashboards: isCached
-            ? { 1: createMockStoreDashboard({ id: 1, tabs }) }
-            : {},
-        }),
-      },
-    },
+    <DashboardHeaderSkeleton sketch={sketch} titled={titled} />,
   );
 }
 
 describe("DashboardHeaderSkeleton", () => {
-  it("draws the title and action buttons as a busy region", () => {
+  it("draws the title and action buttons in a loading region", () => {
     setup();
 
-    expect(screen.getByTestId("dashboard-header-skeleton")).toHaveAttribute(
-      "aria-busy",
-      "true",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Loading...");
     expect(
       screen.getByTestId("dashboard-header-skeleton-title"),
     ).toBeInTheDocument();
@@ -45,20 +39,20 @@ describe("DashboardHeaderSkeleton", () => {
     ).toBe(6);
   });
 
-  it("reserves the last-edit label's row on a fresh page load", () => {
-    setup({ isCached: false });
+  it("keeps room for the last-edit label when the layout isn't known", () => {
+    setup({ sketch: null });
 
     expect(
       screen.getByTestId("dashboard-header-skeleton-badges").childElementCount,
     ).toBe(1);
   });
 
-  it("reserves the last-edit label's row for a cached dashboard with an edit history", () => {
-    setup();
+  it("leaves out the last-edit label for a dashboard without an edit history", () => {
+    setup({ sketch: createSketch({ hasLastEditInfo: false }) });
 
     expect(
       screen.getByTestId("dashboard-header-skeleton-badges").childElementCount,
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it("leaves out the title where the dashboard isn't titled", () => {
@@ -69,8 +63,8 @@ describe("DashboardHeaderSkeleton", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("draws no tab row on a fresh page load", () => {
-    setup({ isCached: false });
+  it("draws no tab row when the layout isn't known", () => {
+    setup({ sketch: null });
 
     expect(
       screen.queryByTestId("dashboard-header-skeleton-tabs"),
@@ -78,21 +72,22 @@ describe("DashboardHeaderSkeleton", () => {
   });
 
   it("draws no tab row for a dashboard with a single tab", () => {
-    setup({ tabs: [createMockDashboardTab({ id: 1 })] });
+    setup({ sketch: createSketch({ tabs: [{ id: 1, name: "Xxxx" }] }) });
 
     expect(
       screen.queryByTestId("dashboard-header-skeleton-tabs"),
     ).not.toBeInTheDocument();
   });
 
-  it("draws one placeholder per tab, skipping removed tabs", () => {
+  it("draws one placeholder per tab", () => {
     setup({
-      tabs: [
-        createMockDashboardTab({ id: 1 }),
-        createMockDashboardTab({ id: 2 }),
-        { ...createMockDashboardTab({ id: 3 }), isRemoved: true },
-        createMockDashboardTab({ id: 4 }),
-      ],
+      sketch: createSketch({
+        tabs: [
+          { id: 1, name: "Xxxx" },
+          { id: 2, name: "Xxxxxx" },
+          { id: 3, name: "Xxx" },
+        ],
+      }),
     });
 
     expect(

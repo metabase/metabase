@@ -14,6 +14,7 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  within,
 } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import {
@@ -64,17 +65,24 @@ describe("DashboardMoveModalConnected", () => {
 
     setup();
 
-    expect(await screen.findByText("Move dashboard to…")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("entity-picker-modal"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("dialog", { name: "Move dashboard to…" }),
+    ).toBeInTheDocument();
   });
 
-  it("shows a loading spinner while the dashboard is loading", () => {
+  it("shows the modal with a loading skeleton while the dashboard is loading", () => {
     setupPickerEndpoints();
     setupDashboardEndpoints(TEST_DASHBOARD);
 
     setup();
 
-    expect(screen.queryByText("Move dashboard to…")).not.toBeInTheDocument();
-    expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
+    const modal = screen.getByRole("dialog");
+    expect(modal).toHaveTextContent("Move dashboard to…");
+    expect(within(modal).getByTestId("loading-indicator")).toBeInTheDocument();
+    expect(screen.queryByTestId("entity-picker-modal")).not.toBeInTheDocument();
   });
 
   it("shows an error and does not render the modal when the dashboard cannot be found", async () => {

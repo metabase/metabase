@@ -7,6 +7,7 @@ import {
   setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import {
+  fireEvent,
   renderWithProviders,
   screen,
   waitForLoaderToBeRemoved,
@@ -34,6 +35,7 @@ type SetupOpts = {
   forceEntitySelect?: boolean;
   searchText?: string;
   hasFooter?: boolean;
+  waitForResults?: boolean;
 };
 
 const TEST_SEARCH_RESULTS = [1, 2, 3].map((id, index) =>
@@ -48,6 +50,7 @@ const setup = async ({
   forceEntitySelect = false,
   searchText = "test",
   hasFooter = false,
+  waitForResults = true,
 }: SetupOpts = {}) => {
   setupUserRecipientsEndpoint({ users: [createMockUser()] });
   setupSearchEndpoints(searchResults);
@@ -85,7 +88,9 @@ const setup = async ({
     },
   );
 
-  await waitForLoaderToBeRemoved();
+  if (waitForResults) {
+    await waitForLoaderToBeRemoved();
+  }
 
   return {
     onEntitySelect,
@@ -95,6 +100,36 @@ const setup = async ({
 };
 
 describe("SearchResults", () => {
+  it("should show a skeleton in place of the results while searching", async () => {
+    await setup({ waitForResults: false });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+
+    await waitForLoaderToBeRemoved();
+
+    expect(
+      screen.getAllByRole("heading").map((title) => title.textContent),
+    ).toEqual(TEST_SEARCH_RESULTS.map(({ name }) => name));
+  });
+
+  it("should not let the keyboard select the placeholder rows shown while searching", async () => {
+    const { router, onEntitySelect } = await setup({ waitForResults: false });
+
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    // still searching, so these are the placeholder rows
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    const placeholderRows = screen.getAllByTestId("search-result-item");
+    expect(placeholderRows.length).toBeGreaterThan(0);
+    for (const row of placeholderRows) {
+      expect(row).toHaveAttribute("data-is-selected", "false");
+    }
+    expect(onEntitySelect).not.toHaveBeenCalled();
+    expect(router.location.pathname).toEqual("/");
+  });
+
   it("should display the empty state when no results are found", async () => {
     await setup({ searchResults: [] });
 

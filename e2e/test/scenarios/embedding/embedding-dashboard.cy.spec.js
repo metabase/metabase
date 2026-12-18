@@ -1747,9 +1747,10 @@ describe("issue 8490", () => {
       cy.log(
         "static embeddings with `#locale` should show a translated the loading message",
       );
-      // Loading...
-      cy.findByText("로드 중...")
-        .should("be.visible")
+      // Loading... (the skeleton's status, visually hidden for screen readers)
+      cy.findByTestId("dashboard-grid-skeleton")
+        .findByRole("status")
+        .should("have.text", "로딩...")
         .then(resolveDashboardLoaderPromise);
 
       cy.log("assert the line chart");
@@ -1811,9 +1812,10 @@ describe("issue 8490", () => {
       cy.log(
         "static embeddings with `#locale` should show a translated the loading message",
       );
-      // Loading...
-      cy.findByText("로딩...")
-        .should("be.visible")
+      // Loading... (the skeleton's status, visually hidden for screen readers)
+      cy.findByTestId("loading-indicator")
+        .findByRole("status")
+        .should("have.text", "로딩...")
         .then(resolveQuestionLoaderPromise);
 
       // X-axis labels: Jan 2023 (or some other year)
