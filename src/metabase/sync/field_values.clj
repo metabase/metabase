@@ -292,10 +292,10 @@
           tables)))
 
 (mu/defn- update-field-values-for-tables!
-  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. With
-  `:only-used?`, for a Database with the setting [[sync.settings/scan-only-used-field-values]], it reads only the
-  lists used since their last scan. A manual rescan (`:rescan?`) reads every list. It puts `database` in the log
-  context, so each caller logs with the database."
+  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. A
+  routine scan of a Database with the setting [[sync.settings/scan-only-used-field-values]] reads only the lists used
+  since their last scan; every other scan reads every list. It puts `database` in the log context, so each caller logs
+  with the database."
   [database :- ::lib.schema.metadata/database
    tables   :- [:sequential ::warehouse-schema.schema/table]
    opts     :- ::scan-options]
@@ -306,8 +306,7 @@
                                       (mapcat val table-id->fields))
           clear-counts      (clear-field-values! to-clear)
           fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
-          only-used?        (and (:only-used? opts)
-                                 (not (:rescan? opts))
+          only-used?        (and (sync-util/routine? opts)
                                  (sync.settings/scan-only-used-lists? database))
           last-used-at      (if only-used?
                               (field-values/fields-latest-use (vec (vals fvs-map)))
@@ -317,9 +316,7 @@
           due?              (fn [field]
                               (let [fv (get fvs-map (u/the-id field))]
                                 (and (syncable? last-used-at field fv)
-                                     (or (:rescan? opts)
-                                         (nil? used)
-                                         (nil? fv)
+                                     (or (nil? used)
                                          (contains? used (u/the-id field))))))
           table-id->to-sync (group-by :table_id (filter due? to-sync))]
       (merge-with + clear-counts

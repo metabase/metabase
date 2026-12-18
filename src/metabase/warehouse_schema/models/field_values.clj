@@ -972,6 +972,20 @@
                                (events/update-event {(:id field-values) (t2/instance :model/FieldValues field-values)}
                                                     [{:id (:id field-values) :last_used_at [:now]}]))))))
 
+(def ^:private use-stamp-interval
+  "How long after a stamp of `last_used_at` a read of the list stamps it again."
+  (t/hours 1))
+
+(mu/defn record-use! :- :nil
+  "Stamp `last_used_at` on `field-values`, the FieldValues as the caller read them, unless they were stamped within
+  the last hour, so that a list read often costs at most one write an hour."
+  [field-values :- [:map [:id ms/PositiveInt]]]
+  (when-not (some-> (:last_used_at field-values)
+                    t/instant
+                    (t/after? (t/minus (t/instant) use-stamp-interval)))
+    (touch-field-values! field-values))
+  nil)
+
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/FieldValues [_model]

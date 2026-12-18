@@ -7,6 +7,7 @@
    [metabase.analyze.core :as analyze]
    [metabase.driver.util :as driver.u]
    [metabase.logger.core :as logger]
+   [metabase.parameters.field-values :as parameters.field-values]
    [metabase.query-processor :as qp]
    [metabase.sync.analyze :as sync.analyze]
    [metabase.sync.analyze.test-util :as analyze.tu]
@@ -903,7 +904,7 @@
                  (select-keys context ["db-id" "db-name"]))))))))
 
 (deftest ^:synchronized scheduled-scan-reads-only-used-lists-test
-  (testing "with the Database setting, the scheduled scan reads only the lists used since their last scan"
+  (testing "with the Database setting, the routine scan reads only the lists used since their last scan"
     (mt/dataset test-data
       (let [table    (t2/select-one :model/Table :id (mt/id :venues))
             fv-id    (:id (field-values/get-or-create-full-field-values!
@@ -916,8 +917,8 @@
                                     :last_used_at    (ago used)
                                     :last_scanned_at (ago scanned)}))
             read?    #(not= ["XX"] (t2/select-one-fn :values :model/FieldValues :id fv-id))
-            ;; the scheduled scan of the Database
-            scan     #(sync.field-values/update-field-values! (mt/id))
+            ;; the nightly scan of the Database
+            scan     #(sync.field-values/update-field-values! (mt/id) {:reason :routine})
             rescan   #(sync.field-values/rescan-field-values-for-table! table)]
         (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values          ["XX"]
                                                            :last_used_at    (t/offset-date-time)
@@ -961,6 +962,34 @@
               (state! {:used 48 :scanned 24})
               (sync.field-values/update-field-values-for-table! table)
               (is (read?)))
+            (testing "the sync of the Database, as after the notify API, reads a list not used since its last scan"
+              (state! {:used 48 :scanned 24})
+              (let [result (fn [_] {:start-time (t/instant) :end-time (t/instant) :steps []})]
+                (mt/with-dynamic-fn-redefs [sync-metadata/sync-db-metadata! result
+                                            sync.analyze/analyze-db!        result]
+                  (sync/sync-database! (mt/id))))
+              (is (read?)))
+            (testing "a read of a stored advanced list of the Field counts as a use, at most one write an hour"
+              (state! {:used 48 :scanned 24})
+              (mt/with-temp [:model/FieldValues {adv-id :id} {:field_id     (mt/id :venues :price)
+                                                              :type         :advanced
+                                                              :hash_key     "read-list"
+                                                              :values       ["1"]
+                                                              :last_used_at (ago 48)}]
+                (let [field     (t2/select-one :model/Field :id (mt/id :venues :price))
+                      read-adv! #(#'parameters.field-values/get-or-create-advanced-field-values!
+                                  field nil {:read "list"} nil
+                                  (fn [_field-id _hash-key] (t2/select-one :model/FieldValues :id adv-id)))
+                      used-at   #(t2/select-one-fn :last_used_at :model/FieldValues :id adv-id)]
+                  (read-adv!)
+                  (is (t/after? (used-at) (ago 1)))
+                  (scan)
+                  (is (read?))
+                  (testing "a read within the hour after the last stamp writes nothing"
+                    (t2/update! (t2/table-name :model/FieldValues) {:id adv-id} {:last_used_at (t/minus (t/offset-date-time) (t/minutes 30))})
+                    (let [stamped (used-at)]
+                      (read-adv!)
+                      (is (= stamped (used-at))))))))
             (testing "a use while the scan runs counts as a use after the scan"
               (state! {:used 2 :scanned 24})
               (let [read-values! (mt/original-fn #'distinct-batch/run-distinct-batch)]
@@ -996,7 +1025,7 @@
                                      {:last_used_at (t/plus (t/offset-date-time) (t/hours 1))}))))
           scan!    (fn [database]
                      (#'sync.field-values/update-field-values-for-database! (driver.u/lib-database (:id database))
-                                                                            {:rescan? false :only-used? true}))]
+                                                                            {:reason :routine}))]
       (testing "the setting takes effect: the scan reads only the used lists"
         (let [last-probed (atom nil)
               probed      (fn [only-used?]
