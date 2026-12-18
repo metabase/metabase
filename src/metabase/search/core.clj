@@ -248,7 +248,8 @@
 (defn build-worktree-index!
   "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for
   each active engine that implements [[search.engine/build-worktree-index!]], making each active once it is complete.
-  Returns the most documents any engine indexed in each model, or nil in the default worktree."
+  Returns the most documents any engine indexed in each model, or nil in the default worktree, when no active engine
+  indexes worktrees, or when none indexed a document."
   []
   (when (mdb/non-default-worktree?)
     (tracing/with-span :search "search.build-worktree-index" {}
@@ -258,8 +259,9 @@
                              nil
                              (for [e (search.engine/active-engines)]
                                (search.engine/build-worktree-index! e)))]
-          (log/infof "Built the search index of worktree %d in %.0fms %s"
-                     (mdb/worktree-id) (u/since-ms timer) (sort-by (comp - val) report))
+          (when report
+            (log/infof "Built the search index of worktree %d in %.0fms %s"
+                       (mdb/worktree-id) (u/since-ms timer) (sort-by (comp - val) report)))
           report)))))
 
 (defn reset-tracking!

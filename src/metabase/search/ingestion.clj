@@ -456,8 +456,7 @@
   purged, because they were deleted or its view no longer shows them.
   A worktree re-derives those that it holds itself, purging the ones its own view does not show, and removes its
   documents of the others. A deleted Table's settings rows are gone with it, so no worktree holds it.
-  A worktree reads the documents of every other Table from the default worktree's index.
-  A failure in one worktree is logged, and the others still apply."
+  An exception in one worktree is logged, and the others still apply, as [[first-failure]] decides."
   [reindexed-ids removed-ids]
   (when (and (not (mdb/non-default-worktree?))
              (or (seq reindexed-ids) (seq removed-ids)))
@@ -527,7 +526,7 @@
   [updates]
   (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
                                 (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
-                              ;; init collection is only for clj-kondo, as we know that the list is non-empty
+                              ;; [[own-updates]] can leave no messages, so start from an empty collection
                               (reduce u/rconcat [])
                               query->documents)
         passed-documents (map extract-model-and-id updates)
@@ -706,14 +705,17 @@
 
 (defn- ingest-batch!
   "Apply the queued `updates` of each remote sync worktree in that worktree, in order, the default worktree first.
-  Every worktree's updates apply even when another's fail; the first failure is then rethrown."
+  Every worktree's updates apply even when another's throw an exception, as [[first-failure]] decides; the first
+  failure is then rethrown."
   [updates]
   (try
     (when-some [e (first-failure (fn [[worktree-id messages]]
                                    (mdb/with-worktree-scope worktree-id
                                      (bulk-ingest! messages)))
-                                 ;; [[bulk-ingest!]] logs the runs that fail
-                                 (constantly nil)
+                                 ;; [[bulk-ingest!]] logs the runs that fail, but not a failure before them, and only
+                                 ;; the first failure of the batch is rethrown
+                                 (fn [[worktree-id] e]
+                                   (log/errorf e "Failed to apply queued search updates in worktree %d" worktree-id))
                                  (sort-by key (u/group-by message-worktree-id untagged updates)))]
       (throw e))
     (finally

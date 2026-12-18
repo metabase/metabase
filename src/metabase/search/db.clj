@@ -525,7 +525,7 @@
 
 (mu/defn own-table-ids :- [:set pos-int?]
   "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`,
-  whose search documents differ between the two."
+  whose search documents can differ between the two."
   [worktree-id :- pos-int?]
   (mdb/with-all-worktrees-scope
     (into #{}

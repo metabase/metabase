@@ -125,7 +125,8 @@
 (defmulti build-worktree-index!
   "Build the index of the remote sync worktree, other than the default one, that this thread works in, and
   make it active once it holds every document.
-  Returns a map of the number of documents indexed in each model, or nil when `engine` keeps no index of worktrees."
+  Returns a map of the number of documents indexed in each model, or nil when `engine` keeps no index of worktrees or
+  indexed no documents."
   {:arglists '([engine])}
   identity
   :hierarchy #'search.hierarchy/hierarchy)
