@@ -59,7 +59,11 @@ export function ProviderTypeIcon({
   );
 }
 
-function ProviderTypeMark({
+/**
+ * The mark of an LLM provider type with no tile around it: the brand logo, the
+ * Metabase logo, or the generic AI icon for a type with no logo.
+ */
+export function ProviderTypeMark({
   type,
   size,
 }: {

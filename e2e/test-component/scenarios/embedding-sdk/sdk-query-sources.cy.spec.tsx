@@ -1,10 +1,7 @@
 import { MetabaseProvider } from "@metabase/embedding-sdk-react";
 import {
-  type DefinedQuery,
-  type MetabaseQueryOptions,
   aggregations,
   breakout,
-  defineQuery,
   filter,
   orderBy,
   useMetabaseQuery,
@@ -14,6 +11,8 @@ import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { createQuestion } from "e2e/support/helpers";
 import {
   DEFAULT_SDK_AUTH_PROVIDER_CONFIG,
+  type DefinedOlderAppQuery,
+  defineOlderAppQuery,
   mountSdk,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
@@ -57,18 +56,6 @@ const describeResult = (
   data &&
   `[${data.columns.map((column) => column.name).join(",")}] ${JSON.stringify(data.rawRows)}`;
 
-type SourceQuery = MetabaseQueryOptions<undefined> & DefinedQuery;
-
-const asCardQuery = (query: {
-  source: { type: "card"; id: number };
-  [clause: string]: unknown;
-}) =>
-  // The public query type admits only a table source until saved-question
-  // sources ship, while the runtime this test exercises also accepts a card.
-  // The cast keeps the card variant on the package API instead of reaching
-  // the hook underneath.
-  query as unknown as SourceQuery;
-
 /**
  * Runs the same clauses against a table source and against a card of that table,
  * and reports whether they agree — so an assertion never has to encode
@@ -78,8 +65,8 @@ function QueryComparison({
   tableQuery,
   cardQuery,
 }: {
-  tableQuery: SourceQuery;
-  cardQuery: SourceQuery;
+  tableQuery: DefinedOlderAppQuery;
+  cardQuery: DefinedOlderAppQuery;
 }) {
   const fromTable = useMetabaseQuery(tableQuery);
   const fromCard = useMetabaseQuery(cardQuery);
@@ -129,8 +116,8 @@ describe("scenarios > embedding-sdk > query sources", () => {
 
   const compare = (
     build: (source: { type: "card"; id: number }) => {
-      tableQuery: SourceQuery;
-      cardQuery: SourceQuery;
+      tableQuery: DefinedOlderAppQuery;
+      cardQuery: DefinedOlderAppQuery;
     },
   ) =>
     cy.get<{ type: "card"; id: number }>("@cardSource").then((cardSource) => {
@@ -156,22 +143,25 @@ describe("scenarios > embedding-sdk > query sources", () => {
 
   it("returns the same rows from a table and from a card of that table", () => {
     compare((source) => ({
-      tableQuery: defineQuery({
+      tableQuery: defineOlderAppQuery({
         source: tableSource,
         aggregations: [aggregations.count()],
       }),
-      cardQuery: asCardQuery({ source, aggregations: [aggregations.count()] }),
+      cardQuery: defineOlderAppQuery({
+        source,
+        aggregations: [aggregations.count()],
+      }),
     }));
   });
 
   it("applies filters the same way on either source", () => {
     compare((source) => ({
-      tableQuery: defineQuery({
+      tableQuery: defineOlderAppQuery({
         source: tableSource,
         filters: [filter(totalField, ">", 50)],
         aggregations: [aggregations.count()],
       }),
-      cardQuery: asCardQuery({
+      cardQuery: defineOlderAppQuery({
         source,
         filters: [filter(totalColumn, ">", 50)],
         aggregations: [aggregations.count()],
@@ -181,11 +171,11 @@ describe("scenarios > embedding-sdk > query sources", () => {
 
   it("applies aggregations the same way on either source", () => {
     compare((source) => ({
-      tableQuery: defineQuery({
+      tableQuery: defineOlderAppQuery({
         source: tableSource,
         aggregations: [aggregations.count(), aggregations.sum(totalField)],
       }),
-      cardQuery: asCardQuery({
+      cardQuery: defineOlderAppQuery({
         source,
         aggregations: [aggregations.count(), aggregations.sum(totalColumn)],
       }),
@@ -195,14 +185,14 @@ describe("scenarios > embedding-sdk > query sources", () => {
   // The combinators the query builder exposes, on both source kinds at once.
   it("applies breakouts and orderBys the same way on either source", () => {
     compare((source) => ({
-      tableQuery: defineQuery({
+      tableQuery: defineOlderAppQuery({
         source: tableSource,
         filters: [filter(totalField, ">", 50)],
         aggregations: [aggregations.count()],
         breakouts: [breakout(productField)],
         orderBys: [orderBy(productField, "asc")],
       }),
-      cardQuery: asCardQuery({
+      cardQuery: defineOlderAppQuery({
         source,
         filters: [filter(totalColumn, ">", 50)],
         aggregations: [aggregations.count()],

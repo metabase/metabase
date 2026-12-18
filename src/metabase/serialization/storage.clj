@@ -5,19 +5,23 @@
   into file names. [[resource-paths]] names the files stored next to an entity's file."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
-   [metabase.serialization.spec :as serialization.spec]
-   [metabase.util.match :as match]))
+   [metabase.serialization.spec :as serialization.spec]))
 
 (set! *warn-on-reflection* true)
 
 (defn storable
   "`entity` as its file stores it, without the `:serdes/meta` of the entities nested in it."
   [entity]
-  (let [model (-> entity :serdes/meta last :model)]
-    (-> (match/replace-all entity {:serdes/meta _} (dissoc &match :serdes/meta))
-        (assoc :serdes/meta [{:model model}]))))
+  (letfn [(without-meta [model entity]
+            (reduce-kv (fn [entity k child-model]
+                         (m/update-existing entity k (partial mapv (partial without-meta child-model))))
+                       (dissoc entity :serdes/meta)
+                       (serialization.spec/children model)))]
+    (let [model-name (-> entity :serdes/meta last :model)]
+      (assoc (without-meta (keyword "model" model-name) entity) :serdes/meta [{:model model-name}]))))
 
 (defn resource-paths
   "Paths of the `:serdes/resources` stored next to an entity's YAML file, relative to its directory, by the

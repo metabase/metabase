@@ -436,7 +436,7 @@
   (if (empty? pairs)
     {:fields_inserted 0 :fields_updated 0 :fields_retired 0}
     (let [table-ids      (mapv (comp :id second) pairs)
-          existing       (group-by :table_id (sync.db/fields-of-tables table-ids))
+          existing       (group-by :table_id (field/with-fingerprint-origins (sync.db/fields-of-tables table-ids)))
           all-fields     (into [] cat (vals existing))
           settings       (u/index-by :table_id (sync.db/table-user-settings-for-tables table-ids))
           field-settings (u/index-by :field_id (sync.db/field-user-settings-for-fields

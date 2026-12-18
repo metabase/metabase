@@ -101,9 +101,7 @@
 
 (defn- dimension->field-id
   [[_tag x y]]
-  (cond
-    (pos-int? x) x
-    (pos-int? y) y))
+  (some #(when ((some-fn pos-int? sequential?) %) %) [x y]))
 
 (defn normalize-dimension
   "Replace the legacy `:dimension` field ref of a template tag with the `:field-id` it points to."
@@ -276,7 +274,8 @@
             (mapv (fn [[tag-name template-tag]]
                     ;; prefer the tag name that was used as a map key over the `:name` in the tag itself; they should
                     ;; agree but just in case they don't use the map key as the source of truth.
-                    (assoc template-tag :name tag-name))
+                    (cond-> template-tag
+                      (map? template-tag) (assoc :name tag-name)))
                   tags-map))]
     (cond-> template-tags
       (map? template-tags) normalize-map)))

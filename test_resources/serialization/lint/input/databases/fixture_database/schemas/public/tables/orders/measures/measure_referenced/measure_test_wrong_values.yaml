@@ -1,0 +1,18 @@
+creator_id:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+expectations:
+  unexpected: true
+inputs:
+  unexpected: true
+measure_id:
+  unexpected: true
+name:
+  unexpected: true
+now:
+  unexpected: true
+serdes/meta:
+- model: MeasureTest

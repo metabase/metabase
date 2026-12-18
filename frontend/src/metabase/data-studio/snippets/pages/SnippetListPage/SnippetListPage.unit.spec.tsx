@@ -158,29 +158,66 @@ describe("SnippetListPage", () => {
     expect(within(page).queryByText("SQL snippets")).not.toBeInTheDocument();
   });
 
-  it("shows an empty state with a link to a new snippet when there are no snippets", async () => {
+  it("shows an empty state with a link to a new snippet in place of the table when there are no snippets", async () => {
     setup({ isEmpty: true });
 
-    const emptyState = await screen.findByTestId("empty-state-row");
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No snippets yet")).toBeInTheDocument();
     expect(
-      within(emptyState).getByText("Reusable bits of code that save your time"),
+      within(emptyState).getByText("Reusable bits of code that save you time"),
     ).toBeInTheDocument();
     expect(
       within(emptyState).getByRole("link", { name: "New snippet" }),
     ).toHaveAttribute("href", newDataStudioSnippet());
-    expect(screen.queryByTestId("collection-name")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("columnheader", { name: "Name" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Select all" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the search, the New button and the page menu above the empty state", async () => {
+    setup({ isEmpty: true });
+
+    await screen.findByTestId("entity-empty-state");
+    expect(screen.getByPlaceholderText("Search...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New$/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Snippet options" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not link to a new snippet from the empty state without native write access", async () => {
+    setup({ isEmpty: true, user: {} });
+
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No snippets yet")).toBeInTheDocument();
+    expect(
+      within(emptyState).queryByRole("link", { name: "New snippet" }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not link to a new snippet from the empty state in remote sync read-only mode", async () => {
     setup({ isEnterprise: true, isEmpty: true, remoteSyncType: "read-only" });
 
-    const emptyState = await screen.findByTestId("empty-state-row");
-    expect(
-      within(emptyState).getByText("Reusable bits of code that save your time"),
-    ).toBeInTheDocument();
+    const emptyState = await screen.findByTestId("entity-empty-state");
+    expect(within(emptyState).getByText("No snippets yet")).toBeInTheDocument();
     expect(
       within(emptyState).queryByRole("link", { name: "New snippet" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the table's no-results message, not the empty state, when a search matches nothing", async () => {
+    setup({});
+
+    await screen.findByText("Orders filter");
+    await userEvent.type(screen.getByPlaceholderText("Search..."), "zebra");
+
+    expect(
+      await screen.findByText('No results for "zebra"'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("entity-empty-state")).not.toBeInTheDocument();
   });
 
   it("filters snippets by name, including ones in folders", async () => {

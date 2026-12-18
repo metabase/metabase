@@ -290,10 +290,12 @@ describe("quarantinedSuiteGlob", () => {
 describe("fetchQuarantine", () => {
   const originalLog = console.log;
   const originalError = console.error;
+  const originalRepository = process.env.GITHUB_REPOSITORY;
   let logged: string[] = [];
 
   beforeEach(() => {
     logged = [];
+    delete process.env.GITHUB_REPOSITORY;
     console.log = (...args: unknown[]) => {
       logged.push(args.map(String).join(" "));
     };
@@ -304,6 +306,11 @@ describe("fetchQuarantine", () => {
     mock.restore();
     console.log = originalLog;
     console.error = originalError;
+    if (originalRepository === undefined) {
+      delete process.env.GITHUB_REPOSITORY;
+    } else {
+      process.env.GITHUB_REPOSITORY = originalRepository;
+    }
   });
 
   function respondWith(outcome: Response | Error) {
@@ -360,7 +367,29 @@ describe("fetchQuarantine", () => {
 
     expect(spy).toHaveBeenCalledTimes(1);
     expect(requestOf(spy).input).toBe(
-      "https://ci-conductor.example/api/quarantine?suite=be%20tests%26more",
+      "https://ci-conductor.example/api/quarantine?suite=be%20tests%26more&repo=metabase%2Fmetabase",
+    );
+  });
+
+  it("scopes the request to GITHUB_REPOSITORY when it is set", async () => {
+    process.env.GITHUB_REPOSITORY = "metabase/other repo";
+    const spy = respondWith(okList([]));
+
+    await fetchList();
+
+    expect(requestOf(spy).input).toBe(
+      "https://ci-conductor.example/api/quarantine?suite=e2e&repo=metabase%2Fother%20repo",
+    );
+  });
+
+  it("falls back to metabase/metabase when GITHUB_REPOSITORY is blank", async () => {
+    process.env.GITHUB_REPOSITORY = "";
+    const spy = respondWith(okList([]));
+
+    await fetchList();
+
+    expect(requestOf(spy).input).toBe(
+      "https://ci-conductor.example/api/quarantine?suite=e2e&repo=metabase%2Fmetabase",
     );
   });
 
@@ -422,7 +451,9 @@ describe("fetchQuarantine", () => {
 
     shouldRetry(status(502));
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toContain("/api/quarantine?suite=e2e → 502");
+    expect(logged[0]).toContain(
+      "/api/quarantine?suite=e2e&repo=metabase/metabase → 502",
+    );
     expect(logged[0]).not.toContain("ci-conductor.example");
   });
 

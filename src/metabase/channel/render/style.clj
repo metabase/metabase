@@ -98,11 +98,6 @@
   []
   (appearance/application-color))
 
-(defn secondary-color
-  "Secondary color to use in Pulse charts; normally red, but customizable when whitelabeling is enabled."
-  []
-  (appearance/secondary-chart-color))
-
 (defn font-style
   "Font family to use in rendered Pulses."
   []
