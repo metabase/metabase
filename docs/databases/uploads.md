@@ -64,6 +64,13 @@ In order to upload CSVs, a person must be in a group with **View data** access o
 
 People also need [Curate access](../permissions/collections.md#curate-access) to any collection they want to upload to. The upload icon only appears in collections where they have Curate access. Everyone has Curate access to their [personal collection](../permissions/collections.md#personal-collections) by default.
 
+## Limitations
+
+Some features block uploads:
+
+- **Row and column security** (Pro and Enterprise plans): If [row and column security](../permissions/row-and-column-security.md#other-features-arent-available-to-people-with-row-and-column-security) applies to a person on any table, in any database, that person can't upload CSVs.
+- **Database routing** (Pro and Enterprise plans): You can't store uploads in a database that has [database routing](../permissions/database-routing.md#functionality-limitations) turned on (a router database), and you can't turn on routing for a database that has uploads enabled.
+
 ## Note on uploading data to a MySQL database
 
 For speeding up uploads to a MySQL database, we recommend that you set `local_infile` to `ON`. You'll need to set this `local_infile` in MySQL, not Metabase. The command-line format is `--local-infile=ON`.
