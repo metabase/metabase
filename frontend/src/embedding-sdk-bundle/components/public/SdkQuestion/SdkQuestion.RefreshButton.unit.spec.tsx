@@ -5,6 +5,7 @@ import {
   setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
+  setupCardQueryErrorEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
@@ -48,7 +49,13 @@ const TEST_DATASET = createMockDataset({
   }),
 });
 
-const setup = ({ autoRunQueries }: { autoRunQueries: boolean }) => {
+const setup = ({
+  autoRunQueries,
+  cardQueryError,
+}: {
+  autoRunQueries: boolean;
+  cardQueryError?: string;
+}) => {
   const onRun = jest.fn();
   const testDb = createMockDatabase({
     id: TEST_DB_ID,
@@ -74,7 +81,11 @@ const setup = ({ autoRunQueries }: { autoRunQueries: boolean }) => {
   setupAlertsEndpoints(card, []);
   setupDatabaseEndpoints(testDb);
   setupTableEndpoints(TEST_TABLE);
-  setupCardQueryEndpoints(card, TEST_DATASET);
+  if (cardQueryError) {
+    setupCardQueryErrorEndpoint(card, { error: cardQueryError });
+  } else {
+    setupCardQueryEndpoints(card, TEST_DATASET);
+  }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: 1, can_write: true })],
   });
@@ -129,5 +140,24 @@ describe("SdkQuestion.RefreshButton", () => {
     await waitFor(() => expect(queryCalls()).toBe(2));
     await waitFor(() => expect(onRun).toHaveBeenCalledTimes(1));
     expect(await lastQueryBody()).toMatchObject({ ignore_cache: true });
+  });
+
+  it("should rerun the query and call onRun with the question when the query keeps failing (EMB-2655)", async () => {
+    const { queryCalls, onRun } = setup({
+      autoRunQueries: false,
+      cardQueryError: "Query failed",
+    });
+
+    const button = await screen.findByTestId("refresh-button");
+    await waitFor(() => expect(queryCalls()).toBe(1));
+
+    await userEvent.click(button);
+
+    await waitFor(() => expect(queryCalls()).toBe(2));
+    await waitFor(() =>
+      expect(onRun).toHaveBeenCalledWith(
+        expect.objectContaining({ id: expect.any(Number) }),
+      ),
+    );
   });
 });
