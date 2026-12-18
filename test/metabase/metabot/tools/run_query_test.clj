@@ -1726,7 +1726,8 @@
             (fresh-run! {:tool-var #'tools/run-sql-query-tool} {:query (orders-count-query)}))))
   (testing "a turn without construct_notebook_query refuses a new query, and builds nothing"
     (is (= [(refusal ::run-query/new-query-not-offered
-                     "`run_query` can't build a new query here. Pass the `query_id` of a query that you already have.")
+                     "A new query can't be built here."
+                     "To read a query that you already have, pass its `query_id` to `run_query`.")
             0]
            (with-build-count #(fresh-run! {:tool-names #{"run_query"}} {:query (orders-count-query)}))))))
 

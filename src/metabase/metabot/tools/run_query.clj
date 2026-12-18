@@ -140,8 +140,9 @@
   "The call passes a new notebook query in a turn that does not offer the notebook query builder."
   {:payload [:map {:closed true}]}
   [_]
-  {:message  "`run_query` can't build a new query here. Pass the `query_id` of a query that you already have."
-   :recovery []})
+  {:message  "A new query can't be built here."
+   :recovery [{:uses #{"run_query"}
+               :text "To read a query that you already have, pass its `query_id` to `run_query`."}]})
 
 (tools/defrecoverable metric-not-runnable!
   "The ID names a metric that the user can read, and a metric does not run by its ID.
