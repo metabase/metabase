@@ -82,3 +82,9 @@
   (let [claims (merge (user-claims user) (request-claims identity-request (send/origin url) (buddy-util/now)))]
     {:token  (jwt/sign claims (sso-settings/jwt-shared-secret) {:alg :hs256})
      :claims (dissoc claims "jti" "iat" "exp")}))
+
+(mu/defn identity-setup-errors :- [:sequential :string]
+  "What keeps this instance from signing any user's identity, in [[sign-identity]]'s words: no JWT SSO, or no shared
+  secret."
+  []
+  (if-let [error (signing-error)] [error] []))

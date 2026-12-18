@@ -3,6 +3,7 @@ import _ from "underscore";
 import type {
   ActionExecutionResult,
   CreateActionRequest,
+  DataStudioAction,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
   ExecuteUnsavedActionRequest,
@@ -40,7 +41,8 @@ export const actionApi = Api.injectEndpoints({
       }),
       providesTags: (collections = []) => provideActionListTags(collections),
     }),
-    getAction: builder.query<WritebackAction, GetActionRequest>({
+    // a superuser reads an HTTP action here too
+    getAction: builder.query<DataStudioAction, GetActionRequest>({
       query: ({ id }) => ({
         method: "GET",
         url: `/api/action/${id}`,

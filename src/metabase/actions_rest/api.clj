@@ -22,29 +22,43 @@
 
 (set! *warn-on-reflection* true)
 
+(defn- without-definition
+  "`action` without its HTTP definition when it is an HTTP action and the instance lacks the data apps feature, which
+  every path that opens one needs."
+  [action]
+  (cond-> action
+    (and (actions/http-type? action) (not (premium-features/has-feature? :data-apps)))
+    (dissoc :http_action)))
+
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
   "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
   `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions
-  of that type. HTTP actions are listed only by their type, which needs the data apps feature, and never to a data
-  app."
+  of that type. HTTP actions are listed by their type, or with `?include-http=true` for a superuser outside a data
+  app, without their definitions when the instance lacks the data apps feature. A data app never gets them."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [model-id archived]
+   {:keys [model-id archived include-http]
     action-type :type} :- [:map {:closed true}
-                           [:model-id {:optional true} [:maybe ::lib.schema.id/card]]
-                           [:type     {:optional true} [:maybe ::actions.schema/type]]
-                           [:archived {:default false} :boolean]]
+                           [:model-id     {:optional true} [:maybe ::lib.schema.id/card]]
+                           [:type         {:optional true} [:maybe ::actions.schema/type]]
+                           [:archived     {:default false} :boolean]
+                           [:include-http {:default false} :boolean]]
    _body
    request]
   (when model-id
     (api/read-check :model/Card model-id))
   (actions/check-enabled action-type)
-  (let [action-ids (when-not (and (actions/http-type? action-type) (data-apps/data-app-request? request))
+  (let [data-app?  (data-apps/data-app-request? request)
+        all-types? (and include-http api/*is-superuser?* (not data-app?))
+        action-ids (when-not (and (actions/http-type? action-type) data-app?)
                      (actions-rest.db/action-ids-visible-to-user
-                      {:type action-type, :model-id model-id, :archived archived, :exclude-http? (nil? action-type)}))
+                      {:type          action-type
+                       :model-id      model-id
+                       :archived      archived
+                       :exclude-http? (and (nil? action-type) (not all-types?))}))
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
-    (t2/hydrate (mi/readable actions) :creator :can_write)))
+    (map without-definition (actions/with-statuses (t2/hydrate (mi/readable actions) :creator :can_write)))))
 
 (api.macros/defendpoint :get "/public" :- [:sequential ::actions.schema/action]
   "Fetch a list of Actions with public UUIDs. These actions are publicly-accessible *if* public sharing is enabled."
@@ -54,21 +68,25 @@
   (actions-rest.db/public-actions))
 
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
-  "Fetch an Action, not found when archived. `action-id` is a numeric id or an entity id. Only superusers read an HTTP
-  action, never through a data app, as its definition names the hosts, secrets and variables it uses."
+  "Fetch an Action, not found when archived unless it is an HTTP action. `action-id` is a numeric id or an entity id.
+  An HTTP action comes with its `status`, and only superusers read one, never through a data app, as its definition
+  names the hosts, secrets and variables it uses."
   {:scope api-scope/data-app}
   [{:keys [action-id]} :- [:map {:closed true}
                            [:action-id ms/IdOrEntityId]]
    _query-params
    _body
    request]
-  (let [action (actions/select-action :id (eid-translation/->id-or-404 :model/Action action-id) :archived false)
+  (let [action (actions/select-action :id (eid-translation/->id-or-404 :model/Action action-id))
         http?  (actions/http-type? action)
-        action (-> action (t2/hydrate :creator :can_write) api/read-check)]
+        ;; an archived HTTP action's page still shows it, as archived
+        action (-> (when (or http? (not (:archived action))) action)
+                   (t2/hydrate :creator :can_write)
+                   api/read-check)]
     (when http?
       (api/check-403 (not (data-apps/data-app-request? request)))
       (actions/check-enabled))
-    action))
+    (cond-> action http? (-> vector actions/with-statuses first))))
 
 (api.macros/defendpoint :delete "/:action-id" :- ::api/generic-204-no-content
   "Delete an Action. `action-id` is a numeric id or an entity id."
