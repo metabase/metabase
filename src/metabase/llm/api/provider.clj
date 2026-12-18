@@ -121,7 +121,7 @@
    :models        (mapv #(select-keys % [:id :display_name]) (llm.provider/fixed-models type))
    :model_fields  (into [] (comp (filter keyword?) (map name)) model-fields)
    :required_any  (mapv #(mapv name %) required-any)
-   :requires      (into {} (map (fn [[k deps]] [(name k) (mapv name deps)])) requires)
+   :requires      (-> requires (update-keys name) (update-vals #(mapv name %)))
    :fields        (mapv field-response fields)})
 
 (defn- connection-response

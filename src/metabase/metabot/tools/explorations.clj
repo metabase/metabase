@@ -346,9 +346,9 @@
    the `block_id`s needed to edit these groups."
   [{:keys [metrics dimension_groups groups]}]
   (let [metric-name (u/index-by :id :name metrics)
-        group-idx   (into {} (for [[i g] (map-indexed vector dimension_groups)
-                                   d     (:dimensions g)]
-                               [(:id d) i]))
+        group-idx   (u/for-map [[i g] (map-indexed vector dimension_groups)
+                                d     (:dimensions g)]
+                      [(:id d) i])
         group-names (mapv :name dimension_groups)
         ;; Nil for an id that no group holds, which the summary skips rather than fail the call.
         group-name  (fn [dimension-id] (some-> (group-idx dimension-id) group-names))]

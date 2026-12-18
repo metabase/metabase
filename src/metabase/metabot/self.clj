@@ -52,9 +52,8 @@
   instead."
   [provider]
   (when-let [models (registry/optional provider :supported-models)]
-    (into {}
-          (map (fn [[model-id value]] [model-id (normalize-known-model provider model-id value)]))
-          models)))
+    (u/for-map [[model-id value] models]
+      [model-id (normalize-known-model provider model-id value)])))
 
 (defn- parse-provider-model
   "Resolve a `connection-key/model` string into the adapter, model, and credentials needed to serve it.
@@ -171,12 +170,9 @@
     (when-let [raw (or (get headers "retry-after")
                        (get headers "Retry-After"))]
       (let [retry-after (if (sequential? raw) (first raw) raw)]
-        (when (string? retry-after)
-          (try
-            (let [seconds (Long/parseLong retry-after)]
-              (when (<= 0 seconds 60)
-                (* seconds 1000)))
-            (catch NumberFormatException _ nil)))))))
+        (when-let [seconds (when (string? retry-after) (parse-long retry-after))]
+          (when (<= 0 seconds 60)
+            (* seconds 1000)))))))
 
 (defn- retry-delay-ms
   "Calculate retry delay in milliseconds using exponential backoff with jitter.

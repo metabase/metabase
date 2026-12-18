@@ -428,10 +428,8 @@
   "The validated, completed specification of every search model that a model defines, after loading every model
   namespace."
   []
-  (into {}
-        (map (fn [[search-model [model model-spec]]]
-               [search-model (complete-spec model search-model model-spec)]))
-        (models.resolution/spec-entries-by-name spec)))
+  (u/for-map [[search-model [model model-spec]] (models.resolution/spec-entries-by-name spec)]
+    [search-model (complete-spec model search-model model-spec)]))
 
 (def ^:private specifications*
   ;; The key is only an invalidation token, as for `model-hooks*`: the value comes from the static search-models list,
