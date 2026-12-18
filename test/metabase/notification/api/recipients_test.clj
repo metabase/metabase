@@ -4,6 +4,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.channel.email.messages :as messages]
+   [metabase.notification.api.notification :as api.notification]
+   [metabase.notification.api.recipients :as recipients]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.util :as perms-util]
    [metabase.test :as mt]
@@ -334,3 +336,51 @@
     (testing "the flags are the caller's: for a superuser who is not a recipient, rasta is another recipient"
       (is (= {:caller_is_recipient false :has_other_recipients true}
              (recipient-flags (mt/user-http-request :crowberto :get 200 (str "notification/" (:id notification)))))))))
+
+(deftest can-write-matches-the-archive-check-test
+  (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+    (doseq [[readable? expected-can-write archive-status] [[true true 200] [false false 403]]]
+      (testing (if readable? "a creator who can read the dashboard" "a creator who can no longer read the dashboard")
+        (notification.tu/with-dashboard-notification
+          [notification (cond-> {:notification  {:creator_id (mt/user->id :rasta)}
+                                 :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ?"}]
+                                 :handlers      [{:channel_type :channel/email
+                                                  :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}
+                          (not readable?) (assoc :dashboard {:collection_id coll-id}
+                                                 :card      {:collection_id coll-id}))]
+          (let [url (str "notification/" (:id notification))]
+            (doseq [fetched (fetched-by :rasta notification)]
+              (is (= expected-can-write (:can_write fetched))))
+            (testing "archiving answers as can_write says"
+              (mt/user-http-request :rasta :put archive-status url
+                                    (assoc (dissoc (mt/user-http-request :rasta :get 200 url) :creator_id) :active false))
+              (is (= (not readable?) (t2/select-one-fn :active :model/Notification :id (:id notification)))))))))))
+
+(deftest create-and-update-responses-carry-can-write-test
+  (mt/with-temp [:model/Card {card-id :id} {}]
+    (mt/with-model-cleanup [:model/Notification]
+      (let [created (mt/user-http-request :rasta :post 200 "notification"
+                                          {:payload_type  "notification/card"
+                                           :creator_id    (mt/user->id :rasta)
+                                           :payload       {:card_id card-id :send_condition "has_result" :send_once false}
+                                           :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 * * * ?"}]
+                                           :handlers      [{:channel_type "channel/email"
+                                                            :recipients   [{:type "notification-recipient/user" :user_id (mt/user->id :rasta)}]}]})
+            updated (mt/user-http-request :rasta :put 200 (str "notification/" (:id created)) (dissoc created :creator_id))]
+        (is (true? (:can_write created)))
+        (is (true? (:can_write updated)))))))
+
+(deftest can-write-is-hydrated-in-a-batch-test
+  (let [handlers [{:channel_type :channel/email
+                   :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]]
+    (notification.tu/with-card-notification [n1 {:notification {:creator_id (mt/user->id :rasta)} :handlers handlers}]
+      (notification.tu/with-card-notification [n2 {:notification {:creator_id (mt/user->id :rasta)} :handlers handlers}]
+        (notification.tu/with-card-notification [n3 {:notification {:creator_id (mt/user->id :rasta)} :handlers handlers}]
+          (mt/with-test-user :rasta
+            (let [calls (fn [notifications]
+                          (let [fetched (mapv (comp api.notification/fetch-notification :id) notifications)]
+                            (t2/with-call-count [call-count]
+                              (is (every? true? (map :can_write (recipients/for-caller fetched))))
+                              (call-count))))]
+              (calls [n1])
+              (is (= (calls [n1]) (calls [n1 n2 n3]))))))))))

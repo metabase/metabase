@@ -948,7 +948,8 @@
                                          [:triggering_subscription {:optional true} [:maybe ::NotificationSubscription]]
                                          ;; what the API tells a caller about the recipients, hidden ones included
                                          [:caller_is_recipient     {:optional true} :boolean]
-                                         [:has_other_recipients    {:optional true} :boolean]])))
+                                         [:has_other_recipients    {:optional true} :boolean]
+                                         [:can_write               {:optional true} :boolean]])))
          entries (cond-> entries
                    update-input? update-input-entries)]
      [:merge

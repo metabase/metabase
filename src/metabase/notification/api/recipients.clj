@@ -6,7 +6,8 @@
    [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.users.core :as users]
-   [metabase.users.models.user :as user]))
+   [metabase.users.models.user :as user]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -102,10 +103,15 @@
           notifications)))
 
 (defn for-caller
-  "`notifications`, hydrated, as the current caller may see them: [[assoc-caller-recipient-flags]] on every recipient,
-  then [[strip-unreadable-payloads]], [[hide-invisible-recipients]] and [[trim-user-metadata]]."
+  "`notifications`, hydrated, as the current caller may see them: with `:can_write`, [[assoc-caller-recipient-flags]]
+  on every recipient, then [[strip-unreadable-payloads]], [[hide-invisible-recipients]] and [[trim-user-metadata]]."
   [notifications]
-  (-> notifications assoc-caller-recipient-flags strip-unreadable-payloads hide-invisible-recipients trim-user-metadata))
+  (-> notifications
+      (t2/hydrate :can_write)
+      assoc-caller-recipient-flags
+      strip-unreadable-payloads
+      hide-invisible-recipients
+      trim-user-metadata))
 
 (defn restore-hidden-recipients
   "`body`, the update of the hydrated `existing` notification, with back in the handlers that carry `:recipients` the
