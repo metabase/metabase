@@ -18,6 +18,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
+   [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -300,6 +301,27 @@
                    (is (=? {:description "hidden in main"} (display-data wt-index "table" shown-table))))
                  (testing "a worktree that takes main's data layer drops its document"
                    (is (false? (in-index? wt-index inherits-table)))))))))))))
+
+(deftest ^:synchronized worktree-settings-edits-reach-its-index-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {table-id :id :as table} {:db_id (mt/id) :name "worktree_settings_edit"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (let [wt-index  (search.index/active-table)
+                 in-index? #(contains? (indexed-ids wt-index "table") (str table-id))]
+             ;; The real write function, which publishes the events, unlike `mt/with-temp`; in a worktree it writes only
+             ;; the settings row, which the worktree's view of the Table reads.
+             (table-user-settings/upsert-table-user-settings! table {:display_name "First worktree name"})
+             (testing "creating the worktree's settings row gives its index its own document of the table"
+               (is (=? {:display_name "First worktree name"} (display-data wt-index "table" table-id))))
+             (table-user-settings/upsert-table-user-settings! table {:display_name "Second worktree name"})
+             (testing "editing the worktree's existing settings row re-derives its document"
+               (is (=? {:display_name "Second worktree name"} (display-data wt-index "table" table-id))))
+             (table-user-settings/upsert-table-user-settings! table {:data_layer :hidden})
+             (testing "hiding the table in the worktree's existing settings row drops its document"
+               (is (false? (in-index?)))))))))))
 
 (deftest ^:synchronized main-database-delete-reaches-worktrees-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
