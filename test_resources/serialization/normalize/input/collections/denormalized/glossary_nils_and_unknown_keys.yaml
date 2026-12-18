@@ -1,6 +1,0 @@
-creator_id: null
-definition: text
-entity_id: denormalized_00000053
-term: Term 1
-serdes/meta:
-- model: Glossary

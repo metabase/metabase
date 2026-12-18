@@ -2905,6 +2905,11 @@
       (js->clj :keywordize-keys true)
       (->> (lib.query.test-spec/test-query metadata-providerable))))
 
+(defn ^:export append-test-stage
+  "Appends to `a-query` a stage with the clauses of a stage of a test query spec."
+  [a-query js-stage-spec]
+  (lib.query.test-spec/append-test-stage a-query (js->clj js-stage-spec :keywordize-keys true)))
+
 (defn ^:export test-native-query
   "Creates a native query from a test native query spec."
   [metadata-providerable js-native-query-spec]

@@ -1,7 +1,0 @@
-path: library_1.py
-source: text
-entity_id: earlier_0000000000018
-serdes/meta:
-- id: earlier_0000000000018
-  label: text
-  model: PythonLibrary

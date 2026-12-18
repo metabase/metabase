@@ -3,6 +3,7 @@
   (:require
    [metabase.notification.card]
    [metabase.notification.events.notification]
+   [metabase.notification.models]
    [metabase.notification.payload.core]
    [metabase.notification.seed]
    [metabase.notification.send]
@@ -11,6 +12,7 @@
 (comment
   metabase.notification.card/keep-me
   metabase.notification.events.notification/keep-me
+  metabase.notification.models/keep-me
   metabase.notification.payload.core/keep-me
   metabase.notification.seed/keep-me
   metabase.notification.send/keep-me)
@@ -19,6 +21,8 @@
  [metabase.notification.card
   card-notifications
   notify-card-notifications-deleted!]
+ [metabase.notification.models
+  readable-notifications]
  [metabase.notification.payload.core
   notification-payload]
  [metabase.notification.seed

@@ -11,6 +11,7 @@
    [metabase.sync.updates :as sync.updates]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
@@ -339,6 +340,39 @@
     (mt/with-temp [:model/Field {field-id :id}]
       (is (nil? (t2/select-one-fn :data_sensitivity :model/Field :id field-id)))
       (is (not (t2/exists? :model/FieldUserSettings :field_id field-id))))))
+
+(deftest fingerprint-origin-test
+  (let [origin {:source :sample, :method :unspecified, :row-count 7, :collected-at "2026-01-02T03:04:05Z"}
+        store! (fn [field-id stored]
+                 (t2/update! (t2/table-name :model/Field) :id field-id {:fingerprint_origin stored}))]
+    (mt/with-temp [:model/Field {a :id} {:name "a"}
+                   :model/Field {b :id} {:name "b", :fingerprint_origin origin}]
+      (testing "the origin is stored as JSON"
+        (is (= {:source "sample", :method "unspecified", :row-count 7, :collected-at "2026-01-02T03:04:05Z"}
+               (json/decode+kw (t2/select-one-fn :fingerprint_origin (t2/table-name :model/Field) :id b)))))
+      (testing "the Field model does not return the origin"
+        (is (not (contains? (t2/select-one :model/Field :id b) :fingerprint_origin))))
+      (testing "fingerprint-origins reads it back with keywords, and has no entry for a Field with no origin"
+        (is (= {b origin} (field/fingerprint-origins [a b]))))
+      (testing "a key that this version does not name is dropped, whatever its value, and nothing is logged"
+        (doseq [extra ["1" "\"x\"" "null" "{\"raw\":\"1=1\"}" "[\"raw\",\"1=1\"]" "[{\"k\":1}]"]
+                :let  [stored (str "{\"source\":\"sample\",\"row-count\":7,\"later-key\":" extra "}")]]
+          (store! a stored)
+          (mt/with-log-messages-for-level [messages [metabase.warehouse-schema.models.field :warn]]
+            (is (= {a {:source :sample, :row-count 7}, b origin} (field/fingerprint-origins [a b])) stored)
+            (is (empty? (messages)) stored))))
+      (testing "an origin that is not JSON, or whose named keys have values of the wrong kind, reads as unknown"
+        (doseq [stored ["{not json"
+                        "{\"source\":\"sample\",\"row-count\":\"many\"}"
+                        "{\"source\":\"sample\",\"runs\":{\"raw\":\"1=1\"}}"
+                        "{\"source\":5}"
+                        "{\"method\":\"unspecified\"}"
+                        "[1,2]"
+                        "\"sample\""]]
+          (store! a stored)
+          (is (= {b origin} (field/fingerprint-origins [a b])) stored)))
+      (testing "a write of an origin with a key that this version does not name is refused"
+        (is (thrown? Exception (t2/update! :model/Field :id a {:fingerprint_origin (assoc origin :later-key 1)})))))))
 
 (deftest data-sensitivity-user-setting-test
   (testing "user-set label is written to Field and recorded in its settings"
