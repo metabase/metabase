@@ -2497,7 +2497,8 @@
 (deftest ^:synchronized rename-table-in-non-default-schema-test
   (mt/test-driver :sqlserver
     (doseq [[label schema from to] [["plain names" "rename_s" "old_t" "new_t"]
-                                    ["names that need quoting" "rename-[s]'" "old-[t]'" "new-[t]'"]]
+                                    ["names that need quoting" "rename-[s]'" "old-[t]'" "new-[t]'"]
+                                    ["names outside the code page" "スキーマ" "古い" "新しい"]]
             :let [schema  (str schema (subs (str (random-uuid)) 0 8))
                   exists? #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
                                                  {:schema schema, :name %})]]
@@ -2551,3 +2552,45 @@
                     {:status status, :error (some-> error ex-message)})))
            (is (= [{:run 1}]
                   (jdbc/query conn-spec [(format "SELECT run FROM %s.target" schema)])))))))))
+
+(deftest ^:synchronized rename-table-keeps-names-outside-the-code-page-test
+  (mt/test-driver :sqlserver
+    (doseq [[label from to] [["a new name outside the code page" "old_t" "新しい"]
+                             ["both names outside the code page" "古い" "新しい"]]
+            :let [suffix    (subs (str (random-uuid)) 0 8)
+                  from      (str from suffix)
+                  to        (str to suffix)
+                  db-id     (mt/id)
+                  conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+                  exists?   #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
+                                                   {:schema "dbo", :name %})]]
+      (testing label
+        (driver/create-table! :sqlserver db-id (keyword "dbo" from) {"id" "INTEGER"} {})
+        (try
+          (driver/rename-table! :sqlserver db-id (keyword "dbo" from) (keyword "dbo" to))
+          (is (= {from false, to true}
+                 {from (exists? from), to (exists? to)}))
+          (finally
+            ;; A name that lost its characters to `?` still ends with the ASCII suffix.
+            (doseq [{table-name :name} (jdbc/query conn-spec [(str "SELECT name FROM sys.tables"
+                                                                   " WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE ?")
+                                                              (str "%" suffix)])]
+              (driver/drop-table! :sqlserver db-id (keyword "dbo" table-name)))))))))
+
+(deftest ^:synchronized create-schema-keeps-names-outside-the-code-page-test
+  (mt/test-driver :sqlserver
+    (testing "a schema whose name is outside the code page is made with that name"
+      (let [suffix    (subs (str (random-uuid)) 0 8)
+            schema    (str "日本" suffix)
+            conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+            ;; A name that lost its characters to `?` still ends with the ASCII suffix.
+            schemas   #(set (map :name (jdbc/query conn-spec ["SELECT name FROM sys.schemas WHERE name LIKE ?"
+                                                              (str "%" suffix)])))]
+        (try
+          (driver/create-schema-if-needed! :sqlserver conn-spec schema)
+          (testing "and a second call finds it"
+            (driver/create-schema-if-needed! :sqlserver conn-spec schema))
+          (is (= #{schema} (schemas)))
+          (finally
+            (doseq [s (schemas)]
+              (jdbc/execute! conn-spec [(str "DROP SCHEMA " (sql.u/quote-name :sqlserver :schema s))]))))))))
