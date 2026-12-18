@@ -972,6 +972,53 @@
                   (notifications-of pulse-id))))
         (is (= [0 0 0] (map (comp count send-pulse-triggers) pulse-ids)))))))
 
+(deftest migrate-subscription-changeset-triggers-test
+  (testing "the changeset deletes the SendPulse triggers of migrated pulses, again for one already migrated, and keeps
+            those of a skipped pulse"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card     [{:card_id card-id :position 0}]
+            migrated (create-subscription! dash-id {} card [(email-channel) (email-channel :schedule_hour 9)])
+            off      (create-subscription! dash-id {:parameters (json/encode [{:id "p1" :value {:a 1}}])} card
+                                           [(email-channel)])
+            skipped  (create-subscription! dash-id {} card [(email-channel :recipients [])])]
+        (is (= [2 1 1] (map (comp count send-pulse-triggers) [migrated off skipped])))
+        (is (= {migrated :migrated off :turned-off skipped :no-channel}
+               (select-keys (:outcomes (migrate-through-changeset!)) [migrated off skipped])))
+        (is (= [0 0 1] (map (comp count send-pulse-triggers) [migrated off skipped])))
+        (add-send-pulse-trigger! migrated (t2/select-one :pulse_channel :pulse_id migrated {:order-by [[:id :asc]]}))
+        (is (= :already-migrated (get (:outcomes (migrate-through-changeset!)) migrated)))
+        (is (= [0 0 1] (map (comp count send-pulse-triggers) [migrated off skipped])))))))
+
+(deftest migrate-subscription-pages-test
+  (testing "more pulses than a page holds are each migrated once"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [n         (inc @#'pulse-to-notification/subscription-page-size)
+            pulse-ids (t2/insert-returning-pks! :pulse (repeatedly n #(assoc timestamp-now
+                                                                             :name         (mt/random-name)
+                                                                             :parameters   "[]"
+                                                                             :dashboard_id dash-id
+                                                                             :creator_id   (mt/user->id :crowberto)
+                                                                             :entity_id    (u/generate-nano-id)
+                                                                             :worktree_id  (mdb/worktree-id))))
+            _         (t2/insert! :pulse_card (for [id pulse-ids]
+                                                {:pulse_id id :card_id card-id :position 0
+                                                 :entity_id (u/generate-nano-id)}))
+            pc-ids    (t2/insert-returning-pks! :pulse_channel
+                                                (for [id pulse-ids]
+                                                  (merge schedule-daily-6-am timestamp-now
+                                                         {:pulse_id     id
+                                                          :channel_type "email"
+                                                          :enabled      true
+                                                          :details      (encryption/maybe-encrypt "{}")
+                                                          :entity_id    (u/generate-nano-id)})))
+            _         (t2/insert! :pulse_channel_recipient (for [pc-id pc-ids]
+                                                             {:pulse_channel_id pc-id :user_id (mt/user->id :rasta)}))
+            outcomes  (migrate!)]
+        (is (= 201 n))
+        (is (= {:migrated n} (frequencies (vals (select-keys outcomes pulse-ids)))))
+        (is (= {1 n} (frequencies (map #(t2/count :notification_dashboard :legacy_pulse_id %) pulse-ids))))
+        (is (= n (count (:notification_recipient (migrated-rows pulse-ids)))))))))
+
 (deftest migrate-subscription-worktree-test
   (testing "the rows go into the worktree of the pulse"
     (with-subscriptions-setup! [dash-id card-id]
