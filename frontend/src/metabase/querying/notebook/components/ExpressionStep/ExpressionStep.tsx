@@ -20,6 +20,7 @@ import { ExpressionAddButton } from "./ExpressionAddButton";
 import { ExpressionPill } from "./ExpressionPill";
 import S from "./ExpressionStep.module.css";
 import { renameExpression } from "./rename-expression";
+import { useRemoveExpression } from "./use-remove-expression";
 
 type DraftCustomName = {
   session: number;
@@ -70,33 +71,16 @@ export const ExpressionStep = ({
     updateQuery(Lib.swapClauses(query, stageIndex, sourceClause, targetClause));
   };
 
-  // Lib merges an empty first stage into the next one, which moves each later stage and
-  // its step one index down
-  const movesStep = (nextQuery: Lib.Query) =>
-    stageIndex > 0 && Lib.stageCount(nextQuery) < Lib.stageCount(query);
+  const { removeExpression, confirmationModal } = useRemoveExpression({
+    query,
+    stageIndex,
+    stepEditor,
+    updateQuery,
+    onRemove: () => (addButtonRef.current ?? draftPillRef.current)?.focus(),
+  });
 
-  const removesEditedClause = (nextQuery: Lib.Query) =>
-    editor?.target.type === "edit" &&
-    !Lib.expressions(nextQuery, stageIndex).some(stepEditor.isEdited);
-
-  const handleRemove = (clause: Lib.ExpressionClause) => {
-    const nextQuery = Lib.removeClause(query, stageIndex, clause);
-    const closesEditor =
-      expressions.length === 1 ||
-      movesStep(nextQuery) ||
-      removesEditedClause(nextQuery);
-    stepEditor.removeClause(
-      clause,
-      () => {
-        updateQuery(nextQuery);
-        (addButtonRef.current ?? draftPillRef.current)?.focus();
-      },
-      { closesEditor },
-    );
-  };
-
-  // cancels a delayed click, which would replace the action that the discard prompt confirms
-  const canOpen = !readOnly && !isDiscardPending;
+  // cancels a delayed click, which would replace the action that an open prompt confirms
+  const canOpen = !readOnly && !isDiscardPending && confirmationModal === null;
 
   const getRename = (
     clause: Lib.ExpressionClause,
@@ -141,7 +125,9 @@ export const ExpressionStep = ({
                   onOpen={
                     canOpen ? () => stepEditor.toggleClause(clause) : undefined
                   }
-                  onRemove={readOnly ? undefined : () => handleRemove(clause)}
+                  onRemove={
+                    readOnly ? undefined : () => removeExpression(clause)
+                  }
                 />
               </ClauseStepDndItem>
             );
@@ -177,6 +163,7 @@ export const ExpressionStep = ({
           onDraftNameChange={setDraftName}
         />
       )}
+      {confirmationModal}
     </>
   );
 };

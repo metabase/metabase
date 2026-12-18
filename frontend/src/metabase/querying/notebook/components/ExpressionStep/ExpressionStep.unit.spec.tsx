@@ -723,7 +723,7 @@ describe("Notebook Editor > Expression Step", () => {
       ).toHaveFocus();
     });
 
-    it("should remove the source on Discard after a quick click on another column", async () => {
+    it("should remove the source and its dependents on Remove when a click on another column is pending", async () => {
       const { onQueryChange, getRecentExpressionNames } = setup({
         query: createProductsQueryWithCompoundReferences(),
       });
@@ -737,11 +737,12 @@ describe("Notebook Editor > Expression Step", () => {
       );
       await user.click(screen.getByText("Bar"));
       await user.click(screen.getByRole("button", { name: "Remove Foo" }));
-      const discardButton = await screen.findByRole("button", {
-        name: "Discard changes",
+      const removeButton = await screen.findByRole("button", {
+        name: "Remove",
       });
       act(() => jest.advanceTimersByTime(200));
-      await user.click(discardButton);
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      await user.click(removeButton);
 
       expect(onQueryChange).toHaveBeenCalledTimes(1);
       expect(getRecentExpressionNames()).toEqual([]);
