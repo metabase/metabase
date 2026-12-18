@@ -235,6 +235,12 @@ describe("library-bulk-selection.utils", () => {
       reinitialize();
       expect(isSectionRoot(sectionRoot("data", []))).toBe(false);
     });
+
+    it("doesn't select a locked row", () => {
+      expect(isSelectableItem({ ...actionItem(1), isLocked: true })).toBe(
+        false,
+      );
+    });
   });
 
   describe("toggleItem", () => {

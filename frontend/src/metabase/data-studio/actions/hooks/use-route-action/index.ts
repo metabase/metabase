@@ -1,1 +1,1 @@
-export { useRouteAction } from "./use-route-action";
+export { useRouteAction, useRouteDataStudioAction } from "./use-route-action";

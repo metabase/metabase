@@ -22,6 +22,8 @@ describe("getCurrentTab", () => {
     ${"/data-studio/test-fixtures/7"}              | ${"test-fixtures"}
     ${"/data-studio/actions"}                      | ${"actions"}
     ${"/data-studio/actions/34/run"}               | ${"actions"}
+    ${"/data-studio/services"}                     | ${"services"}
+    ${"/data-studio/services/3/secrets/4"}         | ${"services"}
     ${"/data-studio/apps"}                         | ${"data-apps"}
     ${"/data-studio/apps/sales/actions/3/fields"}  | ${"data-apps"}
     ${"/data-studio/transforms/runs"}              | ${"transforms"}

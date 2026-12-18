@@ -18,16 +18,18 @@ import {
   screen,
   within,
 } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { newDataStudioAction, viewDatabases } from "metabase/urls";
 import type {
+  DataActionListItem,
   Database,
   EnterpriseSettings,
-  WritebackAction,
 } from "metabase-types/api";
 import {
   createMockCollection,
   createMockDatabase,
+  createMockHttpAction,
   createMockQueryAction,
   createMockTokenFeatures,
   createMockUser,
@@ -37,10 +39,19 @@ import { ActionListPage } from "./ActionListPage";
 
 type SetupOpts = {
   databases?: Database[];
-  actions?: WritebackAction[];
+  actions?: DataActionListItem[];
   isAdmin?: boolean;
   remoteSyncType?: EnterpriseSettings["git-sync-type"];
+  hasDataAppsFeature?: boolean;
 };
+
+// as the list answers it without the Data apps feature: no definition
+const { http_action: _definition, ...LOCKED_HTTP_ACTION } =
+  createMockHttpAction({
+    id: 21,
+    name: "requestDiscount",
+    collection_id: null,
+  });
 
 const ACTIONS_DATABASE = createMockDatabase({
   native_permissions: "write",
@@ -52,6 +63,7 @@ function setup({
   actions = [],
   isAdmin = true,
   remoteSyncType,
+  hasDataAppsFeature = false,
 }: SetupOpts) {
   setupDatabasesEndpoints(databases);
   setupActionsEndpoints(actions);
@@ -71,6 +83,7 @@ function setup({
       "git-sync-enabled": remoteSyncType != null,
       "token-features": createMockTokenFeatures({
         remote_sync: remoteSyncType != null,
+        "data-apps": hasDataAppsFeature,
       }),
     }),
     currentUser: createMockUser({ is_superuser: isAdmin }),
@@ -78,16 +91,27 @@ function setup({
   if (remoteSyncType != null) {
     setupEnterpriseOnlyPlugin("remote_sync");
   }
+  if (hasDataAppsFeature) {
+    setupEnterpriseOnlyPlugin("data-apps");
+  }
 
-  renderWithProviders(<Route path="/" element={<ActionListPage />} />, {
-    withRouter: true,
-    storeInitialState: state,
-  });
+  renderWithProviders(
+    <Route path="/data-studio/actions" element={<ActionListPage />} />,
+    {
+      withRouter: true,
+      initialRoute: "/data-studio/actions",
+      storeInitialState: state,
+    },
+  );
 }
 
 describe("ActionListPage", () => {
   beforeEach(() => {
     mockGetBoundingClientRect({ width: 1000, height: 1000 });
+  });
+
+  afterEach(() => {
+    reinitialize();
   });
 
   it("lists actions without a model at the top level, without a root row", async () => {
@@ -173,6 +197,31 @@ describe("ActionListPage", () => {
     expect(
       screen.queryByRole("button", { name: /New/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows HTTP actions as locked rows without the feature, with no link and no checkbox", async () => {
+    setup({ actions: [LOCKED_HTTP_ACTION] });
+
+    await screen.findByText("requestDiscount");
+    const row = screen.getByRole("row", { name: /requestDiscount/ });
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(row).getByRole("checkbox")).toBeDisabled();
+  });
+
+  it("shows an HTTP action, linking to its page, with the feature", async () => {
+    setup({
+      actions: [
+        createMockHttpAction({
+          id: 21,
+          name: "requestDiscount",
+          collection_id: null,
+        }),
+      ],
+      hasDataAppsFeature: true,
+    });
+
+    const link = await screen.findByRole("link", { name: /requestDiscount/ });
+    expect(link).toHaveAttribute("href", "/data-studio/actions/21");
   });
 
   it("sends admins to the databases to turn on data actions without an actions-enabled database, and still links to the archive", async () => {

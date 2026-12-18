@@ -3,8 +3,11 @@ import * as Urls from "metabase/urls";
 import type { TreeItem } from "../types";
 
 export const getTreeRowHref = (row: { original: TreeItem }): string | null => {
-  const { data } = row.original;
+  const { data, isLocked } = row.original;
 
+  if (isLocked === true) {
+    return null;
+  }
   if (data.model === "empty-state" || data.model === "collection") {
     return null;
   }

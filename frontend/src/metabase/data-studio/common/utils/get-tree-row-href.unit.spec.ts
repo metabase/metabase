@@ -42,6 +42,14 @@ describe("getTreeRowHref", () => {
     expect(getTreeRowHref({ original: treeItem })).toBeNull();
   });
 
+  it("does not link a locked row", () => {
+    expect(
+      getTreeRowHref({
+        original: { ...createLeafItem("action", 7), isLocked: true },
+      }),
+    ).toBeNull();
+  });
+
   it("does not link empty state rows", () => {
     expect(
       getTreeRowHref({ original: createEmptyStateItem("data") }),

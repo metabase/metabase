@@ -40,6 +40,7 @@ export function TreeTable<TData extends TreeNodeData>({
   headerCheckboxAriaLabel,
   isChildrenLoading,
   isRowDisabled,
+  isRowSelectionDisabled,
   isRowLoading,
   getRowProps,
   renderRowLink,
@@ -178,6 +179,7 @@ export function TreeTable<TData extends TreeNodeData>({
       onRowClick={isStatic ? undefined : handleRowClick}
       onRowDoubleClick={isStatic ? undefined : onRowDoubleClick}
       isDisabled={isRowDisabled?.(row)}
+      isSelectionDisabled={isRowSelectionDisabled?.(row)}
       isChildrenLoading={isChildrenLoading?.(row)}
       isLoading={isRowLoading?.(row)}
       getSelectionState={getSelectionState}
