@@ -125,6 +125,29 @@
                (testing "with the names of the user's groups"
                  (is (some #{"All Users"} (get-in @signed [:user :groups]))))))))))))
 
+(def ^:private list-action
+  "An action with a list of integers and a list of strings, and a hidden list of integers, each sent as a whole value."
+  (-> (request-discount)
+      (assoc-in [:http_action :parameters]
+                [{:slug "ids" :type "list" :items {:type "integer"} :required true}
+                 {:slug "tags" :type "list" :items {:type "string"}}
+                 {:slug "fixed" :type "list" :items {:type "integer"} :hidden true :default [3 4]}])
+      (assoc-in [:http_action :request :path] "/api/v2/search")
+      (assoc-in [:http_action :request :query] {:tag "{{params.tags}}"})
+      (assoc-in [:http_action :request :body :content] {:ids "{{params.ids}}" :fixed "{{params.fixed}}"})))
+
+(deftest list-values-test
+  (do-with-http-action!
+   list-action approved
+   (fn [action requests]
+     (let [sent-body #(json/decode (:body (last @requests)))]
+       (testing "a list reaches the request, in a JSON body as an array, and a hidden one as its default"
+         (is (= approved-result (execute! :rasta action {"ids" [1 2] "tags" ["a" "b"]} app-grant)))
+         (is (= {"ids" [1 2] "fixed" [3 4]} (sent-body))))
+       (testing "an empty list is a value, sent as an empty array"
+         (is (= approved-result (execute! :rasta action {"ids" []} app-grant)))
+         (is (= {"ids" [] "fixed" [3 4]} (sent-body))))))))
+
 (deftest groups-read-only-when-sent-test
   (testing "a call reads the user's groups only when its request names `{{user.groups}}` or sends their identity"
     (let [reads (atom 0)]
@@ -182,13 +205,20 @@
                      (get-in (last @requests) [:headers "x-idempotency-key"])))))))))
 
 (deftest endpoint-nested-value-refused-test
-  (testing "the endpoints refuse a value that is an object by its slug, and send nothing"
+  (testing "the endpoints refuse a value that is an object, or a list holding a list or an object, by its slug, and
+           send nothing"
     (do-with-http-action!
-     (request-discount)
+     (-> list-action
+         (update-in [:http_action :parameters] conj {:slug "reason" :type "string"})
+         (assoc-in [:http_action :request :body :content :reason] "{{params.reason}}"))
      approved
      (fn [action requests]
        (with-app-grant
-         (doseq [[desc params errors] [["a scalar that is an object" {"deal_id" 5 "discount_pct" 10 "reason" {"k" 1}}
+         (doseq [[desc params errors] [["a list item that is a list" {"ids" [1] "tags" ["a" ["b"]]}
+                                        {:tags "Item 2: This value must be a string."}]
+                                       ["a list item that is an object" {"ids" [1] "tags" ["a" {"b" 1}]}
+                                        {:tags "Item 2: This value must be a string."}]
+                                       ["a scalar that is an object" {"ids" [1] "reason" {"k" 1}}
                                         {:reason "This value must be a string."}]]]
            (testing desc
              (doseq [[endpoint user path body] [["POST /api/action/:id/execute" :rasta (execute-path action)

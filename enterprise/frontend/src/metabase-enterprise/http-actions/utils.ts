@@ -9,6 +9,7 @@ import type {
   HttpActionFailureCondition,
   HttpActionParameter,
   HttpActionRequest,
+  HttpParameterListValue,
   HttpService,
   IconName,
 } from "metabase-types/api";
@@ -191,7 +192,12 @@ export function getParameterItems({
 
 export type HttpParameterType = HttpActionParameter["type"];
 
-export type HttpParameterValue = string | number | boolean;
+/** A value as its input reports it: a number item of a list that isn't one stays as its text, so it can be shown. */
+export type HttpParameterValue =
+  | string
+  | number
+  | boolean
+  | HttpParameterListValue;
 
 /** The `failure_when` of an action with a `graphql` body that sets none. */
 export const GRAPHQL_DEFAULT_FAILURE_WHEN: readonly HttpActionFailureCondition[] =
@@ -215,7 +221,10 @@ export function getFailureConditionLabel(
   return t`${path} has a value`;
 }
 
-/** Whether `value` is a value of a parameter of `type`. NaN, a number input's text that isn't a number yet, isn't one. */
+/**
+ * Whether `value` is a value of a parameter, or of a list item, of `type`. NaN, a number input's text that isn't a
+ * number yet, isn't one. An enum's values and a list's items are the server's to check.
+ */
 export function isValueOfType(
   value: unknown,
   type: HttpParameterType,
@@ -225,5 +234,6 @@ export function isValueOfType(
     .with("integer", () => Number.isInteger(value))
     .with("number", () => Number.isFinite(value))
     .with("boolean", () => typeof value === "boolean")
+    .with("list", () => Array.isArray(value))
     .exhaustive();
 }

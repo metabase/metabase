@@ -34,6 +34,19 @@ describe("HttpActionTestInput", () => {
     },
   );
 
+  it("says an empty list is empty", () => {
+    setup({
+      parameter: {
+        slug: "due",
+        name: "Due",
+        type: "list",
+        items: { type: "integer" },
+      },
+      value: [],
+    });
+    expect(screen.getByPlaceholderText("Empty list")).toBeEnabled();
+  });
+
   it.each([
     { maxLength: 256, tagName: "TEXTAREA" },
     { maxLength: 255, tagName: "INPUT" },

@@ -50,6 +50,12 @@ defineHttpAction({
   result: { tag_name: "text" },
 });
 
+defineHttpAction({
+  entityId: "githubLatestRelease01",
+  // @ts-expect-error a list's items can't be booleans: the server refuses such a list
+  parameters: { flags: { type: "list", items: { type: "boolean" } } },
+});
+
 const EVERY_TYPE = defineHttpAction({
   entityId: "httpAction00000000012",
   parameters: {
@@ -64,6 +70,8 @@ const EVERY_TYPE = defineHttpAction({
       required: true,
       values: ["low", "normal", "high"],
     },
+    ids: { type: "list", items: { type: "integer" } },
+    kinds: { type: "list", items: { type: "enum", values: ["bug", "task"] } },
   },
   result: {
     request_id: "string",
@@ -86,6 +94,8 @@ export type EveryTypeParameters = Expect<
       due_on?: string;
       due_at?: string;
       priority: "low" | "normal" | "high";
+      ids?: readonly number[];
+      kinds?: readonly ("bug" | "task")[];
     }
   >
 >;

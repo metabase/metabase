@@ -166,7 +166,7 @@ summary: Breaking changes to the Metabase API, listed by release.
     underscores. Its `collection_id` is a collection of the `data-actions` namespace, or `null` for the root of that
     namespace; a write that puts it anywhere else answers `400`. It can't be public. An HTTP action has no `model_id`,
     `parameters`, `parameter_mappings` or `visualization_settings`; its `parameters` in responses are computed from its
-    definition.
+    definition. An `http_action` parameter's `default` must fit its own limits and values.
   - A `data-actions` collection that holds an HTTP action, itself or in a collection below it, is read-only: its
     `can_write` is `false`, as is that of every action in it. Its permissions stay editable.
   - `GET /api/action` leaves HTTP actions out, unless `type` is `http_action`, which needs the Data Apps premium
@@ -234,8 +234,8 @@ summary: Breaking changes to the Metabase API, listed by release.
     set, is answered as an error of the endpoint. A data app can't call it: it answers `403`.
   - `POST /api/ee/apps/generate/actions` also takes an HTTP action, `{name, entity_id, type: "http_action",
     http_action}`, the keys of its YAML file, and declares it with `defineHttpAction`: its entity id, and the types
-    of the parameters a caller sets, with an enum's values, and of its result's fields. It answers `400` for a
-    definition the schema of an HTTP action refuses.
+    of the parameters a caller sets, with an enum's values and a list's items, and of its result's fields. It answers
+    `400` for a definition the schema of an HTTP action refuses.
   - `GET /api/ee/apps/:slug` answers a superuser with `allowed_actions: [{id, entity_id, name, type, collection_id,
     archived}]`, the actions the app lists, by name. `GET /api/ee/apps/:slug/bundle` answers, on a `200` and a `304`,
     with `X-Metabase-Data-App-Runnable-Actions`, a JSON array of the entity ids of the live actions the app lists that

@@ -20,9 +20,11 @@ export type MockedActionParameters<TAction extends MockedActionDefinition> =
     ? HttpActionParameters<TAction>
     : ActionParametersFromDefinition<TAction>;
 
-type ParameterRule = ActionParameterDefinition & {
+type ValueRule = Pick<ActionParameterDefinition, "jsType"> & {
   values?: readonly string[];
 };
+
+type ParameterRule = ValueRule & { required?: boolean; items?: ValueRule };
 
 const JS_TYPES: Record<HttpParameterType, SchemaJavaScriptType> = {
   string: "string",
@@ -54,6 +56,13 @@ const isHttpAction = (
 ): action is DefinedHttpAction =>
   "type" in action && action.type === "http_action";
 
+function toValueRule(value: {
+  type: HttpParameterType;
+  values?: readonly string[];
+}): ValueRule {
+  return { jsType: JS_TYPES[value.type], values: value.values };
+}
+
 function getParameterRules(
   action: MockedActionDefinition,
 ): Record<string, ParameterRule> {
@@ -61,11 +70,12 @@ function getParameterRules(
     return Object.fromEntries(
       Object.entries(action.parameters).map(([slug, parameter]) => [
         slug,
-        {
-          jsType: JS_TYPES[parameter.type],
-          required: parameter.required,
-          values: parameter.values,
-        },
+        parameter.type === "list"
+          ? {
+              required: parameter.required,
+              items: toValueRule(parameter.items),
+            }
+          : { required: parameter.required, ...toValueRule(parameter) },
       ]),
     );
   }
@@ -82,6 +92,39 @@ function getParameterRules(
       { jsType },
     ]),
   );
+}
+
+function getValueError(
+  { jsType, values }: ValueRule,
+  value: unknown,
+  describeType: (jsType: string | undefined) => string,
+): string | null {
+  if (!isValueOfType(value, jsType)) {
+    return describeType(jsType);
+  }
+
+  return values === undefined ||
+    (typeof value === "string" && values.includes(value))
+    ? null
+    : `must be one of ${values.join(", ")}`;
+}
+
+function getParameterValueError(
+  { items, ...rule }: ParameterRule,
+  value: unknown,
+): string | null {
+  if (items === undefined) {
+    return getValueError(rule, value, (jsType) => `must be a ${jsType} value`);
+  }
+
+  const listError = (jsType: string | undefined) =>
+    `must be a list of ${jsType} values`;
+
+  return Array.isArray(value)
+    ? (value
+        .map((item) => getValueError(items, item, listError))
+        .find((error) => error !== null) ?? null)
+    : listError(items.jsType);
 }
 
 export function getActionParametersError(
@@ -101,23 +144,21 @@ export function getActionParametersError(
     return `"${unknownName}" is not a parameter of the action`;
   }
 
-  for (const [name, { jsType, required, values }] of Object.entries(rules)) {
+  for (const [name, rule] of Object.entries(rules)) {
     const value = parameters[name];
 
     if (value === undefined || value === null) {
-      if (required === true) {
+      if (rule.required === true) {
         return `"${name}" is required`;
       }
       if (value === null && !acceptsNull) {
         return `"${name}" can't be null: an action can't clear a column, so leave it out`;
       }
-    } else if (!isValueOfType(value, jsType)) {
-      return `"${name}" must be a ${jsType} value`;
-    } else if (
-      values !== undefined &&
-      !(typeof value === "string" && values.includes(value))
-    ) {
-      return `"${name}" must be one of ${values.join(", ")}`;
+    } else {
+      const error = getParameterValueError(rule, value);
+      if (error !== null) {
+        return `"${name}" ${error}`;
+      }
     }
   }
 
