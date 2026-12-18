@@ -99,9 +99,7 @@ describe("scenarios > visualizations > bar chart", () => {
         cy.findAllByTestId("legend-item").findByText("Doohickey").click();
         H.popover().findByText("See these Products").click();
 
-        cy.findByTestId("qb-filters-panel")
-          .findByText("Category is Doohickey")
-          .should("be.visible");
+        H.filterPill("Category is Doohickey").should("be.visible");
       });
     });
 

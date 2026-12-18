@@ -326,10 +326,7 @@ describe("scenarios > joins", () => {
           .findByText(/^See these/)
           .click();
 
-        cy.findByTestId("qb-filters-panel").should(
-          "contain",
-          "Product → Category is Doohickey",
-        );
+        H.filterPill("Product → Category is Doohickey").should("be.visible");
         // eslint-disable-next-line metabase/no-unsafe-element-filtering
         cy.findAllByTestId("header-cell")
           .last()

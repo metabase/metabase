@@ -21,6 +21,7 @@ import {
   fireEvent,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
@@ -565,7 +566,9 @@ describe("ViewTitleHeader", () => {
             card,
             queryBuilderMode: "view",
           });
-          expect(screen.getByText("Filter")).toBeInTheDocument();
+          expect(
+            screen.getByTestId("filters-visibility-control"),
+          ).toBeInTheDocument();
         });
 
         it("offers to summarize query results", () => {
@@ -807,6 +810,7 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
     });
 
     it("hides filters while the formula bar is open and restores them on close", async () => {
+      const pillTexts = ["Total<50", "Taxnot empty"];
       const { viewTitleHeaderProps, storeInitialState } = buildSetup({
         card,
         queryBuilderMode: "view",
@@ -818,22 +822,17 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
         </FormulaBarSlotProvider>,
         { withRouter: true, storeInitialState },
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
 
       await userEvent.click(
         screen.getByRole("button", { name: "Open formula" }),
       );
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual([]);
 
       await userEvent.click(
         screen.getByRole("button", { name: "Close formula" }),
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
     });
 
     it("can collapse and expand filters", async () => {

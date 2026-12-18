@@ -175,9 +175,10 @@ describe("scenarios > filters", () => {
       cy.button("Add filter").should("be.enabled").click();
     });
 
+    H.filterPill("Count = 10").should("be.visible");
     H.queryBuilderFiltersPanel()
-      .findByTestId("filter-pill")
-      .should("have.text", "Count is equal to 10");
+      .findAllByTestId("filter-pill")
+      .should("have.length", 1);
     H.queryBuilderMain().findByText("No results").should("be.visible");
   });
 

@@ -1130,11 +1130,11 @@ describe("QueryBuilder", () => {
       await userEvent.type(endDateInput, "01/05/2028");
       await userEvent.click(screen.getByRole("button", { name: "Add filter" }));
 
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "CustomDate is Dec 10, 2027 – Jan 5, 2028",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(getPillTexts()).toEqual([
+          "CustomDatebetweenDecember 10, 2027 - January 5, 2028",
+        ]),
+      );
 
       const query = checkNotNull(getQuestion(store.getState())).query();
       const filters = Lib.filters(query, -1);
@@ -1174,7 +1174,7 @@ describe("QueryBuilder", () => {
     });
   });
 
-  describe("filter pills and the filter picker", () => {
+  describe("filter pills and the filter bar", () => {
     it("should show the values and the operators of a between filter when its pill is clicked (metabase#14726)", async () => {
       const card = createMockUnsavedCard({
         display: "table",
@@ -1201,19 +1201,15 @@ describe("QueryBuilder", () => {
       });
       await setup({ card });
 
-      const filtersPanel = await screen.findByTestId("qb-filters-panel");
-      await userEvent.click(
-        within(filtersPanel).getByText("ID is between 96 and 97"),
-      );
-      const popover = await screen.findByRole("dialog");
-      expect(within(popover).getByDisplayValue("96")).toBeInTheDocument();
-      expect(within(popover).getByDisplayValue("97")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(["IDbetween96and97"]));
 
-      await userEvent.click(within(popover).getByText("Between"));
-      const menu = await screen.findByRole("menu");
-      expect(within(menu).getByText("Is not")).toBeInTheDocument();
-      expect(within(menu).getByText("Greater than")).toBeInTheDocument();
-      expect(within(menu).getByText("Less than")).toBeInTheDocument();
+      await userEvent.click(
+        within(screen.getByTestId("filter-pill")).getByText("between"),
+      );
+      const list = await screen.findByRole("listbox");
+      expect(within(list).getByText("is not")).toBeInTheDocument();
+      expect(within(list).getByText("greater than")).toBeInTheDocument();
+      expect(within(list).getByText("less than")).toBeInTheDocument();
     });
 
     it.each([
@@ -1224,7 +1220,7 @@ describe("QueryBuilder", () => {
         columnName: "NAME",
         breakoutName: "SOURCE",
         aggregationName: "Max of Name",
-        filterOperator: "Starts with",
+        filterOperator: "starts with",
       },
       {
         issue: "metabase#22154",
@@ -1233,7 +1229,7 @@ describe("QueryBuilder", () => {
         columnName: "VENDOR",
         breakoutName: "CATEGORY",
         aggregationName: "Min of Vendor",
-        filterOperator: "Ends with",
+        filterOperator: "ends with",
       },
     ])(
       "should filter $aggregationName as text ($issue)",
@@ -1280,9 +1276,9 @@ describe("QueryBuilder", () => {
           within(await screen.findByRole("menu")).getByText(filterOperator),
         );
 
-        expect(
-          await within(popover).findByPlaceholderText("Enter some text"),
-        ).toBeInTheDocument();
+        expect(getPillTexts()).toEqual([
+          `${aggregationName}${filterOperator}abc`,
+        ]);
       },
     );
   });
@@ -1300,7 +1296,17 @@ describe("QueryBuilder", () => {
       window.history.replaceState(null, "", "/");
     });
 
-    it("focuses the filter search and shows the running query after going back (metabase#54817, metabase#57398)", async () => {
+    const waitForRunWith = async (value: string) => {
+      await waitFor(() => {
+        const runCall = fetchMock.callHistory.lastCall("path:/api/dataset", {
+          method: "POST",
+        });
+        expect(String(runCall?.options.body)).toContain(JSON.stringify(value));
+      });
+      await act(() => fetchMock.callHistory.flush(true));
+    };
+
+    it("focuses the filter bar and shows the running query after going back (metabase#54817, metabase#57398)", async () => {
       setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
       setupFieldValuesEndpoint({
         ...PRODUCT_VENDOR_VALUES,
@@ -1670,8 +1676,8 @@ describe("QueryBuilder", () => {
       });
 
       const pill = screen.getByTestId("filter-pill");
-      expect(pill).toHaveTextContent("Total is greater than 1000");
-      await userEvent.click(within(pill).getByLabelText("Remove"));
+      expect(pill).toHaveTextContent("Total>1000");
+      await userEvent.click(within(pill).getByLabelText("Remove filter"));
 
       const main = screen.getByTestId("query-builder-main");
       expect(
@@ -1908,8 +1914,8 @@ describe("QueryBuilder", () => {
 
       const filterStep = await screen.findByTestId("step-filter-1-0");
       expect(
-        within(filterStep).getByText("Sum of Tax is greater than 100"),
-      ).toBeInTheDocument();
+        await within(filterStep).findByTestId("filter-pill"),
+      ).toHaveTextContent(/^Sum of Tax>100$/);
 
       const summarizeStep = screen.getByTestId("step-summarize-0-0");
       const subtotalItem = checkNotNull(
@@ -1926,10 +1932,10 @@ describe("QueryBuilder", () => {
       );
       expect(within(summarizeStep).getByText("Sum of Tax")).toBeInTheDocument();
       expect(
-        within(screen.getByTestId("step-filter-1-0")).getByText(
-          "Sum of Tax is greater than 100",
+        within(screen.getByTestId("step-filter-1-0")).getByTestId(
+          "filter-pill",
         ),
-      ).toBeInTheDocument();
+      ).toHaveTextContent(/^Sum of Tax>100$/);
 
       await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
 
@@ -1948,10 +1954,10 @@ describe("QueryBuilder", () => {
         await userEvent.click(filtersControl);
       }
       expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Sum of Tax is greater than 100",
-        ),
-      ).toBeInTheDocument();
+        await within(
+          await screen.findByTestId("qb-filters-panel"),
+        ).findByTestId("filter-pill"),
+      ).toHaveTextContent(/^Sum of Tax>100$/);
 
       expect(
         await screen.findByRole("columnheader", { name: "Sum of Tax" }),
