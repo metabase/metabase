@@ -2,11 +2,15 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [metabase.analytics.prometheus-test :as prometheus-test]
    [metabase.lib.core :as lib]
+   [metabase.lib.parameters.parse :as lib.params.parse]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.source-swap.native :as source-swap.native]
-   [metabase.sql-tools.settings :as sql-tools.settings]))
+   [metabase.sql-tools.core :as sql-tools]
+   [metabase.sql-tools.settings :as sql-tools.settings]
+   [metabase.test :as mt]))
 
 (def ^:private metadata-provider-with-cards
   (lib.tu/mock-metadata-provider meta/metadata-provider
@@ -202,16 +206,137 @@
       (is (str/includes? result "NEW_ORDERS"))
       (is (str/includes? result "{{status}}")))))
 
-(deftest replace-table-keeps-optional-clauses-on-both-sqlglot-backends-test
-  (testing "the comment markers that hold [[optional]] clauses survive the rename on both backends (QUE-985)"
+(defn- replace-table-by-regenerating
+  "Call [[source-swap.native/replace-table-in-native-sql]] with [[sql-tools/swap-tables]] stubbed to refuse."
+  [driver sql old-table new-table]
+  (mt/with-dynamic-fn-redefs [sql-tools/swap-tables (constantly {:reason "refused" :detail "by the test"})]
+    (#'source-swap.native/replace-table-in-native-sql driver sql old-table new-table)))
+
+(deftest ^:parallel replace-table-in-place-keeps-optional-clauses-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "[[optional]] clauses stay as written when the tables are renamed in place"
+      (doseq [[sql expected] [["SELECT * FROM orders WHERE 1=1 [[AND category IN ({{cat}})]]"
+                               "SELECT * FROM orders_v2 WHERE 1=1 [[AND category IN ({{cat}})]]"]
+                              ["SELECT * FROM orders WHERE true [[AND created_at >= ({{start}})]]"
+                               "SELECT * FROM orders_v2 WHERE true [[AND created_at >= ({{start}})]]"]]]
+        (is (= expected (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "orders_v2"))
+            sql)))))
+
+(deftest replace-table-by-regenerating-keeps-optional-clauses-on-both-sqlglot-backends-test
+  (testing "[[optional]] clauses survive the regenerated rename on both backends (QUE-985)"
     (doseq [[sql expected] [["SELECT * FROM orders WHERE 1=1 [[AND category IN ({{cat}})]]"
                              "SELECT * FROM orders_v2 WHERE 1 = 1 [[ AND category IN ({{cat}}) ]]"]
                             ["SELECT * FROM orders WHERE true [[AND created_at >= ({{start}})]]"
                              "SELECT * FROM orders_v2 WHERE TRUE [[ AND created_at >= ({{start}}) ]]"]]
             backend [:sqlglot :sqlglot-java]]
       (binding [sql-tools.settings/*parser-backend-override* backend]
-        (is (= expected (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "orders_v2"))
+        (is (= expected (replace-table-by-regenerating :postgres sql "orders" "orders_v2"))
             [backend sql])))))
+
+(deftest ^:parallel replace-table-in-native-sql-keeps-sql-as-written-test
+  (testing "Only the table names change: optional clauses and formatting stay as written (#83274, #83273)"
+    (let [sql      (str "WITH signed_up_users AS (\n"
+                        "    SELECT\n"
+                        "    DISTINCT users.*\n"
+                        "FROM\n"
+                        "    users\n"
+                        "    JOIN states ON users.state_id = states.id\n"
+                        "    WHERE\n"
+                        "    users.deactivated_at is null\n"
+                        "    AND users.created_at >= '01-01-2023' [[ and {{signed_up_in}}]]\n"
+                        "    [[ and {{state}}]]\n"
+                        "    [[ and users.cohort = {{cohort}} ]]\n"
+                        ")\n"
+                        "SELECT count(DISTINCT id) AS count -- users\n"
+                        "FROM signed_up_users s")
+          expected (-> sql
+                       (str/replace "users." "users_with_extras.")
+                       (str/replace "    users\n" "    users_with_extras\n"))]
+      (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+        (is (= expected
+               (#'source-swap.native/replace-table-in-native-sql :postgres sql "users" "users_with_extras")))))))
+
+(deftest ^:parallel replace-table-in-native-sql-regenerates-when-in-place-rename-is-refused-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "A reference that cannot be renamed in place is renamed by regenerating the SQL"
+      (let [sql (str "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`\n"
+                     "[[WHERE `ds.orders`.`id` = {{id}}]]\n"
+                     "LIMIT 10) AS `source`")]
+        (is (=? {:reason some?}
+                (sql-tools/swap-tables :bigquery-cloud-sdk
+                                       (:sql (#'source-swap.native/sql->placeholders sql))
+                                       {{:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"}}
+                                       {:alias? false})))
+        (is (= (str "SELECT * FROM (SELECT `ds.orders_v2`.`id` FROM `ds.orders_v2` "
+                    "[[ WHERE `ds.orders_v2`.`id` = {{id}} ]] LIMIT 10) AS `source`")
+               (#'source-swap.native/replace-table-in-native-sql
+                :bigquery-cloud-sdk sql {:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"})))))))
+
+(deftest ^:parallel replace-table-in-native-sql-regenerates-when-in-place-rename-throws-test
+  (testing "When the in-place rename throws, the SQL is regenerated"
+    (mt/with-dynamic-fn-redefs [sql-tools/swap-tables (fn [& _] (throw (ex-info "Parser error" {})))]
+      (is (= "SELECT * FROM orders_v2 WHERE 1 = 1 [[ AND orders_v2.status = {{s}} ]]"
+             (#'source-swap.native/replace-table-in-native-sql
+              :postgres "SELECT * FROM orders WHERE 1=1 [[AND orders.status = {{s}}]]" "orders" "orders_v2"))))))
+
+(defn- metric-value
+  "The value of the series of `metric` with `labels` in `system`, or 0 when it has none."
+  [system metric labels]
+  (or (mt/metric-value system metric labels) 0))
+
+;; Not ^:parallel: `with-prometheus-system!` redefs a process-global var.
+(deftest replace-table-in-native-sql-in-place-metrics-test
+  (testing "A table swap renamed in place counts one replacement and no failures"
+    (mt/with-prometheus-system! [_ system]
+      (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+        (#'source-swap.native/replace-table-in-native-sql :postgres "SELECT * FROM orders" "orders" "orders_v2"))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/native-table-replacements)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/in-place-rename-failures)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
+
+(deftest replace-table-in-native-sql-in-place-refused-metrics-test
+  (testing "A refused in-place rename is counted by driver and reason"
+    (mt/with-prometheus-system! [_ system]
+      (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+        (#'source-swap.native/replace-table-in-native-sql
+         :bigquery-cloud-sdk "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`) AS `source`"
+         {:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"}))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :bigquery-cloud-sdk})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/in-place-rename-failures
+                                                   {:driver :bigquery-cloud-sdk :reason "reference-not-located"})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/in-place-rename-failures)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
+
+(deftest replace-table-in-native-sql-in-place-throws-metrics-test
+  (testing "An in-place rename that throws is counted with reason exception"
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [sql-tools/swap-tables (fn [& _] (throw (ex-info "Parser error" {})))]
+        (#'source-swap.native/replace-table-in-native-sql :postgres "SELECT * FROM orders" "orders" "orders_v2"))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/in-place-rename-failures
+                                                   {:driver :postgres :reason "exception"})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/in-place-rename-failures)))
+      (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
+
+(deftest replace-table-in-native-sql-regenerating-fails-metrics-test
+  (testing "A failed rename by regenerating the SQL is counted and rethrown"
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [sql-tools/swap-tables   (constantly {:reason "ambiguous-table-name" :detail "orders"})
+                                  sql-tools/replace-names (fn [& _] (throw (ex-info "Parser error" {})))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Parser error$"
+                              (#'source-swap.native/replace-table-in-native-sql
+                               :postgres "SELECT * FROM orders" "orders" "orders_v2"))))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/in-place-rename-failures
+                                                   {:driver :postgres :reason "ambiguous-table-name"})))
+      (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/regenerating-rename-failures
+                                                   {:driver :postgres})))
+      (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
 
 (deftest ^:parallel replace-table-in-native-sql-with-optional-clause-test
   (testing "Table rename works with optional clauses"
@@ -321,7 +446,7 @@
                                                                    "SELECT * FROM ORDERS"
                                                                    {:table "ORDERS"}
                                                                    "{{#123-my-card}}")]
-      (is (= "SELECT * FROM {{#123-my-card}}" result)
+      (is (= "SELECT * FROM {{#123-my-card}} AS ORDERS" result)
           "Card reference should not be wrapped in double quotes"))))
 
 ;;; ------------------------------------------------ table→table for native queries ------------------------------------------------
@@ -372,8 +497,7 @@
           result (source-swap.native/swap-source-in-native-stages query
                                                                   [:table (meta/id :products)]
                                                                   [:card 1])]
-      (is (str/includes? (lib/raw-native-query result) "{{#1-card-1}}"))
-      (is (not (str/includes? (lib/raw-native-query result) "PRODUCTS")))
+      (is (= "SELECT * FROM {{#1-card-1}} AS PRODUCTS" (lib/raw-native-query result)))
       (is (=? [{:name "#1-card-1", :card-id 1}]
               (lib/template-tags result))))))
 
@@ -395,9 +519,7 @@
           result (source-swap.native/swap-source-in-native-stages query
                                                                   [:table (meta/id :products)]
                                                                   [:card 1])]
-      (is (str/includes? (lib/raw-native-query result) "{{#1-card-1}}"))
-      (is (not (str/includes? (lib/raw-native-query result) "PUBLIC.{{")))
-      (is (not (str/includes? (lib/raw-native-query result) "PRODUCTS"))))))
+      (is (= "SELECT * FROM {{#1-card-1}} AS PRODUCTS" (lib/raw-native-query result))))))
 
 ;;; ------------------------------------------------ card→table for native queries ------------------------------------------------
 
@@ -514,3 +636,76 @@
           (is (not (re-find #"(?<![_.\w])users\." result)) backend)
           (is (str/includes? result "users_with_extras.state_id") backend)
           (is (str/includes? result "users_with_extras.cohort") backend))))))
+
+(deftest ^:parallel replace-table-leaves-sql-without-a-reference-to-the-table-as-written-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "SQL in which no reference to the old table is found is not regenerated"
+      (let [sql "SELECT *\nFROM {{my_table}}\nWHERE 1=1 [[AND a = {{a}}]]\n[[AND b = {{b}}]]"]
+        (is (= sql (#'source-swap.native/replace-table-in-native-sql :postgres sql "orders" "t2")))))))
+
+(deftest ^:parallel replace-table-renames-qualifiers-of-oracle-partitioned-table-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "On Oracle, the qualifiers of a table read with a PARTITION or SUBPARTITION clause are renamed in place"
+      (doseq [clause ["PARTITION" "SUBPARTITION"]]
+        (is (= (str "SELECT T2.id FROM T2 " clause " (p1) WHERE T2.status = 'x' [[AND T2.total > {{t}}]]")
+               (#'source-swap.native/replace-table-in-native-sql
+                :oracle
+                (str "SELECT orders.id FROM orders " clause " (p1) "
+                     "WHERE orders.status = 'x' [[AND orders.total > {{t}}]]")
+                "ORDERS"
+                "T2"))
+            clause)))))
+
+(deftest ^:parallel replace-table-keeps-double-quoted-text-ending-in-braces-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "Double-quoted text ending in }} stays as written"
+      (is (= "SELECT id FROM t2 WHERE name = \"a}}\" OR name = \"b\""
+             (#'source-swap.native/replace-table-in-native-sql
+              :mysql "SELECT id FROM orders WHERE name = \"a}}\" OR name = \"b\"" "orders" "t2"))))))
+
+(deftest ^:parallel replace-table-keeps-optional-clause-end-after-bracketed-name-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "A bracket-quoted new name at the end of an optional clause stays inside the clause"
+      (doseq [[sql last-text] [["SELECT id FROM x WHERE 1=1 [[AND {{v}} = 1 UNION ALL SELECT id FROM orders]]"
+                                #(str/ends-with? (str/trimr %) "dbo.[Orders V2]")]
+                               ["SELECT id FROM x WHERE 1=1 [[AND {{v}} = 1 AND id IN (SELECT id FROM orders) ]]"
+                                #(str/ends-with? (str/trimr %) "dbo.[Orders V2])")]]]
+        (is (=? ["SELECT id FROM x WHERE 1=1 " {:args ["AND " {:k "v"} last-text]}]
+                (lib.params.parse/parse
+                 (#'source-swap.native/replace-table-in-native-sql
+                  :sqlserver sql {:schema "dbo" :table "orders"} {:schema "dbo" :table "Orders V2"})))
+            sql)))))
+
+(deftest ^:parallel replace-table-with-card-leaves-card-reference-unquoted-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "A table-to-card swap writes the card reference without the dialect's identifier quotes"
+      (doseq [driver [:postgres :mysql :bigquery-cloud-sdk :sqlserver :sparksql]]
+        (is (=? ["SELECT id FROM " {:k "#1-foo"} " AS orders WHERE id < 3"]
+                (lib.params.parse/parse
+                 (#'source-swap.native/replace-table-in-native-sql
+                  driver "SELECT id FROM orders WHERE id < 3" "orders" "{{#1-foo}}")))
+            driver)))))
+
+(deftest ^:parallel replace-table-with-card-keeps-column-qualifiers-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "A table-to-card swap aliases the card reference so column qualifiers naming the table still resolve"
+      (doseq [[driver sql expected]
+              [[:postgres "SELECT orders.id FROM orders" "SELECT orders.id FROM {{#1-foo}} AS orders"]
+               [:postgres "SELECT public.orders.id FROM public.orders" "SELECT orders.id FROM {{#1-foo}} AS orders"]
+               [:mysql "SELECT orders.id FROM orders" "SELECT orders.id FROM {{#1-foo}} AS orders"]
+               [:oracle "SELECT orders.id FROM orders" "SELECT orders.id FROM {{#1-foo}} orders"]
+               [:postgres "SELECT o.id FROM orders o" "SELECT o.id FROM {{#1-foo}} o"]]]
+        (is (= expected
+               (#'source-swap.native/replace-table-in-native-sql
+                driver sql (cond-> {:table "orders"} (str/includes? sql "public.") (assoc :schema "public"))
+                "{{#1-foo}}"))
+            [driver sql])))))
+
+(deftest replace-table-with-card-by-regenerating-leaves-card-reference-unquoted-test
+  (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
+    (testing "A regenerated table-to-card swap writes the card reference without the dialect's identifier quotes"
+      (doseq [driver [:postgres :mysql :bigquery-cloud-sdk :sqlserver :sparksql]]
+        (is (=? ["SELECT id FROM " {:k "#1-foo"} " WHERE id < 3"]
+                (lib.params.parse/parse
+                 (replace-table-by-regenerating driver "SELECT id FROM orders WHERE id < 3" "orders" "{{#1-foo}}")))
+            driver)))))

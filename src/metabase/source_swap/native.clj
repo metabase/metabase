@@ -1,6 +1,7 @@
 (ns metabase.source-swap.native
   (:require
    [clojure.string :as str]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.driver.sql.util :as sql.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -13,8 +14,11 @@
    ;; sql-tools.init registers multimethod implementations for :macaw parser backend
    [metabase.sql-tools.init]
    [metabase.util :as u]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :as perf]))
+   [metabase.util.performance :as perf])
+  (:import
+   (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
 
@@ -28,8 +32,8 @@
 ;;; We use unique markers (__MB_OPT_START__, __MB_OPT_END__) to avoid collisions
 ;;; with user SQL that might contain [[, ]], or similar patterns in comments.
 ;;;
-;;; This allows sql-tools/replace-names to do AST-level table renaming while
-;;; preserving the template tags.
+;;; The placeholders let sql-tools/swap-tables and sql-tools/replace-names rename tables
+;;; while preserving the template tags.
 
 (def ^:private opt-start-marker "/*__MB_OPT_START__*/")
 (def ^:private opt-end-marker "/*__MB_OPT_END__*/")
@@ -88,12 +92,15 @@
   "Restore original syntax from placeholder SQL.
    - Replaces __MB_N__ with original {{tag}} syntax
    - Replaces /*__MB_OPT_START__*/ and /*__MB_OPT_END__*/ markers back to [[ and ]]
+   - Puts a space between a `]` and the `]]` that ends an optional clause
    - Handles spacing variations SQL parsers may introduce in comments"
   [sql placeholders]
   (-> (reduce (fn [s [placeholder original]]
                 (str/replace s placeholder original))
               sql
               placeholders)
+      ;; A new name quoted in brackets, as on SQL Server, would otherwise run into the `]]` that ends the clause.
+      (str/replace (str "]" opt-end-marker) (str "] " opt-end-marker))
       ;; Restore optional clause markers (handle spacing variations)
       (str/replace mb-start-re "[[")
       (str/replace mb-stop-re "]]")))
@@ -220,18 +227,60 @@
                                                 :display-name card-tag-key})))]
         {:sql new-sql :template-tags new-tags}))))
 
-(defn- unquote-template-refs
-  "The SQL AST tool quotes identifiers containing special characters. Card template refs
-   like {{#123-slug}} get turned into \"{{#123-slug}}\", but they must be unquoted for the
-   native query processor to recognize them."
-  [sql]
-  (-> sql
-      (str/replace "\"{{" "{{")
-      (str/replace "}}\"" "}}")))
+(defn- card-ref?
+  "Whether `table-name` is a card reference like `{{#123-slug}}`."
+  [table-name]
+  (boolean (re-matches #"\{\{#\d+(-[^}]*)?\}\}" table-name)))
+
+(defn- unquote-card-ref
+  "Remove the identifier quotes that the SQL tools put around `table-name` when it is a card reference.
+
+   A card reference like `{{#123-slug}}` is not a valid SQL identifier, so it comes back quoted in the dialect's
+   style, as `\"{{#123-slug}}\"`, ``` `{{#123-slug}}` ``` or `[{{#123-slug}}]`, which the native query processor
+   does not recognize. Any other quoted brackets in `sql` are left alone."
+  [sql table-name]
+  (cond-> sql
+    (card-ref? table-name)
+    (str/replace (let [q (Pattern/quote table-name)]
+                   (re-pattern (str "\"" q "\"|`" q "`|\\[" q "\\]")))
+                 (str/re-quote-replacement table-name))))
+
+(defn- rename-tables-in-place
+  "Rename tables in placeholder `sql` by replacing only their names in the text, or return nil if that fails.
+   `opts` are passed to [[sql-tools/swap-tables]]."
+  [driver tables sql opts]
+  (try
+    (let [{renamed :sql, :keys [reason detail]} (sql-tools/swap-tables driver sql tables opts)]
+      (u/prog1 renamed
+        (when-not renamed
+          (analytics/inc! :metabase-source-swap/in-place-rename-failures {:driver driver :reason reason})
+          (log/debugf "Cannot rename tables in place (reason: %s, detail: %s), regenerating the SQL instead"
+                      reason detail))))
+    (catch Exception e
+      (analytics/inc! :metabase-source-swap/in-place-rename-failures {:driver driver :reason "exception"})
+      (log/debug e "Renaming tables in place failed, regenerating the SQL instead")
+      nil)))
+
+(defn- rename-tables-by-regenerating
+  "Rename tables in placeholder `sql` by regenerating it from its AST, losing the original formatting."
+  [driver tables sql]
+  (try
+    (sql-tools/replace-names
+     driver
+     sql
+     {:tables tables}
+     ;; allow-unused? needed when new-table contains special chars
+     ;; like {{#123}} which aren't valid SQL identifiers, and also when
+     ;; only one of the two keys (qualified/unqualified) matches.
+     {:allow-unused? true})
+    (catch Throwable e
+      (analytics/inc! :metabase-source-swap/regenerating-rename-failures {:driver driver})
+      (throw e))))
 
 (defn- replace-table-in-native-sql
   "Replace table names in native SQL, preserving template tags.
-   Uses sql-tools/replace-names for AST-level table renaming.
+   When the names can be replaced in place, the rest of the SQL stays as written. Otherwise, the SQL is regenerated
+   from its AST and loses its formatting.
 
    Both old-table and new-table use the same convention:
    - A string like \"ORDERS\" (no schema)
@@ -239,9 +288,9 @@
    - {:table \"ORDERS\"} or {:table \"ORDERS\" :schema nil} (no schema, same as string)
 
    When old-table has a schema and new-table doesn't, the schema is actively cleared
-   from the SQL AST (e.g., `FROM public.orders` → `FROM new_orders`, not
-   `FROM public.new_orders`)."
+   (e.g., `FROM public.orders` → `FROM new_orders`, not `FROM public.new_orders`)."
   [driver sql old-table new-table]
+  (analytics/inc! :metabase-source-swap/native-table-replacements {:driver driver})
   (let [{placeholder-sql :sql
          placeholders :placeholders} (sql->placeholders sql)
         ;; Normalize both to maps
@@ -249,6 +298,9 @@
         new-spec   (if (string? new-table) {:table new-table} new-table)
         old-schema (:schema old-spec)
         new-schema (:schema new-spec)
+        ;; If the new table is a card reference, we pass `alias? true` to [[rename-tables-in-place]] to prevent
+        ;; renaming column qualifiers like `SELECT {{#123-some-card}}.id`.
+        alias?     (card-ref? (:table new-spec))
         ;; When old has a schema but new doesn't, actively clear the schema via {:schema nil}
         ;; so `FROM public.orders` becomes `FROM new_orders` (not `FROM public.new_orders`)
         new-spec   (if (and old-schema (not new-schema))
@@ -259,20 +311,11 @@
         base-key      {:table (:table old-spec)}
         schema-key    (cond-> base-key old-schema (assoc :schema old-schema))
         table-entries (cond-> {schema-key new-spec}
-                        old-schema (assoc base-key new-spec))
-        replaced (sql-tools/replace-names
-                  driver
-                  placeholder-sql
-                  {:tables table-entries}
-                  ;; allow-unused? needed when new-table contains special chars
-                  ;; like {{#123}} which aren't valid SQL identifiers, and also when
-                  ;; only one of the two keys (qualified/unqualified) matches.
-                  {:allow-unused? true})
-        ;; The SQL AST tool quotes identifiers with special chars, but card template refs
-        ;; like {{#123-slug}} must stay unquoted for the native query processor.
-        unquoted (unquote-template-refs replaced)
-        restored (restore-placeholders unquoted placeholders)]
-    restored))
+                        old-schema (assoc base-key new-spec))]
+    (-> (or (rename-tables-in-place driver table-entries placeholder-sql {:alias? alias?})
+            (rename-tables-by-regenerating driver table-entries placeholder-sql))
+        (unquote-card-ref (:table new-spec))
+        (restore-placeholders placeholders))))
 
 (defn- replace-table-in-native-query
   "Replace table references in a native query's SQL.

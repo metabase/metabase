@@ -54,6 +54,11 @@
    [:allow-unused? {:optional true} :boolean]
    [:unquoted-case {:optional true} [:maybe [:enum :lower :exact]]]])
 
+(mr/def ::swap-tables-opts
+  "Schema for swap-tables options."
+  [:map {:closed true}
+   [:alias? {:optional true} :boolean]])
+
 (mr/def ::simple-query-result
   "Schema for simple-query? return value."
   [:map
@@ -287,12 +292,18 @@
                          [:map {:closed true} [:reason :string] [:detail [:maybe :string]]]]
   "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
   its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
-  a reference cannot be replaced in the text. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the
-  reasons."
-  [driver :- :keyword
-   sql    :- :string
-   tables :- [:map-of ::table-spec ::table-replacement-value]]
-  (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql {:tables (vec tables)}))
+  a reference cannot be replaced in the text. `opts` takes `:alias?`, true by default. See
+  [[metabase.sql-parsing.core/swap-tables]] for what changes and the reasons."
+  ([driver :- :keyword
+    sql    :- :string
+    tables :- [:map-of ::table-spec ::table-replacement-value]]
+   (swap-tables driver sql tables {}))
+  ([driver :- :keyword
+    sql    :- :string
+    tables :- [:map-of ::table-spec ::table-replacement-value]
+    opts   :- ::swap-tables-opts]
+   (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql
+                            {:tables (vec tables), :alias? (:alias? opts true)})))
 
 (mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment :nested-comment]]
   "The comment form in `sql` that the SQL parser and some database read differently, or nil when `sql` holds none.

@@ -68,6 +68,20 @@
             (is (= "SELECT ID FROM PUBLIC.REVIEWS"
                    (lib/raw-native-query (:dataset_query (t2/select-one :model/Card :id card-id)))))))))))
 
+(deftest card-swap-source!-native-query-stores-sql-as-written-test
+  (testing "swap-source! stores native SQL with only the table name changed, keeping formatting and optional clauses"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-test-user :rasta
+        (let [mp  (mt/metadata-provider)
+              sql "SELECT ID\nFROM ORDERS\nWHERE ID > 0 [[AND ID = {{id}}]]"]
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/native-query mp sql)}]
+            (replacement.field-refs/upgrade-field-refs! [:card card-id])
+            (replacement.source-swap/swap-source! [:card card-id]
+                                                  [:table (mt/id :orders)]
+                                                  [:table (mt/id :reviews)])
+            (is (= "SELECT ID\nFROM PUBLIC.REVIEWS\nWHERE ID > 0 [[AND ID = {{id}}]]"
+                   (lib/raw-native-query (:dataset_query (t2/select-one :model/Card :id card-id)))))))))))
+
 (deftest card-swap-source!-native-card-reference-as-cte-body-test
   (testing "swap-source! from card to table replaces card reference in CTE body with subquery"
     (mt/with-premium-features #{:dependencies}
