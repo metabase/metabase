@@ -61,13 +61,6 @@
 
 (def ^:private max-build-retry-delay-ns (long (* 60 #_minutes 60 #_seconds 1e9)))
 
-(defn- failed-build-delay-ns
-  "The delay before the next build of a worktree whose last `failures` builds failed: 30 seconds after the first,
-  doubling with each further one, up to an hour."
-  [failures]
-  (min max-build-retry-delay-ns
-       (* build-retry-delay-ns (bit-shift-left 1 (min (dec failures) 16)))))
-
 (def ^:private build-lock ::index-build-lock)
 
 (defn- do-with-build-lock
@@ -145,8 +138,8 @@
 (defn- release-build!
   "Release the claim on the build of the worktree with `worktree-id`, which ended with `outcome`:
   - `:built`: it left the worktree served, so the next build waits for no delay.
-  - `:failed`: it threw, or left the worktree unserved, so the next one waits a delay that doubles with each failure
-    in a row.
+  - `:failed`: it threw, or left the worktree unserved, so the next one waits 30 seconds, doubled for each further
+    failure in a row, up to an hour.
   - `:lock-held`: another build held the lock, so the next one waits 30 seconds.
   - `:not-run`: its task never ran, so the next one may start at once."
   [worktree-id outcome]
@@ -159,7 +152,9 @@
                   :built     (update builds :failures dissoc worktree-id)
                   :failed    (-> builds
                                  (assoc-in [:failures worktree-id] failures)
-                                 (retry-at (failed-build-delay-ns failures)))
+                                 ;; the shift is capped, since a long one would wrap around to a negative delay
+                                 (retry-at (min max-build-retry-delay-ns
+                                                (* build-retry-delay-ns (bit-shift-left 1 (min (dec failures) 16))))))
                   :lock-held (retry-at builds build-retry-delay-ns)
                   :not-run   builds)))))
 

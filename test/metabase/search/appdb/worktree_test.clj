@@ -897,7 +897,6 @@
 (deftest failed-build-delays-double-test
   (let [handle      @#'search.worktree/builds-component
         release!    #'search.worktree/release-build!
-        delay-ns    #'search.worktree/failed-build-delay-ns
         worktree-id 1
         ;; the delay before the next build, to the nearest second, after `outcomes`
         delay-after (fn [& outcomes]
@@ -912,7 +911,7 @@
              {:one   (delay-after :failed)
               :two   (delay-after :failed :failed)
               :three (delay-after :failed :failed :failed)
-              :cap   (Math/round (/ (delay-ns 50) 1e9))})))
+              :cap   (apply delay-after (repeat 8 :failed))})))
     (testing "a build that finds the lock held waits 30 seconds, and leaves the count of failures alone"
       (is (= {:lock-held 30, :then-failed 60}
              {:lock-held   (delay-after :lock-held)
