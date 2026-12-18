@@ -3,6 +3,24 @@ export function getSearchBar() {
 }
 
 /**
+ * Search results that have loaded and are shown. While results load, the
+ * search page shows a skeleton measured from sample results, and once they
+ * load it lays them out unseen under the skeleton before fading them in. Both
+ * happen inside a region marked `aria-busy`, so neither the sample results nor
+ * the ones still fading in match.
+ */
+const LOADED_RESULT_SELECTOR =
+  '[data-testid="search-result-item"]:not([aria-busy="true"] *)';
+
+/**
+ * Gets the search results that have loaded and are shown, leaving out a
+ * loading skeleton's sample results. Like `cy.get`, it waits for at least one.
+ */
+export function getSearchResults() {
+  return cy.get(LOADED_RESULT_SELECTOR);
+}
+
+/**
  * Checks the search results against expectedSearchValues, including descriptions,
  * collection names, and timestamps, depending on the given data.
  *
@@ -18,19 +36,13 @@ export function expectSearchResultContent({
   expectedSearchResults,
   strict = true,
 }) {
-  const searchResultItemSelector = "[data-testid=search-result-item]";
-
-  const searchResultItems = () => cy.get(searchResultItemSelector);
-
-  searchResultItems().then(($results) => {
-    if (strict) {
-      // Check if the length of the search results is the same as the expected length
-      expect($results).to.have.length(expectedSearchResults.length);
-    }
-  });
+  if (strict) {
+    // Check if the length of the search results is the same as the expected length
+    getSearchResults().should("have.length", expectedSearchResults.length);
+  }
 
   for (const expectedSearchResult of expectedSearchResults) {
-    cy.contains(searchResultItemSelector, expectedSearchResult.name).within(
+    cy.contains(LOADED_RESULT_SELECTOR, expectedSearchResult.name).within(
       () => {
         cy.findByTestId("search-result-item-name").findByText(
           expectedSearchResult.name,

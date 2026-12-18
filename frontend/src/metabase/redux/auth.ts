@@ -13,6 +13,7 @@ import {
   isPasswordResetRequired,
   sessionApi,
 } from "metabase/api/session";
+import { forgetSkeletonMemory } from "metabase/common/components/Skeletons/utils";
 import { getUser, refetchCurrentUser } from "metabase/current-user";
 import { openNavbar } from "metabase/redux/app";
 import { createAsyncThunk } from "metabase/redux/utils";
@@ -147,6 +148,9 @@ export const logout = createAsyncThunk(
     try {
       const state = getState();
       const user = getUser(state);
+
+      // Layouts that loading skeletons remember from this user's pages
+      forgetSkeletonMemory();
 
       if (user?.sso_source === "saml") {
         const { "saml-logout-url": samlLogoutUrl } =
