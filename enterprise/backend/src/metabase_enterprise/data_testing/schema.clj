@@ -954,27 +954,31 @@
    [:entity_id :string]
    [:from      [:enum :archive :instance]]])
 
+(defn- mutant-verdict
+  "The schema of a mutant's verdict, each with exactly its own keys, and with the closed map entries `extra` in every
+  branch."
+  [extra]
+  (let [branch #(into [:map {:closed true}] (concat extra %&))]
+    [:multi {:dispatch :verdict}
+     [:killed   (branch [:verdict [:= :killed]]
+                        [:caught_by [:sequential {:min 1} [:map {:closed true}
+                                                           [:test_entity_id :string]
+                                                           [:name           :string]
+                                                           [:expectations   [:sequential :string]]]]])]
+     [:survived (branch [:verdict [:= :survived]])]
+     [:invalid  (branch [:verdict [:= :invalid]]
+                        [:error [:map {:closed true} [:message [:maybe :string]]]])]]))
+
 (mr/def ::adhoc-run.mutant-verdict
   "Whether a mutant's tests caught it. `:killed`: a test failed; `:caught_by` names each test that failed and its
   expectations that did not pass. `:survived`: every test passed. `:invalid`: no test failed, and a run was refused or
   failed, as `:error` says; it leaves the catch rate."
-  [:map {:closed true}
-   [:verdict   [:enum :killed :survived :invalid]]
-   [:caught_by {:optional true} [:sequential [:map {:closed true}
-                                              [:test_entity_id :string]
-                                              [:name           :string]
-                                              [:expectations   [:sequential :string]]]]]
-   [:error     {:optional true} [:map {:closed true} [:message [:maybe :string]]]]])
+  (mutant-verdict []))
 
 (mr/def ::adhoc-run.mutant
   "One mutant of a health entry: its id, `<operator>@<n>`, its operator, a unified diff of the transform's SQL against
-  it, and its verdict."
-  [:merge
-   ::adhoc-run.mutant-verdict
-   [:map {:closed true}
-    [:id       :string]
-    [:operator :string]
-    [:diff     :string]]])
+  it, and its verdict, as [[::adhoc-run.mutant-verdict]] states it."
+  (mutant-verdict [[:id :string] [:operator :string] [:diff :string]]))
 
 (mr/def ::adhoc-run.health
   "How many one-edit bugs planted in a transform its tests caught. `:measured`: the mutants run, how many of them
