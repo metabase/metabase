@@ -4537,9 +4537,15 @@
   {:team       "Data Apps"
    :codeowners true
    :api #{metabase-enterprise.http-request.init}
-   :uses #{settings
+   :uses #{lib
+           lib.schema
+           premium-features
+           settings
            startup
-           util}}
+           system
+           users.tenants
+           util
+           enterprise/sso}}
 
   enterprise/library
   {:team "UX West"
@@ -5092,6 +5098,7 @@
    :module-exports #{enterprise/sso.auth-identity
                      enterprise/sso.scim}
    :api  #{metabase-enterprise.sso.api.routes
+           metabase-enterprise.sso.identity-token
            metabase-enterprise.sso.init
            metabase-enterprise.sso.settings}
    :uses #{api
