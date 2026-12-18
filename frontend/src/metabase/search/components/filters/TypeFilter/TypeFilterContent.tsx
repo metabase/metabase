@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { t } from "ttag";
 
 import { useSearchQuery } from "metabase/api";
 import { filterEnabledSearchTypes } from "metabase/common/search";
@@ -15,7 +16,7 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
   ({ value, onChange, width }) => {
     const location = useLocation();
     const query = useMemo(() => getTypesQuery(location), [location]);
-    const { currentData: response, isFetching } = useSearchQuery(query);
+    const { currentData: response, error, isFetching } = useSearchQuery(query);
 
     const [selectedTypes, setSelectedTypes] = useState<EnabledSearchModel[]>(
       value ?? [],
@@ -57,6 +58,11 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
           }
         >
           <Stack gap="lg" p="lg" justify="center" align="flex-start">
+            {error != null ? (
+              <Text c="text-secondary">{t`Couldn't load the types.`}</Text>
+            ) : typeFilters.length === 0 && !isFetching ? (
+              <Text c="text-secondary">{t`No types match this search.`}</Text>
+            ) : null}
             {typeFilters.map((model) => {
               // A selected type competes with other types for the shared cap, unlike on the page.
               const count =

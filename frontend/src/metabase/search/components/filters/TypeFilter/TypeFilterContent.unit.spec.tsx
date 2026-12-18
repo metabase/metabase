@@ -157,6 +157,36 @@ describe("TypeFilterContent", () => {
     ]);
   });
 
+  it("should say so when the search has no results", async () => {
+    setupSearchEndpoints([]);
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=nothing" },
+    );
+
+    expect(
+      await screen.findByText("No types match this search."),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
+  it("should say so when the types cannot be loaded", async () => {
+    fetchMock.get("path:/api/search", 500);
+
+    renderWithProviders(
+      <TestTypeFilterComponent onChangeFilters={jest.fn()} />,
+      { withRouter: true, initialRoute: "/search?q=revenue" },
+    );
+
+    expect(
+      await screen.findByText("Couldn't load the types."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No types match this search."),
+    ).not.toBeInTheDocument();
+  });
+
   it("should show how many results of each type the page's search has", async () => {
     setupSearchEndpoints([
       createMockSearchResult({ model: "dashboard", id: 1, name: "Revenue" }),
