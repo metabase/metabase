@@ -9,7 +9,10 @@ import {
 import { createMockQueryBuilderState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { getFirstStageFilters } from "metabase/detail-view/test-utils";
-import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
+import {
+  createRequiredFilterRule,
+  defaultFilterMatcher,
+} from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { Table } from "metabase-types/api";
@@ -98,13 +101,7 @@ describe("loadObjectDetailFKReferences", () => {
     await setup({ ordersOpts: RULE });
 
     expect(getCountQueryFilters()).toEqual([
-      [
-        "time-interval",
-        expect.anything(),
-        ["field", expect.anything(), ORDERS.CREATED_AT],
-        -30,
-        "day",
-      ],
+      defaultFilterMatcher(ORDERS.CREATED_AT),
       PRODUCT_ID_FILTER,
     ]);
   });

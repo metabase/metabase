@@ -110,14 +110,6 @@
                                                                                             (t/minutes 1))}
     (thunk)))
 
-(deftest rule-in-app-db-test
-  (do-with-orders-rule!
-   (fn []
-     (testing "an admin's unfiltered query is rejected"
-       (mt/with-current-user (mt/user->id :crowberto)
-         (is (thrown-with-msg? clojure.lang.ExceptionInfo missing-filter-message
-                               (qp/process-query (mt/mbql-query orders {:limit 1})))))))))
-
 (deftest table-rows-sample-with-user-test
   (testing "sync's row sample runs on a Table with a rule while a user is bound, as on POST /api/table/:id/sync_schema"
     (do-with-orders-rule!

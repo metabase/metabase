@@ -54,6 +54,17 @@ export function createRequiredFilterRule({
   };
 }
 
+/** Matches the default filter of {@link createRequiredFilterRule} on `fieldId`, as a clause of a query's filters. */
+export function defaultFilterMatcher(fieldId: FieldId) {
+  return [
+    "time-interval",
+    expect.anything(),
+    ["field", expect.anything(), fieldId],
+    -30,
+    "day",
+  ];
+}
+
 /** The Sample Database, with a required filter on Orders.Created At and a default segment. */
 export function createRequiredFilterDatabase(
   ordersOpts?: Partial<Table>,

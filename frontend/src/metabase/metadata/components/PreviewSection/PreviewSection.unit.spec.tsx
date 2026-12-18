@@ -10,7 +10,10 @@ import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { getFirstStageFilters } from "metabase/detail-view/test-utils";
-import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
+import {
+  createRequiredFilterDatabase,
+  defaultFilterMatcher,
+} from "metabase/querying/required-filter/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { Database, DatasetColumn, RowValue } from "metabase-types/api";
 import { createMockColumn, createMockDataset } from "metabase-types/api/mocks";
@@ -259,13 +262,7 @@ describe("PreviewSection on a Table with a required filter", () => {
       expect(
         getFirstStageFilters(JSON.parse(String(call.options.body))),
       ).toEqual([
-        [
-          "time-interval",
-          expect.anything(),
-          ["field", expect.anything(), ORDERS.CREATED_AT],
-          -30,
-          "day",
-        ],
+        defaultFilterMatcher(ORDERS.CREATED_AT),
         [
           "not-null",
           expect.anything(),

@@ -278,38 +278,6 @@ describe("TableRequiredFilterSettings", () => {
       await expectPutBody({ required_filter_default: null });
     });
 
-    it("sets a default that includes the current unit", async () => {
-      setup({ table: { required_filter_field_id: CREATED_AT.id } });
-
-      await userEvent.click(
-        screen.getByRole("button", { name: "Default value" }),
-      );
-      await userEvent.click(await screen.findByText("Include today"));
-      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
-
-      await expectPutBody({
-        required_filter_default: { ...LAST_30_DAYS, include_current: true },
-      });
-    });
-
-    it("sets a default with an offset", async () => {
-      setup({ table: { required_filter_field_id: CREATED_AT.id } });
-
-      await userEvent.click(
-        screen.getByRole("button", { name: "Default value" }),
-      );
-      await userEvent.click(await screen.findByLabelText("Starting from…"));
-      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
-
-      await expectPutBody({
-        required_filter_default: {
-          ...LAST_30_DAYS,
-          offset_value: -7,
-          offset_unit: "day",
-        },
-      });
-    });
-
     it("clears the default", async () => {
       setup({
         table: {

@@ -20,7 +20,10 @@ import {
   within,
 } from "__support__/ui";
 import { Api } from "metabase/api";
-import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
+import {
+  createRequiredFilterRule,
+  defaultFilterMatcher,
+} from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
@@ -723,13 +726,7 @@ describe("EditTableDataContainer", () => {
         String(fetchMock.callHistory.lastCall("dataset")?.options.body),
       );
       expect(query.stages[0].filters).toEqual([
-        [
-          "time-interval",
-          expect.anything(),
-          ["field", expect.anything(), UPDATED_AT_ID],
-          -30,
-          "day",
-        ],
+        defaultFilterMatcher(UPDATED_AT_ID),
       ]);
       const filtersPanel = screen.getByTestId("qb-filters-panel");
       expect(

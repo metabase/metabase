@@ -6,7 +6,10 @@ import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen } from "__support__/ui";
 import { getFirstStageFilters } from "metabase/detail-view/test-utils";
-import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
+import {
+  createRequiredFilterDatabase,
+  defaultFilterMatcher,
+} from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { Database, Table } from "metabase-types/api";
@@ -69,13 +72,7 @@ describe("PreviewStep", () => {
     expect(screen.getByRole("link", { name: "Preview" })).toBeInTheDocument();
     expect(getCountQueryFilters()).toEqual([
       TOTAL_FILTER,
-      [
-        "time-interval",
-        expect.anything(),
-        ["field", expect.anything(), ORDERS.CREATED_AT],
-        -30,
-        "day",
-      ],
+      defaultFilterMatcher(ORDERS.CREATED_AT),
     ]);
   });
 

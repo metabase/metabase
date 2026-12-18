@@ -19,7 +19,10 @@ import {
   getFirstStageFilters,
   getPkFilterValue,
 } from "metabase/detail-view/test-utils";
-import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
+import {
+  createRequiredFilterRule,
+  defaultFilterMatcher,
+} from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { Dataset, RowValues, Table } from "metabase-types/api";
@@ -243,13 +246,7 @@ describe("TableDetailPage", () => {
     expect(
       getFirstStageFilters(JSON.parse(String(rowCall.options.body))),
     ).toEqual([
-      [
-        "time-interval",
-        expect.anything(),
-        ["field", expect.anything(), PRODUCTS.CREATED_AT],
-        -30,
-        "day",
-      ],
+      defaultFilterMatcher(PRODUCTS.CREATED_AT),
       ["=", expect.anything(), ["field", expect.anything(), PRODUCTS.ID], "1"],
     ]);
   });

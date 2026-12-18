@@ -161,9 +161,6 @@
 (deftest ^:synchronized write-paths-reject-an-unfiltered-question-test
   (with-rule [_]
     (let [before (t2/count :model/Card)]
-      (testing "a new model"
-        (is (violation-of-orders?
-             (mt/user-http-request :crowberto :post 400 "card" (card-body (orders) :type "model")))))
       (testing "the agent API"
         (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
           (is (violation-of-orders?

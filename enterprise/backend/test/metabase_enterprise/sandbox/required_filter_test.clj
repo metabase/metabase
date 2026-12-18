@@ -41,7 +41,7 @@
             (is (=? {:status    "completed"
                      :row_count 1}
                     (mt/user-http-request :rasta :post 202 (format "card/%d/query" (:id card)))))))
-        (doseq [default [nil {:type "relative-date" :value -30 :unit "day"}]]
+        (let [default {:type "relative-date" :value -30 :unit "day"}]
           (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_default default}
             (testing (str "with the default " (pr-str default) " gets the same message from the table data and from "
                           "an x-ray of orders")

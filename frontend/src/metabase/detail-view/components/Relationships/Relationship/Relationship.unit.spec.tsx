@@ -10,7 +10,10 @@ import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
 import { getFirstStageFilters } from "metabase/detail-view/test-utils";
-import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
+import {
+  createRequiredFilterRule,
+  defaultFilterMatcher,
+} from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import type { Table } from "metabase-types/api";
 import { createMockForeignKey } from "metabase-types/api/mocks";
@@ -205,13 +208,7 @@ describe("Relationship", () => {
           ["field", expect.anything(), ORDERS.PRODUCT_ID],
           ROW_ID,
         ],
-        [
-          "time-interval",
-          expect.anything(),
-          ["field", expect.anything(), ORDERS.CREATED_AT],
-          -30,
-          "day",
-        ],
+        defaultFilterMatcher(ORDERS.CREATED_AT),
       ]);
       await userEvent.hover(screen.getByText("5"));
       expect(
