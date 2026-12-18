@@ -515,7 +515,10 @@ describe("CLI Calls grid loading", () => {
       getEventsResponse: () =>
         ++requests === 1 ? initial.promise : pending.promise,
     });
-    expect(await screen.findByTestId("tree-table-skeleton")).toBeVisible();
+    // The section's skeleton hands over to the table's own while the rows load
+    await waitFor(() =>
+      expect(screen.getByTestId("tree-table-skeleton")).toBeVisible(),
+    );
     expect(screen.queryByRole("treegrid")).not.toBeInTheDocument();
     await act(async () => initial.resolve(page("First event")));
     await screen.findByText("First event");

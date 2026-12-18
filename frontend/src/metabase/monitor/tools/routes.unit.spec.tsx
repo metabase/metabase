@@ -210,8 +210,9 @@ describe("task runs navigation", () => {
     fetchMock.callHistory.calls(`path:/api/task/runs/${taskRun.id}`);
 
   async function expectRunDetails() {
-    expect(await screen.findByText("Run type")).toBeVisible();
-    expect(screen.getByText("Sync")).toBeVisible();
+    expect(await screen.findByText("Sync")).toBeVisible();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+    expect(screen.getByText("Run type")).toBeVisible();
     expect(screen.getByText("Entity")).toBeVisible();
     expect(screen.getByRole("link", { name: "Sample Database" })).toBeVisible();
     const tasksTable = screen.getByTestId("task-run-tasks-table");
@@ -244,8 +245,8 @@ describe("task runs navigation", () => {
       within(tasksTable).getByRole("row", { name: /analyze/ }),
     );
     expect(router?.location.pathname).toBe(Urls.monitorTaskDetails(102));
-    expect(await screen.findByText("Task details")).toBeVisible();
-    expect(screen.getByText("analyze")).toBeVisible();
+    expect(await screen.findByText("analyze")).toBeVisible();
+    expect(screen.getByText("Task details")).toBeVisible();
 
     act(() => router?.back());
     expect(router?.location.pathname).toBe(
