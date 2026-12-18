@@ -901,3 +901,37 @@
                      :when (and (str/starts-with? (str msg) "Error fetching union distinct values")
                                 (str/includes? (str msg) (:name table)))]
                  (select-keys context ["db-id" "db-name"]))))))))
+
+(deftest ^:synchronized scheduled-scan-keeps-too-large-lists-test
+  (testing "the routine scan does not store again a list that is still too large; every other scan does"
+    (mt/dataset test-data
+      (mt/with-temp [:model/FieldValues {fv-id :id} {:field_id        (mt/id :people :state)
+                                                     :type            :full
+                                                     :has_more_values true
+                                                     :values          ["XX"]}]
+        (let [table    (t2/select-one :model/Table :id (mt/id :people))
+              database (driver.u/lib-database (mt/id))
+              stored   #(t2/select-one-fn :values :model/FieldValues :id fv-id)
+              store!   #(t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                                    {:values "[\"XX\"]" :updated_at %})
+              routine! #(sync.field-values/update-field-values-for-table! database table {:reason :routine})]
+          ;; `people.state` has more than 10 values, so its list stays too large
+          (binding [field-values/*distinct-limit* (int 10)]
+            (testing "the routine scan keeps the stored values"
+              (routine!)
+              (is (= ["XX"] (stored))))
+            (testing "the routine scan stores the values once when the stored ones are 30 days old or more"
+              (store! (t/minus (t/offset-date-time) (t/days 31)))
+              (routine!)
+              (is (= 10 (count (stored))))
+              (t2/update! (t2/table-name :model/FieldValues) {:id fv-id} {:values "[\"YY\"]"})
+              (routine!)
+              (is (= ["YY"] (stored))))
+            (doseq [[description scan!] {"a sync of the table, which runs because the data changed"
+                                         #(sync.field-values/update-field-values-for-table! table)
+                                         "a manual rescan"
+                                         #(sync.field-values/rescan-field-values-for-table! table)}]
+              (testing (str description " stores the scanned values")
+                (store! (t/offset-date-time))
+                (scan!)
+                (is (= 10 (count (stored))))))))))))
