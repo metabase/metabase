@@ -21,6 +21,9 @@
    (fn [template] (format template prefix table-name))
    ["CREATE UNIQUE INDEX %s_identity_idx ON %s (model, model_id)"]))
 
+(defmethod specialization/batch-delete! :h2 [table model ids]
+  (search.db/delete-index-batch! table model ids))
+
 (def ^:private upsert-lock (Object.))
 
 (defmethod specialization/batch-upsert! :h2 [table entries]
@@ -29,8 +32,7 @@
   (locking upsert-lock
     (when (seq entries)
       (doseq [[model model-entries] (group-by :model entries)]
-        (let [ids (map (comp str :model_id) model-entries)]
-          (search.db/delete-index-rows! table model ids)))
+        (specialization/delete-rows! table model (map :model_id model-entries)))
       (search.db/insert-rows! table entries))))
 
 (defn- wildcard-tokens [search-term]

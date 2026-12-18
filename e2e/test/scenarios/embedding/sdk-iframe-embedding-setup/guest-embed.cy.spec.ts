@@ -267,16 +267,17 @@ describe("scenarios > embedding > sdk iframe embed setup > guest-embed", () => {
             "experience=chart,snippetType=frontend,guestEmbedEnabled=true,guestEmbedType=guest-embed,authSubType=none",
         });
 
-        // Visit embed page
         getEmbedSidebar().within(() => {
-          codeBlock()
-            .invoke("text")
-            .then((code: string) => {
-              const match = code.match(/token="([^"]+)"/);
-              expect(match, "JWT token present in code block").to.not.be.null;
-              const jwtToken = match ? match[1] : "";
-              cy.wrap(jwtToken).as("guestEmbedToken");
-            });
+          codeBlock().should("contain", 'token="YOUR_SIGNED_EMBED_TOKEN"');
+        });
+        cy.get<number>("@question1Id").then((questionId) => {
+          cy.wrap(
+            H.getSignedJwtForResource({
+              resourceId: questionId,
+              resourceType: "question",
+              params: { text: "Foo Bar Baz" },
+            }),
+          ).as("guestEmbedToken");
         });
 
         cy.get<string>("@guestEmbedToken").then((token) => {
@@ -460,16 +461,17 @@ describe("scenarios > embedding > sdk iframe embed setup > guest-embed", () => {
             "experience=chart,snippetType=frontend,guestEmbedEnabled=true,guestEmbedType=guest-embed,authSubType=none",
         });
 
-        // Visit embed page
         getEmbedSidebar().within(() => {
-          codeBlock()
-            .invoke("text")
-            .then((code: string) => {
-              const match = code.match(/token="([^"]+)"/);
-              expect(match, "JWT token present in code block").to.not.be.null;
-              const jwtToken = match ? match[1] : "";
-              cy.wrap(jwtToken).as("guestEmbedToken");
-            });
+          codeBlock().should("contain", 'token="YOUR_SIGNED_EMBED_TOKEN"');
+        });
+        cy.get<number>("@question1Id").then((questionId) => {
+          cy.wrap(
+            H.getSignedJwtForResource({
+              resourceId: questionId,
+              resourceType: "question",
+              params: { text: "Foo Bar Baz" },
+            }),
+          ).as("guestEmbedToken");
         });
 
         cy.get<string>("@guestEmbedToken").then((token) => {

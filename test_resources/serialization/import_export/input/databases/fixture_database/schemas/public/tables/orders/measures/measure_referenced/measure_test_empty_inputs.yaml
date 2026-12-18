@@ -1,0 +1,15 @@
+creator_id: user@example.com
+entity_id: measuretest_000000002
+expectations:
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  name: text
+  rows: []
+  type: equals
+inputs: []
+measure_id: measure_0000000000000
+name: Measure test empty inputs
+serdes/meta:
+- model: MeasureTest

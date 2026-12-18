@@ -1,0 +1,18 @@
+archived: true
+archived_directly: true
+entity_id: action_00000000000002
+implicit: []
+model_id: model_000000000000000
+name: Action query
+parameters: []
+query:
+- database_id: Fixture Database
+  dataset_query:
+    database: Fixture Database
+    stages:
+    - native: SELECT * FROM ORDERS
+      lib/type: mbql.stage/native
+    lib/type: mbql/query
+type: query
+serdes/meta:
+- model: Action

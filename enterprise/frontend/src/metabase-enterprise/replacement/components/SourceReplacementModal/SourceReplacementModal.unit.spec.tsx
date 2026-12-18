@@ -320,7 +320,31 @@ function getDependentsRequestParams() {
     });
 }
 
+function getRequestedDependentTypes() {
+  return fetchMock.callHistory
+    .calls("path:/api/ee/dependencies/graph/dependents")
+    .map((call) => new URL(call.url).searchParams.getAll("dependent-types"));
+}
+
 describe("SourceReplacementModal", () => {
+  it("does not count saved tests or test fixtures as items to replace", async () => {
+    setup({ dependents: [] });
+    const modal = await getModal();
+    await pickTarget(modal, "Compatible Target");
+    await within(modal).findByText(
+      "Nothing uses this data source, so there's nothing to replace.",
+    );
+
+    const [dependentTypes] = getRequestedDependentTypes();
+    expect(dependentTypes).toEqual(
+      expect.arrayContaining(["card", "segment", "measure", "transform"]),
+    );
+    expect(dependentTypes).not.toEqual(expect.arrayContaining(["card-test"]));
+    expect(dependentTypes).not.toEqual(
+      expect.arrayContaining(["test-fixture"]),
+    );
+  });
+
   it("blocks the replacement when nothing uses the source table", async () => {
     setup({ dependents: [] });
     const modal = await getModal();

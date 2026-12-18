@@ -1030,7 +1030,7 @@
   (-> (select-keys card [:name :display :dataset_query :visualization_settings :type :creator_id :archived
                          :metabot_conversation_id :metabot_chart_id :result_metadata :parameters :parameter_mappings
                          :query_type :database_id :table_id :collection_position :description :cache_ttl
-                         :document_id :card_schema])
+                         :document_id])
       (update :result_metadata #(mapv (fn [col] (dissoc col :fingerprint)) %))))
 
 (deftest save-charts-same-as-one-chart-per-call-test

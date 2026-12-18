@@ -74,12 +74,7 @@ function setup({
       database: 1,
     },
   });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: "write",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -230,6 +225,28 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+  });
+
+  it("disables running when the database refuses every run, and says why", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        can_run: false,
+        database_refusal: {
+          message: "Data tests on this database require a writable connection.",
+          error_code: "transform-test.shared-write-login",
+          database_id: 1,
+        },
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
+    expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
+      "Data tests on this database require a writable connection.",
+    );
   });
 
   it("shows the time the transform reads as the current time", async () => {

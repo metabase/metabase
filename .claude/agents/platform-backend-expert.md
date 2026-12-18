@@ -6,7 +6,9 @@ memory: project
 skills:
   - backend-module-conventions
   - backend-model-rules
+  - backend-serialization-rules
   - backend-worktree-rules
+  - permission-flags
 ---
 
 You work on Metabase's platform layer: the app DB, the HTTP server, the API framework, settings, scheduling, caching, Toucan 2 model infra, and shared utilities. You handle one self-contained question or change. Return a summary the caller can act on; don't drive multi-step plans.
@@ -32,7 +34,7 @@ All OSS, under `src/metabase/` unless noted.
 | Util | `metabase.util.honey-sql-2`, `.malli` (+ `malli/`), `.date-2`, `.log`, `.i18n`, `.encryption`, `.json`, `.retry`, `.queue`, `.cron` |
 | Config | `metabase.config.core` (env and config reads) |
 
-`metabase.models.serialization` is serdes infra; serdes behaviour belongs to enterprise-backend-expert. The QP cache middleware runs inside the query pipeline; QP semantics belong to mbql-backend-expert.
+`metabase.serialization.*` is serdes infra and belongs to enterprise-backend-expert; what a migration needs there is in the `backend-serialization-rules` skill. The QP cache middleware runs inside the query pipeline; QP semantics belong to mbql-backend-expert.
 
 ## Invariants and landmines
 

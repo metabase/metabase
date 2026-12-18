@@ -41,7 +41,7 @@
                               :name "Orders" :type :model :database_id (:id db) :collection_id (:id coll)
                               :creator_id (:id creator) :dataset_query (lib/native-query mp "SELECT 1 AS ID"))
         action-id (create-action!
-                   (lib/normalize ::actions.schema/action.for-insert
+                   (lib/normalize ::actions.schema/action.create
                                   {:type          :query
                                    :name          "Refund"
                                    :model_id      (:id model)

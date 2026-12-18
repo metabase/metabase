@@ -144,17 +144,18 @@
   {:skip? false})
 
 (defmethod serialization/spec :model/Dimension [_]
-  {:schema        ::warehouse-schema.schema/external-dimension
-   :identity      [:field_id]
-   :copy          [:name :type :entity_id]
-   :parent        {:model :model/Field :key :field_id :import-only? true}
-   :transform     {:human_readable_field_id serialization/field-transform
-                   :field_id                warehouse-schema.serialization/dimension-field-id-transform}
-   :storage-paths warehouse-schema.serialization/dimension-storage-paths
-   :insert!       create-dimensions!
-   :update!       #(do (update-dimensions! %) %)
-   :delete!       delete-dimensions!
-   :rows-by-refs  serialization/dimension-rows-by-refs})
+  {:schema              ::warehouse-schema.schema/external-dimension
+   :identity            [:field_id]
+   :copy                [:name :type :entity_id]
+   :parent              {:model :model/Field :key :field_id :import-only? true}
+   :transform           {:human_readable_field_id serialization/field-transform
+                         :field_id                warehouse-schema.serialization/dimension-field-id-transform}
+   :storage-paths       warehouse-schema.serialization/dimension-storage-paths
+   :import-dependencies warehouse-schema.serialization/dimension-import-dependencies
+   :insert!             create-dimensions!
+   :update!             #(do (update-dimensions! %) %)
+   :delete!             delete-dimensions!
+   :rows-by-refs        serialization/dimension-rows-by-refs})
 
 (defmethod remote-sync/spec :model/Dimension
   [_model]
