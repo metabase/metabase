@@ -169,9 +169,25 @@ databaseChangeLog:
             onDelete: SET NULL
 
   - changeSet:
+      id: w5nq8k
+      author: metatyb
+      comment: Add metabase_table_user_settings.required_filter_set
+      changes:
+        - addColumn:
+            tableName: metabase_table_user_settings
+            columns:
+              - column:
+                  name: required_filter_set
+                  type: ${boolean.type}
+                  defaultValueBoolean: false
+                  remarks: Whether the user set the required filter, so a NULL required_filter_field_id overrides the required filter of the Table
+                  constraints:
+                    nullable: false
+
+  - changeSet:
       id: rz1wjg
       author: metatyb
-      comment: Replace v_worktree_table with one that also reads the required filter columns, which a worktree takes from its metabase_table_user_settings when it sets a required filter Field
+      comment: Replace v_worktree_table with one that also reads the required filter columns, which a worktree takes from its metabase_table_user_settings when it sets the required filter
       changes:
         - sqlFile:
             path: ../worktree_views/table/v3/worktree_table.sql
