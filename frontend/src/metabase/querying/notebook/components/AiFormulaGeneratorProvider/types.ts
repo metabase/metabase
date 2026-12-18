@@ -2,10 +2,7 @@ import type { GenerateCustomExpressionRequest } from "metabase-types/api";
 
 export type AiFormulaGeneratorAccess = "loading" | "available" | "unavailable";
 
-export type AiFormulaRequest = Omit<
-  GenerateCustomExpressionRequest,
-  "metabot_id"
->;
+export type AiFormulaRequest = GenerateCustomExpressionRequest;
 
 export type AiFormulaResult =
   | { status: "generated"; expression: string; name?: string }

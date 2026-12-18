@@ -864,6 +864,16 @@
            util
            util.config}}
 
+  custom-expressions
+  {:team "UX West"
+   :api  #{metabase.custom-expressions.api}
+   :uses #{analytics
+           analytics.interface
+           api
+           metabot
+           util}
+   :model-imports #{:model/Database}}
+
   dashboards
   {:team "UX West"
    :api  #{metabase.dashboards.autoplace

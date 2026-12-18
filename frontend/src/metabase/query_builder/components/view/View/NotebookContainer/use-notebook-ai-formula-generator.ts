@@ -1,11 +1,10 @@
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
+import { useGenerateCustomExpressionMutation } from "metabase/api";
 import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
-import { useGenerateCustomExpressionMutation } from "metabase/metabot/api";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
-import { getMetabotEntityId } from "metabase/metabot/state";
 import type {
   AiFormulaGenerator,
   AiFormulaGeneratorAccess,
@@ -25,10 +24,7 @@ export function useNotebookAiFormulaGenerator(): AiFormulaGenerator {
       request: AiFormulaRequest,
       signal: AbortSignal,
     ): Promise<AiFormulaResult> => {
-      const mutation = generateCustomExpression({
-        ...request,
-        metabot_id: getMetabotEntityId(),
-      });
+      const mutation = generateCustomExpression(request);
       if (signal.aborted) {
         mutation.abort();
       }
