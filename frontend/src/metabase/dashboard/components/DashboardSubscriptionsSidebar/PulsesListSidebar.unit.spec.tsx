@@ -121,7 +121,7 @@ describe("PulsesListSidebar", () => {
     await userEvent.click(screen.getByText("Emailed daily at 8:00 AM"));
 
     expect(editPulse).toHaveBeenCalledTimes(1);
-    expect(editPulse).toHaveBeenCalledWith(pulse, "email");
+    expect(editPulse).toHaveBeenCalledWith(pulse, pulse.handlers[0]);
   });
 
   it("does not open an edit form for a channel the form input leaves out", async () => {
