@@ -208,7 +208,7 @@
   ;; Note: :case-insensitive :agnostic causes ClassCastException in Macaw's replace-names
   ;; due to regex pattern handling. Omit it for now until Macaw is fixed.
   (macaw/replace-names sql-string replacements (merge (dissoc (macaw-options driver) :case-insensitive)
-                                                      (dissoc opts :unquoted-case :quoted-case))))
+                                                      (dissoc opts :name-case))))
 
 (defmethod sql-tools/transpile-sql-impl :macaw
   [_parser _sql _from-dialect _to-dialect]

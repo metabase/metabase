@@ -166,7 +166,7 @@
   {:name         "with unquoted names in lower case, an unquoted name is not the table whose name has capitals"
    :dialect      "postgres"
    :sql          "SELECT * FROM orders, Orders AS o, public.ORDERS AS p"
-   :replacements {:unquoted_case "lower"
+   :replacements {:name_case "lower"
                   :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
                            [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
    :expected     "SELECT * FROM orders, Orders AS o, public.ORDERS AS p"}
@@ -174,7 +174,7 @@
   {:name         "with unquoted names in lower case, a quoted name is the table whose name has capitals"
    :dialect      "postgres"
    :sql          "SELECT \"Orders\".v FROM \"Orders\", PUBLIC.\"Orders\" AS o"
-   :replacements {:unquoted_case "lower"
+   :replacements {:name_case "lower"
                   :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
                            [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
    :expected     "SELECT \"copy\".v FROM ws.\"copy\", ws.\"copy\" AS o"}
@@ -182,7 +182,7 @@
   {:name         "with unquoted names in lower case, an unquoted name in any case is the table in lower case"
    :dialect      "postgres"
    :sql          "SELECT ORDERS.v FROM Orders, Public.ORDERS AS o, \"Orders\" AS p"
-   :replacements {:unquoted_case "lower"
+   :replacements {:name_case "lower"
                   :tables [[{:schema "public" :table "orders"} {:schema "ws" :table "copy"}]
                            [{:schema "" :table "orders"} {:schema "ws" :table "copy"}]]}
    :expected     "SELECT copy.v FROM ws.copy, ws.copy AS o, \"Orders\" AS p"}
@@ -190,7 +190,7 @@
   {:name         "with unquoted names in lower case, two tables that differ only in case are told apart, and so are their qualifiers"
    :dialect      "postgres"
    :sql          "SELECT \"Orders\".v, orders.v FROM \"Orders\", ORDERS"
-   :replacements {:unquoted_case "lower"
+   :replacements {:name_case "lower"
                   :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
                            [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
    :expected     "SELECT \"copy\".v, orders.v FROM ws.\"copy\", ORDERS"}
@@ -198,14 +198,14 @@
   {:name         "with unquoted names in lower case, only ASCII letters change"
    :dialect      "postgres"
    :sql          "SELECT * FROM École AS e, ÉCOLE AS f, éCOLE AS g"
-   :replacements {:unquoted_case "lower"
+   :replacements {:name_case "lower"
                   :tables [[{:schema "" :table "École"} {:schema "ws" :table "copy"}]]}
    :expected     "SELECT * FROM ws.copy AS e, ws.copy AS f, éCOLE AS g"}
 
   {:name         "with unquoted names exact, a name is only the table of the same case"
    :dialect      "clickhouse"
    :sql          "SELECT Orders.v FROM Orders, orders, public.ORDERS AS o, Public.Orders AS p"
-   :replacements {:unquoted_case "exact"
+   :replacements {:name_case "exact"
                   :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
                            [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
    :expected     "SELECT \"copy\".v FROM ws.\"copy\" CROSS JOIN orders CROSS JOIN public.ORDERS AS o CROSS JOIN Public.Orders AS p"}
@@ -360,14 +360,14 @@
   {:name         "with quoted names in any case, a quoted name is the table in any case, and so is its qualifier"
    :dialect      "tsql"
    :sql          "SELECT [Orders].v FROM [Dbo].[Orders], dbo.ORDERS AS o, [DBO].orders AS p"
-   :replacements {:quoted_case "any"
+   :replacements {:name_case "insensitive"
                   :tables [[{:schema "dbo" :table "orders"} {:schema "ws" :table "dbo__orders"}]]}
    :expected     "SELECT [dbo__orders].v FROM [ws].[dbo__orders], ws.dbo__orders AS o, [ws].dbo__orders AS p"}
 
   {:name         "with quoted names in any case, a double-quoted name is the table in any case"
    :dialect      "redshift"
    :sql          "SELECT * FROM \"Public\".\"Orders\""
-   :replacements {:quoted_case "any"
+   :replacements {:name_case "insensitive"
                   :tables [[{:schema "public" :table "orders"} {:schema "ws" :table "public__orders"}]]}
    :expected     "SELECT * FROM \"ws\".\"public__orders\""}
 
@@ -380,7 +380,7 @@
   {:name         "with quoted names in any case, the key in the case of the name wins, and a name between two keys is left alone"
    :dialect      "tsql"
    :sql          "SELECT * FROM [dbo].[Orders], [dbo].[ORDERS] AS o"
-   :replacements {:quoted_case "any"
+   :replacements {:name_case "insensitive"
                   :tables [[{:schema "dbo" :table "Orders"} {:schema "ws" :table "one"}]
                            [{:schema "dbo" :table "orders"} {:schema "ws" :table "two"}]]}
    :expected     "SELECT * FROM [ws].[one], [dbo].[ORDERS] AS o"}]}

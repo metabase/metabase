@@ -52,8 +52,7 @@
   "Schema for replace-names options."
   [:map {:closed true}
    [:allow-unused? {:optional true} :boolean]
-   [:unquoted-case {:optional true} [:maybe [:enum :lower :exact]]]
-   [:quoted-case {:optional true} [:maybe [:enum :any]]]])
+   [:name-case {:optional true} [:maybe [:enum :lower :exact :insensitive]]]])
 
 (mr/def ::simple-query-result
   "Schema for simple-query? return value."
@@ -139,13 +138,13 @@
 
    `opts` is an optional map with:
    - :allow-unused? - if true, don't error when a replacement isn't used
-   - :unquoted-case - how the database reads an unquoted table name: `:lower` when it folds the name to lower case,
-     `:exact` when it takes the name as written. The keys of `:tables` are then the names that the database stores, and
-     each matches only the references that name it. Without this option, an unquoted name matches a key in any case.
-     The Macaw backend ignores it.
-   - :quoted-case - `:any` for a database that may ignore case in a quoted table name: a quoted name then matches a key
-     in any case too. Without this option, a quoted name matches only a key written as it is. The Macaw backend
-     ignores it.
+   - :name-case - how the database reads a table name. The Macaw backend ignores it.
+     - `:lower` - it folds an unquoted name to lower case and takes a quoted one as written, as Postgres does.
+     - `:exact` - it takes every name as written.
+     With either, the keys of `:tables` are the names that the database stores, and each matches only the references
+     that name it.
+     - `:insensitive` - it may ignore case in every name: a name, quoted or not, matches a key in any case.
+     Without this option, an unquoted name matches a key in any case, and a quoted one only a key written as it is.
 
    Returns the modified SQL string.
 

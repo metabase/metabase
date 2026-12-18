@@ -660,11 +660,11 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
             - tables: list of [[{schema?, table}, new_name], ...]. A key without a schema matches the table in any
               schema, and a key with the schema "" only a reference written without one.
             - columns: list of [[{schema?, table?, column}, new_name], ...]
-            - unquoted_case: "lower" or "exact", how the database reads an unquoted table name (see `_stored_name`).
-              The keys of `tables` are then stored names, and match only the references that name them. Without it, an
-              unquoted name matches a key in any case.
-            - quoted_case: "any", for a database that may ignore case in a quoted table name: a quoted name then
-              matches a key in any case too. Without it, a quoted name matches only a key written as it is.
+            - name_case: how the database reads a table name. "lower" when it folds an unquoted name to lower case
+              and takes a quoted one as written, "exact" when it takes every name as written: the keys of `tables`
+              are then stored names, and match only the references that name them (see `_stored_name`).
+              "insensitive" when it may ignore case in every name: a name, quoted or not, matches a key in any case.
+              Without it, an unquoted name matches a key in any case, and a quoted one only a key written as it is.
         dialect: SQL dialect string
 
     Returns:
@@ -680,8 +680,9 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     replacements = json.loads(replacements_json)
     schemas = replacements.get("schemas") or {}
     table_map = _table_map(replacements)
-    unquoted_case = replacements.get("unquoted_case")
-    quoted_any_case = replacements.get("quoted_case") == "any"
+    name_case = replacements.get("name_case")
+    unquoted_case = name_case if name_case in ("lower", "exact") else None
+    case_insensitive = name_case == "insensitive"
     # Columns: (schema, table, column) -> new name. `table` is None for a key that matches any table.
     column_map = {(key.get("schema"), key.get("table"), key["column"]): new_name
                   for key, new_name in replacements.get("columns") or []}
@@ -701,7 +702,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
 
         def exact_parts(node, table_arg):
             """Which parts of a table reference match a key only as written."""
-            return (False, False, False) if quoted_any_case else _quoted_parts(node, table_arg)
+            return (False, False, False) if case_insensitive else _quoted_parts(node, table_arg)
 
         def expose(node, name, replacement):
             names = exposed.setdefault(id(node.find_ancestor(*_SCOPES)), {})

@@ -412,21 +412,21 @@
     {:schemas {old new}
      :tables  [[{:db? :schema? :table} new-name-or-parts] ...]
      :columns [[{:schema? :table? :column} new-name] ...]
-     :unquoted_case \"lower\" or \"exact\", how the database reads an unquoted table name
-     :quoted_case   \"any\", for a database that may ignore case in a quoted table name}
+     :name_case \"lower\", \"exact\" or \"insensitive\", how the database reads a table name}
 
-  with string keys, as `sql_tools.py` reads them. With an `:unquoted_case`, the keys of `:tables` are stored names, and
-  match only the references that name them (see [[stored-name]]). Without it, an unquoted name matches a key in any case.
-  With `:quoted_case` \"any\", a quoted name matches a key in any case too; without it, only a key written as it is.
+  with string keys, as `sql_tools.py` reads them. With `:name_case` \"lower\" (an unquoted name folded to lower case, a
+  quoted one as written) or \"exact\" (every name as written), the keys of `:tables` are stored names, and match only the
+  references that name them (see [[stored-name]]). With \"insensitive\", a name, quoted or not, matches a key in any
+  case. Without it, an unquoted name matches a key in any case, and a quoted one only a key written as it is.
   Replacement values become identifiers, and one that is not a single identifier is quoted whole (see
   [[set-identifier!]]). Callers still pass system-generated names: the GraalPy backend does not quote them.
   Port of `replace_names`."
   [dialect sql replacements]
-  (let [{:strs [schemas columns unquoted_case quoted_case]} replacements
+  (let [{:strs [schemas columns name_case]} replacements
         schemas  (or schemas {})
         context  {:schemas        schemas
-                  :unquoted-case  unquoted_case
-                  :exact-parts    (if (= quoted_case "any") (constantly [false false false]) quoted-parts)
+                  :unquoted-case  (#{"lower" "exact"} name_case)
+                  :exact-parts    (if (= name_case "insensitive") (constantly [false false false]) quoted-parts)
                   :folded-schemas (fold-keys (map (fn [[k v]] [[k] v]) schemas))
                   :table-map      (table-replacement-map replacements)
                   ;; (schema table column) -> new name, in the order the keys came: the first matching key wins
