@@ -268,10 +268,10 @@
     (testing "an entry with a null query is stored with a null query"
       (is (= [{:engine_version 2 :query nil}]
              (:matching_queries (stored-queries! "SC-VQ-003" [{"engine_version" 2 "query" nil}])))))
-    (testing "without matching_queries, or with none in it, only matching_query is stored"
+    (testing "without matching_queries, or with none in it, matching_queries is stored as no entries, never NULL"
       (doseq [[advisory-id entries] [["SC-VQ-004" ::absent] ["SC-VQ-005" nil] ["SC-VQ-006" []]]]
         (testing (pr-str entries)
-          (is (= {:matching_query legacy-query :matching_queries nil}
+          (is (= {:matching_query legacy-query :matching_queries []}
                  (into {} (stored-queries! advisory-id entries)))))))))
 
 (deftest fetch-rejects-invalid-supported-matching-query-test
@@ -339,9 +339,80 @@
               (matching/evaluate-advisory! (t2/select-one :model/SecurityAdvisory :advisory_id "SC-VQ-UPGRADE"))
               (is (= :active (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id "SC-VQ-UPGRADE"))))))))))
 
+(defn- sync-recording-since!
+  "Run `fetch/sync-advisories!` against a store that serves `full-advisories` to a request without `since` and none to
+  one with it, and return the `since` the request sent, or `::none`."
+  [full-advisories]
+  (let [since (atom ::none)]
+    (with-redefs [http/get                                                    (fn [_url {:keys [query-params]}]
+                                                                                (reset! since (get query-params :since ::none))
+                                                                                (fake-store-response
+                                                                                 (if (= ::none @since) full-advisories [])))
+                  premium-features/premium-embedding-token                    (constantly "fake-token")
+                  premium-features/site-uuid-for-premium-features-token-checks (constantly "fake-uuid")]
+      (fetch/sync-advisories!))
+    @since))
+
+(defn- pre-entries-advisory
+  "An advisory row as a build that does not store `matching_queries` left it: `matching_queries` NULL."
+  [advisory-id]
+  (make-advisory advisory-id
+                 :matching_query   legacy-query
+                 :matching_queries nil
+                 :match_status     "unknown"
+                 :updated_at       #t "2026-03-25T00:00:00Z"))
+
+(deftest fetch-everything-while-matching-queries-null-test
+  (mt/with-model-cleanup [:model/SecurityAdvisory]
+    (mt/with-temp [:model/SecurityAdvisory _ (pre-entries-advisory "SC-NULL-001")]
+      (testing "a row with matching_queries NULL makes the fetch leave out since"
+        (is (= ::none (sync-recording-since! [(make-json-advisory "SC-NULL-001"
+                                                                  "updated_at"       "2026-03-25T00:00:00Z"
+                                                                  "matching_queries" [(versioned-entry 2 query-v2)])]))))
+      (testing "the refetched advisory stores its entries"
+        (is (= [{:engine_version 2 :query query-v2}]
+               (t2/select-one-fn :matching_queries :model/SecurityAdvisory :advisory_id "SC-NULL-001"))))
+      (testing "the next fetch sends since again"
+        (is (= "2026-03-25T00:00:00Z" (sync-recording-since! [])))))))
+
+(deftest withdrawn-advisory-does-not-keep-forcing-full-fetch-test
+  (testing "a NULL row the store no longer returns is set to no entries after the full fetch"
+    (mt/with-model-cleanup [:model/SecurityAdvisory]
+      (mt/with-temp [:model/SecurityAdvisory _ (pre-entries-advisory "SC-NULL-WITHDRAWN")]
+        (is (= ::none (sync-recording-since! [])))
+        (is (= [] (t2/select-one-fn :matching_queries :model/SecurityAdvisory :advisory_id "SC-NULL-WITHDRAWN")))
+        (is (= "2026-03-25T00:00:00Z" (sync-recording-since! [])))))))
+
+(deftest failed-full-fetch-keeps-null-rows-test
+  (testing "a full fetch that fails leaves NULL rows NULL, so the next sync fetches everything again"
+    (mt/with-model-cleanup [:model/SecurityAdvisory]
+      (mt/with-temp [:model/SecurityAdvisory _ (pre-entries-advisory "SC-NULL-FAIL")]
+        (with-redefs [http/get                                                    (constantly {:status 502 :body "Bad Gateway"})
+                      premium-features/premium-embedding-token                    (constantly "fake-token")
+                      premium-features/site-uuid-for-premium-features-token-checks (constantly "fake-uuid")]
+          (is (thrown? Exception (fetch/sync-advisories!))))
+        (is (nil? (t2/select-one-fn :matching_queries :model/SecurityAdvisory :advisory_id "SC-NULL-FAIL")))))))
+
+(deftest upgrade-from-build-without-entries-test
+  (testing "an advisory fetched by a build that dropped matching_queries is fetched again and runs its v2 entry"
+    (mt/with-model-cleanup [:model/SecurityAdvisory]
+      (mt/with-temporary-raw-setting-values [sc-fetch-boolean-setting nil]
+        (mt/with-temp-env-var-value! [mb-sc-fetch-boolean-setting "true"]
+          (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
+            (mt/with-temp [:model/SecurityAdvisory {id :id} (pre-entries-advisory "SC-NULL-UPGRADE")]
+              (testing "control: before the sync the legacy query runs, and misses the env var"
+                (matching/evaluate-advisory! (t2/select-one :model/SecurityAdvisory :id id))
+                (is (= :not_affected (t2/select-one-fn :match_status :model/SecurityAdvisory :id id))))
+              (sync-recording-since! [(make-json-advisory "SC-NULL-UPGRADE"
+                                                          "updated_at"       "2026-03-25T00:00:00Z"
+                                                          "matching_query"   (update-vals legacy-query pr-str)
+                                                          "matching_queries" [(versioned-entry 2 query-v2)])])
+              (matching/evaluate-advisory! (t2/select-one :model/SecurityAdvisory :id id))
+              (is (= :active (t2/select-one-fn :match_status :model/SecurityAdvisory :id id))))))))))
+
 (deftest sync-advisories-handles-fetch-error-test
   (testing "network error is rethrown so the sync is reported as failed"
-    (mt/with-dynamic-fn-redefs [fetch/fetch-advisories-from-store (fn [] (throw (Exception. "connection refused")))]
+    (mt/with-dynamic-fn-redefs [fetch/fetch-advisories-from-store (fn [_since] (throw (Exception. "connection refused")))]
       (is (thrown-with-msg? Exception #"connection refused"
                             (fetch/sync-advisories!))))))
 

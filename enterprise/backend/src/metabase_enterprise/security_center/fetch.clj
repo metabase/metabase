@@ -73,16 +73,16 @@
           t/format))
 
 (defn- parse-matching-queries
-  "The advisory's `matching_queries` entries, with the query of each entry this instance can run read and checked as
-  `matching_query` is. The queries of newer engine versions are kept as their EDN strings, unchecked."
+  "The advisory's `matching_queries` entries, `[]` when it has none, with the query of each entry this instance can
+  run read and checked as `matching_query` is. The queries of newer engine versions are kept as their EDN strings,
+  unchecked."
   [matching-queries]
-  (some->> matching-queries
-           (mapv (fn [{:keys [engine_version query] :as entry}]
-                   (if (<= engine_version matching/engine-version)
-                     (assoc entry :query (matching/parse-matching-query
-                                          (mu/validate-throw [:maybe ::matching-query] query)))
-                     entry)))
-           not-empty))
+  (mapv (fn [{:keys [engine_version query] :as entry}]
+          (if (<= engine_version matching/engine-version)
+            (assoc entry :query (matching/parse-matching-query
+                                 (mu/validate-throw [:maybe ::matching-query] query)))
+            entry))
+        matching-queries))
 
 (defn- parse-advisory
   "Parse matching query EDN strings, convert temporal strings, and rename :id to :advisory_id."
@@ -103,12 +103,11 @@
 (mu/defn ^:private fetch-advisories-from-store :- [:maybe [:sequential [:map]]]
   "GET advisories from the MetaStore. Returns a seq of advisory maps, or nil when there is no token.
    Throws when the MetaStore responds with a non-2xx status.
-   Sends the latest `updated_at` as a `since` cursor so only changed advisories are returned."
-  []
+   Sends `since`, when given, as a cursor so only advisories changed after it are returned."
+  [since :- [:maybe :string]]
   (when-let [token (premium-features/premium-embedding-token)]
     (let [site-uuid    (premium-features/site-uuid-for-premium-features-token-checks)
           url          (advisories-url token hm-url)
-          since        (latest-updated-at)
           query-params (cond-> {:site-uuid  site-uuid
                                 :mb-version (:tag config/mb-version-info)}
                          since (assoc :since (str since)))
@@ -126,9 +125,11 @@
 
 (defn sync-advisories!
   "Fetch advisories from the MetaStore and upsert into the appdb.
-   Throws if the fetch fails or any advisory fails to upsert."
+   Throws if the fetch fails or any advisory fails to upsert. While some row has `matching_queries` NULL (stored by a
+   build that dropped the entries), fetches every advisory, then sets the rows still NULL to no entries."
   []
-  (let [advisories (fetch-advisories-from-store)]
+  (let [full?      (security-center.db/any-advisory-without-matching-queries?)
+        advisories (fetch-advisories-from-store (when-not full? (latest-updated-at)))]
     (if (seq advisories)
       (let [total    (count advisories)
             failures (reduce (fn [n advisory]
@@ -145,4 +146,6 @@
         (when (pos? failures)
           (throw (ex-info (format "Failed to upsert %d/%d advisories" failures total)
                           {:failures failures :total total}))))
-      (log/info "No new advisories from MetaStore"))))
+      (log/info "No new advisories from MetaStore"))
+    (when (and full? (some? advisories))
+      (security-advisory/clear-null-matching-queries!))))

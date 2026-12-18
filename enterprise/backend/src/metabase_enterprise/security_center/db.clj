@@ -27,6 +27,11 @@
   (:updated_at (t2/query-one {:select [[[:max :updated_at] :updated_at]]
                               :from   [(t2/table-name :model/SecurityAdvisory)]})))
 
+(mu/defn any-advisory-without-matching-queries?
+  "Whether some SecurityAdvisory has `matching_queries` NULL, which no fetch by a build that stores the entries left."
+  []
+  (t2/exists? :model/SecurityAdvisory :matching_queries nil))
+
 (mu/defn advisories-newest-first
   "Every SecurityAdvisory, newest first."
   []
@@ -99,6 +104,11 @@
                            (if existing
                              advisory
                              (assoc advisory :match_status :unknown)))))
+
+(mu/defn clear-null-matching-queries!
+  "Set `matching_queries` to no entries on every SecurityAdvisory where it is NULL, returning the number updated."
+  []
+  (t2/update! :model/SecurityAdvisory :matching_queries nil {:matching_queries []}))
 
 (mu/defn user-summaries-by-id
   "A map of ID to the ID, names, and email of the Users with `user-ids`."
