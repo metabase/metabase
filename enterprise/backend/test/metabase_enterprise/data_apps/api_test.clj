@@ -6,6 +6,7 @@
    [metabase-enterprise.data-apps.config :as data-app.config]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
@@ -561,3 +562,73 @@
             (is (= "BUNDLE" (client/client :get 200 "ee/apps/birds/bundle" request-options)))
             (mt/user-http-request :crowberto :delete 204 (str "api-key/" key-id))
             (client/client :get 401 "ee/apps/birds/bundle" request-options)))))))
+
+(deftest generate-http-service-result-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-temp [:model/HttpService _ (assoc http-actions.tu/crm-service
+                                               :name      "CRM with results"
+                                               :entity_id "resultservicehttpact1"
+                                               :response  {:result {:deal_id "string"}})]
+      (let [contents (fn [http-action]
+                       (mt/user-http-request :crowberto :post 200 "ee/apps/generate/actions"
+                                             {:actions [{:name        "getDeal"
+                                                         :entity_id   "getDealAction00000001"
+                                                         :type        "http_action"
+                                                         :http_action (merge {:service "resultservicehttpact1"
+                                                                              :request {:method "GET"
+                                                                                        :path   "/deals"}}
+                                                                             http-action)}]}))]
+        (testing "an action without a result of its own is declared with its service's, which it returns"
+          (is (str/includes? (contents {}) "  result: { \"deal_id\": \"string\" },\n")))
+        (testing "an action's own result replaces its service's"
+          (let [declared (contents {:response {:result {:stage "string"}}})]
+            (is (str/includes? declared "\"stage\": \"string\""))
+            (is (not (str/includes? declared "deal_id")))))))))
+
+(deftest generate-http-actions-test
+  (mt/with-premium-features #{:data-apps}
+    (let [header      (str "// Generated from the app's action files by `mb data-app generate-actions <slug>`. "
+                           "Do not edit: change those files and run the command again.\n")
+          http-action {:name        "requestDiscount"
+                       :entity_id   "2cfpNUk0Pb5sItOz4jVAg"
+                       :type        "http_action"
+                       :http_action {:service    "crmservicehttpaction1"
+                                     :parameters [{:slug "deal_id" :type "integer" :required true}
+                                                  {:slug "priority" :type "enum" :values ["low" "high"]
+                                                   :default "low" :required true}
+                                                  {:slug "source" :type "string" :hidden true :default "metabase"}
+                                                  {:slug "due" :type "date"}]
+                                     :request    {:method "POST" :path "/deals/{{params.deal_id}}"}
+                                     :response   {:result {:request_id "string"
+                                                           :state      {:type "enum" :values ["approved" "pending"]
+                                                                        :path "status"}}}}}
+          generate    (fn [status actions]
+                        (mt/user-http-request :crowberto :post status "ee/apps/generate/actions" {:actions actions}))]
+      (testing "an HTTP action is declared with its entity ID and the types of its parameters and result, but its hidden
+               parameters, and nothing of its request"
+        (is (= (str header
+                    "import { defineHttpAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                    "\n"
+                    "export const requestDiscount = defineHttpAction({\n"
+                    "  entityId: \"2cfpNUk0Pb5sItOz4jVAg\",\n"
+                    "  parameters: {\n"
+                    "    \"deal_id\": { type: \"integer\", required: true },\n"
+                    "    \"priority\": { type: \"enum\", values: [\"low\",\"high\"] },\n"
+                    "    \"due\": { type: \"date\" },\n"
+                    "  },\n"
+                    "  result: {\n"
+                    "    \"request_id\": \"string\",\n"
+                    "    \"state\": { type: \"enum\", values: [\"approved\",\"pending\"] },\n"
+                    "  },\n"
+                    "});\n")
+               (generate 200 [http-action]))))
+      (testing "next to an implicit action, the file imports both definitions, in the order of the actions"
+        (let [contents (generate 200 [http-action {:name      "createCategory"
+                                                   :entity_id "createCategoryAction0"
+                                                   :kind      "row/create"
+                                                   :table_id  (mt/id :categories)}])]
+          (is (str/includes? contents "import { defineAction, defineHttpAction } from"))
+          (is (< (str/index-of contents "export const requestDiscount")
+                 (str/index-of contents "export const createCategory")))))
+      (testing "an HTTP action without its definition is refused"
+        (generate 400 [(dissoc http-action :http_action)])))))
