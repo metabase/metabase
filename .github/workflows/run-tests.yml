@@ -151,6 +151,20 @@ jobs:
     uses: ./.github/workflows/static-viz.yml
     with:
       runner: ${{ fromJSON(needs.runners.outputs.map)['static-viz - build'] }}
+      # Activation requires separate approval. Keep the triggering event's labels and base.
+      backend-selection-base: &backend-selection-base >-
+        ${{ false && github.event_name == 'pull_request' && github.run_attempt == '1'
+        && needs.gate.outputs.verdict == 'defer' && !github.event.inputs.tests
+        && contains(github.event.pull_request.labels.*.name, 'ci:backend-test-selection')
+        && !contains(github.event.pull_request.labels.*.name, 'ci:app-db-weighted')
+        && ((github.event.pull_request.stack != null
+        && github.event.pull_request.stack.base.ref != github.event.pull_request.base.ref
+        && github.event.pull_request.stack.base.ref == 'master'
+        && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+        && needs.gate.outputs.diff-base)
+        || ((github.event.pull_request.stack == null
+        || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref)
+        && github.event.pull_request.base.ref == 'master' && github.event.pull_request.base.sha)) || '' }}
 
   # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
   # one keeps the suite out, so its required check stays pending instead of failing on a missing artifact.
@@ -165,6 +179,36 @@ jobs:
     uses: ./.github/workflows/backend.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      backend-selection-base: *backend-selection-base
+      backend-selection-id: ${{ needs.static-viz.outputs.backend-selection-id }}
+      backend-selection-digest: ${{ needs.static-viz.outputs.backend-selection-digest }}
+      backend-shadow-base: &backend-shadow-base >-
+        ${{ github.event_name == 'pull_request' && github.run_attempt == '1'
+        && needs.gate.outputs.verdict == 'defer' && !github.event.inputs.tests
+        && !contains(github.event.pull_request.labels.*.name, 'ci:app-db-weighted')
+        && ((github.event.pull_request.stack != null
+        && github.event.pull_request.stack.base.ref != github.event.pull_request.base.ref
+        && github.event.pull_request.stack.base.ref == 'master'
+        && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+        && needs.gate.outputs.diff-base)
+        || ((github.event.pull_request.stack == null
+        || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref)
+        && github.event.pull_request.base.ref == 'master' && github.event.pull_request.base.sha)) || '' }}
+      backend-shadow-capture: &backend-shadow-capture >-
+        ${{ github.event_name == 'pull_request' && github.run_attempt == '1'
+        && needs.gate.outputs.verdict == 'defer' && !github.event.inputs.tests
+        && !contains(github.event.pull_request.labels.*.name, 'ci:app-db-weighted')
+        && (((github.event.pull_request.stack != null
+        && github.event.pull_request.stack.base.ref != github.event.pull_request.base.ref
+        && github.event.pull_request.stack.base.ref == 'master'
+        && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+        && needs.gate.outputs.diff-base != '')
+        || ((github.event.pull_request.stack == null
+        || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref)
+        && github.event.pull_request.base.ref == 'master' && github.event.pull_request.base.sha != ''))
+        && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar')
+        && !contains(fromJSON(needs.gate.outputs.matched), 'e2e_all')
+        && !contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package')) }}
     secrets: inherit
 
   # These suites gate themselves; the only thing decided here is whether to call them at all.
@@ -188,6 +232,11 @@ jobs:
     uses: ./.github/workflows/app-db.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      backend-selection-base: *backend-selection-base
+      backend-selection-id: ${{ needs.static-viz.outputs.backend-selection-id }}
+      backend-selection-digest: ${{ needs.static-viz.outputs.backend-selection-digest }}
+      backend-shadow-base: *backend-shadow-base
+      backend-shadow-capture: *backend-shadow-capture
     secrets: inherit
 
   driver-tests:
@@ -279,3 +328,123 @@ jobs:
     with:
       runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
+
+  # Shadow mode observes full test runs without blocking static-viz, backend-tests, or app-db-tests.
+  backend-shadow-plan:
+    needs: [gate, runners]
+    if: &backend-shadow-job-if >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && github.run_attempt == '1'
+      && needs.gate.outputs.verdict == 'defer' && !github.event.inputs.tests
+      && !contains(github.event.pull_request.labels.*.name, 'ci:app-db-weighted')
+      && (((github.event.pull_request.stack != null
+      && github.event.pull_request.stack.base.ref != github.event.pull_request.base.ref
+      && github.event.pull_request.stack.base.ref == 'master'
+      && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+      && needs.gate.outputs.diff-base != '')
+      || ((github.event.pull_request.stack == null
+      || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref)
+      && github.event.pull_request.base.ref == 'master' && github.event.pull_request.base.sha != ''))
+      && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar')
+      && !contains(fromJSON(needs.gate.outputs.matched), 'e2e_all')
+      && !contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package')) }}
+    permissions:
+      contents: read
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - backend-shadow-plan'] }}
+    timeout-minutes: 5
+    continue-on-error: true
+    outputs:
+      plan-status: ${{ steps.produce.outputs.status || '' }}
+      plan-digest: ${{ steps.upload-shadow-plan.outcome == 'success' && steps.produce.outputs.digest || '' }}
+      plan-artifact-id: ${{ steps.upload-shadow-plan.outcome == 'success' && steps.upload-shadow-plan.outputs.artifact-id || '' }}
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prefilter shadow candidate
+        id: prefilter
+        continue-on-error: true
+        run: bash .github/scripts/backend-test-shadow.sh prefilter
+        env:
+          BACKEND_SHADOW_BASE: *backend-shadow-base
+      - name: Prepare back-end environment
+        if: ${{ !cancelled() && steps.prefilter.outputs.needs_clojure == 'true' }}
+        uses: ./.github/actions/prepare-backend
+      - name: Produce verified shadow plan
+        id: produce
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: bash .github/scripts/backend-test-shadow.sh produce
+        env:
+          BACKEND_SHADOW_BASE: *backend-shadow-base
+          PREFILTER_STATUS: ${{ steps.prefilter.outputs.status }}
+          PREFILTER_NEEDS_CLOJURE: ${{ steps.prefilter.outputs.needs_clojure }}
+          PREFILTER_ERROR_REASON: ${{ steps.prefilter.outputs.error_reason }}
+          PREFILTER_REJECTED_SAMPLE: ${{ steps.prefilter.outputs.rejected_sample }}
+          PREFILTER_FETCH_MS: ${{ steps.prefilter.outputs.fetch_ms }}
+          PREFILTER_DIFF_MS: ${{ steps.prefilter.outputs.diff_ms }}
+          PREFILTER_STARTED_MS: ${{ steps.prefilter.outputs.started_ms }}
+          PREFILTER_DONE_MS: ${{ steps.prefilter.outputs.done_ms }}
+      - name: Upload shadow plan evidence
+        id: upload-shadow-plan
+        if: ${{ !cancelled() && steps.produce.outputs.dir != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-shadow-plan-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ steps.produce.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 30
+
+  backend-shadow-reconcile:
+    needs: [gate, backend-shadow-plan, backend-tests, app-db-tests]
+    if: *backend-shadow-job-if
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/scripts
+            package.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          token: ${{ github.token }}
+      - name: Download shadow evidence artifacts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v8
+        with:
+          pattern: backend-shadow-*-${{ github.run_id }}-attempt-${{ github.run_attempt }}*
+          path: ${{ runner.temp }}/shadow-artifacts
+      - name: Reconcile shadow evidence
+        id: reconcile
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bun .github/scripts/backend-test-shadow-reconcile.ts --mode run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKEND_SHADOW_BASE: *backend-shadow-base
+          BACKEND_SHADOW_PLAN_STATUS: ${{ needs.backend-shadow-plan.outputs.plan-status }}
+          BACKEND_SHADOW_PLAN_DIGEST: ${{ needs.backend-shadow-plan.outputs.plan-digest }}
+          APP_DB_SNAPSHOT_DRIFT: ${{ needs.app-db-tests.outputs.snapshot-drift }}
+          BACKEND_TESTS_RESULT: ${{ needs.backend-tests.result }}
+          APP_DB_TESTS_RESULT: ${{ needs.app-db-tests.result }}
+          BACKEND_SHADOW_ARTIFACTS_DIR: ${{ runner.temp }}/shadow-artifacts
+          BACKEND_SHADOW_RECONCILE_OUT_DIR: ${{ runner.temp }}/shadow-reconcile
+      - name: Upload shadow reconciliation report
+        if: ${{ !cancelled() && steps.reconcile.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-shadow-reconcile-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shadow-reconcile
+          if-no-files-found: ignore
+          retention-days: 30
