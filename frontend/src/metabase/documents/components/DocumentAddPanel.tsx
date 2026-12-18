@@ -30,7 +30,7 @@ import { CreateNativeQuestionModal } from "./editor-extensions/CardEmbed/modals/
 import { CreateStructuredQuestionModal } from "./editor-extensions/CardEmbed/modals/CreateStructuredQuestionModal";
 
 /**
- * PROTOTYPE (Version D): the dashboard's "Add" panel, in a document ("Add chart"). A click adds a
+ * PROTOTYPE: the dashboard's "Add" panel, in a document ("Add chart"). A click adds a
  * chart to the document, and the panel stays open to add more. A question is
  * embedded as it is saved; a metric, a measure, or one part of a question, becomes a new question
  * that saving the document saves.

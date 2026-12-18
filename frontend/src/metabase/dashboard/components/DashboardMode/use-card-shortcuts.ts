@@ -1,6 +1,5 @@
 import { useWindowEvent } from "@mantine/hooks";
 
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 
 import { duplicateCard, removeCardFromDashboard } from "../../actions";
@@ -54,7 +53,7 @@ const usesSpaceKey = (target: EventTarget | null) => {
 };
 
 /**
- * PROTOTYPE (Version B): keys for the selected card while a dashboard is edited. The selected
+ * PROTOTYPE: keys for the selected card while a dashboard is edited. The selected
  * card is the one the "Card" side panel is open on. Backspace or Delete removes it, as its
  * "Delete" button does. Cmd/Ctrl+D makes a copy of it, as its "Duplicate" button does.
  * Cmd/Ctrl+Z undoes a change to the dashboard, and Cmd/Ctrl+Shift+Z redoes it.
@@ -63,12 +62,11 @@ const usesSpaceKey = (target: EventTarget | null) => {
 export function useCardShortcuts() {
   const dispatch = useDispatch();
   const { isEditing, sidebar } = useDashboardContext();
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   const dashcards = useSelector(getDashcards);
 
   const selectedId =
     sidebar.name === SIDEBAR_NAME.cardQuery ? sidebar.props.dashcardId : null;
-  const isEnabled = isEditing && version !== "a";
+  const isEnabled = isEditing;
   const mode = useDashboardMode();
 
   useWindowEvent("keydown", (event) => {

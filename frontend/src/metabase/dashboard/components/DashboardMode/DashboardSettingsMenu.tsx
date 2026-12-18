@@ -40,7 +40,7 @@ import S from "./DashboardSettingsMenu.module.css";
 import { useFullWidth } from "./use-full-width";
 
 /**
- * PROTOTYPE (Version D): the "…" menu at the right end of the toolbar of a dashboard that is
+ * PROTOTYPE: the "…" menu at the right end of the toolbar of a dashboard that is
  * being edited, with the dashboard's settings. Like every other edit, they are applied by "Save"
  * and dropped by "Cancel". Only clearing the cache happens right away, once it is confirmed.
  * Figma: "Replace the visualizer", nodes 257:3103 and 257:4046.

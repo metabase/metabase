@@ -22,7 +22,7 @@ import { getNotebookQueries } from "./notebook-queries";
 import { isNativeDatasetQuery } from "./summarized-query";
 
 /**
- * PROTOTYPE (Version D): the card's panel in its "advanced mode": the notebook, in place of the
+ * PROTOTYPE: the card's panel in its "advanced mode": the notebook, in place of the
  * series and groupings of the "simple mode". "Edit in Notebook" in the "…" menu switches a card
  * to it, for good. A card whose series come from several tables has several queries, so it also
  * has a select to pick the one to edit.

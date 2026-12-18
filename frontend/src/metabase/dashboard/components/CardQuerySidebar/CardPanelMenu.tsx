@@ -21,10 +21,10 @@ import { canEditQuestion } from "../DashCard/DashCardMenu/utils";
 import S from "./CardQuerySidebar.module.css";
 
 /**
- * PROTOTYPE (Version C): the "…" menu in the top bar of the card's panel, with the card's
- * actions: "Duplicate", "Add click behavior", "Add a filter" and "Delete". They follow the rules
- * of the same actions in the toolbar that a card shows on hover. In Version D, "Edit in Notebook"
- * comes first, while the card is in "simple mode".
+ * PROTOTYPE: the "…" menu in the top bar of the card's panel, with the card's actions:
+ * "Duplicate", "Add click behavior", "Add a filter" and "Delete". They follow the rules of the
+ * same actions in the toolbar that a card shows on hover. "Edit in Notebook" comes first, while
+ * the card is in "simple mode".
  */
 export function CardPanelMenu({
   dashcard,

@@ -21,7 +21,6 @@ import { ContentViewportContext } from "metabase/common/context/ContentViewportC
 import DashboardS from "metabase/css/dashboard.module.css";
 import { getVisibleCardIds } from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { connect } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { addUndo } from "metabase/redux/undo";
@@ -179,8 +178,6 @@ type DashboardGridInnerProps = DashboardGridForwardedRefProps &
   DashboardGridContext & {
     /** PROTOTYPE: draws dots behind the cards, not the grid's cells */
     hasDotBackground: boolean;
-    /** PROTOTYPE: dragging a card with Alt (Option) held drops a copy of it */
-    canCopyByDragging: boolean;
   };
 
 class DashboardGridInner extends Component<
@@ -501,7 +498,7 @@ class DashboardGridInner extends Component<
     // a drag that never stopped leaves nothing behind
     this.copyDrag?.ghost?.remove();
     this.copyDrag = null;
-    if (!this.props.canCopyByDragging || dashcard == null) {
+    if (dashcard == null) {
       return;
     }
     this.copyDrag = { id: dashcard.id, element, ghost: null, isCopy: false };
@@ -860,7 +857,6 @@ const DashboardGrid = forwardRef<
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
   } = useDashboardContext();
-  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
 
   if (!dashboard) {
     return null;
@@ -891,7 +887,6 @@ const DashboardGrid = forwardRef<
       {...restProps}
       forwardedRef={ref}
       hasDotBackground
-      canCopyByDragging={prototypeVersion !== "a"}
     />
   );
 });

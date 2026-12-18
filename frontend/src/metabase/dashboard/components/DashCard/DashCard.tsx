@@ -27,11 +27,6 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import {
-  PROTOTYPE_VERSION,
-  isVersionCOrLater,
-  usePrototypeSetting,
-} from "metabase/prototype";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
@@ -74,13 +69,8 @@ import { CardStyleBar, editCardQuery, isAdhocCard } from "../CardQuerySidebar";
 import { useDashboardMode } from "../DashboardMode";
 import { useDashCardQuestionDrop } from "../QuestionDrag/DashCardDropTarget";
 import { DropConfirmation } from "../QuestionDrag/DropConfirmation";
-import { useIsConfirmingDrop } from "../QuestionDrag/PendingDrop";
 
 import S from "./DashCard.module.css";
-import {
-  CardContextMenu,
-  type ContextMenuPosition,
-} from "./DashCardActionsPanel/CardContextMenu";
 import { DashCardActionsPanel } from "./DashCardActionsPanel/DashCardActionsPanel";
 import { DashCardVisualization } from "./DashCardVisualization";
 import type {
@@ -88,24 +78,6 @@ import type {
   DashCardOnChangeCardAndRunHandler,
 } from "./types";
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
-
-/**
- * PROTOTYPE: whether a right-click on a card opens its menu, in "Build". Versions A, C and D have
- * the card's toolbar on hover instead.
- */
-function hasCardContextMenu({
-  prototypeVersion,
-  isEditingDashboardLayout,
-  showsStyleBar,
-}: {
-  prototypeVersion: string;
-  isEditingDashboardLayout: boolean;
-  showsStyleBar: boolean;
-}) {
-  const hasHoverToolbar =
-    prototypeVersion === "a" || isVersionCOrLater(prototypeVersion);
-  return isEditingDashboardLayout && !showsStyleBar && !hasHoverToolbar;
-}
 
 function canEditQuery(query: Lib.Query) {
   const { isNative, isEditable } = Lib.queryDisplayInfo(query);
@@ -435,7 +407,6 @@ function DashCardInner({
   // on its query. Not for SQL questions or models. A card that the visualizer
   // combined opens too: the panel reads its questions as its series.
   const mode = useDashboardMode();
-  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const canBuildQuery =
     isEditing &&
     // a filter's columns are being linked to the cards
@@ -446,10 +417,9 @@ function DashCardInner({
     (isAdhocCard(dashcard.card) ||
       question.type() === "question" ||
       question.type() === "metric") &&
-    // Version B and later edit a SQL card's SQL in the panel
+    // a SQL card's SQL is edited in the panel too
     (canEditQuery(question.query()) ||
-      (prototypeVersion !== "a" &&
-        Lib.queryDisplayInfo(question.query()).isNative));
+      Lib.queryDisplayInfo(question.query()).isNative);
   // In "Style", a card shows its essential style choices on hover, in place
   // of the card's own buttons, which belong to "Build"
   const showsStyleBar =
@@ -459,8 +429,6 @@ function DashCardInner({
     !isVisualizerDashboardCard(dashcard);
   const isBuildingQuery =
     sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
-  // PROTOTYPE ("Drop confirmation"): a card that waits for a drop's confirmation takes no other
-  const isConfirmingDrop = useIsConfirmingDrop(dashcard.id);
   // a question dragged from the "Add" side panel onto the card becomes one of
   // its series
   const {
@@ -471,43 +439,13 @@ function DashCardInner({
   } = useDashCardQuestionDrop({
     dashcardId: dashcard.id,
     isEnabled:
-      isEditingDashboardLayout &&
-      !isLoading &&
-      !hasError &&
-      canBuildQuery &&
-      !isConfirmingDrop,
+      isEditingDashboardLayout && !isLoading && !hasError && canBuildQuery,
     usedCardIds: getUsedCardIds(dashcard),
   });
   const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
 
-  // PROTOTYPE (Version B): in "Build", a card shows nothing on hover. What its toolbar had is in
-  // the menu that a right-click on the card opens.
-  const hasContextMenu = hasCardContextMenu({
-    prototypeVersion,
-    isEditingDashboardLayout,
-    showsStyleBar,
-  });
-  const [contextMenuPosition, setContextMenuPosition] =
-    useState<ContextMenuPosition | null>(null);
-  const handleContextMenu = (event: MouseEvent) => {
-    // not for a right-click in the menu itself, which is drawn outside the card
-    const cardElement = cardRootRef.current;
-    const isOnCard =
-      event.target instanceof Node &&
-      cardElement?.contains(event.target) === true;
-    if (hasContextMenu && cardElement != null && isOnCard) {
-      event.preventDefault();
-      const { left, top } = cardElement.getBoundingClientRect();
-      setContextMenuPosition({
-        x: event.clientX - left,
-        y: event.clientY - top,
-      });
-    }
-  };
-
-  // PROTOTYPE (Version B): with no toolbar on hover, a click on an embed or a link card starts
-  // editing it, as the pencil of its toolbar did. Its right-click menu has "Edit" too. When the
-  // focus goes elsewhere, the card shows its content again.
+  // PROTOTYPE: a click on an embed or a link card starts editing it, as the pencil of its toolbar
+  // does. When the focus goes elsewhere, the card shows its content again.
   const link = isVirtualDashCard(dashcard)
     ? dashcard.visualization_settings.link
     : undefined;
@@ -515,26 +453,21 @@ function DashCardInner({
   // the item that a link card pointed to before its text was edited
   const [linkEntityBeforeEdit, setLinkEntityBeforeEdit] =
     useState<typeof linkEntity>(undefined);
-  const editContent =
-    prototypeVersion === "a" || !isEditingDashboardLayout
-      ? null
-      : supportPreviewing && isPreviewingCard
-        ? () => setIsPreviewingCard(false)
-        : linkEntity != null && !isRestrictedLinkEntity(linkEntity)
-          ? () => {
-              setLinkEntityBeforeEdit(linkEntity);
-              onUpdateVisualizationSettings(dashcard.id, {
-                link: { url: linkEntity.name },
-              });
-            }
-          : null;
+  const editContent = !isEditingDashboardLayout
+    ? null
+    : supportPreviewing && isPreviewingCard
+      ? () => setIsPreviewingCard(false)
+      : linkEntity != null && !isRestrictedLinkEntity(linkEntity)
+        ? () => {
+            setLinkEntityBeforeEdit(linkEntity);
+            onUpdateVisualizationSettings(dashcard.id, {
+              link: { url: linkEntity.name },
+            });
+          }
+        : null;
   const clickToEdit = useClickToEdit(() => editContent?.());
 
-  const isEditingEmbed =
-    prototypeVersion !== "a" &&
-    isEditing &&
-    supportPreviewing &&
-    !isPreviewingCard;
+  const isEditingEmbed = isEditing && supportPreviewing && !isPreviewingCard;
   const isEditingLink = linkEntityBeforeEdit != null && linkEntity == null;
   const stopEditingContentRef = useRef(() => {});
   stopEditingContentRef.current = () => {
@@ -648,28 +581,11 @@ function DashCardInner({
           ref={rootRef}
           onMouseDown={clickToEdit.onMouseDown}
           onClick={handleBuilderClick}
-          onContextMenu={handleContextMenu}
         >
           {showsStyleBar && (
             <CardStyleBar dashcard={dashcard} cardRef={cardRootRef} />
           )}
-          {hasContextMenu && (
-            <CardContextMenu
-              position={contextMenuPosition}
-              series={series}
-              dashcard={dashcard}
-              question={question}
-              isLoading={isLoading}
-              isTrashedOnRemove={isTrashedOnRemove}
-              onClose={() => setContextMenuPosition(null)}
-              onDuplicate={handleDuplicateDashcard}
-              onRemove={onRemove}
-              onAddClickBehavior={handleShowClickBehaviorSidebar}
-              onAddParameter={handleAddParameter}
-              onEditContent={editContent ?? undefined}
-            />
-          )}
-          {isEditingDashboardLayout && !showsStyleBar && !hasContextMenu && (
+          {isEditingDashboardLayout && !showsStyleBar && (
             <DashCardActionsPanel
               className={S.DashCardActionsPanel}
               onMouseDown={preventDragging}

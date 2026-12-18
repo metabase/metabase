@@ -28,7 +28,7 @@
   flex-shrink: 0;
 }
 
-/* PROTOTYPE (Version D): the compact header. The anchor takes no room in the document: it only
+/* PROTOTYPE: the compact header. The anchor takes no room in the document: it only
    keeps the bar at the top of the scrolled area. */
 .compactHeaderAnchor {
   position: sticky;

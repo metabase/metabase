@@ -6,33 +6,22 @@ import {
 } from "@dnd-kit/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import {
-  NEW_CARD_SIZE,
-  PROTOTYPE_VERSION,
-  isVersionCOrLater,
-  usePrototypeSetting,
-} from "metabase/prototype";
+import { NEW_CARD_SIZE } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Box } from "metabase/ui";
 import { GRID_MARGINS, GRID_WIDTH } from "metabase/utils/dashboard_grid";
-import { getRegisteredDefaultSize } from "metabase/viz-core";
-import type { CardDisplayType } from "metabase-types/api";
 
 import {
   addDroppedCardSeries,
   addMeasureCard,
   addQuestionPartToDashboard,
-  applyCardDraft,
-  getDroppedCardSeriesDraft,
 } from "../CardQuerySidebar/actions";
-import { getGroupingChoices } from "../CardQuerySidebar/card-draft";
 
 import { canCombineWithDashCard } from "./DashCardDropTarget";
 import { usePendingDrop } from "./PendingDrop";
 import S from "./QuestionDrag.module.css";
 import {
   DASHBOARD_GRID_DROP_ID,
-  type DraggedItem,
   type DraggedQuestion,
   getDashCardDropData,
   getDraggedItem,
@@ -84,21 +73,6 @@ function getPackedCell(layout: GridBox[], newCard: GridBox): GridCell {
 }
 
 type CardSize = { width: number; height: number };
-
-// The default size in dashboard_grid comes from ClojureScript and has no type.
-const FALLBACK_CARD_SIZE: CardSize = { width: 4, height: 4 };
-
-const getCardSize = (display: CardDisplayType): CardSize =>
-  getRegisteredDefaultSize(display) ?? FALLBACK_CARD_SIZE;
-
-// A measure has no chart of its own: its card starts as a number. A part of a question starts
-// a chart.
-function getDroppedCardSize(item: DraggedItem) {
-  if (item.kind === "question") {
-    return getCardSize(item.display);
-  }
-  return getCardSize(item.kind === "measure" ? "scalar" : "bar");
-}
 
 type Point = { x: number; y: number };
 
@@ -159,23 +133,19 @@ export function QuestionGridDropZone({
   >(null);
   const pointerRef = usePointer();
   const dispatch = useDispatch();
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const { setPendingDrop, setGroupingCardId } = usePendingDrop();
+  const { setGroupingCardId } = usePendingDrop();
   // a confirmation that was left open goes away with the end of editing
   useEffect(() => {
     if (!isEnabled) {
-      setPendingDrop(null);
       setGroupingCardId(null);
     }
-  }, [isEnabled, setPendingDrop, setGroupingCardId]);
+  }, [isEnabled, setGroupingCardId]);
 
-  // PROTOTYPE (Version C): a card that a drop made offers another grouping too. The card is the
+  // PROTOTYPE: a card that a drop made offers another grouping too. The card is the
   // one that the grid didn't have when the drop was made.
   const idsBeforeDropRef = useRef<Set<string> | null>(null);
   const expectNewCard = () => {
-    if (isVersionCOrLater(version)) {
-      idsBeforeDropRef.current = new Set(layout.map((item) => item.i));
-    }
+    idsBeforeDropRef.current = new Set(layout.map((item) => item.i));
   };
   useEffect(() => {
     const idsBeforeDrop = idsBeforeDropRef.current;
@@ -188,23 +158,6 @@ export function QuestionGridDropZone({
       setGroupingCardId(Number(newCard.i));
     }
   }, [layout, setGroupingCardId]);
-
-  // PROTOTYPE ("Drop confirmation"): the card doesn't change yet. It first asks what the merged
-  // card is grouped by, unless its series have no column to group by.
-  const confirmDrop = async (
-    dropped: Parameters<typeof getDroppedCardSeriesDraft>[0],
-  ) => {
-    const draft = await dispatch(getDroppedCardSeriesDraft(dropped));
-    if (draft == null) {
-      return;
-    }
-    const { dashcardId } = dropped;
-    if (getGroupingChoices(draft).length > 0) {
-      setPendingDrop({ dashcardId, draft });
-    } else {
-      dispatch(applyCardDraft({ dashcardId, draft }));
-    }
-  };
 
   const [marginX, marginY] = GRID_MARGINS.desktop;
   const cellWidth = (width - marginX * (GRID_WIDTH - 1)) / GRID_WIDTH;
@@ -252,8 +205,8 @@ export function QuestionGridDropZone({
     });
   };
 
-  const getSize = (item: DraggedItem) =>
-    isVersionCOrLater(version) ? NEW_CARD_SIZE : getDroppedCardSize(item);
+  // every new card that shows data starts at one size
+  const getSize = () => NEW_CARD_SIZE;
 
   const updateGhost = (event: DragMoveEvent) => {
     const item = getDraggedItem(event.active.data.current);
@@ -262,7 +215,7 @@ export function QuestionGridDropZone({
       setGhost(null);
       return;
     }
-    const size = getSize(item);
+    const size = getSize();
     const cell = getCell(pointer, size);
     const origin = getGridRect()?.origin;
     setGhost(cell && origin ? { ...cell, size, origin } : null);
@@ -280,10 +233,8 @@ export function QuestionGridDropZone({
       if (!canCombineWithDashCard(target.dashcardId)) {
         return;
       }
-      // Version C: the drop is applied at once, and the card then offers another grouping
-      if (isVersionCOrLater(version)) {
-        setGroupingCardId(target.dashcardId);
-      }
+      // the drop is applied at once, and the card then offers another grouping
+      setGroupingCardId(target.dashcardId);
       if (item.kind === "question-part") {
         dispatch(
           addQuestionPartToDashboard({
@@ -295,17 +246,12 @@ export function QuestionGridDropZone({
         return;
       }
       // it becomes a series of the card, in the card's side panel
-      const dropped = { dashcardId: target.dashcardId, item };
-      if (version === "e") {
-        confirmDrop(dropped);
-      } else {
-        dispatch(addDroppedCardSeries(dropped));
-      }
+      dispatch(addDroppedCardSeries({ dashcardId: target.dashcardId, item }));
       return;
     }
     const pointer = pointerRef.current;
     if (event.over.id === DASHBOARD_GRID_DROP_ID && pointer) {
-      const size = getSize(item);
+      const size = getSize();
       const cell = getCell(pointer, size);
       if (cell) {
         expectNewCard();

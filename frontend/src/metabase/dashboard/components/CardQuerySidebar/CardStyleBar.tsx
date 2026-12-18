@@ -3,15 +3,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { ColorSelectorPopover } from "metabase/common/components/ColorSelector/ColorSelectorPopover";
-import {
-  PROTOTYPE_VERSION,
-  PrototypeIcon,
-  getPrototypeIconName,
-  isVersionCOrLater,
-  usePrototypeSetting,
-  useUsesAppIcons,
-} from "metabase/prototype";
-import expandSmallIcon from "metabase/prototype_img/icons/Icon=expand-small.svg?source";
+import { PrototypeIcon, getPrototypeIconName } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
 import { Box, Icon, Menu, Popover, UnstyledButton } from "metabase/ui";
 import { getAccentColors } from "metabase/ui/colors/groups";
@@ -41,10 +33,6 @@ const MAX_COLORS = 6;
 
 const CHART_TYPE_CONTROL = "chart-type";
 const LEGEND_CONTROL = "legend";
-
-// The icon is a mask, not an image, so that it takes a color of the theme. The file is inlined:
-// see PrototypeIcon for why it isn't emitted.
-const EXPAND_ICON_MASK = `url("data:image/svg+xml;utf8,${encodeURIComponent(expandSmallIcon)}")`;
 
 // long enough to move the pointer from the card to the bar, across the gap between them
 const CLOSE_DELAY_MS = 250;
@@ -110,19 +98,17 @@ export function CardStyleBar({
 }) {
   const barRef = useRef<HTMLDivElement>(null);
   const { isHovered, handleEnter, handleLeave } = useIsHovered(cardRef, barRef);
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const isOnRight = isVersionCOrLater(version);
 
   return (
     <Popover
       opened={isHovered}
-      // Version C: in the place of the card's toolbar in "Build", above the card's right end
-      position={isOnRight ? "top-end" : "top"}
-      offset={isOnRight ? BUILD_TOOLBAR_OFFSET : 8}
+      // in the place of the card's toolbar in "Build", above the card's right end
+      position="top-end"
+      offset={BUILD_TOOLBAR_OFFSET}
       withinPortal
     >
       <Popover.Target>
-        <Box className={cx(S.Anchor, { [S.isOnRight]: isOnRight })} />
+        <Box className={S.Anchor} />
       </Popover.Target>
       <Popover.Dropdown
         ref={barRef}
@@ -301,24 +287,8 @@ function StyleControls({ dashcard }: { dashcard: QuestionDashboardCard }) {
 }
 
 function ExpandIcon() {
-  const usesAppIcons = useUsesAppIcons();
-  if (usesAppIcons) {
-    return (
-      <Icon
-        name="chevrondown"
-        size={12}
-        c="icon-secondary-inverse"
-        aria-hidden
-      />
-    );
-  }
   return (
-    <Box
-      component="span"
-      className={S.ExpandIcon}
-      style={{ maskImage: EXPAND_ICON_MASK }}
-      aria-hidden
-    />
+    <Icon name="chevrondown" size={12} c="icon-secondary-inverse" aria-hidden />
   );
 }
 

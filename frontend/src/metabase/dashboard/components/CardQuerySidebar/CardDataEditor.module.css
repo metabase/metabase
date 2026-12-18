@@ -26,35 +26,6 @@
   color: var(--mb-color-text-secondary);
 }
 
-/* The row of the "Data" label, with "Filter" at its other end. Figma: node 188:19105 */
-.SectionHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-/* "Filter": opens the segments to filter the card's data by */
-.FilterButton {
-  flex: none;
-  border-radius: var(--mantine-radius-xs);
-  font-size: var(--mantine-font-size-md);
-  font-weight: bold;
-  line-height: 1rem;
-  color: var(--mb-color-core-purple-saturated);
-
-  &:hover,
-  &[data-active] {
-    color: var(--mb-color-core-filter-strong);
-  }
-
-  /* Can't be used now; its tooltip says why */
-  &[data-disabled] {
-    cursor: not-allowed;
-    opacity: 0.4;
-    color: var(--mb-color-core-purple-saturated);
-  }
-}
-
 /* The grey container of "Data"; `gap` is the space between two pills */
 .Well {
   display: flex;
@@ -263,32 +234,6 @@
   }
 }
 
-/* PROTOTYPE: the "Edit in the notebook" button of a data pill, next to "Remove": hidden until the pill is pointed at */
-.PillButton {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 1rem;
-  height: 1rem;
-  margin-left: var(--mantine-spacing-md);
-  border-radius: var(--mantine-radius-xxs);
-  color: var(--mb-color-text-primary);
-}
-
-.PillButton:hover {
-  background-color: var(--mb-color-background_surface-hover);
-}
-
-.Well .Pill .PillButton {
-  display: none;
-}
-
-.Well .Pill:hover .PillButton,
-.Well .Pill:focus-within .PillButton {
-  display: flex;
-}
-
 /*
  * A segment that filters the series above it: under it, to the right of its icon; `gap` is the
  * space between its icon and its name. Figma: "Replace the visualizer", node 190:19585.
@@ -340,89 +285,4 @@
 
 .Pill[data-error] .PillOrigin {
   color: var(--mb-color-feedback-warning-strong);
-}
-
-.WarningIcon {
-  flex: none;
-  width: 0.75rem;
-  height: 0.75rem;
-  background-color: var(--mb-color-feedback-warning-strong);
-  mask-repeat: no-repeat;
-  mask-position: center;
-  mask-size: contain;
-}
-
-/* PROTOTYPE: a filter's settings button, in its container's header: shown on hover, and while its settings are open */
-.FilterSettingsButton {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 1rem;
-  height: 1rem;
-  margin-left: var(--mantine-spacing-md);
-  visibility: hidden;
-  border-radius: var(--mantine-radius-xxs);
-  color: var(--mb-color-text-primary);
-}
-
-.FilterSettingsButton:hover {
-  background-color: var(--mb-color-background_surface-hover);
-}
-
-.Dimension:hover .FilterSettingsButton,
-.Dimension:focus-within .FilterSettingsButton,
-.Dimension[data-active] .FilterSettingsButton {
-  visibility: visible;
-}
-
-/* PROTOTYPE (Version C): the "+" buttons below the sections, for the parts the card has nothing in yet */
-.AddChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--mantine-spacing-sm);
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
-}
-
-.AddChips:empty {
-  display: none;
-}
-
-/* One of them, in the notebook's color for what it adds */
-.AddChip {
-  --add-chip-color: var(--mb-color-text-primary);
-
-  display: inline-flex;
-  align-items: center;
-  gap: var(--mantine-spacing-xs);
-  height: 2rem;
-  padding: 0 var(--mantine-spacing-md);
-  border-radius: var(--mantine-radius-md);
-  background-color: color-mix(in srgb, var(--add-chip-color) 10%, transparent);
-  font-size: var(--mantine-font-size-md);
-  font-weight: bold;
-  line-height: 1rem;
-  color: var(--add-chip-color);
-}
-
-.AddChip[data-tone="data"] {
-  --add-chip-color: var(--mb-color-core-brand);
-}
-
-.AddChip[data-tone="filter"] {
-  --add-chip-color: var(--mb-color-core-filter);
-}
-
-.AddChip[data-tone="summarize"] {
-  --add-chip-color: var(--mb-color-core-summarize);
-}
-
-.AddChip:hover,
-.AddChip[data-active] {
-  background-color: color-mix(in srgb, var(--add-chip-color) 18%, transparent);
-}
-
-.AddChip:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
 }

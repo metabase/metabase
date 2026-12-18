@@ -1,17 +1,12 @@
-/* An invisible line along the top edge of the card; the bar opens above its middle */
+/* An invisible line along the top edge of the card. The bar opens above its right end, which is
+   the card's border, as the card's toolbar does in "Build". */
 .Anchor {
   position: absolute;
   top: 0;
-  right: 0;
+  right: -1px;
   left: 0;
   height: 0;
   pointer-events: none;
-}
-
-/* Version C: the bar ends at the card's right edge, which is its border, as the card's toolbar
-   does in "Build" */
-.Anchor.isOnRight {
-  right: -1px;
 }
 
 /* The bar: dark, like the toolbar of a card in "Build" */
@@ -62,16 +57,6 @@
 /* The icon files are dark; on the bar they are white */
 img.ChartTypeIcon {
   filter: brightness(0) invert(1);
-}
-
-.ExpandIcon {
-  flex: none;
-  width: 0.75rem;
-  height: 0.75rem;
-  background-color: var(--mb-color-icon-secondary-inverse);
-  mask-repeat: no-repeat;
-  mask-position: center;
-  mask-size: contain;
 }
 
 .Colors {

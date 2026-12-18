@@ -73,7 +73,7 @@ type DataReferenceStack = Parameters<
 type Seed = { sql: string; tags: TemplateTag[] | null };
 
 /**
- * PROTOTYPE: the SQL editor of a card, in the card's side panel (Version C). It has what the
+ * PROTOTYPE: the SQL editor of a card, in the card's side panel. It has what the
  * app's SQL editor has — the database, the data reference, snippets, variables, "Run" — laid
  * out for a narrow panel. "Expand" lets it take the place of the dashboard: the card's chart on
  * the left half, the editor on the right. "Run" (or ⌘↵) puts the SQL on the card and shows the

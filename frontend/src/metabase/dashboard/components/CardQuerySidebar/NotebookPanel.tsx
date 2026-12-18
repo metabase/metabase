@@ -16,7 +16,7 @@ import { applyCardDraft, dismissSqlCard } from "./actions";
 import type { CardDraft } from "./card-draft";
 
 /**
- * PROTOTYPE: the notebook editor of a card's query, in the card's side panel (Version C), with
+ * PROTOTYPE: the notebook editor of a card's query, in the card's side panel, with
  * the top bar, "Expand" and the buttons of the SQL panel. Each change that can run shows on the
  * card at once, so there is nothing to run. "Expand" lets it take the place of the dashboard:
  * the card's result on the left half, the notebook on the right.

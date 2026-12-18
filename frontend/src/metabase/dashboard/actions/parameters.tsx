@@ -357,7 +357,6 @@ export const addParameter = createThunkAction(
           name: SIDEBAR_NAME.editParameter,
           props: {
             parameterId: parameter.id,
-            isNew: true,
           },
         }),
       );

@@ -3,11 +3,6 @@ import { t } from "ttag";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { QuestionDownloadWidget } from "metabase/common/components/QuestionDownloadWidget";
 import { canDownloadResults } from "metabase/common/utils/dataset";
-import {
-  PROTOTYPE_VERSION,
-  isVersionCOrLater,
-  usePrototypeSetting,
-} from "metabase/prototype";
 import { Icon, Menu } from "metabase/ui";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type Question from "metabase-lib/v1/Question";
@@ -30,7 +25,7 @@ export interface CardEmbedMenuActions {
     enablePivot: boolean;
   }) => Promise<void>;
   handleEditVisualizationSettings: () => void;
-  /** PROTOTYPE: opens the card panel on the chart ("Edit", in Version B) */
+  /** PROTOTYPE: opens the card panel on the chart ("Edit") */
   handleEditCard?: () => void;
   shouldShowTimelineEventsMenu?: boolean;
   handleEditTimelineEvents?: () => void;
@@ -73,15 +68,8 @@ export const CardEmbedMenuDropdown = ({
   setMenuView,
   isDownloadingData,
 }: CardEmbedMenuDropdownProps) => {
-  // PROTOTYPE: in Version B, "Edit" opens the card panel, in place of "Edit Visualization" and
-  // "Edit Query"
-  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const hasCardPanel =
-    (prototypeVersion === "b" ||
-      isVersionCOrLater(prototypeVersion) ||
-      prototypeVersion === "d" ||
-      prototypeVersion === "e") &&
-    handleEditCard != null;
+  // PROTOTYPE: "Edit" opens the card panel, in place of "Edit Visualization" and "Edit Query"
+  const hasCardPanel = handleEditCard != null;
 
   if (menuView === "downloads" && question && dataset) {
     return (

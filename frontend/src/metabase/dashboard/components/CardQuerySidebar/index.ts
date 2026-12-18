@@ -17,7 +17,7 @@ export { CardStyleBar } from "./CardStyleBar";
 export {
   CARD_MODE_SETTING,
   LINKED_CARD_IDS_SETTING,
-  SPLIT_COUNTS_SETTING,
+  BUILT_CARD_SETTING,
 } from "./actions";
 export {
   createStandaloneCard,

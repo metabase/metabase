@@ -15,7 +15,6 @@ import {
   DEFAULT_VIEW,
   type OriginQuestion,
   type SeriesDraft,
-  type SplitDraft,
   type TimeRange,
   type TimeUnit,
   createDraftId,
@@ -322,43 +321,17 @@ export function readQuestionSeries(
 const isOwnedByDashboard = (card: Card) =>
   isAdhocCard(card) || card.dashboard_id != null;
 
-/** The columns a question groups by, apart: the card's groupings, then the last `splitCount`. */
-function splitReadColumns(
-  columns: (Lib.ColumnMetadata | null)[],
-  splitCount: number,
-) {
-  const groupingCount = Math.max(columns.length - splitCount, 0);
-  return {
-    groupingColumns: columns.slice(0, groupingCount),
-    splitColumns: columns.slice(groupingCount),
-  };
-}
-
-const toSplits = (
-  series: BuiltSeries,
-  columns: (Lib.ColumnMetadata | null)[],
-): SplitDraft[] =>
-  columns.flatMap((column, index) =>
-    column == null
-      ? []
-      : [{ id: `split-${series.id}-${index}`, seriesId: series.id, column }],
-  );
-
 export function restoreCardDraft(
   cards: Card[],
   linkedCardIds: readonly CardId[],
   buildQuestion: (card: Card) => Question,
-  /**
-   * Per card, by position: how many of the last columns its question groups by are what the
-   * series is broken out by, and not groupings of the card.
-   */
-  splitCounts: readonly number[] = [],
+  /** Whether the card's panel made the card's questions */
+  isBuiltCard = false,
   /** Per card, by position: the saved question it was copied from */
   originQuestions: readonly (OriginQuestion | null)[] = [],
 ): CardDraft {
   const series: SeriesDraft[] = [];
   const breakouts: BreakoutDraft[] = [];
-  const splits: SplitDraft[] = [];
   let unit: TimeUnit | undefined;
   let range: TimeRange | undefined;
 
@@ -384,8 +357,8 @@ export function restoreCardDraft(
         valueIndex === 0 && keepsId ? card.id : generateAdhocCardId(),
       restoredFromCardId: keepsId ? undefined : card.id,
       originQuestion:
-        // the panel wrote the counts: it made the questions, whatever `dashboard_id` says
-        isMetric || isAdhocCard(card) || splitCounts.length > 0
+        // the panel made the questions, whatever `dashboard_id` says
+        isMetric || isAdhocCard(card) || isBuiltCard
           ? (originQuestions[cardIndex] ?? undefined)
           : { id: card.id, name: card.name },
     });
@@ -395,20 +368,13 @@ export function restoreCardDraft(
       isMetric && metricSeries != null
         ? getMetricDefaultGrouping(card, metricSeries)
         : null;
-    const { groupingColumns, splitColumns } = splitReadColumns(
-      read.columns,
-      splitCounts[cardIndex] ?? 0,
-    );
     const columns =
-      defaultGrouping != null ? [defaultGrouping.column] : groupingColumns;
+      defaultGrouping != null ? [defaultGrouping.column] : read.columns;
     // the card's time unit and dates are the ones of the first question that has them
     unit ??= defaultGrouping?.unit ?? read.unit;
     range ??= read.range;
     read.series.forEach((readSeries) => {
       series.push(readSeries);
-      if (defaultGrouping == null) {
-        splits.push(...toSplits(readSeries, splitColumns));
-      }
       columns.forEach((column, columnIndex) => {
         const breakout = breakouts[columnIndex] ?? {
           id: `breakout-${columnIndex}`,
@@ -425,7 +391,6 @@ export function restoreCardDraft(
   return {
     series,
     breakouts,
-    splits,
     view: {
       unit: unit ?? DEFAULT_VIEW.unit,
       range: range ?? DEFAULT_VIEW.range,
@@ -487,18 +452,7 @@ export function replaceSeriesQuery(
       other.kind === "built" && !readIds.has(other.id),
   );
   const [first] = read.series;
-  // the series was broken out: the last columns of its query still are what it's broken out by
-  const previousSplitCount = draft.splits.filter(
-    (split) => split.seriesId === seriesId,
-  ).length;
-  const { groupingColumns, splitColumns } = splitReadColumns(
-    read.columns,
-    previousSplitCount,
-  );
-  const splits = [
-    ...draft.splits.filter((split) => !seriesIds.includes(split.seriesId)),
-    ...read.series.flatMap((readSeries) => toSplits(readSeries, splitColumns)),
-  ];
+  const groupingColumns = read.columns;
 
   const breakouts = draft.breakouts.map((breakout, breakoutIndex) => {
     const columns = Object.fromEntries(
@@ -533,7 +487,6 @@ export function replaceSeriesQuery(
       breakouts: breakouts.filter((breakout) =>
         Object.values(breakout.columns).some((column) => column != null),
       ),
-      splits,
       view: {
         unit: read.unit ?? draft.view.unit,
         range: read.range ?? "all",

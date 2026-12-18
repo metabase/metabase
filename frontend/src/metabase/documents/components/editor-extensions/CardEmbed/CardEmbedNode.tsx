@@ -25,11 +25,6 @@ import {
   // eslint-disable-next-line boundaries/element-types -- PROTOTYPE: the card panel lives with the dashboard; to ship this it moves to a module that documents may use
 } from "metabase/dashboard/components/CardQuerySidebar";
 import { useQuestionFromCardBuilder } from "metabase/metadata-store";
-import {
-  PROTOTYPE_VERSION,
-  isVersionCOrLater,
-  usePrototypeSetting,
-} from "metabase/prototype";
 import { prefetchGoalSourceResults } from "metabase/querying/goal-source-results";
 import { useDispatch, useSelector } from "metabase/redux";
 import { CommentsButton } from "metabase/rich_text_editing/tiptap/components/CommentsButton";
@@ -345,16 +340,10 @@ export const CardEmbedComponent = memo(
       error,
     } = isExternalDocument ? externalCardDataResult : regularCardData;
 
-    // PROTOTYPE: a chart that the card panel edits (Version B) is drawn from the panel's
-    // standalone copy of it, which can have more series than the chart's one question. A saved
-    // chart with such series gets its copy when it is shown.
-    const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
-    const hasCardPanel =
-      (prototypeVersion === "b" ||
-        isVersionCOrLater(prototypeVersion) ||
-        prototypeVersion === "d" ||
-        prototypeVersion === "e") &&
-      !isExternalDocument;
+    // PROTOTYPE: a chart that the card panel edits is drawn from the panel's standalone copy of
+    // it, which can have more series than the chart's one question. A saved chart with such
+    // series gets its copy when it is shown.
+    const hasCardPanel = !isExternalDocument;
     const standaloneCard = useStandaloneCardOfQuestion(
       hasCardPanel ? id : undefined,
     );

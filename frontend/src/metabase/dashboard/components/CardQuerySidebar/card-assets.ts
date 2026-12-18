@@ -4,13 +4,13 @@ import { isObject } from "metabase-types/guards";
 
 import {
   LINKED_CARD_IDS_SETTING,
-  SPLIT_COUNTS_SETTING,
   getOriginQuestions,
+  isBuiltCard,
 } from "./actions";
 import type { OriginQuestion } from "./card-draft";
 
 /*
- * PROTOTYPE (Version D): what a dashboard card is made of, for a click on its title. The saved
+ * PROTOTYPE: what a dashboard card is made of, for a click on its title. The saved
  * questions, metrics and measures that were combined on it, each listed once.
  */
 
@@ -94,9 +94,7 @@ export function getCardAssets(dashcard: DashboardCard): CardAsset[] {
   const settings = dashcard.visualization_settings;
   const cards = [dashcard.card, ...(dashcard.series ?? [])];
   const origins = cards.length > 1 ? getOriginQuestions(settings) : [];
-  // The card's panel always writes this setting, so without it the card is a plain question. The
-  // API leaves `dashboard_id` out of a card's other series, so it can't tell.
-  const hasBuiltCards = settings?.[SPLIT_COUNTS_SETTING] != null;
+  const hasBuiltCards = isBuiltCard(settings);
   const linkedCardIds: unknown = settings?.[LINKED_CARD_IDS_SETTING];
   const isLinked = (card: Card) =>
     Array.isArray(linkedCardIds) && linkedCardIds.includes(card.id);

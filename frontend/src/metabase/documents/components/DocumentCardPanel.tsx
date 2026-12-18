@@ -3,9 +3,9 @@ import { useEffect, useRef } from "react";
 import _ from "underscore";
 
 import {
+  BUILT_CARD_SETTING,
   CARD_MODE_SETTING,
   LINKED_CARD_IDS_SETTING,
-  SPLIT_COUNTS_SETTING,
   StandaloneCardPanel,
   createStandaloneCard,
   getStandaloneCardId,
@@ -96,7 +96,7 @@ export function ensureStandaloneCard(card: Card, dispatch: Dispatch) {
       settings,
       CARD_MODE_SETTING,
       LINKED_CARD_IDS_SETTING,
-      SPLIT_COUNTS_SETTING,
+      BUILT_CARD_SETTING,
     ),
   });
   [card, ...series].forEach((seriesCard) => {

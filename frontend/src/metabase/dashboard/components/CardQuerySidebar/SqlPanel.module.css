@@ -1,4 +1,4 @@
-/* PROTOTYPE: the SQL editor in the card's side panel (Version C). Figma: "Replace the visualizer", node 210:15694.
+/* PROTOTYPE: the SQL editor in the card's side panel. Figma: "Replace the visualizer", node 210:15694.
    Everything in it stretches with the panel, so the panel can take any width. */
 .Panel {
   display: flex;

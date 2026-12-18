@@ -7,8 +7,7 @@ import { openEventsSidebar } from "metabase/dashboard/actions";
 import { useDashboardContext } from "metabase/dashboard/context/context";
 import { useRefreshDashboard } from "metabase/dashboard/hooks";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import { PLUGIN_CACHING, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch } from "metabase/redux";
 import { useLocation } from "metabase/router";
 import { Icon, Menu } from "metabase/ui";
@@ -54,7 +53,6 @@ const LoadedDashboardActionMenu = ({
   canResetFilters,
   onResetFilters,
   canEdit,
-  openSettingsSidebar,
 }: LoadedDashboardActionMenuProps) => {
   const location = useLocation();
   const dispatch = useDispatch();
@@ -101,12 +99,6 @@ const LoadedDashboardActionMenu = ({
       },
     },
   ]);
-
-  // PROTOTYPE: Version D has these settings in a menu of the editing toolbar
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const hasEditSettings = version !== "vd";
-  const canConfigureCaching =
-    dashboard.can_set_cache_policy && PLUGIN_CACHING.isGranularCachingEnabled();
 
   return (
     <Menu position="bottom-end" opened={opened} onChange={handleOpenChange}>
@@ -158,14 +150,7 @@ const LoadedDashboardActionMenu = ({
               </Menu.Item>
             )}
 
-            {hasEditSettings && (canEdit || canConfigureCaching) && (
-              <Menu.Item
-                leftSection={<Icon name="gear" />}
-                onClick={openSettingsSidebar}
-              >
-                {t`Edit settings`}
-              </Menu.Item>
-            )}
+            {/* PROTOTYPE: the settings are in a menu of the editing toolbar */}
 
             {canEdit && moderationItems}
 

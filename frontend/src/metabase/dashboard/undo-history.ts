@@ -14,7 +14,7 @@ import { fetchCardData } from "./actions/data-fetching";
 import { SIDEBAR_NAME } from "./constants";
 
 /**
- * PROTOTYPE (Version B and later): undo and redo of the changes to the dashboard that is edited.
+ * PROTOTYPE: undo and redo of the changes to the dashboard that is edited.
  * Each step keeps the whole dashboard and its cards as they were. Changes that come quickly one
  * after another (a drag and its copy, the steps of one notebook change) are one step.
  */

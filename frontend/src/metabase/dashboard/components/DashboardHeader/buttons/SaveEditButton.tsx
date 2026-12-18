@@ -30,7 +30,7 @@ export const SaveEditButton = () => {
   );
   const isSaveDisabled = missingRequiredParameters.length > 0;
 
-  // PROTOTYPE (Version D): the caching policy picked in the dashboard's settings menu
+  // PROTOTYPE: the caching policy picked in the dashboard's settings menu
   const dashboard = useSelector(getDashboard);
   const cacheStrategy = dashboard?.prototypeCacheStrategy;
   const saveCacheStrategy = useSaveStrategy(

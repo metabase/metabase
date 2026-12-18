@@ -11,11 +11,6 @@ import {
   selectMetadataProvider,
   selectQuestionFromCardBuilder,
 } from "metabase/metadata-store";
-import {
-  PROTOTYPE_VERSION,
-  getPrototypeSetting,
-  isVersionCOrLater,
-} from "metabase/prototype";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import { fetchTableMetadata } from "metabase/redux/tables";
@@ -80,7 +75,6 @@ import {
   getCountValue,
   getSeriesLabel,
   getSeriesQuestion,
-  getSeriesSplits,
   isBuiltSeries,
 } from "./card-draft";
 import { getRememberedCardDraft, rememberCardDraft } from "./card-drafts";
@@ -123,25 +117,19 @@ type EditCardQueryOptions = {
   isNewQuery?: boolean;
   /** Open the panel on a new SQL query */
   isNewSql?: boolean;
-  /** "Filters tab": open the panel on its "Filters" tab */
-  isOnFilters?: boolean;
 };
 
 /** Opens the side panel on a dashboard card's query. */
 export const editCardQuery =
   (
     dashcardId: DashCardId,
-    {
-      isNewQuery = false,
-      isNewSql = false,
-      isOnFilters = false,
-    }: EditCardQueryOptions = {},
+    { isNewQuery = false, isNewSql = false }: EditCardQueryOptions = {},
   ) =>
   (dispatch: Dispatch) =>
     dispatch(
       setSidebar({
         name: SIDEBAR_NAME.cardQuery,
-        props: { dashcardId, isNewQuery, isNewSql, isOnFilters },
+        props: { dashcardId, isNewQuery, isNewSql },
       }),
     );
 
@@ -187,11 +175,8 @@ export const addEmptyCard =
     // run directly, to get the new card's id back
     const dashcardId = addPlaceholderCard()(dispatch, getState);
     if (dashcardId != null) {
-      // Version D: a card that starts in the notebook stays in it
-      if (
-        options.isNewQuery &&
-        getPrototypeSetting(PROTOTYPE_VERSION) === "vd"
-      ) {
+      // a card that starts in the notebook stays in it
+      if (options.isNewQuery) {
         dispatch(switchToNotebookMode(dashcardId));
       }
       dispatch(editCardQuery(dashcardId, options));
@@ -320,20 +305,15 @@ function withPickedDisplay(
 export const LINKED_CARD_IDS_SETTING = "prototype.linked_card_ids";
 
 /**
- * The setting, on the dashboard card, that says for each of its questions, by position, how many
- * of the last columns it groups by are what its series is broken out by ("Break out by").
+ * The setting, on the dashboard card, that says the card's panel made its questions. The API leaves
+ * `dashboard_id` out of a card's other series, so the questions themselves can't tell.
  */
-export const SPLIT_COUNTS_SETTING = "prototype.split_counts";
+export const BUILT_CARD_SETTING = "prototype.built_by_panel";
 
-/** The setting's value on a dashboard card, when it is a list of numbers. */
-export function getSplitCounts(
+/** Whether the card's panel made the questions of the dashboard card with `settings` */
+export const isBuiltCard = (
   settings: DashboardCard["visualization_settings"],
-): number[] {
-  const counts: unknown = settings?.[SPLIT_COUNTS_SETTING];
-  return Array.isArray(counts)
-    ? counts.filter((count): count is number => typeof count === "number")
-    : [];
-}
+) => settings?.[BUILT_CARD_SETTING] === true;
 
 /**
  * The setting, on the dashboard card, that says for each of its questions, by position, which
@@ -358,7 +338,7 @@ export function getOriginQuestions(
 }
 
 /**
- * PROTOTYPE (Version D): the setting, on the dashboard card, that says its panel is in "advanced
+ * PROTOTYPE: the setting, on the dashboard card, that says its panel is in "advanced
  * mode": the notebook. Without it the panel is in "simple mode".
  */
 export const CARD_MODE_SETTING = "prototype.card_mode";
@@ -382,7 +362,7 @@ export const switchToNotebookMode =
   };
 
 /**
- * PROTOTYPE (Version D): opens the side panel on a blank card, to pick its data. A card that was
+ * PROTOTYPE: opens the side panel on a blank card, to pick its data. A card that was
  * started in the notebook and left blank starts over, like any other blank card.
  */
 export const editBlankCardData =
@@ -401,14 +381,12 @@ export const editBlankCardData =
 
 type DraftCard = {
   card: Card;
-  splitCount: number;
   originQuestion?: OriginQuestion;
 };
 
 /**
- * The x-axis and the split of a series' chart, in the order of its query's groupings: the card's
- * groupings first, then what the series is broken out by. Without them, a chart picks the
- * grouping with more values as the x-axis, which can put a breakout there.
+ * The dimensions of a series' chart, in the order of its query's groupings, so that the first is the
+ * x-axis. Without them, a chart picks the grouping with more values as the x-axis.
  */
 function getChartColumns(question: Question) {
   const query = question.query();
@@ -431,12 +409,8 @@ function toCard(series: BuiltSeries, question: Question): EditedCard {
   return {
     ...card,
     id: series.cardId,
-    // Version C: a query that measures nothing yet is titled as its panel is
-    name:
-      series.value == null &&
-      isVersionCOrLater(getPrototypeSetting(PROTOTYPE_VERSION))
-        ? t`New question`
-        : getSeriesLabel(series),
+    // a query that measures nothing yet is titled as its panel is
+    name: series.value == null ? t`New question` : getSeriesLabel(series),
     visualization_settings: {
       ...card.visualization_settings,
       ...getChartColumns(question),
@@ -456,20 +430,14 @@ function getDraftCards(
 ): DraftCard[] {
   const cards = draft.series.flatMap((series): DraftCard[] => {
     if (series.kind === "linked") {
-      return [{ card: series.card, splitCount: 0 }];
+      return [{ card: series.card }];
     }
-    const question = getSeriesQuestion(
-      series,
-      draft.breakouts,
-      draft.view,
-      draft.splits,
-    );
+    const question = getSeriesQuestion(series, draft.breakouts, draft.view);
     return question == null
       ? []
       : [
           {
             card: toCard(series, withPickedDisplay(question, previousCard)),
-            splitCount: getSeriesSplits(draft.splits, series.id).length,
             originQuestion: series.originQuestion,
           },
         ];
@@ -483,13 +451,12 @@ function getDraftCards(
     : [
         {
           card: toCard(firstBuiltSeries, firstBuiltSeries.sourceQuestion),
-          splitCount: 0,
         },
       ];
 }
 
 /**
- * PROTOTYPE (Version D): the setting, on the dashboard card, with the title it keeps from the
+ * PROTOTYPE: the setting, on the dashboard card, with the title it keeps from the
  * question it started as. It tells that title from one typed by hand.
  */
 export const ORIGINAL_TITLE_SETTING = "prototype.original_title";
@@ -519,7 +486,7 @@ export function getTitleSettings(
       firstSeries.restoredFromCardId === previousCard.id);
   // the panel hasn't changed the card yet: it is still the question as it was saved
   const isSavedQuestion =
-    previousCard?.type === "question" && settings[SPLIT_COUNTS_SETTING] == null;
+    previousCard?.type === "question" && !isBuiltCard(settings);
   const keptTitle = isSavedQuestion ? previousCard.name : originalTitle;
   const nextTitle =
     firstSeries.originQuestion?.name ?? (isSameSeries ? keptTitle : null);
@@ -571,9 +538,7 @@ export const applyCardDraft =
             : { ...mapping, card_id: newCardId };
         })
       : [];
-    const keepsTitle =
-      getPrototypeSetting(PROTOTYPE_VERSION) === "vd" &&
-      !isStandaloneCard(dashcardId);
+    const keepsTitle = !isStandaloneCard(dashcardId);
     const firstSeries = draft.series.find(
       (draftSeries) => draftSeries.cardId === card.id,
     );
@@ -593,9 +558,7 @@ export const applyCardDraft =
           : _.pick(previous.visualization_settings ?? {}, CARD_MODE_SETTING)),
         ...(keepsTitle ? getTitleSettings(previous, firstSeries) : {}),
         [LINKED_CARD_IDS_SETTING]: linkedCardIds,
-        [SPLIT_COUNTS_SETTING]: draftCards.map(
-          (draftCard) => draftCard.splitCount,
-        ),
+        [BUILT_CARD_SETTING]: true,
         [ORIGIN_QUESTIONS_SETTING]: draftCards.map(
           (draftCard) => draftCard.originQuestion ?? null,
         ),
@@ -816,7 +779,7 @@ function getDashCardDraft(dashcardId: DashCardId, getState: GetState) {
       [dashcard.card, ...(dashcard.series ?? [])],
       Array.isArray(linkedCardIds) ? linkedCardIds : [],
       selectQuestionFromCardBuilder(getState()),
-      getSplitCounts(dashcard.visualization_settings),
+      isBuiltCard(dashcard.visualization_settings),
       getOriginQuestions(dashcard.visualization_settings),
     )
   );
@@ -946,7 +909,7 @@ type DroppedSeries = {
 };
 
 /**
- * PROTOTYPE ("Drop confirmation"): what a card would become with the dropped question, metric or
+ * PROTOTYPE: what a card would become with the dropped question, metric or
  * measure as a series, without changing the card yet. `null` when there is nothing to add.
  */
 export const getDroppedCardSeriesDraft =
@@ -1042,7 +1005,7 @@ export const applySqlCard =
     /** What a new card is called */
     name?: string;
     /**
-     * Version C: when the result is in, the card takes the chart that suits it, unless it shows
+     * When the result is in, the card takes the chart that suits it, unless it shows
      * a chart already that still suits the result
      */
     picksDisplay?: boolean;

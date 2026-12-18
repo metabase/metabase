@@ -1,11 +1,7 @@
 import { useCallback, useMemo } from "react";
 
 import { getDashboardComplete } from "metabase/dashboard/selectors";
-import {
-  PROTOTYPE_VERSION,
-  type PrototypeIconName,
-  usePrototypeSetting,
-} from "metabase/prototype";
+import type { PrototypeIconName } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import { openUrl } from "metabase/redux/app";
 import { NAVIGATE_TO_NEW_CARD } from "metabase/redux/dashboard";
@@ -44,15 +40,14 @@ function getAssetUrl(asset: SavedAsset) {
 }
 
 /**
- * PROTOTYPE (Version D): where the title of a dashboard card leads: to each saved question,
- * metric or measure on it. A measure has no page of its own, so it leads to its table. Empty in
- * the other versions and where the dashboard doesn't let people open its questions.
+ * PROTOTYPE: where the title of a dashboard card leads: to each saved question, metric or
+ * measure on it. A measure has no page of its own, so it leads to its table. Empty where the
+ * dashboard doesn't let people open its questions.
  */
 export function useCardAssetLinks(
   dashcard: DashboardCard,
   isEnabled: boolean,
 ): CardAssetLink[] {
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   const dispatch = useDispatch();
   const dashboard = useSelector(getDashboardComplete);
   const dashboardId = dashboard?.id;
@@ -73,7 +68,7 @@ export function useCardAssetLinks(
   );
 
   return useMemo(() => {
-    if (!isEnabled || version !== "vd") {
+    if (!isEnabled) {
       return [];
     }
     return getCardAssets(dashcard).map((asset, index): CardAssetLink => {
@@ -91,5 +86,5 @@ export function useCardAssetLinks(
             onOpen: () => openAsset(asset),
           };
     });
-  }, [dashcard, isEnabled, openAsset, version]);
+  }, [dashcard, isEnabled, openAsset]);
 }

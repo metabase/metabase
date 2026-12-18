@@ -27,11 +27,11 @@ function getQueryWithoutValues(question: Question) {
 
 const getQuestion = (draft: CardDraft, series: SeriesDraft) =>
   series.kind === "built"
-    ? getSeriesQuestion(series, draft.breakouts, draft.view, draft.splits)
+    ? getSeriesQuestion(series, draft.breakouts, draft.view)
     : null;
 
 /**
- * PROTOTYPE (Version D): the card's queries, as the notebook edits them. Series with the same
+ * PROTOTYPE: the card's queries, as the notebook edits them. Series with the same
  * data, filters and groupings are one query that measures several things. A series from another
  * table, or a linked question, is a query of its own. The series in `keptSeriesIds` stay one
  * query, e.g. the one that is being edited.

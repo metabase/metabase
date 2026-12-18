@@ -1,12 +1,4 @@
-import {
-  type ComponentProps,
-  type ComponentType,
-  type JSX,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { type JSX, useCallback, useEffect, useMemo, useState } from "react";
 import { usePrevious } from "react-use";
 import { c, msgid, t } from "ttag";
 
@@ -38,25 +30,12 @@ import {
 import { ParameterLinkedFilters } from "../ParameterLinkedFilters";
 import { ParameterSettings } from "../ParameterSettings";
 
-interface ParameterSidebarProps {
-  /**
-   * PROTOTYPE: what the settings are shown in, with "Done" and "Remove". The card panel shows
-   * them as one of its own pages.
-   */
-  Shell?: ComponentType<ComponentProps<typeof Sidebar>>;
-  /** PROTOTYPE: called in place of closing the sidebar, on "Done" and after "Remove" */
-  onClose?: () => void;
-}
-
-export const ParameterSidebar = ({
-  Shell = Sidebar,
-  onClose,
-}: ParameterSidebarProps = {}): JSX.Element | null => {
+export const ParameterSidebar = (): JSX.Element | null => {
   const {
     dashboard,
     parameters,
     editingParameter,
-    closeSidebar: closeDashboardSidebar,
+    closeSidebar,
     removeParameter,
     setParameterName,
     setParameterType,
@@ -69,8 +48,6 @@ export const ParameterSidebar = ({
     setParameterRequired,
     setParameterTemporalUnits,
   } = useDashboardContext();
-
-  const closeSidebar = onClose ?? closeDashboardSidebar;
 
   const editingParameterInlineDashcard = useSelector(
     getEditingParameterInlineDashcard,
@@ -200,11 +177,9 @@ export const ParameterSidebar = ({
     [parameterId, setParameterFilteringParameters],
   );
 
-  const performRemove = useCallback(async () => {
+  const performRemove = useCallback(() => {
     if (parameterId) {
-      // PROTOTYPE: removing a filter closes the sidebar once it's done, so what `onClose` opens
-      // in its place has to come after
-      await removeParameter(parameterId);
+      removeParameter(parameterId);
       closeSidebar();
     }
   }, [parameterId, removeParameter, closeSidebar]);
@@ -262,7 +237,7 @@ export const ParameterSidebar = ({
   const parameterHasMapping = hasMapping(parameter, dashboard);
 
   return (
-    <Shell
+    <Sidebar
       onClose={closeSidebar}
       isCloseDisabled={missingRequiredDefault}
       closeTooltip={
@@ -330,7 +305,7 @@ export const ParameterSidebar = ({
         onConfirm={handleConfirmRemove}
         onClose={handleCancelRemove}
       />
-    </Shell>
+    </Sidebar>
   );
 };
 

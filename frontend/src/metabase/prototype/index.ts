@@ -4,7 +4,6 @@ import "./leva-csp";
 export {
   PrototypeIcon,
   getPrototypeIconName,
-  useUsesAppIcons,
   type PrototypeIconName,
 } from "./components/PrototypeIcon";
 export { DOT_PATTERN_URL } from "./dot-pattern";

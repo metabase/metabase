@@ -5,10 +5,10 @@ import {
 } from "metabase-types/api/mocks";
 
 import {
+  BUILT_CARD_SETTING,
   LINKED_CARD_IDS_SETTING,
   ORIGINAL_TITLE_SETTING,
   ORIGIN_QUESTIONS_SETTING,
-  SPLIT_COUNTS_SETTING,
   getTitleSettings,
 } from "./actions";
 import { getCardAssets } from "./card-assets";
@@ -34,7 +34,7 @@ function createBuiltCard(
 function setup(
   cards: Card[],
   settings: DashboardCard["visualization_settings"] = {
-    [SPLIT_COUNTS_SETTING]: cards.map(() => 0),
+    [BUILT_CARD_SETTING]: true,
   },
 ) {
   const [card, ...series] = cards;
@@ -57,7 +57,7 @@ describe("getCardAssets", () => {
         createBuiltCard(3, ["measure", {}, 30]),
       ],
       {
-        [SPLIT_COUNTS_SETTING]: [0, 0, 0],
+        [BUILT_CARD_SETTING]: true,
         [ORIGIN_QUESTIONS_SETTING]: [{ id: 10, name: "Orders" }, null, null],
       },
     );
@@ -73,7 +73,7 @@ describe("getCardAssets", () => {
     const assets = setup(
       [createBuiltCard(1, ["count", {}]), createBuiltCard(2, ["count", {}])],
       {
-        [SPLIT_COUNTS_SETTING]: [0, 0],
+        [BUILT_CARD_SETTING]: true,
         [ORIGIN_QUESTIONS_SETTING]: [origin, origin],
       },
     );
@@ -82,7 +82,7 @@ describe("getCardAssets", () => {
 
   it("opens a card with one question as the card shows it", () => {
     const assets = setup([createBuiltCard(1, ["count", {}])], {
-      [SPLIT_COUNTS_SETTING]: [0],
+      [BUILT_CARD_SETTING]: true,
       [ORIGIN_QUESTIONS_SETTING]: [{ id: 10, name: "Orders" }],
     });
     expect(assets).toMatchObject([{ kind: "own-question", name: "Card 1" }]);
@@ -99,7 +99,7 @@ describe("getCardAssets", () => {
     const question = createBuiltCard(1, ["metric", {}, 20]);
     expect(setup([question], {})).toMatchObject([{ kind: "own-question" }]);
     const linked = setup([question, createBuiltCard(2, ["metric", {}, 21])], {
-      [SPLIT_COUNTS_SETTING]: [0, 0],
+      [BUILT_CARD_SETTING]: true,
       [LINKED_CARD_IDS_SETTING]: [1],
     });
     expect(linked).toMatchObject([
@@ -113,7 +113,7 @@ describe("getCardAssets", () => {
     const assets = setup(
       [createBuiltCard(1, ["count", {}]), createBuiltCard(2, ["count", {}])],
       {
-        [SPLIT_COUNTS_SETTING]: [0, 0],
+        [BUILT_CARD_SETTING]: true,
         [ORIGIN_QUESTIONS_SETTING]: [origin, origin],
       },
     );
@@ -148,7 +148,7 @@ describe("getTitleSettings", () => {
   });
 
   it("keeps it on later changes, and drops it when that series is gone", () => {
-    const dashcard = createDashcard({ ...kept, [SPLIT_COUNTS_SETTING]: [0] });
+    const dashcard = createDashcard({ ...kept, [BUILT_CARD_SETTING]: true });
     expect(getTitleSettings(dashcard, series)).toEqual(kept);
     // as above
     const other = {

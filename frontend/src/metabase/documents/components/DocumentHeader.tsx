@@ -378,7 +378,7 @@ const DocumentHeaderActions = ({
 const COMPACT_HEADER_OFFSET = "-56px 0px 0px 0px";
 
 /**
- * PROTOTYPE (Version D): the document's name and actions in a bar that stays at the top of the
+ * PROTOTYPE: the document's name and actions in a bar that stays at the top of the
  * document, while the header itself is scrolled out of view.
  */
 function CompactDocumentHeader({

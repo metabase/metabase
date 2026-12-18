@@ -1,14 +1,11 @@
 import { useCallback } from "react";
-import { t } from "ttag";
 
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
 } from "metabase/current-user";
 import { useDashboardContext } from "metabase/dashboard/context";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
-import { Button, Icon } from "metabase/ui";
 import type { CardId } from "metabase-types/api";
 
 import {
@@ -24,7 +21,6 @@ export function AddCardSidebar() {
     useDashboardContext();
   const canCreateQueries = useSelector(canUserCreateQueries);
   const canCreateNativeQueries = useSelector(canUserCreateNativeQueries);
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   const dispatch = useDispatch();
   const handleAddCard = useCallback(
     (cardId: CardId) => {
@@ -47,21 +43,13 @@ export function AddCardSidebar() {
     <AddPanel
       dashboardId={dashboard?.id}
       newButton={
-        canCreateQueries &&
-        (version === "a" ? (
-          <Button
-            variant="subtle"
-            size="compact-md"
-            leftSection={<Icon name="add" />}
-            onClick={handleNewQuestion}
-          >{t`New`}</Button>
-        ) : (
-          // Version B and later: a new card from the notebook, or from SQL
+        canCreateQueries && (
+          // a new card from the notebook, or from SQL
           <NewCardMenu
             onNewQuestion={handleNewQuestion}
             onNewSql={canCreateNativeQueries ? handleNewSql : undefined}
           />
-        ))
+        )
       }
       onAdd={handleAddCard}
       onAddMeasure={(measure) => dispatch(addMeasureCard(measure))}

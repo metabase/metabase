@@ -2,12 +2,7 @@ import cx from "classnames";
 import { type ReactNode, useEffect, useState } from "react";
 import { t } from "ttag";
 
-import {
-  PROTOTYPE_VERSION,
-  PrototypeIcon,
-  isVersionCOrLater,
-  usePrototypeSetting,
-} from "metabase/prototype";
+import { PrototypeIcon } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -32,16 +27,11 @@ import {
   closeSidebar as closeSidebarAction,
   openAddQuestionSidebar,
 } from "../../actions/ui";
-import { SIDEBAR_NAME } from "../../constants";
 import { useDashboardContext } from "../../context";
-import {
-  getDashCardById,
-  getEditingParameterInlineDashcard,
-} from "../../selectors";
+import { getDashCardById } from "../../selectors";
 import { type DashboardMode, useDashboardMode } from "../DashboardMode";
 
 import { CardDataEditor } from "./CardDataEditor";
-import { CardFilterSettings, CardFiltersTab } from "./CardFilters";
 import { CardNotebookPanel } from "./CardNotebookPanel";
 import { CardActionsMenu, CardPanelMenu } from "./CardPanelMenu";
 import S from "./CardQuerySidebar.module.css";
@@ -50,12 +40,9 @@ import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
 import { ChartSettings, DisplaySettings, type StyleTab } from "./DisplayTab";
 import DisplayS from "./DisplayTab.module.css";
 import { NotebookPanel } from "./NotebookPanel";
-import { SeriesQueryEditor } from "./SeriesQueryEditor";
 import { SqlPanel } from "./SqlPanel";
-import { SqlQueryEditor } from "./SqlQueryEditor";
 import {
   applyCardDraft,
-  editCardQuery,
   isInNotebookMode,
   switchToNotebookMode,
 } from "./actions";
@@ -73,13 +60,7 @@ import { useCardDraft } from "./use-card-draft";
  */
 export function CardQuerySidebar() {
   const { sidebar, closeSidebar } = useDashboardContext();
-  // PROTOTYPE ("Filters tab"): while the settings of one of a card's filters are open, the panel
-  // is that card's, on the page of those settings
-  const isEditingFilter = sidebar.name === SIDEBAR_NAME.editParameter;
-  const filterDashcard = useSelector(getEditingParameterInlineDashcard);
-  const dashcardId = isEditingFilter
-    ? filterDashcard?.id
-    : sidebar.props.dashcardId;
+  const dashcardId = sidebar.props.dashcardId;
   const dashcard = useSelector((state) =>
     dashcardId == null ? undefined : getDashCardById(state, dashcardId),
   );
@@ -103,10 +84,6 @@ export function CardQuerySidebar() {
     <CardPanel
       key={dashcard.id}
       dashcard={dashcard}
-      isEditingFilter={isEditingFilter}
-      startsOnFilters={
-        "isOnFilters" in sidebar.props && sidebar.props.isOnFilters === true
-      }
       startsWithNewQuery={
         "isNewQuery" in sidebar.props && sidebar.props.isNewQuery === true
       }
@@ -118,22 +95,13 @@ export function CardQuerySidebar() {
   );
 }
 
-/** The tabs of the card panel in "Build", in the "Filters tab" version */
-type BuildTab = "chart" | "filters";
-
 function CardPanel({
   dashcard,
-  isEditingFilter,
-  startsOnFilters,
   startsWithNewQuery,
   startsWithNewSql,
   onClose,
 }: {
   dashcard: DashboardCard;
-  /** The settings of one of the card's filters are open, in place of the panel's tabs */
-  isEditingFilter: boolean;
-  /** "Filters tab": open on the "Filters" tab, as the panel does after a filter is removed */
-  startsOnFilters: boolean;
   /** Open on a new query in the notebook, as "New" in the "Add" panel does */
   startsWithNewQuery: boolean;
   /** Open on a new SQL query, as "New > SQL query" in the "Add" panel does */
@@ -143,37 +111,14 @@ function CardPanel({
   const dispatch = useDispatch();
   const draft = useCardDraft(dashcard);
   const isStyling = useDashboardMode() === "style";
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  // The query open in the notebook: a new one (`seriesId: null`), or in Version B a series',
-  // from "Edit in the notebook" on its data pill
+  // The query open in the notebook: a new one, as "New" in the "Add" panel opens it
   const [queryEditor, setQueryEditor] = useState<{
     seriesId: string | null;
   } | null>(startsWithNewQuery ? { seriesId: null } : null);
   const isEditingQuery = queryEditor != null && !isStyling;
-  // "Filters tab": going back from a filter's settings lands on the "Filters" tab
-  const [tab, setTab] = useState<BuildTab>(
-    isEditingFilter || startsOnFilters ? "filters" : "chart",
-  );
 
   const handleChange = (nextDraft: CardDraft) =>
     dispatch(applyCardDraft({ dashcardId: dashcard.id, draft: nextDraft }));
-
-  if (isEditingFilter) {
-    return (
-      <Box
-        component="aside"
-        className={S.Sidebar}
-        data-testid="card-query-sidebar"
-      >
-        <CardFilterSettings
-          onClose={() => {
-            setTab("filters");
-            dispatch(editCardQuery(dashcard.id, { isOnFilters: true }));
-          }}
-        />
-      </Box>
-    );
-  }
 
   if (isStyling) {
     return (
@@ -196,34 +141,17 @@ function CardPanel({
     );
   }
 
-  // Version B and later: a SQL card is edited as SQL, not as series and groupings
+  // A SQL card is edited as SQL, not as series and groupings
   const isSqlCard =
-    version !== "a" &&
-    (startsWithNewSql ||
-      (isQuestionDashCard(dashcard) &&
-        isNativeDatasetQuery(dashcard.card.dataset_query)));
-  // Version C: the SQL editor as the app has it, laid out for the panel
-  if (isSqlCard && isVersionCOrLater(version)) {
+    startsWithNewSql ||
+    (isQuestionDashCard(dashcard) &&
+      isNativeDatasetQuery(dashcard.card.dataset_query));
+  if (isSqlCard) {
     return <SqlPanel dashcard={dashcard} isNew={startsWithNewSql} />;
   }
-  if (isSqlCard) {
-    return (
-      <Box
-        component="aside"
-        className={cx(S.Sidebar, S.isWide)}
-        data-testid="card-query-sidebar"
-      >
-        <PanelHeader title={t`SQL query`} onClose={onClose} />
-        <SqlQueryEditor
-          dashcardId={dashcard.id}
-          card={isQuestionDashCard(dashcard) ? dashcard.card : undefined}
-        />
-      </Box>
-    );
-  }
 
-  // Version C: the notebook with the top bar and the buttons of the SQL panel
-  if (isEditingQuery && isVersionCOrLater(version)) {
+  // The notebook with the top bar and the buttons of the SQL panel
+  if (isEditingQuery) {
     return (
       <NotebookPanel
         key={queryEditor.seriesId ?? "new"}
@@ -235,104 +163,31 @@ function CardPanel({
     );
   }
 
-  // Version D: a card that was switched to its "advanced mode" has the notebook as its panel
-  if (version === "vd" && isInNotebookMode(dashcard)) {
+  // A card that was switched to its "advanced mode" has the notebook as its panel
+  if (isInNotebookMode(dashcard)) {
     return (
       <CardNotebookPanel dashcard={dashcard} draft={draft} onClose={onClose} />
     );
   }
 
-  // "Filters tab": the card's filters have a tab of their own, next to what the card shows
-  const filtersDashcard =
-    version === "d" && !isEditingQuery && isQuestionDashCard(dashcard)
-      ? dashcard
-      : null;
-  const isFiltersTab = filtersDashcard != null && tab === "filters";
-
   return (
     <Box
       component="aside"
-      className={cx(S.Sidebar, { [S.isWide]: isEditingQuery })}
+      className={S.Sidebar}
       data-testid="card-query-sidebar"
     >
-      <PanelHeader
-        title={
-          !isEditingQuery
-            ? t`Card`
-            : queryEditor.seriesId == null
-              ? t`New query`
-              : t`Edit query`
-        }
-        onClose={onClose}
-      >
-        {isEditingQuery && (
-          <Button
-            variant="subtle"
-            size="compact-md"
-            onClick={() => setQueryEditor(null)}
-          >{t`Done`}</Button>
-        )}
-        {/* PROTOTYPE: Version C has the card's actions here. In the versions before it the
-            button does nothing. The "Filters tab" design has no such button */}
-        {isVersionCOrLater(version) && (
-          <CardPanelMenu
-            dashcard={dashcard}
-            onEditInNotebook={
-              version === "vd"
-                ? () => dispatch(switchToNotebookMode(dashcard.id))
-                : undefined
-            }
-          />
-        )}
-        {version !== "d" && !isVersionCOrLater(version) && (
-          <ActionIcon
-            className={S.HeaderButton}
-            variant="subtle"
-            aria-label={t`More`}
-          >
-            <Icon name="ellipsis" />
-          </ActionIcon>
-        )}
+      <PanelHeader title={t`Card`} onClose={onClose}>
+        <CardPanelMenu
+          dashcard={dashcard}
+          onEditInNotebook={() => dispatch(switchToNotebookMode(dashcard.id))}
+        />
       </PanelHeader>
-      {filtersDashcard != null && (
-        <Box className={S.TabBar}>
-          <SegmentedControl
-            className={DisplayS.Tabs}
-            fullWidth
-            aria-label={t`Card settings`}
-            value={tab}
-            data={[
-              { value: "chart" as const, label: t`Chart` },
-              { value: "filters" as const, label: t`Filters` },
-            ]}
-            onChange={setTab}
-          />
-        </Box>
-      )}
       <ScrollArea className={S.TabPanel}>
-        {isFiltersTab && <CardFiltersTab dashcard={filtersDashcard} />}
-        {isFiltersTab ? null : isEditingQuery ? (
-          <SeriesQueryEditor
-            key={queryEditor.seriesId ?? "new"}
-            dashcardId={dashcard.id}
-            draft={draft}
-            seriesIds={
-              queryEditor.seriesId == null ? [] : [queryEditor.seriesId]
-            }
-          />
-        ) : (
-          <CardDataEditor
-            dashcardId={dashcard.id}
-            draft={draft}
-            onChange={handleChange}
-            // Version D: "Edit in Notebook" in the "…" menu takes its place
-            onEditQuery={
-              version !== "a" && version !== "vd"
-                ? (seriesId) => setQueryEditor({ seriesId })
-                : undefined
-            }
-          />
-        )}
+        <CardDataEditor
+          dashcardId={dashcard.id}
+          draft={draft}
+          onChange={handleChange}
+        />
       </ScrollArea>
     </Box>
   );
@@ -352,7 +207,7 @@ export function StandaloneCardPanel({
 }: {
   /** The id of the standalone card, as `createStandaloneCard` gave it */
   cardId: DashCardId;
-  /** Version D: these two are in the "…" menu, which takes both */
+  /** These two are in the "…" menu, which takes both */
   onDuplicate: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -360,7 +215,6 @@ export function StandaloneCardPanel({
   const dispatch = useDispatch();
   const dashcard = useStandaloneCard(cardId)?.dashcard;
   const [mode, setMode] = useState<DashboardMode>("build");
-  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
 
   if (dashcard == null) {
     return null;
@@ -388,9 +242,9 @@ export function StandaloneCardPanel({
       onChange={setMode}
     />
   );
-  const isNotebook = version === "vd" && isInNotebookMode(dashcard);
+  const isNotebook = isInNotebookMode(dashcard);
   const hasQuery = isQuestionDashCard(dashcard);
-  const menu = version === "vd" && (
+  const menu = (
     <CardActionsMenu
       hasQuery={hasQuery}
       // SQL has no notebook

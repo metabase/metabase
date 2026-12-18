@@ -25,7 +25,6 @@ import {
 } from "metabase/common/components/LeaveConfirmModal";
 import { CollectionPickerModal } from "metabase/common/components/Pickers/CollectionPicker";
 import { usePageTitle } from "metabase/hooks/use-page-title";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setErrorPage } from "metabase/redux/app";
 import { Outlet, useLocation, useNavigate, useParams } from "metabase/router";
@@ -224,9 +223,8 @@ export const DocumentPage = () => {
     dispatch(openHistorySidebar());
   }, [dispatch]);
 
-  // PROTOTYPE (Version D): the dashboard's "Add" panel, in a document
-  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const canAddCharts = canWrite && prototypeVersion === "vd";
+  // PROTOTYPE: the dashboard's "Add" panel, in a document
+  const canAddCharts = canWrite;
   const insertCardEmbed = useInsertCardEmbed(editorInstance);
   const handleAddChart = () => {
     dispatch(
@@ -276,7 +274,7 @@ export const DocumentPage = () => {
                     onTitleChange={setDocumentTitle}
                     onTitleSubmit={focusEditorBody}
                     onAddChart={canAddCharts ? handleAddChart : undefined}
-                    hasCompactHeader={prototypeVersion === "vd"}
+                    hasCompactHeader
                     onSave={() => {
                       if (isNewDocument) {
                         setCollectionPickerMode("save");
