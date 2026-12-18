@@ -665,12 +665,16 @@
 
 (defn- collection-scope-filter
   "WHERE condition keeping the documents in the `:collection-id` Collection or below it, or nil without that filter.
-  Documents without a Collection never match, as in the appdb engine."
+  Documents without a Collection never match, nor do tables without the `:library` feature, as in the appdb engine."
   [search-context]
   ;; One array literal, so the statement does not grow a parameter per Collection. It is `bigint[]` because a
   ;; requested ID can exceed the `int` range, and must then match nothing rather than fail the cast.
   (when-let [ids (::collection-scope-ids (with-collection-scope search-context))]
-    [:= :collection_id [:any [:cast [:inline (str "{" (str/join "," (sort ids)) "}")] [:raw "bigint[]"]]]]))
+    (let [id-array [:cast [:inline (str "{" (str/join "," (sort ids)) "}")] [:raw "bigint[]"]]
+          in-scope [:= :collection_id [:any id-array]]]
+      (if (premium-features/has-feature? :library)
+        in-scope
+        [:and in-scope [:not= :model [:inline "table"]]]))))
 
 (defn- filter-conditions
   "Named predicates for structural filters in semantic search.
