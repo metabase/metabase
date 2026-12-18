@@ -109,8 +109,9 @@
           notifications)))
 
 (defn for-caller
-  "`notifications`, hydrated, as the current caller may see them: with `:can_write`, [[assoc-caller-recipient-flags]]
-  on every recipient, then [[strip-unreadable-payloads]], [[hide-invisible-recipients]] and [[trim-user-metadata]]."
+  "`notifications`, hydrated, as the current caller may see them: with `:can_write` and [[assoc-caller-recipient-flags]]
+  from all their recipients, then [[strip-unreadable-payloads]], [[hide-invisible-recipients]] and
+  [[trim-user-metadata]]."
   [notifications]
   (-> notifications
       (t2/hydrate :can_write)
