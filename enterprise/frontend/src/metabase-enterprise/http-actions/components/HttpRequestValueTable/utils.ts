@@ -69,8 +69,8 @@ export function getSetNames(
 }
 
 /**
- * The pages of a kind of value of the service with `serviceId`: a stored value's page, and the page that creates one,
- * named or not.
+ * The pages of a kind of value of the service with `serviceId`: its tab of the service's page, a stored value's page,
+ * and the page that creates one, named or not.
  */
 export function getHttpRequestValueUrls(
   kind: HttpRequestValueKind,
@@ -78,7 +78,9 @@ export function getHttpRequestValueUrls(
 ) {
   const list = `${kind}s` as const;
   return {
-    page: (id: number) => Urls.dataStudioServiceValue(serviceId, list, id),
+    list: Urls.dataStudioService(serviceId, list),
+    page: (id: number, tab?: Urls.DataStudioHttpRequestValueTab) =>
+      Urls.dataStudioServiceValue(serviceId, list, id, tab),
     create: (name?: string) =>
       Urls.newDataStudioServiceValue(serviceId, list, name),
   };
@@ -89,15 +91,23 @@ export function getHttpRequestValueCopy(kind: HttpRequestValueKind) {
   return match(kind)
     .with("secret", () => ({
       icon: "lock" as const,
+      newLabel: t`New secret`,
       emptyMessage: t`No secrets yet`,
       notFoundMessage: t`No secrets found`,
+      usage: t`Use it in a header, or in the service URL, as {{secrets.name}}.`,
+      created: t`Secret created`,
+      updated: t`Secret updated`,
       getCaseClashMessage: (usedName: string, storedName: string) =>
         t`A secret named ${storedName} is set, but names must match exactly, case included. Rename that secret to ${usedName}, or change the service and the actions that use ${usedName} to use ${storedName}.`,
     }))
     .with("variable", () => ({
       icon: "variable" as const,
+      newLabel: t`New variable`,
       emptyMessage: t`No variables yet`,
       notFoundMessage: t`No variables found`,
+      usage: t`Use it in a request as {{variables.name}}.`,
+      created: t`Variable created`,
+      updated: t`Variable updated`,
       getCaseClashMessage: (usedName: string, storedName: string) =>
         t`A variable named ${storedName} is set, but names must match exactly, case included. Rename that variable to ${usedName}, or change the service and the actions that use ${usedName} to use ${storedName}.`,
     }))

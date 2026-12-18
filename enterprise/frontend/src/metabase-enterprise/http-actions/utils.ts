@@ -1,6 +1,9 @@
 import { match } from "ts-pattern";
+import { t } from "ttag";
 import _ from "underscore";
+import * as Yup from "yup";
 
+import * as Errors from "metabase/utils/errors";
 import type {
   HttpActionDefinition,
   HttpActionParameter,
@@ -51,7 +54,27 @@ export function getVariableDefaults(
   );
 }
 
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 const PLACEHOLDER = /\{\{\s*([A-Za-z]+)\.([A-Za-z0-9_]+)\s*\}\}/g;
+
+/** A name of an HTTP action, a secret or a variable: a letter, then letters, digits and underscores. */
+export const getHttpRequestNameSchema = () =>
+  Yup.string()
+    .required(Errors.required)
+    .test(
+      "is-identifier",
+      () =>
+        t`A name starts with a letter and holds only letters, digits and underscores.`,
+      (value) => value === undefined || IDENTIFIER.test(value),
+    );
+
+/** The origins in `text`, one per line, trimmed, without blank lines. */
+export function parseOrigins(text: string): string[] {
+  return text
+    .split("\n")
+    .map((origin) => origin.trim())
+    .filter((origin) => origin !== "");
+}
 
 type PlaceholderNames = {
   params: string[];
