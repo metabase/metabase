@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.subject.transform
-  "The `:transform` subject: a query transform, saved or not, whose output expectations name by its target table."
+  "The `:transform` subject: a query transform, saved or not. Expectations name its output by its target table."
   (:require
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]

@@ -14,8 +14,6 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
-(set! *warn-on-reflection* true)
-
 (def max-mutants
   "The most mutants a transform's health runs."
   30)

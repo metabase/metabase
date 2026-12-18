@@ -22,6 +22,7 @@
 
 (p/import-vars
  [metabase-enterprise.serialization.archive
+  client-error
   do-with-unpacked]
  [metabase-enterprise.serialization.db
   collection-subtree-ids]
