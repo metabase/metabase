@@ -157,11 +157,11 @@
                    sql)))))
 
 (deftest search-query-does-not-carry-content-test
-  (testing "the embeddable text is not read by scoring or result building, so no search query projects it"
+  (testing "no search query projects the embeddable text, which neither scoring nor result building reads"
     (let [index   {:table-name "idx_tbl"}
           ctx     {:search-string "pasta" :archived? false}
           queries (into {:scored (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx {})}
-                        (for [strategy [:brute-force :hnsw]]
+                        (for [strategy [:hnsw :brute-force :hnsw-iterative-relaxed :hnsw-iterative-strict]]
                           [strategy (#'semantic.index/hybrid-search-query
                                      index [0.1 0.2 0.3] (assoc ctx :vector-search {:strategy strategy}))]))]
       (doseq [[label query] queries
