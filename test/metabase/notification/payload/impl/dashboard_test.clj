@@ -57,6 +57,31 @@
                      :payload
                      :parameters))))))))
 
+(deftest native-template-tag-parameter-at-send-test
+  (testing "a stored dashboard notification runs its native card with the subscription's parameter value (#18669)"
+    (notification.tu/with-notification-testing-setup!
+      (notification.tu/with-channel-fixtures [:channel/email]
+        (dashboard.tu/do-with-native-parameter-dashboard
+         (fn [dashboard-id dashcards]
+           (let [email-body (fn [parameters]
+                              (notification.tu/with-dashboard-notification
+                                [notification {:dashboard-id           dashboard-id
+                                               :notification-dashboard {:dashboard_subscription_dashcards dashcards
+                                                                        :parameters                       parameters}
+                                               :subscriptions          [notification.tu/default-cron-subscription]
+                                               :handlers               [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
+                                (-> (notification.tu/send-dashboard-notification! notification)
+                                    :channel/email first :message first :content)))]
+             (testing "without a subscription value, the card runs with the dashboard default"
+               (let [body (email-body [])]
+                 (is (str/includes? body "row-default-val"))))
+             (mt/when-ee-evailable
+              (testing "with :dashboard-subscription-filters, the subscription value overrides the default"
+                (mt/with-premium-features #{:dashboard-subscription-filters}
+                  (let [body (email-body [{:id "__P__" :value "override-val"}])]
+                    (is (str/includes? body "row-override-val"))
+                    (is (not (str/includes? body "row-default-val"))))))))))))))
+
 (deftest deactivated-user-recipients-are-not-emailed-test
   (testing "dashboard notification emails skip deactivated direct user recipients (GDGT-3651)"
     (mt/with-temp [:model/User {deactivated-id :id} {:email "deactivated@metabase.com" :is_active false}
