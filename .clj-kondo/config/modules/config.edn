@@ -4536,10 +4536,16 @@
   enterprise/http-request
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-request.init}
-   :uses #{lib
+   :api #{metabase-enterprise.http-request.init
+          metabase-enterprise.http-request.schema}
+   :uses #{app-db
+           events
+           lib
            lib.schema
+           models
            premium-features
+           remote-sync
+           serialization
            settings
            startup
            system
@@ -4927,6 +4933,7 @@
            enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies
+           enterprise/http-request
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
