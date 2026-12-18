@@ -12,7 +12,9 @@ import {
   createMockCard,
   createMockDashboardCard,
   createMockNotificationCronSubscription,
+  createMockNotificationDashboardCard,
   createMockNotificationDashboardHandlerEmail,
+  createMockNotificationDashboardPayload,
   createMockNotificationHandlerDetails,
   createMockNotificationHandlerSlack,
   createMockNotificationRecipientUser,
@@ -237,6 +239,70 @@ describe("DashboardSubscriptionsSidebar", () => {
           ],
         },
       ],
+    });
+  });
+
+  it("should keep the attachment options of a migrated subscription whose options have no dashboard card on a schedule change", async () => {
+    const ordersDashcard = createMockDashboardCard({
+      id: 11,
+      card_id: 21,
+      card: createMockCard({ id: 21, name: "Orders", display: "table" }),
+    });
+    const notification = createMockSubscriptionNotification({
+      id: 10,
+      subscriptions: [createCronSubscription("0 0 * * * ? *")],
+      payload: createMockNotificationDashboardPayload({
+        dashboard_subscription_dashcards: [
+          createMockNotificationDashboardCard({
+            card_id: 21,
+            dashboard_card_id: null,
+            include_csv: true,
+            include_xls: true,
+            format_rows: false,
+            pivot_results: true,
+          }),
+        ],
+      }),
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({
+          id: 12,
+          recipients: [
+            createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+          ],
+        }),
+      ],
+    });
+    setupUpdateNotificationEndpoint(notification);
+    setup({ notifications: [notification], dashcards: [ordersDashcard] });
+
+    await userEvent.click(await screen.findByText("Emailed hourly"));
+    await pickFrequency("daily");
+    await selectScheduleTime();
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/notification/10", {
+          method: "PUT",
+        }),
+      ).toHaveLength(1),
+    );
+    expect(
+      await getLastRequestBody("path:/api/notification/10", "PUT"),
+    ).toMatchObject({
+      subscriptions: [{ cron_schedule: "0 0 8 * * ? *" }],
+      payload: {
+        dashboard_subscription_dashcards: [
+          {
+            card_id: 21,
+            dashboard_card_id: 11,
+            include_csv: true,
+            include_xls: true,
+            format_rows: false,
+            pivot_results: true,
+          },
+        ],
+      },
     });
   });
 

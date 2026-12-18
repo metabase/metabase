@@ -386,18 +386,30 @@ export function getSubscriptionDraft(
 
 /**
  * The cards of the dashboard that a subscription can attach, each with the
- * attachment options the notification has for it.
+ * attachment options the notification has for it. Options without a
+ * dashboard card, as a migration can leave them, go to the card's only
+ * dashboard card.
  */
 export function getSubscriptionCards(
   dashboardCards: SubscriptionSupportingCard[],
   dashcards: NotificationDashboardCard[] | undefined,
 ): SubscriptionSupportingCard[] {
   return dashboardCards.map((card) => {
-    const dashcard = dashcards?.find(
-      (dashcard) =>
-        dashcard.card_id === card.id &&
-        dashcard.dashboard_card_id === card.dashboard_card_id,
-    );
+    const isOnlyDashcardOfCard =
+      dashboardCards.filter(({ id }) => id === card.id).length === 1;
+    const dashcard =
+      dashcards?.find(
+        (dashcard) =>
+          dashcard.card_id === card.id &&
+          dashcard.dashboard_card_id === card.dashboard_card_id,
+      ) ??
+      (isOnlyDashcardOfCard
+        ? dashcards?.find(
+            (dashcard) =>
+              dashcard.card_id === card.id &&
+              dashcard.dashboard_card_id == null,
+          )
+        : undefined);
     if (dashcard == null) {
       return card;
     }

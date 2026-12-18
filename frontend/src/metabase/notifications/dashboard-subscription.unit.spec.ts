@@ -400,6 +400,52 @@ describe("getSubscriptionCards", () => {
       createSupportingCard({ id: 2, dashboard_card_id: 2 }),
     ]);
   });
+
+  const migratedDashcard = createMockNotificationDashboardCard({
+    card_id: 1,
+    dashboard_card_id: null,
+    include_csv: true,
+    include_xls: true,
+    format_rows: false,
+    pivot_results: true,
+  });
+
+  it("gives options without a dashboard card to the card's only dashboard card", () => {
+    expect(
+      getSubscriptionCards([createSupportingCard()], [migratedDashcard]),
+    ).toEqual([
+      createSupportingCard({
+        include_csv: true,
+        include_xls: true,
+        format_rows: false,
+        pivot_results: true,
+      }),
+    ]);
+  });
+
+  it("doesn't give options without a dashboard card to a card on two dashboard cards", () => {
+    const cards = [
+      createSupportingCard({ dashboard_card_id: 1 }),
+      createSupportingCard({ dashboard_card_id: 2 }),
+    ];
+    expect(getSubscriptionCards(cards, [migratedDashcard])).toEqual(cards);
+  });
+
+  it("prefers the options of the card's own dashboard card", () => {
+    expect(
+      getSubscriptionCards(
+        [createSupportingCard()],
+        [
+          migratedDashcard,
+          createMockNotificationDashboardCard({
+            card_id: 1,
+            dashboard_card_id: 1,
+            include_csv: false,
+          }),
+        ],
+      ),
+    ).toMatchObject([{ include_csv: false }]);
+  });
 });
 
 describe("isSubscriptionDraftValid", () => {
