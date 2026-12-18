@@ -92,8 +92,6 @@ describe("scenarios > visualizations > treemap", () => {
     H.popover().findByText("See these Orders").click();
 
     cy.wait("@dataset");
-    cy.findByTestId("qb-filters-panel")
-      .findByText("Product → Category is Doohickey")
-      .should("be.visible");
+    H.filterPill("Product → Category is Doohickey").should("be.visible");
   });
 });

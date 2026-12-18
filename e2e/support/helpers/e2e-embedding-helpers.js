@@ -419,6 +419,16 @@ export const visitFullAppEmbeddingUrl = ({ url, qs, onBeforeLoad }) => {
 };
 
 /**
+ * Makes every page loaded later in the test run as full-app embedding.
+ * Unlike `visitFullAppEmbeddingUrl`, it works with the helpers that visit a page on their own.
+ */
+export const mockFullAppEmbedding = () => {
+  cy.on("window:before:load", (window) => {
+    window.overrideIsWithinIframe = true;
+  });
+};
+
+/**
  * @param {Object} options
  * @param {number} options.resourceId
  * @param {'question' | 'dashboard'} options.resourceType

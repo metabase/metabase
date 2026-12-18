@@ -33,11 +33,10 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     cy.findByTestId("step-summarize-0-0").within(() => {
       cy.icon("filter").click();
     });
-    H.popover().icon("int").click();
-    H.selectFilterOperator("Equal to");
-    H.popover().within(() => {
-      cy.findByPlaceholderText("Enter a number").type("46");
-      cy.contains("Add filter").click();
+    H.addFilterBarFilter({
+      column: "Count",
+      operator: "equal to",
+      values: ["46"],
     });
 
     H.visualize();
@@ -83,15 +82,11 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     cy.contains("Showing 98 rows");
 
     cy.findByTestId("filters-visibility-control").click();
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Product ID is 2").click();
-
-    H.popover().within(() => {
-      cy.findByLabelText("Filter value").focus().type("3").blur();
-      cy.button("Update filter").click();
-    });
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Product ID is 2 selections");
+    H.editFilterPillPart("Product ID = 2", "2");
+    cy.realType(",3");
+    cy.realPress("Enter");
+    H.blurFilterBar();
+    H.filterPill("Product ID = 2, 3").should("be.visible");
 
     cy.findByTestId("question-row-count").should(
       "have.text",
@@ -113,16 +108,12 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     });
 
     it("popover should render within the viewport and not cover the button that invoked it (metabase#15502-1, metabase#15502-2)", () => {
-      H.getNotebookStep("filter")
-        .findByText("Add filters to narrow your answer")
-        .click();
+      H.getNotebookStep("filter").find(".ProseMirror").click();
 
       H.popover().isRenderedWithinViewport();
       // Click anywhere outside this popover to close it because the issue with rendering happens when popover opens for the second time
       H.getProfileLink().click();
-      H.getNotebookStep("filter")
-        .findByText("Add filters to narrow your answer")
-        .click();
+      H.getNotebookStep("filter").find(".ProseMirror").click();
       H.popover().isRenderedWithinViewport();
       H.getProfileLink().click();
 
@@ -295,6 +286,8 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
   });
 
   it("should be able to drag-n-drop query clauses", () => {
+    H.mockFullAppEmbedding();
+
     type MoveElementOpts = {
       name: string;
       horizontal?: number;
@@ -457,6 +450,8 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
   });
 
   it("should not shrink the remove clause button (metabase#50128)", () => {
+    H.mockFullAppEmbedding();
+
     const CUSTOM_COLUMN_LONG_NAME = "very-very-very-long-name";
 
     // The issue is reproducible on all viewports, but the smaller the viewport is,

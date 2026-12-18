@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import { focusBar, pickColumnAndOperator } from "__support__/filter-bar";
 import {
   setupFieldValuesEndpoint,
   setupNativeQuerySnippetEndpoints,
@@ -357,23 +358,10 @@ async function toggleRow(
 
 async function addExcludeFilter(column: string, value: string) {
   const callCount = getDatasetCalls().length;
-  await userEvent.click(
-    within(screen.getByTestId("qb-header")).getByRole("button", {
-      name: /Filter/,
-    }),
-  );
-  const popover = await screen.findByRole("dialog");
-  await userEvent.click(await within(popover).findByText(column));
-  await userEvent.click(
-    await within(popover).findByLabelText("Filter operator"),
-  );
-  await userEvent.click(
-    within(await screen.findByRole("menu")).getByText("Is not"),
-  );
-  await userEvent.click(await within(popover).findByText(value));
-  await userEvent.click(
-    within(popover).getByRole("button", { name: "Apply filter" }),
-  );
+  await focusBar();
+  await pickColumnAndOperator(column, "is not");
+  await userEvent.click(await screen.findByRole("option", { name: value }));
+  await userEvent.keyboard("{Enter}");
   await waitForRun(callCount);
 }
 
@@ -484,7 +472,9 @@ describe("QueryBuilder > funnel chart", () => {
     // remove the filter
     const callCount = getDatasetCalls().length;
     await userEvent.click(
-      within(screen.getByTestId("qb-filters-panel")).getByLabelText("Remove"),
+      within(screen.getByTestId("qb-filters-panel")).getByLabelText(
+        "Remove filter",
+      ),
     );
     await waitForRun(callCount);
     expect(getExcludedValue(getLastRequestBody(), PEOPLE.SOURCE)).toBeNull();
@@ -558,6 +548,7 @@ describe("QueryBuilder > funnel chart", () => {
       ]),
     );
 
+    await userEvent.click(screen.getByTestId("filters-visibility-control"));
     await addExcludeFilter("Category", "Gadget");
     expect(getExcludedValue(getLastRequestBody(), PRODUCTS.CATEGORY)).toBe(
       "Gadget",

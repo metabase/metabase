@@ -1010,8 +1010,7 @@ describe("issue 25908", () => {
     cy.findByText(questionDetails.name).click();
     cy.wait("@dataset");
 
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Title contains Li");
+    H.filterPill("Title contains Li").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText(`Showing ${CASE_INSENSITIVE_ROWS} rows`);
   });

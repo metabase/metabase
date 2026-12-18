@@ -21,6 +21,7 @@ import {
   fireEvent,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
@@ -455,6 +456,10 @@ function setupSavedNative(props: Partial<SetupOpts> = {}) {
   };
 }
 
+afterEach(() => {
+  delete window.overrideIsWithinIframe;
+});
+
 describe("ViewTitleHeader", () => {
   const TEST_CASE = {
     SAVED_GUI_QUESTION: {
@@ -561,7 +566,9 @@ describe("ViewTitleHeader", () => {
             card,
             queryBuilderMode: "view",
           });
-          expect(screen.getByText("Filter")).toBeInTheDocument();
+          expect(
+            screen.getByTestId("filters-visibility-control"),
+          ).toBeInTheDocument();
         });
 
         it("offers to summarize query results", () => {
@@ -796,12 +803,14 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
     const card = getAdHocQuestionCard(FILTERED_GUI_QUESTION);
 
     it("shows all filters by default", () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
       expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
       expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
     });
 
     it("hides filters while the formula bar is open and restores them on close", async () => {
+      const pillTexts = ["Total<50", "Taxnot empty"];
       const { viewTitleHeaderProps, storeInitialState } = buildSetup({
         card,
         queryBuilderMode: "view",
@@ -813,25 +822,21 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
         </FormulaBarSlotProvider>,
         { withRouter: true, storeInitialState },
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
 
       await userEvent.click(
         screen.getByRole("button", { name: "Open formula" }),
       );
-      expect(
-        screen.queryByText("Total is less than 50"),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual([]);
 
       await userEvent.click(
         screen.getByRole("button", { name: "Close formula" }),
       );
-      expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
-      expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(pillTexts));
     });
 
     it("can collapse and expand filters", async () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
 
       fireEvent.click(screen.getByTestId("filters-visibility-control"));
@@ -907,6 +912,7 @@ describe("View Header | Saved GUI question", () => {
     });
 
     it("can collapse and expand filters", () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
 
       fireEvent.click(screen.getByTestId("filters-visibility-control"));
@@ -935,6 +941,7 @@ describe("View Header | Saved GUI question", () => {
     });
 
     it("keeps custom columns that use aggregations when removing a filter from the previous stage (metabase#13857, metabase#14193)", async () => {
+      window.overrideIsWithinIframe = true;
       const { updateQuestion } = setup({
         card: getSavedGUIQuestionCard(FILTERED_MULTI_STAGE_GUI_QUESTION),
         queryBuilderMode: "view",
@@ -1323,7 +1330,6 @@ describe("View Header | Summarize sidebar entry point", () => {
 });
 
 describe("View Header | Filter bar", () => {
-  const FILTER_BAR_FLAG = "metabase-query-filter-bar";
   const FILTER_COUNT = 2;
 
   const setupFilterBar = async ({ card }: Pick<SetupOpts, "card">) => {
@@ -1340,14 +1346,6 @@ describe("View Header | Filter bar", () => {
     { name: "the button", open: clickFilterButton },
     { name: "the F key", open: pressFilterKey },
   ];
-
-  beforeEach(() => {
-    localStorage.setItem(FILTER_BAR_FLAG, "true");
-  });
-
-  afterEach(() => {
-    localStorage.removeItem(FILTER_BAR_FLAG);
-  });
 
   it("shows an open bar without the focus for an unsaved question", async () => {
     await setupFilterBar({ card: getAdHocQuestionCard() });

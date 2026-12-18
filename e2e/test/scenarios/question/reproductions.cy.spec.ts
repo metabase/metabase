@@ -25,6 +25,7 @@ describe("issue 39487", () => {
     "calendar has constant size when using single date picker filter (metabase#39487)",
     { viewportHeight: 1000 },
     () => {
+      H.mockFullAppEmbedding();
       createTimeSeriesQuestionWithFilter([">", CREATED_AT_FIELD, "2015-01-01"]); // 5 day rows
 
       cy.log("timeseries filter button");
@@ -72,6 +73,7 @@ describe("issue 39487", () => {
     "calendar has constant size when using date range picker filter, and text inputs are in sync with the calendar inputs (metabase#39487, metabase#64602)",
     { viewportHeight: 1000 },
     () => {
+      H.mockFullAppEmbedding();
       createTimeSeriesQuestionWithFilter([
         "between",
         CREATED_AT_FIELD,
@@ -144,6 +146,8 @@ describe("issue 39487", () => {
   );
 
   it("date picker is scrollable when overflows (metabase#39487)", () => {
+    H.mockFullAppEmbedding();
+
     createTimeSeriesQuestionWithFilter([
       ">",
       CREATED_AT_FIELD,
@@ -392,19 +396,17 @@ describe("issue 46845", () => {
     cy.log("verify filtering on 2 different implicit column groups");
     H.openNotebook();
     H.filter({ mode: "notebook" });
-    H.popover().within(() => {
-      cy.findByText("First Product").click();
-      cy.findByText("Category").click();
-      cy.findByText("Gadget").click();
-      cy.button("Add filter").click();
-    });
-    H.getNotebookStep("filter").icon("add").click();
-    H.popover().within(() => {
-      cy.findByText("Second Product").click();
-      cy.findByText("Category").click();
-      cy.findByText("Widget").click();
-      cy.button("Add filter").click();
-    });
+    H.popover().findAllByText("Category").eq(0).click();
+    H.popover().findByText("is").click();
+    H.popover().findByRole("option", { name: "Gadget" }).click();
+    cy.realPress("Enter");
+    H.blurFilterBar();
+    cy.findByTestId("step-filter-0-0").find(".ProseMirror").focus();
+    H.popover().findAllByText("Category").eq(1).click();
+    H.popover().findByText("is").click();
+    H.popover().findByRole("option", { name: "Widget" }).click();
+    cy.realPress("Enter");
+    H.blurFilterBar();
     H.visualize();
     H.assertQueryBuilderRowCount(1);
   });
@@ -583,6 +585,8 @@ describe("issue 74500", () => {
   });
 
   it("keeps the side it opened on while its content grows", () => {
+    H.mockFullAppEmbedding();
+
     const filterTrigger = () =>
       H.getNotebookStep("filter").findByText("Total is greater than 20");
 

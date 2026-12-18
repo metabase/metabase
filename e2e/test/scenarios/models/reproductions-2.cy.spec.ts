@@ -255,10 +255,7 @@ describe("issue 38747", () => {
 
     // Assert that we're at an adhoc question with appropriate filters
     cy.location("pathname").should("equal", "/question");
-    cy.findByTestId("filter-pill").should(
-      "contain.text",
-      "Vendor is Nolan-Wolff",
-    );
+    H.filterPill("Vendor is Nolan-Wolff").should("be.visible");
     H.tableInteractive().should("have.attr", "data-rows-count", "1");
   });
 });

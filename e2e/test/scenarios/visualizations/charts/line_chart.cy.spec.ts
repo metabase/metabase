@@ -318,10 +318,7 @@ describe("scenarios > visualizations > line chart", () => {
 
     cy.wait("@dataset");
 
-    cy.findByTestId("filter-pill").should(
-      "contain.text",
-      "Quantity is between",
-    );
+    H.filterPill(/^Quantity between \S+ and \S+$/).should("be.visible");
     const X_AXIS_VALUE = 8;
     H.echartsContainer().within(() => {
       cy.get("text").contains("Quantity").should("be.visible");
@@ -417,10 +414,7 @@ describe("scenarios > visualizations > line chart", () => {
       H.applyBrushToPoints(6, 10);
 
       cy.wait("@dataset");
-      cy.findByTestId("qb-filters-panel").should(
-        "contain",
-        "Created At: Month is",
-      );
+      H.filterPill(/^Created At between .+ - .+$/).should("be.visible");
 
       H.splitPanelSeparators().should("have.length", 1);
       H.chartPathWithFillColor("#EF8C8C").should("be.visible");

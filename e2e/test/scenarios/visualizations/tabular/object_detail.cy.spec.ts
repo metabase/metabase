@@ -141,9 +141,7 @@ describe("scenarios > question > object details", { tags: "@slow" }, () => {
     cy.log("should close the modal when browsing relationships");
     cy.findByTestId("object-detail").should("not.exist");
 
-    cy.findByTestId("qb-filters-panel")
-      .findByText("Product ID is 3")
-      .should("be.visible");
+    H.filterPill("Product ID = 3").should("be.visible");
   });
 
   it("handles browsing records by PKs", () => {
@@ -240,7 +238,7 @@ describe("scenarios > question > object details", { tags: "@slow" }, () => {
 
     cy.wait("@dataset");
 
-    cy.findByTestId("qb-filters-panel").findByText("Product ID is 7");
+    H.filterPill("Product ID = 7");
     cy.findByTestId("view-footer")
       .findByText("Showing 92 rows")
       .should("be.visible");

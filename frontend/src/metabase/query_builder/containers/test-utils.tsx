@@ -5,8 +5,10 @@ import type { ComponentPropsWithoutRef } from "react";
 
 import { TestAppBarLayout } from "__support__/app-bar";
 import { setupEnterprisePlugins } from "__support__/enterprise";
+import { pickColumnAndOperator, typeText } from "__support__/filter-bar";
 import {
   setupAdhocQueryMetadataEndpoint,
+  setupAdhocStatsQueryEndpoint,
   setupAlertsEndpoints,
   setupBookmarksEndpoints,
   setupCardDataset,
@@ -323,6 +325,7 @@ export const setup = async ({
   setupUserMetabotPermissionsEndpoint();
   setupDatabasesEndpoints([database]);
   setupCardDataset({ dataset });
+  setupAdhocStatsQueryEndpoint(createMockDataset());
   setupSearchEndpoints([]);
   setupPropertiesEndpoints(createMockSettings(settings));
   setupCollectionsEndpoints({ collections: [] });
@@ -528,11 +531,9 @@ export const triggerMetadataChange = async () => {
 export const triggerVisualizationQueryChange = async () => {
   await userEvent.click(screen.getByText("Filter"));
 
-  const popover = screen.getByRole("dialog");
-  await userEvent.click(within(popover).getByText("Total"));
-  const maxInput = within(popover).getByPlaceholderText("Max");
-  await userEvent.type(maxInput, "1000");
-  await userEvent.click(await screen.findByText("Apply filter"));
+  await pickColumnAndOperator("Total", "less than or equal to");
+  await typeText("1000");
+  await userEvent.keyboard("{Enter}");
 };
 
 export const triggerNotebookQueryChange = async () => {

@@ -37,8 +37,7 @@ describe("scenarios > question > saved", () => {
       cy.findByText("100").click();
       cy.findByText("Add filter").click();
     });
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Quantity is equal to 100");
+    H.filterPill("Quantity = 100").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("Showing 2 rows"); // query updated
 
@@ -65,8 +64,7 @@ describe("scenarios > question > saved", () => {
     cy.findByText("Showing first 2,000 rows"); // query updated
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("Started from").should("not.exist");
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Quantity is equal to 100").should("not.exist");
+    cy.findByTestId("filter-pill").should("not.exist");
 
     H.summarize();
 

@@ -26,6 +26,8 @@ describe("scenarios > filters", () => {
   });
 
   it("should filter a joined, summarized question before and after the aggregation (metabase#13534, metabase#11957, metabase#24994)", () => {
+    H.mockFullAppEmbedding();
+
     H.visitQuestionAdhoc({
       dataset_query: {
         database: SAMPLE_DB_ID,
@@ -173,13 +175,16 @@ describe("scenarios > filters", () => {
       cy.button("Add filter").should("be.enabled").click();
     });
 
+    H.filterPill("Count = 10").should("be.visible");
     H.queryBuilderFiltersPanel()
-      .findByTestId("filter-pill")
-      .should("have.text", "Count is equal to 10");
+      .findAllByTestId("filter-pill")
+      .should("have.length", 1);
     H.queryBuilderMain().findByText("No results").should("be.visible");
   });
 
   it("should add a filter to the first stage of a question summarized twice (metabase#15620)", () => {
+    H.mockFullAppEmbedding();
+
     H.visitQuestionAdhoc({
       dataset_query: {
         database: SAMPLE_DB_ID,
@@ -274,37 +279,31 @@ describe("scenarios > filters", () => {
     H.openOrdersTable({ mode: "notebook" });
 
     H.filter({ mode: "notebook" });
-    H.clauseStepPopover().findByText("Total").click();
-    H.selectFilterOperator("Equal to");
-    H.clauseStepPopover().within(() => {
-      cy.findByPlaceholderText("Enter a number").type("123");
-      cy.button("Add filter").click();
+    H.addFilterBarFilter({
+      column: "Total",
+      operator: "equal to",
+      values: ["123"],
     });
 
-    H.getNotebookStep("filter").icon("add").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("[Total] < [Product → Price]", {
-        allowFastSet: true,
-      }).blur();
-      cy.button("Done").click();
-    });
+    H.getNotebookStep("filter").find(".ProseMirror").focus();
+    H.popover().findByText("Custom expression").click();
+    H.CustomExpressionEditor.type("[Total] < [Product → Price]", {
+      allowFastSet: true,
+    }).blur();
+    H.expressionEditorWidget().button("Done").click();
+    H.blurFilterBar();
 
-    H.getNotebookStep("filter").icon("add").click();
-    H.clauseStepPopover().findByText(/^ID$/i).click();
-    cy.findByPlaceholderText("Enter an ID").type("1");
-    cy.button("Add filter").click();
-
-    H.getNotebookStep("filter")
-      .findByText("Total is equal to 123")
-      .parent()
-      .find(".Icon-close")
-      .click();
+    H.getNotebookStep("filter").find(".ProseMirror").focus();
+    H.addFilterBarFilter({ column: "ID", operator: "is", values: ["1"] });
 
     H.getNotebookStep("filter").within(() => {
-      cy.findByText("Total is equal to 123").should("not.exist");
-      cy.findByText(/^Total is less than/).should("be.visible");
-      cy.findByText("ID is 1").should("be.visible");
+      H.filterPill("Total = 123").findByLabelText("Remove filter").click();
+    });
+
+    H.getNotebookStep("filter").within(() => {
+      H.filterPill("Total = 123").should("not.exist");
+      H.filterPill(/^Total is less than/).should("be.visible");
+      H.filterPill("ID = 1").should("be.visible");
     });
 
     H.visualize((response) => {
@@ -314,6 +313,8 @@ describe("scenarios > filters", () => {
   });
 
   it("should add and edit filters from a column header without replacing other filters (metabase#16621, metabase#24664)", () => {
+    H.mockFullAppEmbedding();
+
     H.openProductsTable({ limit: 3 });
 
     H.tableHeaderClick("Category");
@@ -362,6 +363,8 @@ describe("scenarios > filters", () => {
   });
 
   it("should filter by excluded and relative dates (metabase#21979, metabase#12457)", () => {
+    H.mockFullAppEmbedding();
+
     H.openProductsTable({ mode: "notebook" });
 
     H.filter({ mode: "notebook" });
@@ -431,6 +434,8 @@ describe("scenarios > filters", () => {
   });
 
   it("should convert GUI filters to custom expressions and keep the results (metabase#14959)", () => {
+    H.mockFullAppEmbedding();
+
     H.openReviewsTable();
     H.tableHeaderClick("Reviewer");
     H.popover().findByText("Filter by this column").click();
@@ -502,6 +507,8 @@ describe("scenarios > filters", () => {
   });
 
   it("should filter remapped, coerced and custom datetime columns (metabase#13235, QUE-2567)", () => {
+    H.mockFullAppEmbedding();
+
     cy.request("PUT", `/api/field/${ORDERS.PRODUCT_ID}`, {
       has_field_values: "list",
     });
@@ -634,6 +641,8 @@ describe("scenarios > filters", () => {
   });
 
   it("should handle the keyboard in the custom expression editor (metabase#16210)", () => {
+    H.mockFullAppEmbedding();
+
     H.openReviewsTable({ mode: "notebook" });
     H.filter({ mode: "notebook" });
     H.popover().findByText("Custom Expression").click();
@@ -731,6 +740,8 @@ describe("scenarios > filters", () => {
     });
 
     it("user shouldn't need to scroll to add filter (metabase#14307)", () => {
+      H.mockFullAppEmbedding();
+
       cy.viewport(1280, 720);
       H.openPeopleTable({ mode: "notebook" });
       H.filter({ mode: "notebook" });
@@ -740,6 +751,8 @@ describe("scenarios > filters", () => {
     });
 
     it("should render the item selected with the keyboard in view", () => {
+      H.mockFullAppEmbedding();
+
       cy.viewport(1280, 320);
       H.openReviewsTable({ mode: "notebook" });
       H.filter({ mode: "notebook" });
@@ -756,6 +769,8 @@ describe("scenarios > filters", () => {
     });
 
     it("should render an outline on the custom expression item in the filter popover (QUE-1359)", () => {
+      H.mockFullAppEmbedding();
+
       H.openReviewsTable({ mode: "notebook" });
       H.filter({ mode: "notebook" });
 
@@ -773,6 +788,8 @@ describe("scenarios > filters", () => {
     });
 
     it("tooltip content should not overflow the tooltip (metabase#50731)", () => {
+      H.mockFullAppEmbedding();
+
       cy.viewport(800, 800);
       H.openOrdersTable();
       cy.icon("filter").click();
@@ -791,6 +808,8 @@ describe("scenarios > filters", () => {
     });
 
     it("should keep the popover width while typing (metabase#49321)", () => {
+      H.mockFullAppEmbedding();
+
       H.openProductsTable({ mode: "notebook" });
       H.filter({ mode: "notebook" });
 
@@ -879,6 +898,8 @@ describe("scenarios > filters", () => {
     });
 
     it("should not overflow the last filter value with the info icon (metabase#45410)", () => {
+      H.mockFullAppEmbedding();
+
       H.openPeopleTable({ mode: "notebook" });
       H.filter({ mode: "notebook" });
       H.clauseStepPopover().within(() => {
@@ -1041,16 +1062,18 @@ describe(
     });
 
     it("should allow using is-null and not-null operators with unsupported data types (metabase#45252,metabase#38111)", () => {
-      H.startNewQuestion();
+      H.mockFullAppEmbedding();
+
+      H.getTableId({ name: "many_data_types" }).then((tableId) => {
+        H.openTable({
+          database: WRITABLE_DB_ID,
+          table: tableId,
+          mode: "notebook",
+        });
+      });
 
       cy.log("filter picker - new filter");
-      H.miniPicker().within(() => {
-        cy.findByText("Writable Postgres12").click();
-        cy.findByText("Many Data Types").click();
-      });
-      H.getNotebookStep("filter")
-        .findByText("Add filters to narrow your answer")
-        .click();
+      H.filter({ mode: "notebook" });
       H.popover().within(() => {
         cy.findByText("Binary").scrollIntoView().click();
         cy.findByLabelText("Is empty").click();

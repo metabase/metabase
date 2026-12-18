@@ -50,10 +50,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
 
     // Note: Test was flaking because apparently mouseup doesn't always happen at the same position.
     //       It is enough that we assert that the filter exists.
-    cy.findByTestId("qb-filters-panel").should(
-      "contain",
-      "Product → Created At: Month is",
-    );
+    H.filterPill(/^Product → Created At between /).should("be.visible");
 
     H.queryBuilderMain().within(() => {
       H.echartsContainer().contains(/June \d{1,2}, 2025/); // more granular axis labels
@@ -97,15 +94,11 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
       cy.wait("@dataset").its("response.body.error").should("not.exist");
 
       if (granularity === "month") {
-        cy.findByTestId("qb-filters-panel")
-          .findByText(
-            "Created At: Month is Sep 1, 2025, 12:00 AM – Feb 1, 2026, 12:00 AM",
-          )
-          .should("exist");
+        H.filterPill(
+          "Created At between September 1, 2025 12:00 AM - February 1, 2026 12:00 AM",
+        ).should("exist");
       } else {
-        cy.findByTestId("qb-filters-panel")
-          .findByText(/^Created At: Month of year is between .+ and .+$/)
-          .should("exist");
+        H.filterPill(/^Created At.* between .+ and .+$/).should("exist");
         cy.findByTestId("qb-filters-panel").should("not.contain", "Unknown");
       }
 
@@ -220,9 +213,8 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
       H.cartesianChartCircleWithColor("#98D9D9").eq(0).click();
     });
     H.popover().findByText("See these Products").click();
-    cy.findByTestId("qb-filters-panel")
-      .should("contain", "Price is greater than 20")
-      .and("not.contain", "Total");
+    H.filterPill("Price > 20").should("be.visible");
+    cy.findByTestId("qb-filters-panel").should("not.contain", "Total");
   });
 
   it("should drill through a nested query", () => {
@@ -258,8 +250,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.contains("See this CA Person").click();
 
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.contains("City is Beaver Dams");
+    H.filterPill("City is Beaver Dams").should("be.visible");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.contains("Dominique Leffler");
   });
@@ -288,7 +279,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     H.assertQueryBuilderRowCount(127);
 
     cy.log("Filter should show the range between two dates");
-    cy.findByTestId("filter-pill").contains(/^Created At: Week is .*–/); // en-dash to detect date range
+    H.filterPill(/^Created At between .+ - .+$/);
   });
 
   it("should drill-through on filtered aggregated results (metabase#13504)", () => {
@@ -302,18 +293,10 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     cy.findByTestId("step-summarize-0-0").within(() => {
       cy.icon("filter").click();
     });
-    H.popover().within(() => {
-      cy.contains("Count").click();
-      cy.contains("Between").click();
-    });
-    H.popover()
-      .should("have.length", 2)
-      .last()
-      .contains("Greater than")
-      .click();
-    H.popover().within(() => {
-      cy.findByPlaceholderText("Enter a number").click().type("1");
-      cy.button("Add filter").click();
+    H.addFilterBarFilter({
+      column: "Count",
+      operator: "greater than",
+      values: ["1"],
     });
     H.visualize();
     cy.button("Visualization").click();
@@ -324,7 +307,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     cy.button("Done").click();
     cy.log("Mid-point assertion");
     // at this point, filter is displaying correctly with the name
-    cy.findByTestId("filter-pill").contains("Count is greater than 1");
+    H.filterPill("Count > 1").should("be.visible");
 
     // drill-through
     H.cartesianChartCircle().should("have.length.gte", 10).eq(10).click();
@@ -645,9 +628,7 @@ describe("scenarios > visualizations > drillthroughs > table drills", () => {
       cy.findByText("Category").click();
       cy.findByText("Vendor").click();
     });
-    cy.findAllByTestId("filter-pill")
-      .first()
-      .should("have.text", "Products → Category is Gadget");
+    H.filterPill("Products → Category is Gadget").should("be.visible");
     cy.get("[data-testid=cell-data]")
       .contains("Barrows-Johns")
       .should("be.visible");
@@ -836,9 +817,7 @@ describe("scenarios > visualizations > drillthroughs > dashcard title click", ()
 
       H.visitDashboard(dashboard_id);
       cy.findByTestId("dashcard").findByText(QUESTION_NAME).click();
-      cy.findByTestId("qb-filters-panel")
-        .findByText("Product → Category is Doohickey")
-        .should("be.visible");
+      H.filterPill("Product → Category is Doohickey").should("be.visible");
       H.tableInteractive().findByText("177").should("be.visible"); // Doohickeys for 2025
     });
   });

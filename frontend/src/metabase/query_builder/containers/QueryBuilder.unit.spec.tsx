@@ -5,6 +5,13 @@ import { setupJestCanvasMock } from "jest-canvas-mock";
 import _ from "underscore";
 
 import {
+  focusBar,
+  getEditor,
+  getPillTexts,
+  pickColumnAndOperator,
+  typeText,
+} from "__support__/filter-bar";
+import {
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
@@ -1130,11 +1137,11 @@ describe("QueryBuilder", () => {
       await userEvent.type(endDateInput, "01/05/2028");
       await userEvent.click(screen.getByRole("button", { name: "Add filter" }));
 
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "CustomDate is Dec 10, 2027 – Jan 5, 2028",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(getPillTexts()).toEqual([
+          "CustomDatebetweenDecember 10, 2027 - January 5, 2028",
+        ]),
+      );
 
       const query = checkNotNull(getQuestion(store.getState())).query();
       const filters = Lib.filters(query, -1);
@@ -1174,7 +1181,7 @@ describe("QueryBuilder", () => {
     });
   });
 
-  describe("filter pills and the filter picker", () => {
+  describe("filter pills and the filter bar", () => {
     it("should show the values and the operators of a between filter when its pill is clicked (metabase#14726)", async () => {
       const card = createMockUnsavedCard({
         display: "table",
@@ -1201,19 +1208,15 @@ describe("QueryBuilder", () => {
       });
       await setup({ card });
 
-      const filtersPanel = await screen.findByTestId("qb-filters-panel");
-      await userEvent.click(
-        within(filtersPanel).getByText("ID is between 96 and 97"),
-      );
-      const popover = await screen.findByRole("dialog");
-      expect(within(popover).getByDisplayValue("96")).toBeInTheDocument();
-      expect(within(popover).getByDisplayValue("97")).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(["IDbetween96and97"]));
 
-      await userEvent.click(within(popover).getByText("Between"));
-      const menu = await screen.findByRole("menu");
-      expect(within(menu).getByText("Is not")).toBeInTheDocument();
-      expect(within(menu).getByText("Greater than")).toBeInTheDocument();
-      expect(within(menu).getByText("Less than")).toBeInTheDocument();
+      await userEvent.click(
+        within(screen.getByTestId("filter-pill")).getByText("between"),
+      );
+      const list = await screen.findByRole("listbox");
+      expect(within(list).getByText("is not")).toBeInTheDocument();
+      expect(within(list).getByText("greater than")).toBeInTheDocument();
+      expect(within(list).getByText("less than")).toBeInTheDocument();
     });
 
     it.each([
@@ -1224,7 +1227,7 @@ describe("QueryBuilder", () => {
         columnName: "NAME",
         breakoutName: "SOURCE",
         aggregationName: "Max of Name",
-        filterOperator: "Starts with",
+        filterOperator: "starts with",
       },
       {
         issue: "metabase#22154",
@@ -1233,7 +1236,7 @@ describe("QueryBuilder", () => {
         columnName: "VENDOR",
         breakoutName: "CATEGORY",
         aggregationName: "Min of Vendor",
-        filterOperator: "Ends with",
+        filterOperator: "ends with",
       },
     ])(
       "should filter $aggregationName as text ($issue)",
@@ -1267,22 +1270,14 @@ describe("QueryBuilder", () => {
         });
         await setup({ card });
 
-        await userEvent.click(
-          await screen.findByTestId("question-filter-header"),
-        );
-        const popover = await screen.findByRole("dialog");
-        await userEvent.click(within(popover).getByText("Summaries"));
-        await userEvent.click(within(popover).getByText(aggregationName));
-        await userEvent.click(
-          await within(popover).findByLabelText("Filter operator"),
-        );
-        await userEvent.click(
-          within(await screen.findByRole("menu")).getByText(filterOperator),
-        );
+        await focusBar();
+        await pickColumnAndOperator(aggregationName, filterOperator);
+        await typeText("abc");
+        await userEvent.keyboard("{Enter}");
 
-        expect(
-          await within(popover).findByPlaceholderText("Enter some text"),
-        ).toBeInTheDocument();
+        expect(getPillTexts()).toEqual([
+          `${aggregationName}${filterOperator}abc`,
+        ]);
       },
     );
   });
@@ -1300,7 +1295,17 @@ describe("QueryBuilder", () => {
       window.history.replaceState(null, "", "/");
     });
 
-    it("focuses the filter search and shows the running query after going back (metabase#54817, metabase#57398)", async () => {
+    const waitForRunWith = async (value: string) => {
+      await waitFor(() => {
+        const runCall = fetchMock.callHistory.lastCall("path:/api/dataset", {
+          method: "POST",
+        });
+        expect(String(runCall?.options.body)).toContain(JSON.stringify(value));
+      });
+      await act(() => fetchMock.callHistory.flush(true));
+    };
+
+    it("focuses the filter bar and shows the running query after going back (metabase#54817, metabase#57398)", async () => {
       setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
       setupFieldValuesEndpoint({
         ...PRODUCT_VENDOR_VALUES,
@@ -1308,31 +1313,30 @@ describe("QueryBuilder", () => {
       });
       const { router } = await setup({
         card: PRODUCTS_CARD,
+        database: createSampleDatabase({ auto_run_queries: true }),
         syncWindowLocation: true,
       });
 
-      await userEvent.click(
-        await screen.findByTestId("question-filter-header"),
-      );
-      const popover = await screen.findByRole("dialog");
-      expect(within(popover).getByPlaceholderText("Find...")).toHaveFocus();
+      const control = await screen.findByTestId("filters-visibility-control");
+      await userEvent.click(control);
+      await userEvent.click(control);
+      expect(getEditor()).toHaveFocus();
 
-      await userEvent.click(within(popover).getByText("Category"));
-      await userEvent.click(await within(popover).findByText("Widget"));
+      await pickColumnAndOperator("Category", "is");
       await userEvent.click(
-        within(popover).getByLabelText("Add another filter"),
+        await screen.findByRole("option", { name: "Widget" }),
       );
+      await userEvent.keyboard("{Enter}");
+      await waitForRunWith("Widget");
 
-      await userEvent.click(await within(popover).findByText("Vendor"));
-      await userEvent.click(await within(popover).findByText("Vendor 3"));
+      await pickColumnAndOperator("Vendor", "is");
       await userEvent.click(
-        within(popover).getByLabelText("Add another filter"),
+        await screen.findByRole("option", { name: "Vendor 3" }),
       );
+      await userEvent.keyboard("{Enter}");
+      await waitForRunWith("Vendor 3");
 
-      const filtersPanel = await screen.findByTestId("qb-filters-panel");
-      expect(
-        await within(filtersPanel).findByText("Vendor is Vendor 3"),
-      ).toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["CategoryisWidget", "VendorisVendor 3"]);
 
       const response = defer<Dataset>();
       fetchMock.modifyRoute("dataset-post", {
@@ -1350,13 +1354,7 @@ describe("QueryBuilder", () => {
           await screen.findByTestId("query-builder-main"),
         ).findByTestId("loading-indicator"),
       ).toBeInTheDocument();
-      const panelAfterBack = await screen.findByTestId("qb-filters-panel");
-      expect(
-        within(panelAfterBack).getByText("Category is Widget"),
-      ).toBeInTheDocument();
-      expect(
-        within(panelAfterBack).queryByText("Vendor is Vendor 3"),
-      ).not.toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(["CategoryisWidget"]));
 
       const runCalls = fetchMock.callHistory.calls("path:/api/dataset", {
         method: "POST",
@@ -1563,28 +1561,20 @@ describe("QueryBuilder", () => {
       ),
     });
 
-    it("should hide the filter control and keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
+    it("should empty the filter bar and keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
       await setup({
         card: MULTI_STAGE_CARD,
         database: createSampleDatabase({ auto_run_queries: true }),
       });
 
       const control = await screen.findByTestId("filters-visibility-control");
-      expect(control).toHaveTextContent(/^1$/);
+      expect(control).toHaveTextContent(/^Show filters1$/);
       await userEvent.click(control);
-      const pill = await screen.findByText("Subtotal is greater than 0");
-      await userEvent.click(within(pill).getByLabelText("Remove"));
+      await waitFor(() => expect(getPillTexts()).toEqual(["Subtotal>0"]));
+      await userEvent.click(screen.getByLabelText("Remove filter"));
 
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("qb-filters-panel"),
-        ).not.toBeInTheDocument(),
-      );
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("filters-visibility-control"),
-        ).not.toBeInTheDocument(),
-      );
+      await waitFor(() => expect(getPillTexts()).toEqual([]));
+      await waitFor(() => expect(control).toHaveTextContent(/^Hide filters$/));
 
       const runCall = await waitFor(() =>
         checkNotNull(
@@ -1670,8 +1660,8 @@ describe("QueryBuilder", () => {
       });
 
       const pill = screen.getByTestId("filter-pill");
-      expect(pill).toHaveTextContent("Total is greater than 1000");
-      await userEvent.click(within(pill).getByLabelText("Remove"));
+      expect(pill).toHaveTextContent("Total>1000");
+      await userEvent.click(within(pill).getByLabelText("Remove filter"));
 
       const main = screen.getByTestId("query-builder-main");
       expect(
@@ -1908,8 +1898,8 @@ describe("QueryBuilder", () => {
 
       const filterStep = await screen.findByTestId("step-filter-1-0");
       expect(
-        within(filterStep).getByText("Sum of Tax is greater than 100"),
-      ).toBeInTheDocument();
+        await within(filterStep).findByTestId("filter-pill"),
+      ).toHaveTextContent(/^Sum of Tax>100$/);
 
       const summarizeStep = screen.getByTestId("step-summarize-0-0");
       const subtotalItem = checkNotNull(
@@ -1926,10 +1916,10 @@ describe("QueryBuilder", () => {
       );
       expect(within(summarizeStep).getByText("Sum of Tax")).toBeInTheDocument();
       expect(
-        within(screen.getByTestId("step-filter-1-0")).getByText(
-          "Sum of Tax is greater than 100",
+        within(screen.getByTestId("step-filter-1-0")).getByTestId(
+          "filter-pill",
         ),
-      ).toBeInTheDocument();
+      ).toHaveTextContent(/^Sum of Tax>100$/);
 
       await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
 
@@ -1948,10 +1938,10 @@ describe("QueryBuilder", () => {
         await userEvent.click(filtersControl);
       }
       expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Sum of Tax is greater than 100",
-        ),
-      ).toBeInTheDocument();
+        await within(
+          await screen.findByTestId("qb-filters-panel"),
+        ).findByTestId("filter-pill"),
+      ).toHaveTextContent(/^Sum of Tax>100$/);
 
       expect(
         await screen.findByRole("columnheader", { name: "Sum of Tax" }),

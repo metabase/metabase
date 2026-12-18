@@ -99,6 +99,8 @@ describe("issue 34414", () => {
   });
 
   it("populate field values after re-adding filter on model field (metabase#34414)", () => {
+    H.mockFullAppEmbedding();
+
     H.createQuestion(PRODUCTS_MODEL_DETAILS).then((response) => {
       const modelId = response.body.id;
 
@@ -301,12 +303,10 @@ describe("issue 40176", () => {
       });
       H.openNotebook();
       cy.findByTestId("action-buttons").findByText("Filter").click();
-      H.popover().within(() => {
-        cy.findByText("ID").click();
-        cy.findByLabelText("Filter value").type(
-          "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
-        );
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "ID",
+        operator: "is",
+        values: ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"],
       });
       H.visualize();
       cy.findByTestId("question-row-count")
@@ -321,6 +321,7 @@ describe(
   { tags: "@mongo" },
   () => {
     beforeEach(() => {
+      H.mockFullAppEmbedding();
       H.restore("mongo-5");
       cy.signInAsAdmin();
 
@@ -513,8 +514,7 @@ describe("issue 44415", () => {
     );
 
     H.getNotebookStep("filter")
-      .findAllByTestId("notebook-cell-item")
-      .first()
+      .findByTestId("filter-pill")
       .icon("close")
       .click();
 
@@ -613,9 +613,9 @@ describe("issue 31960", () => {
     });
 
     H.popover().findByText("See these Orders").click();
-    cy.findByTestId("qb-filters-panel")
-      .findByText("Created At: Week is Jul 13–19, 2025")
-      .should("be.visible");
+    H.filterPill("Created At between July 13, 2025 - July 19, 2025").should(
+      "be.visible",
+    );
     H.assertQueryBuilderRowCount(rowCount);
   });
 });

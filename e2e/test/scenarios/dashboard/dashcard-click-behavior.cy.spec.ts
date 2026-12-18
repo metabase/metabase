@@ -646,10 +646,12 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
       H.saveDashboard();
 
       clickLineChartPoint();
-      cy.findByTestId("qb-filters-panel").should(
-        "have.text",
-        "Created At is Jul 1–31, 2025",
+      H.filterPill("Created At between July 1, 2025 - July 31, 2025").should(
+        "be.visible",
       );
+      H.queryBuilderFiltersPanel()
+        .findAllByTestId("filter-pill")
+        .should("have.length", 1);
       cy.location("pathname").should("equal", "/question");
       cy.findByTestId("app-bar").should(
         "contain.text",
@@ -660,7 +662,7 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
       H.openNotebook();
       H.verifyNotebookQuery("Orders", [
         {
-          filters: ["Created At is Jul 1–31, 2025"],
+          filters: ["Created At between July 1, 2025 - July 31, 2025"],
           aggregations: ["Count"],
           breakouts: ["Created At: Month"],
           limit: 5,
@@ -682,9 +684,10 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
       cy.intercept("POST", "/api/dataset").as("multiParamDataset");
       clickLineChartPoint();
       cy.wait("@multiParamDataset");
-      cy.findByTestId("qb-filters-panel")
-        .should("contain.text", "Created At is Jul 1–31, 2025")
-        .should("contain.text", "Quantity is equal to 64");
+      H.filterPill("Created At between July 1, 2025 - July 31, 2025").should(
+        "be.visible",
+      );
+      H.filterPill("Quantity = 64").should("be.visible");
 
       cy.location("pathname").should("equal", "/question");
       cy.findByTestId("app-bar").should(
@@ -696,7 +699,10 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
       H.openNotebook();
       H.verifyNotebookQuery("Orders", [
         {
-          filters: ["Created At is Jul 1–31, 2025", "Quantity is equal to 64"],
+          filters: [
+            "Created At between July 1, 2025 - July 31, 2025",
+            "Quantity = 64",
+          ],
           aggregations: ["Count"],
           breakouts: ["Created At: Month"],
           limit: 5,
@@ -1059,9 +1065,10 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
           .should("have.text", `Created at: ${POINT_CREATED_AT_FORMATTED}`)
           .click();
         cy.wait("@dataset");
-        cy.findByTestId("qb-filters-panel")
-          .should("contain.text", "Created At is Jul 1–31, 2025")
-          .should("contain.text", "Quantity is equal to 64");
+        H.filterPill("Created At between July 1, 2025 - July 31, 2025").should(
+          "be.visible",
+        );
+        H.filterPill("Quantity = 64").should("be.visible");
 
         cy.location("pathname").should("equal", "/question");
         cy.findByTestId("app-bar").should(
@@ -1074,8 +1081,8 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
         H.verifyNotebookQuery("Orders", [
           {
             filters: [
-              "Created At is Jul 1–31, 2025",
-              "Quantity is equal to 64",
+              "Created At between July 1, 2025 - July 31, 2025",
+              "Quantity = 64",
             ],
             aggregations: ["Count"],
             breakouts: ["Created At: Month"],
@@ -1602,9 +1609,9 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
             "Product → Title is Doohickey",
             "Reviews - Product → Reviewer is Doohickey",
             "Product → Vendor is Doohickey",
-            "ID is 7021",
-            "User → Longitude is equal to -80",
-            "Net is equal to -80",
+            "ID = 7021",
+            "User → Longitude = -80",
+            "Net = -80",
           ],
           aggregations: ["Count", "Sum of Total"],
           breakouts: [
@@ -1631,8 +1638,8 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
           expressions: ["5 * Count"],
           filtersInAnyOrder: true,
           filters: [
-            "5 * Count is equal to 1",
-            "Reviews - Created At: Month → Rating is equal to 7021",
+            "5 * Count = 1",
+            "Reviews - Created At: Month → Rating = 7021",
             "Product → Category is Doohickey",
           ],
           aggregations: [
@@ -1645,7 +1652,7 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
           ],
         },
         {
-          filters: ["Count is equal to -80"],
+          filters: ["Count = -80"],
         },
       ]);
     });
@@ -1882,9 +1889,7 @@ describe("scenarios > dashboard > dashboard cards > click behavior", () => {
     cy.log("visit the dashboard and click on a cell with the click behavior");
     H.visitDashboard(ORDERS_DASHBOARD_ID);
     H.getDashboardCard().findByText("123").click();
-    H.queryBuilderFiltersPanel()
-      .findByText(`Product ID is ${NORMAL_USER_ID}`)
-      .should("be.visible");
+    H.filterPill(`Product ID = ${NORMAL_USER_ID}`).should("be.visible");
   });
 });
 
@@ -2184,8 +2189,8 @@ describe("scenarios > dashboard > dashboard cards > click behavior > native ques
 
     H.queryBuilderHeader().findByText("Orders").should("be.visible");
     cy.findByTestId("qb-filters-panel").within(() => {
-      cy.findByText("User ID is 111").should("be.visible");
-      cy.findByText("Product → Category is Widget").should("be.visible");
+      H.filterPill("User ID = 111").should("be.visible");
+      H.filterPill("Product → Category is Widget").should("be.visible");
     });
     H.assertQueryBuilderRowCount(5);
 

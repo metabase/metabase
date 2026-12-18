@@ -1972,7 +1972,7 @@ describe("scenarios > embedding > full app - jwt sso integration", () => {
     cy.findAllByRole("gridcell").first().click();
     cy.wait("@getCardQuery");
 
-    cy.findByTestId("question-filter-header").realHover();
+    cy.findByTestId("filters-visibility-control").realHover();
     cy.findByTestId("main-logo").should("be.visible");
   });
 });

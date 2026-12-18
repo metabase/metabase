@@ -37,15 +37,11 @@ describe("scenarios > visualizations > bar chart", () => {
       H.chartPathWithFillColor("#509EE3").should("have.length", 9);
 
       cy.log("Apply filter: count >= 20");
-      cy.findByTestId("qb-header-action-panel").findByText("Filter").click();
-      H.popover().within(() => {
-        cy.findByText("Summaries").click();
-        cy.findByText("Count").click();
-      });
-      H.selectFilterOperator("Greater than or equal to");
-      H.popover().within(() => {
-        cy.findByPlaceholderText("Enter a number").type("20");
-        cy.button("Apply filter").click();
+      H.focusFilterBar();
+      H.addFilterBarFilter({
+        column: "Count",
+        operator: "greater than or equal to",
+        values: ["20"],
       });
 
       cy.wait("@dataset");
@@ -99,9 +95,7 @@ describe("scenarios > visualizations > bar chart", () => {
         cy.findAllByTestId("legend-item").findByText("Doohickey").click();
         H.popover().findByText("See these Products").click();
 
-        cy.findByTestId("qb-filters-panel")
-          .findByText("Category is Doohickey")
-          .should("be.visible");
+        H.filterPill("Category is Doohickey").should("be.visible");
       });
     });
 
