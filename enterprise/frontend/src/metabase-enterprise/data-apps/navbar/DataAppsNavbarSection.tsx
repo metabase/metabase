@@ -3,13 +3,12 @@ import { t } from "ttag";
 
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
+import { SidebarHeading } from "metabase/nav/components/SidebarHeading";
+import { SidebarLink } from "metabase/nav/components/SidebarLink";
+import { SidebarSection } from "metabase/nav/components/SidebarSection";
 import { useSelector } from "metabase/redux";
 import { matchPath, useLocation } from "metabase/router";
+import { useUserSetting } from "metabase/settings";
 import { Box } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { DataApp } from "metabase-types/api";
@@ -37,6 +36,9 @@ export function DataAppsNavbarSection({
   const { pathname } = useLocation();
   const dataApps = allDataApps.filter(isDataAppOpenable);
   const getCrossOriginHref = useCrossOriginDataAppHref();
+  const [isExpanded = true, setIsExpanded] = useUserSetting(
+    "expand-data-apps-in-nav",
+  );
   const hasDataApps = dataApps.length > 0;
 
   if (!hasDataApps && !isAdmin) {
@@ -63,10 +65,11 @@ export function DataAppsNavbarSection({
         <CollapseSection
           header={<SidebarHeading>{t`Data apps`}</SidebarHeading>}
           headerClass={cx({ [S.headerWithGuideLink]: hasGuideHeadingLink })}
-          initialState="expanded"
+          initialState={isExpanded ? "expanded" : "collapsed"}
           iconPosition="right"
           iconSize={8}
           aria-label={t`Data apps`}
+          onToggle={setIsExpanded}
         >
           {hasDataApps ? (
             dataApps.map((dataApp) => (

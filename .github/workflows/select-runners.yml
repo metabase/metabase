@@ -2,8 +2,14 @@ name: Select runners
 
 # Asks ci-conductor which runner each job of the calling workflow should use,
 # in one request (POST /api/runner-select with `jobs`). The rules are edited at
-# ci-conductor's /settings/runners. Each job is named "<workflow> - <job>",
-# the workflow file name without .yml and the job key: "backend - be-tests".
+# ci-conductor's /settings/runners. ci-conductor gets each job's path: the file
+# names, without .yml, from the top workflow to the one the job is in, then the
+# job key, such as "run-tests - backend - be-tests". A workflow reached by two
+# paths, such as containerize-jar in release-auto, is asked about once, by its
+# shortest path, so its jobs get the same runner wherever it is called from.
+#
+# The workflows read the answers from a map that names each job
+# "<workflow> - <job>", whichever workflow calls it: "backend - be-tests".
 #
 # Only routed jobs are asked about: a job whose runs-on reads this map or
 # `inputs.runner`. A job on a fixed label or a GitHub variable, such as
@@ -115,22 +121,26 @@ jobs:
 
           # The calling workflow and every workflow it calls, at any depth.
           files=("$FILE")
+          paths=("$(basename "$FILE" .yml)")
           for ((i = 0; i < ${#files[@]}; i++)); do
             callees=$(yq -r '.jobs[].uses // "" | select(test("^[.]/[.]github/workflows/"))' "${files[$i]}") \
               || fail "Could not read ${files[$i]}"
             for callee in $callees; do
               callee=${callee#./}
-              [[ $callee == */select-runners.yml || " ${files[*]} " == *" $callee "* ]] || files+=("$callee")
+              [[ $callee == */select-runners.yml || " ${files[*]} " == *" $callee "* ]] && continue
+              files+=("$callee")
+              paths+=("${paths[$i]} - $(basename "$callee" .yml)")
             done
           done
-          # The routed jobs in those files, named "<workflow> - <job>".
-          jobs=$(for f in "${files[@]}"; do
+          # The routed jobs in those files, "<workflow> - <job>" to the job's path.
+          jobs=$(for i in "${!files[@]}"; do
               yq -o=json -I=0 '[.jobs | to_entries[]
                 | select((.value["runs-on"] | tag) == "!!str"
                     and (.value["runs-on"] | test("needs[.]runners[.]outputs[.]map|inputs[.]runner")))
-                | .key]' "$f" \
-                | jq -c --arg workflow "$(basename "$f" .yml)" 'map("\($workflow) - \(.)")' || exit 1
-            done | jq -sc 'add // [] | unique') \
+                | .key]' "${files[$i]}" \
+                | jq -c --arg workflow "$(basename "${files[$i]}" .yml)" --arg path "${paths[$i]}" \
+                  'map({("\($workflow) - \(.)"): "\($path) - \(.)"}) | add // {}' || exit 1
+            done | jq -sc 'add // {}') \
             || fail "Could not read the jobs from ${files[*]}"
           echo "Asking about ${#files[@]} workflow files: ${files[*]}"
 
@@ -147,7 +157,7 @@ jobs:
             fi
             local body response status=0
             body=$(jq -c --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg target "$TARGET" \
-              '{jobs: ., repo: $repo, branch: $branch, pr_target_branch: $target}' <<<"$jobs")
+              '{jobs: [.[]], repo: $repo, branch: $branch, pr_target_branch: $target}' <<<"$jobs")
             response=$(curl -sS -f --max-time "$TIMEOUT" -X POST "$BASE_URL/api/runner-select" \
               -H 'content-type: application/json' -d "$body") || status=$?
             if [ "$status" -eq 28 ]; then
@@ -162,9 +172,8 @@ jobs:
           answer='{}'
           ask
 
-          # Every job key gets a runner: ci-conductor's, else DEFAULT_RUNNER_KEY.
+          # Every job gets a runner: ci-conductor's, else DEFAULT_RUNNER_KEY.
           map=$(jq -c --argjson answer "$answer" --arg default "$DEFAULT_RUNNER" '
-            map({(.): (($answer[.] | objects | .runner | strings | select(. != "")) // $default)})
-            | add // {}' <<<"$jobs")
+            map_values(($answer[.] | objects | .runner | strings | select(. != "")) // $default)' <<<"$jobs")
           echo "$map" | jq .
           echo "map=$map" >> "$GITHUB_OUTPUT"

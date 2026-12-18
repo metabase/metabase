@@ -1,0 +1,15 @@
+name: Legacy card 1
+entity_id: denormalized_00000016
+creator_id: user@example.com
+display: table
+dataset_query:
+  database: Fixture Database
+  native:
+    params: null
+    projections: null
+    query: text
+    unexpected: true
+  type: native
+visualization_settings: {}
+serdes/meta:
+- model: Card

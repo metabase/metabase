@@ -43,7 +43,7 @@ const SdkIframeEmbedPreviewInner = () => {
     isSimpleEmbedFeatureAvailable,
     experience,
     settings,
-    guestEmbedSignedTokenForPreview,
+    guestEmbedUnsignedPreviewToken,
   } = useSdkIframeEmbedSetupContext();
   const [isLoading, setIsLoading] = useState(true);
   const isDataApp = settings.componentName === "metabase-data-app";
@@ -173,7 +173,7 @@ const SdkIframeEmbedPreviewInner = () => {
   const attributes = buildEmbedAttributes({
     experience,
     settings,
-    token: guestEmbedSignedTokenForPreview,
+    token: guestEmbedUnsignedPreviewToken,
     wrapWithQuotes: false,
   });
 

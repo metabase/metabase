@@ -161,6 +161,17 @@
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select [:model/Field :id :table_id] :id [:in %]) field-ids))
 
+(mu/defn fingerprint-origin-rows :- [:sequential [:map {:closed true}
+                                                  [:id                 ::lib.schema.id/field]
+                                                  [:fingerprint_origin [:maybe :string]]]]
+  "The stored `fingerprint_origin` text of each of the Fields with `field-ids` that has one. Reads the table, not the
+  model, which does not return the column."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/select-batched #(t2/select [(t2/table-name :model/Field) :id :fingerprint_origin]
+                                     :id [:in %]
+                                     :fingerprint_origin [:not= nil])
+                         field-ids))
+
 (mu/defn field-id-by-name
   "The ID of the ::warehouse-schema.schema/field named `field-name` under `parent-id` in the ::warehouse-schema.schema/table with `table-id`, or nil."
   [table-id   :- ::lib.schema.id/table
@@ -172,11 +183,6 @@
   "The columns deciding whether the ::warehouse-schema.schema/field with `field-id` should have FieldValues, or nil."
   [field-id :- ::lib.schema.id/field]
   (t2/select-one [:model/Field :base_type :visibility_type :has_field_values :preview_display] :id field-id))
-
-(mu/defn field-ids-for-table
-  "The IDs of the Fields of the ::warehouse-schema.schema/table with `table-id`."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select-pks-set :model/Field {:where [:= :table_id table-id]}))
 
 (mu/defn active-field-ids-for-table
   "The IDs of the active Fields of the ::warehouse-schema.schema/table with `table-id`."
@@ -241,17 +247,23 @@
   (u/qualified-key table-alias (if (app-db/non-default-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn targeting-field-ids-query :- [:fn map?]
-  "The query of the ids of the Fields whose FK target is one of `field-ids`, with a UNION ALL branch per indexed FK
-  target column."
+  "The query of the ids of the Fields whose FK target is one of `field-ids`, as one SELECT. An id can appear once for
+  each indexed FK target column."
   [field-ids :- [:sequential ::lib.schema.id/field]]
+  ;; A SELECT from a derived table, which MySQL materializes once. MySQL runs an IN over a bare UNION once for each row
+  ;; of the outer query, and refuses an UPDATE of `metabase_field_user_settings`, which the Field view reads, that
+  ;; filters on one.
   ^:allow-subquery
-  {:union-all (mapv (fn [column]
-                      ^:allow-subquery {:select [:targeting.id]
-                                        :from   [[(t2/table-name :model/Field) :targeting]]
-                                        :where  [:and
-                                                 [:in :targeting.fk_target_field_id field-ids]
-                                                 [:in column field-ids]]})
-                    (distinct [(field-fk-target-column :targeting) (settings-fk-target-column :targeting)]))})
+  {:select [:targeting_ids.id]
+   :from   [[^:allow-subquery
+             {:union-all (mapv (fn [column]
+                                 ^:allow-subquery {:select [:targeting.id]
+                                                   :from   [[(t2/table-name :model/Field) :targeting]]
+                                                   :where  [:and
+                                                            [:in :targeting.fk_target_field_id field-ids]
+                                                            [:in column field-ids]]})
+                               (distinct [(field-fk-target-column :targeting) (settings-fk-target-column :targeting)]))}
+             :targeting_ids]]})
 
 (mu/defn fields-targeting
   "The Fields whose foreign key targets one of the Fields with `field-ids`."
@@ -427,14 +439,6 @@
   (t2/update! :model/FieldUserSettings {:field_id field-id, :fk_target_field_id [:not= nil]}
               {:fk_target_field_id nil, :fk_target_field_id_set false}))
 
-(defn- materialized-targeting-field-ids-query
-  "The query of the ids of the Fields targeting one of the Fields with `field-ids`, read from a derived table that
-  MySQL materializes, so that an UPDATE of `metabase_field_user_settings`, which the Field view reads, can filter on
-  it."
-  [field-ids]
-  ^:allow-subquery {:select [:targeting_ids.id]
-                    :from   [[(targeting-field-ids-query field-ids) :targeting_ids]]})
-
 (mu/defn field-user-settings-targeting
   "The FieldUserSettings that name one of the Fields with `field-ids` as their FK target, or whose Field targets one
   of them with a user-set FK semantic type."
@@ -458,7 +462,7 @@
     (+ (transduce (map #(t2/update! :model/FieldUserSettings {:fk_target_field_id [:in %]} changes)) + 0 parts)
        (transduce (map #(t2/update! :model/FieldUserSettings
                                     :semantic_type :type/FK
-                                    :field_id [:in (materialized-targeting-field-ids-query %)]
+                                    :field_id [:in (targeting-field-ids-query %)]
                                     changes))
                   + 0 parts))))
 
@@ -648,11 +652,6 @@
    field-ids :- [:set ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select columns :field_id [:in %] :type :full) field-ids))
 
-(mu/defn dimension-for-field
-  "The Dimension of the ::warehouse-schema.schema/field with `field-id`, or nil."
-  [field-id :- ::lib.schema.id/field]
-  (t2/select-one :model/Dimension :field_id field-id))
-
 (mu/defn dimensions-of-field
   "The `dimension-type` Dimensions of the Field with `field-id`."
   [field-id       :- ::lib.schema.id/field
@@ -722,9 +721,27 @@
     (t2/insert-returning-instance! :model/FieldValues row)))
 
 (mu/defn touch-field-values!
-  "Stamp `last_used_at` on the FieldValues with `field-values-id`, returning the number updated."
+  "Stamp `last_used_at` on the FieldValues with `field-values-id` at the app DB's best precision, returning the number
+  updated."
   [field-values-id :- ms/PositiveInt]
-  (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:now]}))
+  (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:current-timestamp]}))
+
+(mu/defn app-db-now :- ms/TemporalInstant
+  "The current time according to the application database, as [[app-db/current-timestamp]] gives it."
+  []
+  (app-db/current-timestamp))
+
+(mu/defn stamp-full-field-values-scanned!
+  "Set `last_scanned_at` to `scanned-at` on the full FieldValues of the Fields with `field-ids`, and return the number
+  of rows updated. Pass a time from the application database's clock. Writes the table, not the model, so `updated_at`
+  keeps the time the values last changed."
+  [field-ids  :- [:sequential ::lib.schema.id/field]
+   scanned-at :- ms/TemporalInstant]
+  (app-db/sum-batched app-db/update-partition-size
+                      #(t2/update! (t2/table-name :model/FieldValues)
+                                   {:field_id [:in %] :type "full"}
+                                   {:last_scanned_at scanned-at})
+                      field-ids))
 
 (defn- field-values-of-fields-kvs
   "The conditions on FieldValues of the Fields with `field-ids`."
@@ -846,13 +863,6 @@
   [table-ids :- [:or [:set ::lib.schema.id/table] [:sequential ::lib.schema.id/table]]]
   (app-db/select-batched #(t2/select :model/Table :id [:in %]) table-ids))
 
-(mu/defn table-by-name
-  "The ::warehouse-schema.schema/table named `table-name` in `schema` of the ::warehouses.schema/database with `database-id`, or nil."
-  [database-id :- ::lib.schema.id/database
-   schema      :- [:maybe :string]
-   table-name  :- :string]
-  (t2/select-one :model/Table :name table-name :db_id database-id :schema schema))
-
 (mu/defn table-name-and-schema
   "The name and schema of the ::warehouse-schema.schema/table with `table-id`."
   [table-id :- ::lib.schema.id/table]
@@ -944,11 +954,6 @@
   [database-id :- [:maybe ::lib.schema.id/database]]
   (t2/select-one :model/Database :id database-id))
 
-(mu/defn database-engine
-  "The engine of the ::warehouses.schema/database with `database-id`."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select-one-fn :engine :model/Database :id database-id))
-
 (mu/defn collections-for-content-checks
   "The ID, namespace, type and `archived` flag of each of the Collections with `collection-ids`, by id."
   [collection-ids :- [:set ::lib.schema.id/collection]]
@@ -959,11 +964,6 @@
   "The engine of each of the Databases with `database-ids`, by id."
   [database-ids :- [:set ::lib.schema.id/database]]
   (app-db/select-batched-map #(t2/select-pk->fn :engine :model/Database :id [:in %]) database-ids))
-
-(mu/defn database-name
-  "The name of the ::warehouses.schema/database with `database-id`."
-  [database-id :- [:maybe ::lib.schema.id/database]]
-  (t2/select-one-fn :name :model/Database :id database-id))
 
 ;;; ---------------------------------------------- Other models ----------------------------------------------
 

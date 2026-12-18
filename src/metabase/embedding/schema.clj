@@ -1,10 +1,10 @@
 (ns metabase.embedding.schema
   "Malli schemas for the embedding module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -12,26 +12,32 @@
   "The `:settings` column of a EmbeddingTheme, decoded."
   [:map {:closed false, :description "embedding theme settings"}])
 
+(def ^:private properties
+  "The schema of each property of an EmbeddingTheme, with the keys that hydration and serialization add."
+  {:id          ms/PositiveInt
+   :entity_id   ms/NanoIdString
+   :name        :string
+   :settings    ::embedding-theme.settings
+   :is_default  :boolean
+   :created_at  ms/TemporalInstant
+   :updated_at  ms/TemporalInstant
+   :serdes/meta ::models.schema/external-meta})
+
 (mr/def ::embedding-theme.update
   "What an update of an embedding theme takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:entity_id  {:optional true} [:maybe :string]]
-   [:name       {:optional true} [:maybe :string]]
-   [:settings   {:optional true} [:maybe ::embedding-theme.settings]]
-   [:is_default {:optional true} [:maybe :boolean]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:entity_id :name :settings :is_default :created_at :updated_at]}))
 
 (mr/def ::embedding-theme.create
   "What a caller gives to create an EmbeddingTheme: the columns of an update without the `:id` and the columns the product
   sets, and its name and settings, and for an import its entity id."
-  [:merge
-   (reduce mut/dissoc ::embedding-theme.update [:id :created_at :updated_at])
-   [:map {:closed true}
-    [:name       :string]
-    [:settings   ::embedding-theme.settings]
-    [:is_default {:optional true} :boolean]]])
+  (mu/map-of
+   properties
+   {:required         [:name :settings]
+    :optional         [:entity_id]
+    :optional-not-nil [:is_default]}))
 
 (mr/def ::embedding-theme
   "An EmbeddingTheme as selected from the app DB: every column of `:embedding_theme`."
@@ -61,7 +67,7 @@
 (mr/def ::external-embedding-theme
   "An EmbeddingTheme as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::embedding-theme [:entity_id :name :settings]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:entity_id :name :settings]
+     :optional [:serdes/meta]})])

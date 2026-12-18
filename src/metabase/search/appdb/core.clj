@@ -67,12 +67,13 @@
       (update :last_edited_at parse-datetime)))
 
 (defn- view-count-percentiles*
-  [p-value]
-  (into {} (for [{:keys [model vcp]} (search.db/view-count-percentile-rows (search.index/active-table) p-value)]
+  "The `p-value` percentile of the view counts of each model in the index `table`."
+  [table p-value]
+  (into {} (for [{:keys [model vcp]} (search.db/view-count-percentile-rows table p-value)]
              [model vcp])))
 
 (def ^{:private true
-       :arglists '([p-value])}
+       :arglists '([table p-value])}
   view-count-percentiles
   (if config/is-prod?
     (memoize/ttl view-count-percentiles*
@@ -83,7 +84,7 @@
   [table {:keys [search-string] :as search-ctx}]
   (let [weights     (search.config/weights search-ctx)
         percentiles (when-not (scoring/no-scoring-required? search-ctx)
-                      (view-count-percentiles search.config/view-count-scaling-percentile))
+                      (view-count-percentiles table search.config/view-count-scaling-percentile))
         scorers     (search.scoring/scorers search-ctx percentiles)]
     (->> (search.instrumentation/with-stage search-ctx :query
            #(search.db/scored-search-rows table search-ctx search-string scorers
@@ -201,7 +202,9 @@
   (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
-                     (search.engine/reindex! :search.engine/appdb {}))]
+                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
+                     (mdb/with-default-worktree-scope
+                       (search.engine/reindex! :search.engine/appdb {})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))

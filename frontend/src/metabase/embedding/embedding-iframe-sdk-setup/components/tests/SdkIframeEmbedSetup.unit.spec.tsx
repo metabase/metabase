@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import {
   setupCardEndpoints,
   setupCardQueryMetadataEndpoint,
+  setupPropertiesEndpoints,
+  setupSettingsEndpoints,
 } from "__support__/server-mocks";
 import { fireEvent, screen, waitFor } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
@@ -14,6 +16,8 @@ import {
   createMockDashboard,
   createMockDashboardCard,
   createMockDatabase,
+  createMockSettingDefinition,
+  createMockSettings,
 } from "metabase-types/api/mocks";
 
 import { setup } from "./test-setup";
@@ -283,6 +287,44 @@ describe("Embed flow > Get Code Snippet", () => {
     expect(JSON.parse(config)).toStrictEqual({
       instanceUrl: window.location.origin,
     });
+  });
+
+  it("shows placeholders, not the embedding secret, in the guest embed code", async () => {
+    jest.mocked(navigator.clipboard.writeText).mockClear();
+
+    setupPropertiesEndpoints(createMockSettings());
+    setupSettingsEndpoints([
+      createMockSettingDefinition({
+        key: "embedding-secret-key",
+        value: "**********ey",
+      }),
+    ]);
+
+    setup({
+      modularEmbeddingEnabled: true,
+      initialState: { isGuest: true, resourceType: "dashboard", resourceId: 1 },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Get code" }),
+    );
+
+    for (const button of await screen.findAllByRole("button", {
+      name: /Copy code/,
+    })) {
+      await userEvent.click(button);
+    }
+
+    const copiedSnippets = jest
+      .mocked(navigator.clipboard.writeText)
+      .mock.calls.map(([snippet]) => snippet);
+
+    expect(copiedSnippets).toEqual([
+      expect.stringContaining('token="YOUR_SIGNED_EMBED_TOKEN"'),
+      expect.stringContaining(
+        'const METABASE_SECRET_KEY = "YOUR_EMBEDDING_SECRET";',
+      ),
+    ]);
   });
 
   it("tracks embed_wizard_code_copied when the snippet is copied without the button (EMB-2309)", async () => {

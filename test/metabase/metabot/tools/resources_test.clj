@@ -48,16 +48,11 @@
   {:tool-names #{"read_resource" "search"}})
 
 (defn- read-uris
-  "Read some URIs the way `POST /v1/read-resource` does: through `with-batched-entries`, with one
-  item per URI.
+  "Read some URIs through `with-batched-entries`, with one item per URI.
 
-  That consumer rather than the agent loop because the tests below are about what each URI produced,
+  Not through `tools/call` because the tests below are about what each URI produced,
   and most of them read a single URI — which through `tools/call` is `all-items-failed` the moment
-  it misses, with no per-item list to assert on. The agent loop's path has its own test.
-
-  The item shape is the endpoint's, repeated here rather than shared: the endpoint builds its own
-  published response and should not export it for a test to lean on, and five lines of mirror is
-  cheaper than making every assertion below reach into an entry."
+  it misses, with no per-item list to assert on. The agent loop's path has its own test."
   [{:keys [uris]}]
   (tools/with-batched-entries read-resource/read-resource-tool {:uris (vec uris)} read-ctx nil
     (fn [entries]
@@ -264,6 +259,21 @@
       (is (= (dissoc single :description :args) (dissoc batched :description :args)))
       (is (str/starts-with? (:description batched) (:description single)))
       (is (str/includes? (:description batched) "Up to 5 URIs")))))
+
+(deftest ^:parallel description-holds-the-reading-tips-test
+  (let [description (:description (tools/declaration read-resource/read-resource-tool))
+        tips        ["Read a URI that you already have"
+                     "Collections never appear in search results"
+                     "read its `/tables` instead"
+                     "questions, models and metrics"
+                     "A `query` transform is never in `/derived`"
+                     "`dashcard_id`, position and size"
+                     "no page comes after this one"]]
+    (testing "the description carries the facts of the read-resource skill"
+      (doseq [text tips]
+        (is (str/includes? description text) text)))
+    (testing "the description does not mention SQL"
+      (is (not (re-find #"(?i)\bsql\b" description))))))
 
 (deftest ^:parallel an-undeclared-failure-is-not-a-partial-result-test
   (testing "a bug inside one read fails the whole call rather than being reported as that item's
@@ -1559,7 +1569,7 @@
           (is (= 2 (count (re-seq (re-pattern (str "tab_id=\"" tab1-id "\"")) output))))
           (is (= 2 (count (re-seq (re-pattern (str "tab_id=\"" tab2-id "\"")) output)))))
         (testing "a dashcard with no tab shows on every tab, so it carries all_tabs instead"
-          (is (re-find #"<item [^>]*all_tabs=\"true\"[^>]*>Legacy Heading" output)))))))
+          (is (re-find #"<item [^>]*all_tabs=\"true\"[^>]*>\"Legacy Heading\"</item>" output)))))))
 
 (deftest read-dashboard-items-includes-virtual-dashcards-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -2448,6 +2458,40 @@
                              ["metabase://question/1/columns/2" "metabase://question/1/fields/2"]
                              ["metabase://dashboard/1/cards?page=2" "metabase://dashboard/1/items?page=2"]]]
     (is (= (#'read-resource/parse-uri canonical) (#'read-resource/parse-uri alias)))))
+
+(def ^:private sample-rule
+  "The rule on field values that the tool descriptions state, so that no result repeats it."
+  (str "Field values and statistics come from a sample. Use them to plan a query (value format, empty values), "
+       "never to answer the question. Use the user's value even when the sample does not have it, in the format "
+       "that the sample shows, and say so in your answer."))
+
+(defn- sample-advice-count
+  "How many copies of the sample advice, old or new, `output` holds."
+  [output]
+  (+ (count (re-seq #"are sample data" output))
+     (count (re-seq (re-pattern (java.util.regex.Pattern/quote sample-rule)) output))))
+
+(deftest three-field-reads-hold-no-sample-advice-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (let [field-uri #(str "metabase://table/" (mt/id :orders) "/fields/" (mt/id :orders %))
+          table-uri (str "metabase://table/" (mt/id :orders))]
+      (doseq [[situation uris field-count] [["1 field"             [(field-uri :total)]                             1]
+                                            ["3 fields"            (mapv field-uri [:total :quantity :created_at]) 3]
+                                            ["a field and a table" [(field-uri :total) table-uri]                   1]]]
+        (testing situation
+          (let [{:keys [output resources]} (read-uris {:uris uris})]
+            (is (not-any? :error resources))
+            (is (= field-count (count (re-seq #"<field-metadata " output))))
+            (is (zero? (sample-advice-count output)))))))))
+
+(deftest ^:parallel description-holds-the-sample-rule-test
+  (let [description (:description (tools/declaration read-resource/read-resource-tool))]
+    (is (str/includes? description sample-rule))
+    (is (str/includes? description "never a `portable_entity_id`"))
+    (is (str/includes? description "Copy URIs as they are."))
+    (testing "search results no longer say how to read columns, so the description does"
+      (is (str/includes? description "add `/fields` to its URI")))
+    (is (= 1 (count (re-seq #"numeric" description))))))
 
 (deftest ^:parallel description-lists-uri-forms-test
   (let [description (:description (tools/validate-tool! read-resource/read-resource-tool))]

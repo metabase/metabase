@@ -1,20 +1,18 @@
 import { useCallback } from "react";
 
 import { useListCollectionItemsQuery } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
-import { SidebarCollectionLink } from "metabase/nav/components/SidebarItems";
-import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
-import type { NavbarCollection } from "metabase/nav/types";
-import { Box, Flex, Skeleton } from "metabase/ui";
+import { Box, Flex, Icon, Skeleton, Tooltip } from "metabase/ui";
 
+import { useCloseNavbarOnSmallScreen } from "../../hooks";
+import type { CollectionTreeSelection, NavbarCollection } from "../../types";
 import { getChildCollectionsRequest } from "../../utils";
-import { CollectionTreeError } from "../CollectionTreeError";
-import { useChildCollectionsPrefetch } from "../hooks";
-import type {
-  CollectionTreeExpansion,
-  CollectionTreeSelection,
-} from "../types";
-import { hasChildCollections, isVisibleCollection } from "../utils";
+import type { CollectionTreeExpansion } from "../types";
+
+import { SidebarCollectionLink } from "./SidebarCollectionLink";
+import { useChildCollectionsPrefetch } from "./hooks";
+import { hasChildCollections, isVisibleCollection } from "./utils";
 
 type CollectionTreeNodeListProps = {
   collections: NavbarCollection[];
@@ -173,6 +171,29 @@ function CollectionTreeChildListSkeleton({
       >
         <Skeleton radius="100%" w="1rem" h="1rem" />
         <Skeleton h="1rem" natural />
+      </Flex>
+    </Box>
+  );
+}
+
+type CollectionTreeErrorProps = {
+  depth: number;
+  error: unknown;
+};
+
+function CollectionTreeError({ depth, error }: CollectionTreeErrorProps) {
+  return (
+    <Box component="ul">
+      <Flex
+        component="li"
+        align="center"
+        py="sm"
+        pl={`${depth + 1}rem`}
+        pr="sm"
+      >
+        <Tooltip label={getErrorMessage(error)}>
+          <Icon name="warning" c="text-secondary" />
+        </Tooltip>
       </Flex>
     </Box>
   );
