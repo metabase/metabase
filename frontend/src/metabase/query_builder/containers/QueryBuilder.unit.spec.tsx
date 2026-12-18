@@ -1561,28 +1561,20 @@ describe("QueryBuilder", () => {
       ),
     });
 
-    it("should hide the filter control and keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
+    it("should empty the filter bar and keep the custom column after removing the last filter (metabase#13857, metabase#14193)", async () => {
       await setup({
         card: MULTI_STAGE_CARD,
         database: createSampleDatabase({ auto_run_queries: true }),
       });
 
       const control = await screen.findByTestId("filters-visibility-control");
-      expect(control).toHaveTextContent(/^1$/);
+      expect(control).toHaveTextContent(/^Show filters1$/);
       await userEvent.click(control);
-      const pill = await screen.findByText("Subtotal is greater than 0");
-      await userEvent.click(within(pill).getByLabelText("Remove"));
+      await waitFor(() => expect(getPillTexts()).toEqual(["Subtotal>0"]));
+      await userEvent.click(screen.getByLabelText("Remove filter"));
 
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("qb-filters-panel"),
-        ).not.toBeInTheDocument(),
-      );
-      await waitFor(() =>
-        expect(
-          screen.queryByTestId("filters-visibility-control"),
-        ).not.toBeInTheDocument(),
-      );
+      await waitFor(() => expect(getPillTexts()).toEqual([]));
+      await waitFor(() => expect(control).toHaveTextContent(/^Hide filters$/));
 
       const runCall = await waitFor(() =>
         checkNotNull(

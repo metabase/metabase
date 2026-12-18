@@ -50,10 +50,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
 
     // Note: Test was flaking because apparently mouseup doesn't always happen at the same position.
     //       It is enough that we assert that the filter exists.
-    cy.findByTestId("qb-filters-panel").should(
-      "contain",
-      "Product → Created At: Month is",
-    );
+    H.filterPill(/^Product → Created At between /).should("be.visible");
 
     H.queryBuilderMain().within(() => {
       H.echartsContainer().contains(/June \d{1,2}, 2025/); // more granular axis labels
@@ -97,15 +94,11 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
       cy.wait("@dataset").its("response.body.error").should("not.exist");
 
       if (granularity === "month") {
-        cy.findByTestId("qb-filters-panel")
-          .findByText(
-            "Created At: Month is Sep 1, 2025, 12:00 AM – Feb 1, 2026, 12:00 AM",
-          )
-          .should("exist");
+        H.filterPill(
+          "Created At between September 1, 2025 12:00 AM - February 1, 2026 12:00 AM",
+        ).should("exist");
       } else {
-        cy.findByTestId("qb-filters-panel")
-          .findByText(/^Created At: Month of year is between .+ and .+$/)
-          .should("exist");
+        H.filterPill(/^Created At.* between .+ and .+$/).should("exist");
         cy.findByTestId("qb-filters-panel").should("not.contain", "Unknown");
       }
 
@@ -286,7 +279,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     H.assertQueryBuilderRowCount(127);
 
     cy.log("Filter should show the range between two dates");
-    cy.findByTestId("filter-pill").contains(/^Created At: Week is .*–/); // en-dash to detect date range
+    H.filterPill(/^Created At between .+ - .+$/);
   });
 
   it("should drill-through on filtered aggregated results (metabase#13504)", () => {

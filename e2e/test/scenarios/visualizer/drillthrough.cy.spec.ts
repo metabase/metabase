@@ -75,10 +75,8 @@ describe("scenarios > visualizer > drillthrough", () => {
     H.clickActionsPopover().findByText("See these Products").click();
     cy.wait("@dataset");
 
-    H.queryBuilderFiltersPanel().children().should("have.length", 1);
-    H.queryBuilderFiltersPanel().findByText(
-      "Created At: Month is Sep 1–30, 2025",
-    );
+    cy.findAllByTestId("filter-pill").should("have.length", 1);
+    H.filterPill("Created At between September 1, 2025 - September 30, 2025");
     H.assertQueryBuilderRowCount(9);
     H.tableInteractiveHeader().findByText("Price"); // ensure we're on the Products table
 
@@ -91,8 +89,8 @@ describe("scenarios > visualizer > drillthrough", () => {
     H.clickActionsPopover().findByText("See these Orders").click();
     cy.wait("@dataset");
 
-    H.queryBuilderFiltersPanel().children().should("have.length", 1);
-    H.queryBuilderFiltersPanel().findByText("Product → Category is Gadget");
+    cy.findAllByTestId("filter-pill").should("have.length", 1);
+    H.filterPill("Product → Category is Gadget");
     H.tableInteractiveHeader().findByText("Subtotal"); // ensure we're on the Orders table
 
     H.queryBuilderHeader().findByLabelText("Back to Test Dashboard").click();
@@ -104,8 +102,8 @@ describe("scenarios > visualizer > drillthrough", () => {
     H.clickActionsPopover().findByText("See these Products").click();
     cy.wait("@dataset");
 
-    H.queryBuilderFiltersPanel().children().should("have.length", 1);
-    H.queryBuilderFiltersPanel().findByText("Category is Widget");
+    cy.findAllByTestId("filter-pill").should("have.length", 1);
+    H.filterPill("Category is Widget");
     H.tableInteractiveHeader().findByText("Price"); // ensure we're on the Products table
     H.assertQueryBuilderRowCount(54);
 
@@ -116,8 +114,8 @@ describe("scenarios > visualizer > drillthrough", () => {
     H.clickActionsPopover().button("=").click();
     cy.wait("@dataset");
 
-    H.queryBuilderFiltersPanel().children().should("have.length", 1);
-    H.queryBuilderFiltersPanel().findByText("Views is equal to 600");
+    cy.findAllByTestId("filter-pill").should("have.length", 1);
+    H.filterPill("Views = 600");
     H.tableInteractiveHeader().findByText("Views").should("exist");
     H.assertQueryBuilderRowCount(1);
   });

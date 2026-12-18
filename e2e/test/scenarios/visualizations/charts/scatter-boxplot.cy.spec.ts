@@ -99,10 +99,9 @@ where x < {{param}}`,
     H.popover().findByText("See these Orders").click();
 
     // Should navigate to filtered table view with dimension filter applied
-    cy.findByTestId("filter-pill").should(
-      "have.text",
-      "Created At: Year is Jan 1 – Dec 31, 2025",
-    );
+    H.filterPill(
+      "Created At between January 1, 2025 - December 31, 2025",
+    ).should("be.visible");
 
     // Verify we're viewing a table with results
     H.tableInteractiveBody().contains("79.37").should("exist");
@@ -121,10 +120,9 @@ where x < {{param}}`,
     H.popover().findByText("See these Orders").click();
 
     // Should filter to specific dimension and show table
-    cy.findByTestId("filter-pill").should(
-      "have.text",
-      "Created At: Year is Jan 1 – Dec 31, 2029",
-    );
+    H.filterPill(
+      "Created At between January 1, 2029 - December 31, 2029",
+    ).should("be.visible");
 
     // Verify we're viewing a table with results
     H.tableInteractiveBody().contains("97.44").should("exist");

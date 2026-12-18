@@ -1013,7 +1013,7 @@ describe("QueryBuilder - unsaved changes warning", () => {
         screen.queryByTestId("leave-confirmation"),
       ).not.toBeInTheDocument();
       expect(router.location.pathname).toBe("/question");
-      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual([]);
       expect(screen.getByText("Showing 3 rows")).toBeInTheDocument();
     };
 

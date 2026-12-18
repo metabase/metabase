@@ -989,9 +989,9 @@ describe("scenarios > dashboard > title drill", () => {
 
       cy.log("make sure the parameter mapping for the second series was used");
       H.queryBuilderFiltersPanel().within(() => {
-        cy.findByText("Birth Date is Jan 1, 1970 – Jan 1, 2025").should(
-          "be.visible",
-        );
+        H.filterPill(
+          "Birth Date between January 1, 1970 - January 1, 2025",
+        ).should("be.visible");
         cy.findByText(/Created At/).should("not.exist");
       });
     });
