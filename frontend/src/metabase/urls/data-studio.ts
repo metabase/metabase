@@ -6,6 +6,7 @@ import type {
   DatabaseId,
   ErdParams,
   FieldId,
+  HttpServiceId,
   MeasureId,
   NativeQuerySnippetId,
   SchemaName,
@@ -126,6 +127,14 @@ export function dataStudioSnippets(params: ExpandedIdsParams = {}) {
 
 export function dataStudioActions(params: ExpandedIdsParams = {}) {
   return `${ROOT_URL}/actions${getExpandedIdsQueryString(params)}`;
+}
+
+export function dataStudioServices() {
+  return `${ROOT_URL}/services`;
+}
+
+export function dataStudioService(serviceId: HttpServiceId) {
+  return `${dataStudioServices()}/${serviceId}`;
 }
 
 export function dataStudioWorktrees() {

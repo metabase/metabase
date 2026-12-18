@@ -48,8 +48,8 @@ export function ArchivedActionTable({
         }
       }}
       renderRowLink={(row, props) => {
-        const { data } = row.original;
-        return data.model === "action" ? (
+        const { data, isLocked } = row.original;
+        return data.model === "action" && isLocked !== true ? (
           <Link to={Urls.dataStudioAction(Number(data.id))} {...props} />
         ) : (
           props.children

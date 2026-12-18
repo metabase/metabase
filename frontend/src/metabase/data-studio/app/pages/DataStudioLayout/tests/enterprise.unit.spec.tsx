@@ -13,6 +13,7 @@ import {
 } from "__support__/ui";
 import { PLUGIN_DATA_TESTING, reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
+import * as Urls from "metabase/urls";
 import {
   createMockTestFixture,
   createMockTestSuite,
@@ -292,6 +293,14 @@ describe("DataStudioLayout", () => {
       ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
       "data-apps" as const,
     ];
+    const withDataApps = {
+      ...DEFAULT_EE_SETTINGS,
+      enterprisePlugins,
+      tokenFeatures: {
+        ...DEFAULT_EE_SETTINGS.tokenFeatures,
+        "data-apps": true,
+      },
+    };
 
     afterEach(() => {
       reinitialize();
@@ -322,6 +331,40 @@ describe("DataStudioLayout", () => {
       expect(
         within(dataAppsTab).queryByTestId("upsell-gem"),
       ).not.toBeInTheDocument();
+    });
+
+    describe("Services tab", () => {
+      const getTabNames = async () =>
+        within(await screen.findByTestId("data-studio-nav"))
+          .getAllByRole("link")
+          .map((tab) => tab.getAttribute("aria-label"));
+
+      it("shows Services above Data actions to admins with the data-apps feature", async () => {
+        setup(withDataApps);
+
+        const tabNames = await getTabNames();
+        expect(tabNames.indexOf("Data actions")).toBeGreaterThan(0);
+        expect(tabNames[tabNames.indexOf("Data actions") - 1]).toBe("Services");
+        expect(screen.getByRole("link", { name: "Services" })).toHaveAttribute(
+          "href",
+          Urls.dataStudioServices(),
+        );
+      });
+
+      it.each([
+        {
+          who: "without the data-apps feature",
+          opts: { ...DEFAULT_EE_SETTINGS, enterprisePlugins },
+        },
+        { who: "from non-admins", opts: { ...withDataApps, isAdmin: false } },
+      ])("hides Services $who", async ({ opts }) => {
+        setup(opts);
+
+        expect(await getTabNames()).toContain("Data actions");
+        expect(
+          screen.queryByRole("link", { name: "Services" }),
+        ).not.toBeInTheDocument();
+      });
     });
   });
 });
