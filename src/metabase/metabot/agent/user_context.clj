@@ -14,7 +14,8 @@
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
-   [metabase.util.log :as log])
+   [metabase.util.log :as log]
+   [metabase.util.quoting :as quoting])
   (:import
    (java.time OffsetDateTime)
    (java.time.format DateTimeFormatter)))
@@ -108,12 +109,20 @@
     (str database_schema "." name)
     name))
 
+(defn- one-line-name
+  "`s` on one line that can't close the `<context>` element around it.
+  Line breaks and invisible characters become `\\uXXXX` escapes; anything else stays as written, since the model
+  copies table and column names into SQL."
+  [s]
+  (some-> s str llm-shape/escape-xml-content (quoting/escape-code-points quoting/invisible-code-point?)))
+
 (defn- format-simple-entity
+  "One entity from its name and description, which other users or the warehouse can write."
   [entity]
   (te/lines
-   (te/field (:type entity) (str (fully-qualified-name entity) " (ID: " (or (:id entity) "-") ")"))
-   (te/field "Description" (:description entity))
-   (te/field "Fields" (some->> (:fields entity) (map :name) (str/join ", ")))))
+   (te/field (:type entity) (str (one-line-name (fully-qualified-name entity)) " (ID: " (or (:id entity) "-") ")"))
+   (te/field "Description" (llm-shape/quoted-description (:description entity)))
+   (te/field "Fields" (some->> (:fields entity) (keep (comp one-line-name :name)) seq (str/join ", ")))))
 
 (defn- dispatch-format-entity [entity] (effective-context-type entity))
 (defmulti format-entity "Format an entity for LLM representation." {:arglists '([entity])} dispatch-format-entity)
@@ -216,7 +225,7 @@
      (te/field "Database ID" database-id)
      (te/field "Database SQL engine" (:sql_engine item))
      (when-some [error (:error item)]
-       (te/field "Query error" (te/code error)))
+       (te/field "Query error" (quoting/quoted error)))
      (when-let [config-ids (format-chart-config-ids item)]
        (te/field "Chart Config IDs (for analyze_chart tool)" config-ids))
      (te/field "Tables used" (some->> (:used_tables item)
