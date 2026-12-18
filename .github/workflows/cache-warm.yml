@@ -37,7 +37,7 @@ concurrency:
 
 jobs:
   app-db-snapshots:
-    if: github.repository == 'metabase/metabase'
+    if: github.repository_owner == 'metabase'
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
@@ -54,9 +54,8 @@ jobs:
         run: bin/app-db-snapshots/fetch
 
   warm:
-    # Forks read the upstream default branch's caches and cannot usefully write their own, so warming
-    # there would burn a runner for nothing.
-    if: ${{ github.repository == 'metabase/metabase' }}
+    # Each repository has its own caches, so every repository in the org warms its own.
+    if: github.repository_owner == 'metabase'
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     permissions:
