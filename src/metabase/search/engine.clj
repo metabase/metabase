@@ -234,25 +234,30 @@
   "The engines for which we maintain an index, default engine first.
   The default engine and any [[settings/additional-search-engines]], plus their supported [[dependencies]].
   Excludes :search.engine/in-place, which does not use an index."
-  []
-  (if-let [default (default-engine)]
-    (->> (concat [default] (additional-engines))
-         (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
-         distinct
-         (remove #{:search.engine/in-place}))
-    []))
+  ([] (active-engines (default-engine)))
+  ([default]
+   (if default
+     (->> (concat [default] (additional-engines))
+          (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
+          distinct
+          (remove #{:search.engine/in-place}))
+     [])))
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.
-  In-place needs no index, so it serves whenever supported; other engines must be in [[active-engines]].
+  In-place needs no index, so it serves whenever supported.
+  Other engines must be in `active`, which defaults to [[active-engines]].
+  Pass a snapshot to judge several engines against the same one.
   Membership is exact: callers must resolve engine aliases before asking."
-  [engine]
-  (cond
-    (not (known-engine? engine))            :unknown
-    (not (supported-engine? engine))        :unsupported
-    (or (= engine :search.engine/in-place)
-        (contains? (set (active-engines)) engine)) :ok
-    :else                                   :inactive))
+  ([engine] (engine-status engine nil))
+  ([engine active]
+   ;; Read `active` last: probing for it can hit the app DB, and these cases do not need it.
+   (cond
+     (not (known-engine? engine))     :unknown
+     (not (supported-engine? engine)) :unsupported
+     (= engine :search.engine/in-place) :ok
+     (contains? (set (or active (active-engines))) engine) :ok
+     :else                            :inactive)))
 
 (defn fallback-engine
   "The engine to mix results with and fall back to when `engine` cannot serve alone.
