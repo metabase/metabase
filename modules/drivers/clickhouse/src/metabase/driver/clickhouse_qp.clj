@@ -813,3 +813,9 @@
 (defmethod sql.params.substitution/->replacement-snippet-info [:clickhouse UUID]
   [_driver this]
   {:replacement-snippet (format "CAST('%s' AS UUID)" (str this))})
+
+(defmethod sql.qp/sequence->honeysql :clickhouse
+  [driver row-count column-name]
+  ;; `number` is unsigned, and subtracting from it would wrap around instead of going negative.
+  {:select [[[:'toInt64 :number] [(sql.qp/->honeysql driver (h2x/identifier :field-alias column-name))]]]
+   :from   [[[:'numbers [:inline row-count]]]]})

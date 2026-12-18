@@ -16,9 +16,13 @@ import {
   setupDeleteCardEndpoint,
   setupEntityRevisionsEndpoint,
   setupMostRecentlyViewedDashboard,
+  setupNativeDatasetEndpoint,
+  setupNotFoundCardEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRevertRevisionEndpoint,
+  setupTableQueryMetadataForbiddenEndpoint,
   setupTablesEndpoints,
+  setupUnauthorizedCardEndpoints,
 } from "__support__/server-mocks";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import type { MockResponse } from "__support__/server-mocks/types";
@@ -42,8 +46,10 @@ import type { Card, Dataset, Table, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
+  createMockColumn,
   createMockDatabase,
   createMockDataset,
+  createMockDatasetData,
   createMockField,
   createMockHabitDatasetData,
   createMockModerationReview,
@@ -55,6 +61,7 @@ import {
 } from "metabase-types/api/mocks";
 import { PRODUCTS_ID } from "metabase-types/api/mocks/presets";
 
+import { createNewAnalysis } from "../new-analysis";
 import { getRoutes } from "../routes";
 import {
   createJsHabitAnalysis,
@@ -74,6 +81,7 @@ registerVisualizations();
 const EVENT_TABLE = createMockTable({
   id: 1,
   db_id: 1,
+  db: createMockDatabase({ id: 1 }),
   schema: "public",
   name: "events",
   display_name: "Events",
@@ -216,7 +224,11 @@ const HABIT_DATASET: Dataset = createMockDataset({
 
 type SetupOpts = {
   tables?: Table[];
+  /** Whether the viewer can query the event table. */
+  canQueryTable?: boolean;
   card?: Card;
+  /** Why the card doesn't load, when it doesn't. */
+  cardError?: "forbidden" | "not-found";
   dataset?: Dataset;
   cardRun?: Dataset | Promise<Dataset>;
   /** The result of the analysis's own run. By default, `dataset`. */
@@ -227,7 +239,9 @@ type SetupOpts = {
 
 const setup = ({
   tables = [EVENT_TABLE],
+  canQueryTable = true,
   card = CARD,
+  cardError,
   dataset = createMockDataset(),
   cardRun = dataset,
   adhocRun = dataset,
@@ -245,10 +259,22 @@ const setup = ({
   if (tokenFeatures !== undefined) {
     setupEnterprisePlugins();
   }
-  setupTablesEndpoints(tables);
-  setupCardEndpoints(card);
+  if (canQueryTable) {
+    setupTablesEndpoints(tables);
+  } else {
+    setupTableQueryMetadataForbiddenEndpoint(EVENT_TABLE.id);
+  }
+  if (cardError === "forbidden") {
+    setupUnauthorizedCardEndpoints(card);
+  } else if (cardError === "not-found") {
+    setupNotFoundCardEndpoints(card.id);
+  } else {
+    setupCardEndpoints(card);
+  }
   setupCardQueryEndpoints(card, cardRun);
   setupAdhocQueryEndpoint(adhocRun);
+  // A drill offers its query as SQL when the table's database is known.
+  setupNativeDatasetEndpoint({ query: "SELECT 1", params: null });
   // The save modal's collection picker.
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });
   setupCollectionsEndpoints({
@@ -302,7 +328,9 @@ describe("SavedAnalysisPage", () => {
     ).toBeInTheDocument();
     await waitFor(() => expect(getCardRuns()).toHaveLength(1));
     expect(getQueryRuns()).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     expect(router.location.hash).toBe("");
   });
 
@@ -314,6 +342,22 @@ describe("SavedAnalysisPage", () => {
     await waitFor(() =>
       expect(router.location.pathname).toBe("/question/7-orders"),
     );
+  });
+
+  it("shows that the viewer can't see a card they can't read", async () => {
+    setup({ cardError: "forbidden" });
+
+    expect(
+      await screen.findByText("Sorry, you don’t have permission to see that."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows that a card that doesn't exist can't be found", async () => {
+    setup({ cardError: "not-found" });
+
+    expect(
+      await screen.findByText("We're a little lost..."),
+    ).toBeInTheDocument();
   });
 
   it("shows an error for an analysis card without its analysis", async () => {
@@ -367,7 +411,9 @@ describe("SavedAnalysisPage", () => {
     expect(screen.queryByTestId("save-question-modal")).not.toBeInTheDocument();
     await waitFor(() => expect(router.location.hash).toBe(""));
     expect(screen.getByRole("button", { name: "by day" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     // The result on screen is already the saved card's.
     expect(getCardRuns()).toHaveLength(1);
     expect(getQueryRuns()).toHaveLength(1);
@@ -419,7 +465,9 @@ describe("SavedAnalysisPage", () => {
       name: "People active in 6 weeks",
     });
     await waitFor(() => expect(getCardRuns()).toHaveLength(1));
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Close" }),
@@ -497,7 +545,9 @@ describe("SavedAnalysisPage", () => {
         ]),
       );
       await waitFor(() => expect(router.location.hash).toBe(""));
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
       expect(await findShowValuesToggle()).toBeChecked();
     });
 
@@ -517,7 +567,9 @@ describe("SavedAnalysisPage", () => {
 
       expect(await findShowValuesToggle()).toBeChecked();
       expect(within(panel).getByLabelText("#EF8C8C")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
     });
 
     it("saves a picked color with the analysis", async () => {
@@ -668,7 +720,9 @@ describe("SavedAnalysisPage", () => {
       await screen.findByRole("button", { name: /Previous 30 days/ }),
     ).toBeInTheDocument();
     expect(router.location.hash).toBe("");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     await waitFor(() => expect(getCardRuns()).toHaveLength(2));
     expect(getQueryRuns()).toHaveLength(0);
   });
@@ -712,6 +766,151 @@ describe("SavedAnalysisPage", () => {
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
+  });
+
+  it("says that the database can't run a saved Cohorts analysis, and builds nothing", async () => {
+    setup({
+      tables: [
+        {
+          ...EVENT_TABLE,
+          db: createMockDatabase({ id: EVENT_TABLE.db_id, features: [] }),
+        },
+      ],
+      card: {
+        ...CARD,
+        display: "cohort",
+        product_analysis: LibAnalysis.toJsAnalysis(
+          createNewAnalysis("cohorts", EVENT_TABLE.id, METADATA_PROVIDER),
+        ),
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "This table's database doesn't support this kind of analysis.",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Pick a table from another database."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Do people keep coming back?" }),
+    ).not.toBeInTheDocument();
+    expect(getQueryRuns()).toHaveLength(0);
+  });
+
+  describe("view-only", () => {
+    // A display the analysis itself never draws, so the chart can only be
+    // drawn with the card's own display.
+    const VIEW_ONLY_CARD: Card = { ...CARD, display: "scalar" };
+    const VIEW_ONLY_DATASET = createMockDataset({
+      data: createMockDatasetData({
+        cols: [createMockColumn({ name: "people", base_type: "type/Integer" })],
+        rows: [[123]],
+      }),
+    });
+
+    it("shows the card's result to a viewer who can't query the event table, without anything that changes the analysis", async () => {
+      setup({
+        canQueryTable: false,
+        card: VIEW_ONLY_CARD,
+        dataset: VIEW_ONLY_DATASET,
+      });
+
+      expect(await screen.findByText("123")).toBeInTheDocument();
+      expect(screen.getByText("View-only")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Weekly habit")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "More options" }),
+      ).toBeInTheDocument();
+      expect(getCardRuns()).toHaveLength(1);
+      expect(getQueryRuns()).toHaveLength(0);
+      expect(
+        screen.queryByText("You don't have permissions to do that."),
+      ).not.toBeInTheDocument();
+      for (const name of [
+        "Save",
+        "Setup",
+        "Event segments",
+        "by week",
+        "Show display options",
+      ]) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      }
+    });
+
+    it("shows an analysis on an event table an admin hid, and says why", async () => {
+      setup({
+        tables: [{ ...EVENT_TABLE, data_layer: "hidden" }],
+        card: VIEW_ONLY_CARD,
+        dataset: VIEW_ONLY_DATASET,
+      });
+
+      expect(await screen.findByText("123")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Setup" }),
+      ).not.toBeInTheDocument();
+      await userEvent.hover(screen.getByText("View-only"));
+      expect(
+        await screen.findByText(
+          "One of the administrators hid the source table “Events”, making this analysis view-only.",
+        ),
+      ).toBeInTheDocument();
+      expect(getCardRuns()).toHaveLength(1);
+      expect(getQueryRuns()).toHaveLength(0);
+    });
+
+    it("shows the history without a way to restore a version", async () => {
+      setupEntityRevisionsEndpoint("card", CARD.id, [
+        createMockRevision({ id: 2, is_creation: false }),
+        createMockRevision({ id: 1 }),
+      ]);
+      setupBookmarksEndpoints([]);
+      setupListNotificationEndpoints({ card_id: CARD.id }, []);
+      setup({
+        canQueryTable: false,
+        card: VIEW_ONLY_CARD,
+        dataset: VIEW_ONLY_DATASET,
+      });
+      expect(await screen.findByText("View-only")).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "More options" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /More info/ }),
+      );
+
+      const history = await screen.findByTestId("analysis-history-list");
+      expect(
+        within(history).getAllByTestId("revision-history-event"),
+      ).toHaveLength(2);
+      expect(
+        within(history).queryByTestId("question-revert-button"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("runs the card, not the changes in the URL, and leaves without asking", async () => {
+      const { router } = setup({
+        canQueryTable: false,
+        card: VIEW_ONLY_CARD,
+        dataset: VIEW_ONLY_DATASET,
+        initialRoute: `/product-analysis/${CARD.id}#${encodeAnalysis(getAnalysis({ granularity: "day" }))}`,
+      });
+
+      expect(await screen.findByText("123")).toBeInTheDocument();
+      expect(getCardRuns()).toHaveLength(1);
+      expect(getQueryRuns()).toHaveLength(0);
+
+      act(() => {
+        router.navigate("/");
+      });
+
+      await waitFor(() => expect(router.location.pathname).toBe("/"));
+      expect(
+        screen.queryByText("Discard your changes?"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("in the trash", () => {
@@ -822,7 +1021,9 @@ describe("SavedAnalysisPage", () => {
     expect(
       screen.getByText("Person column changed from Device ID to User ID"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Use new settings" }),
@@ -849,7 +1050,9 @@ describe("SavedAnalysisPage", () => {
         name: "The event settings for Events have changed",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     expect(router.location.hash).toBe("");
   });
 

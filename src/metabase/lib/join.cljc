@@ -18,7 +18,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.options :as lib.options]
-   [metabase.lib.query :as lib.query]
    [metabase.lib.ref :as lib.ref]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -230,7 +229,7 @@
           (range stage-index -1 -1))))
 
 (defn- stage-source-display-name
-  [query {:keys [source-table source-card source-cte], :as _stage}]
+  [query {:keys [source-table source-card source-cte source-sequence], :as _stage}]
   (or
    (when source-table
      ((some-fn :display-name :name) (lib.metadata/table query source-table)))
@@ -239,7 +238,9 @@
        (lib.metadata.calculation/display-name query 0 card-metadata)
        (lib.card/fallback-display-name source-card)))
    (when source-cte
-     (:cte-name (lib.cte/find-cte query source-cte)))))
+     (:cte-name (lib.cte/find-cte query source-cte)))
+   (when source-sequence
+     (i18n/tru "Sequence"))))
 
 (defmethod lib.metadata.calculation/display-name-method :mbql/join
   [query _stage-number {[first-stage] :stages, :as _join} _style]
@@ -714,8 +715,7 @@
                                                          joins))))
           home-cols   (lib.metadata.calculation/visible-columns query stage-number)
           join-alias  (default-alias query stage-number a-join stage home-cols)
-          join-cols   (lib.metadata.calculation/returned-columns
-                       (lib.query/query-with-stages query (:stages a-join)))]
+          join-cols   (lib.metadata.calculation/returned-columns (lib.util/query-for-join query a-join))]
       (cond-> a-join
         true (dissoc ::replace-alias)
         (not old-alias) (update :conditions

@@ -110,6 +110,7 @@
                [:case
                 [:= :search_index.model "dataset"] "card"
                 [:= :search_index.model "metric"] "card"
+                [:= :search_index.model "product-analysis"] "card"
                 :else :search_index.model]]]}))
 
 (defn library-score-expr
@@ -152,7 +153,7 @@
 ;; TODO move these to the spec definitions
 (def ^:private bookmarked-models [:card :collection :dashboard])
 
-(def ^:private bookmarked-sub-models {:card [:card :metric :dataset]})
+(def ^:private bookmarked-sub-models {:card (map keyword search.config/card-models)})
 
 (def bookmarked-models-and-sub-models
   "Set that is the union of all bookmarked-models and bookmarked-sub-models"

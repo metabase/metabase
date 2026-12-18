@@ -1,7 +1,11 @@
+import { createMockMetadata } from "__support__/metadata";
 import { createMockDashboardState, createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { DashboardCard } from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import { createMetadataProvider } from "metabase-lib/test-helpers";
+import Question from "metabase-lib/v1/Question";
+import type { Card, DashboardCard } from "metabase-types/api";
 import {
   createMockActionDashboardCard,
   createMockCard,
@@ -9,19 +13,29 @@ import {
   createMockDashboardCard,
   createMockHeadingDashboardCard,
   createMockLinkDashboardCard,
+  createMockProductAnalysis,
   createMockSingleSeries,
   createMockTextDashboardCard,
 } from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import { DashCardActionsPanel } from "./DashCardActionsPanel";
 
 registerVisualizations();
 
+const metadata = createMockMetadata({ databases: [createSampleDatabase()] });
+const provider = createMetadataProvider({ metadata });
+
 interface SetupOpts {
   dashcard: DashboardCard;
+  question?: Question | null;
+  onEditVisualization?: () => void;
 }
 
-function setup({ dashcard }: SetupOpts) {
+function setup({ dashcard, question = null, onEditVisualization }: SetupOpts) {
   const dashboard = createMockDashboard({ dashcards: [dashcard] });
 
   renderWithProviders(
@@ -34,7 +48,7 @@ function setup({ dashcard }: SetupOpts) {
         },
       ]}
       dashcard={dashcard}
-      question={null}
+      question={question}
       isLoading={false}
       isPreviewing={false}
       hasError={false}
@@ -49,6 +63,7 @@ function setup({ dashcard }: SetupOpts) {
       onLeftEdge={false}
       onMouseDown={jest.fn()}
       onAddParameter={jest.fn()}
+      onEditVisualization={onEditVisualization}
     />,
     {
       storeInitialState: createMockState({
@@ -93,6 +108,56 @@ describe("DashCardActionsPanel", () => {
 
       expect(screen.getByLabelText("Duplicate")).toBeInTheDocument();
       expect(screen.queryByLabelText("Click behavior")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("product analysis cards", () => {
+    function createCard(opts: Partial<Card>) {
+      return createMockCard({
+        display: "line",
+        can_write: true,
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(provider, {
+            stages: [{ source: { type: "table", id: ORDERS_ID } }],
+          }),
+        ),
+        ...opts,
+      });
+    }
+
+    function setupCard(card: Card) {
+      setup({
+        dashcard: createMockDashboardCard({ card }),
+        question: new Question(card, metadata),
+        onEditVisualization: jest.fn(),
+      });
+    }
+
+    it("should offer filters and the visualizer for a question", () => {
+      setupCard(createCard({ type: "question" }));
+
+      expect(screen.getByLabelText("Add a filter")).toBeInTheDocument();
+      expect(
+        screen.getByLabelText("Visualize another way"),
+      ).toBeInTheDocument();
+    });
+
+    it("should offer chart settings instead of filters and the visualizer for an analysis", () => {
+      setupCard(
+        createCard({
+          type: "product-analysis",
+          product_analysis: createMockProductAnalysis(),
+        }),
+      );
+
+      expect(screen.queryByLabelText("Add a filter")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Visualize another way"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByLabelText("Show visualization options"),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText("Click behavior")).toBeInTheDocument();
     });
   });
 });

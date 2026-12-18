@@ -59,6 +59,10 @@ export function getEntityTypeLabel(
   return match(entity)
     .with({ entity_type: "card", card_type: "model" }, () => t`Model`)
     .with({ entity_type: "card", card_type: "metric" }, () => t`Metric`)
+    .with(
+      { entity_type: "card", card_type: "product-analysis" },
+      () => t`Product analysis`,
+    )
     .with({ entity_type: "card" }, () => t`Question`)
     .with({ entity_type: "dashboard" }, () => t`Dashboard`)
     .with({ entity_type: "document" }, () => t`Document`)
@@ -75,6 +79,10 @@ export function getEntityViewLabel(
     .with(
       { entity_type: "card", card_type: "metric" },
       () => t`View this metric`,
+    )
+    .with(
+      { entity_type: "card", card_type: "product-analysis" },
+      () => t`View this product analysis`,
     )
     .with({ entity_type: "card" }, () => t`View this question`)
     .with({ entity_type: "dashboard" }, () => t`View this dashboard`)
@@ -199,6 +207,7 @@ export function getFilterTypeLabel(type: ContentDiagnosticsFilterType): string {
     .with("question", () => t`Questions`)
     .with("model", () => t`Models`)
     .with("metric", () => t`Metrics`)
+    .with("product-analysis", () => t`Product analyses`)
     .with("dashboard", () => t`Dashboards`)
     .with("document", () => t`Documents`)
     .with("transform", () => t`Transforms`)

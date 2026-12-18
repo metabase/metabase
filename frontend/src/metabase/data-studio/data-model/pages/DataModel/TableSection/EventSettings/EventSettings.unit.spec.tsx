@@ -6,8 +6,14 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { checkNotNull } from "metabase/utils/types";
-import type { EventTableSettings, Table } from "metabase-types/api";
+import * as LibAnalysis from "metabase-lib/analysis";
+import type {
+  DatabaseFeature,
+  EventTableSettings,
+  Table,
+} from "metabase-types/api";
 import {
+  createMockDatabase,
   createMockField,
   createMockTable,
   createMockUser,
@@ -68,15 +74,18 @@ type SetupOpts = {
   eventSettings?: Table["event_settings"];
   entityType?: Table["entity_type"];
   canWrite?: boolean;
+  databaseFeatures?: DatabaseFeature[];
 };
 
 function setup({
   eventSettings = null,
   entityType = TABLE.entity_type,
   canWrite = true,
+  databaseFeatures = LibAnalysis.requiredFeatures("habit"),
 }: SetupOpts = {}) {
   const table = {
     ...TABLE,
+    db: createMockDatabase({ id: TABLE.db_id, features: databaseFeatures }),
     event_settings: eventSettings,
     entity_type: entityType,
     can_write: canWrite,
@@ -310,6 +319,68 @@ describe("EventSettings", () => {
       "href",
       `/product-analysis/new?kind=habit&table=${TABLE.id}`,
     );
+  });
+
+  it("disables a kind of analysis that the table's database can't run, and says why", async () => {
+    setup({ eventSettings: SET_UP_SETTINGS });
+
+    await userEvent.click(screen.getByRole("button", { name: /New analysis/ }));
+    const cohorts = await screen.findByRole("menuitem", {
+      name: /Cohort retention/,
+    });
+
+    expect(cohorts).toHaveAttribute("aria-disabled", "true");
+    expect(cohorts).not.toHaveAttribute("href");
+    await userEvent.hover(cohorts);
+    expect(
+      await screen.findByText(
+        "This table's database doesn't support this kind of analysis.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a kind of analysis that the table's database can run", async () => {
+    setup({
+      eventSettings: SET_UP_SETTINGS,
+      databaseFeatures: LibAnalysis.requiredFeatures("cohorts"),
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /New analysis/ }));
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Cohort retention/ }),
+    ).toHaveAttribute(
+      "href",
+      `/product-analysis/new?kind=cohorts&table=${TABLE.id}`,
+    );
+  });
+
+  it("says so and takes no changes when the table's database can't run any analysis", () => {
+    setup({ eventSettings: SET_UP_SETTINGS, databaseFeatures: [] });
+
+    expect(
+      screen.getByText(
+        "This table's database doesn't support product analysis.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /New analysis/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Event time" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Person" })).toBeDisabled();
+  });
+
+  it("doesn't offer to make a table an event table when its database can't run any analysis", () => {
+    setup({ entityType: "entity/GenericTable", databaseFeatures: [] });
+
+    expect(
+      screen.getByText(
+        "This table's database doesn't support product analysis.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Only tables with an Event entity type/),
+    ).not.toBeInTheDocument();
   });
 
   it("doesn't offer a new analysis until the table is set up", () => {

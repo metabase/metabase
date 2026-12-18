@@ -74,6 +74,11 @@ import { MAX_SERIES, columnsAreValid } from "../utils";
 import { trackStackedSeriesEnabled } from "./analytics";
 import { columnSettings } from "./column";
 import { keyForSingleSeries, seriesSetting } from "./series";
+import {
+  getSmallMultiplesColumn,
+  hasOneSeriesPerSmallMultiple,
+  isProductAnalysisSeries,
+} from "./small-multiples";
 import { getOptionFromColumn } from "./utils";
 import { getBreakoutCardinality } from "./validation";
 
@@ -327,6 +332,11 @@ export const LINE_SETTINGS: VisualizationSettingsDefinitions = {
   },
 };
 
+/** Whether every series has a panel or a chart of its own, so none can stack. */
+const areSeriesApart = (settings: VisualizationSettings): boolean =>
+  settings["graph.split_panels"] === true ||
+  hasOneSeriesPerSmallMultiple(settings);
+
 export const STACKABLE_SETTINGS: VisualizationSettingsDefinitions = {
   "stackable.stack_type": {
     getSection: () => t`Display`,
@@ -357,7 +367,7 @@ export const STACKABLE_SETTINGS: VisualizationSettingsDefinitions = {
       ],
     }),
     isValid: (series, settings) => {
-      if (settings["graph.split_panels"] === true) {
+      if (areSeriesApart(settings)) {
         return settings["stackable.stack_type"] == null;
       }
       const seriesDisplays = getSeriesDisplays(series, settings);
@@ -365,13 +375,13 @@ export const STACKABLE_SETTINGS: VisualizationSettingsDefinitions = {
       return isStackingValueValid(settings, seriesDisplays);
     },
     getDefault: ([{ card }], settings) => {
-      if (settings["graph.split_panels"] === true) {
+      if (areSeriesApart(settings)) {
         return null;
       }
       return getDefaultStackingValue(settings, card);
     },
     getHidden: (series, settings) => {
-      if (settings["graph.split_panels"] === true) {
+      if (areSeriesApart(settings)) {
         return true;
       }
       const displays = series.map(
@@ -388,9 +398,18 @@ export const STACKABLE_SETTINGS: VisualizationSettingsDefinitions = {
       "graph.dimensions",
       "series",
       "graph.split_panels",
+      "small_multiples.column",
     ],
   },
 };
+
+/** Small multiples take the place of panels. Product analyses only use those. */
+const canSplitPanels = (
+  series: Series,
+  settings: VisualizationSettings,
+): boolean =>
+  !isProductAnalysisSeries(series) &&
+  getSmallMultiplesColumn(settings) === null;
 
 export const SPLIT_PANELS_SETTINGS: VisualizationSettingsDefinitions = {
   "graph.split_panels": {
@@ -399,19 +418,28 @@ export const SPLIT_PANELS_SETTINGS: VisualizationSettingsDefinitions = {
       return t`Stack series`;
     },
     widget: "toggle",
+    isValid: canSplitPanels,
     getDefault: () => false,
     inline: true,
     getWrapperStyle: () => ({
       marginBottom: "1rem",
     }),
     getHidden: (series, settings) => {
+      if (!canSplitPanels(series, settings)) {
+        return true;
+      }
       const displays = series.map(
         (single) => settings.series?.(single).display,
       );
       const visibleDisplays = displays.filter((display) => display != null);
       return visibleDisplays.length <= 1;
     },
-    readDependencies: ["graph.metrics", "graph.dimensions", "series"],
+    readDependencies: [
+      "graph.metrics",
+      "graph.dimensions",
+      "series",
+      "small_multiples.column",
+    ],
     onUpdate: (value) => {
       if (value === true) {
         trackStackedSeriesEnabled();

@@ -360,7 +360,7 @@
                         :native             "update users set name = 'foo' where id = {{x}}"})}))))
 
 (deftest ^:parallel first-mbql-stage-cannot-be-empty-test
-  (is (= {:stages [["Initial MBQL stage must have exactly one of :source-table, :source-card, or :source-cte"]]}
+  (is (= {:stages [["Initial MBQL stage must have exactly one of :source-table, :source-card, :source-cte, or :source-sequence"]]}
          (me/humanize (mr/explain ::lib.schema/query
                                   {:lib/type :mbql/query, :database 2378, :stages [{:lib/type :mbql.stage/mbql}]})))))
 
@@ -453,3 +453,34 @@
                            :lib/type      :mbql.stage/native}]
                :lib/type :mbql/query}
               normalized)))))
+
+(deftest ^:parallel source-cte-references-test
+  (let [venues   (lib/query meta/metadata-provider (meta/table-metadata :venues))
+        bogus    "00000000-0000-0000-0000-000000000bad"
+        valid?   #(mr/validate ::lib.schema/query %)
+        wrapped  (lib/wrap-as-cte venues "a")
+        twice    (lib/wrap-as-cte wrapped "b")
+        joined   (lib/join venues (lib/join-clause wrapped [(lib/= (meta/field-metadata :venues :id)
+                                                                   (meta/field-metadata :venues :id))]))
+        union    (lib/union-all [wrapped venues])]
+    (testing "a query whose `:source-cte`s point at its CTEs is valid"
+      (is (valid? wrapped))
+      (testing "including a CTE body reading a CTE declared beside it"
+        (is (valid? twice)))
+      (testing "including a join reading the CTE it declares"
+        (is (valid? joined)))
+      (testing "including a set-operation branch reading the CTE it declares"
+        (is (valid? union))))
+    (testing "a `:source-cte` that points at no CTE is invalid"
+      (is (= [(str "Unresolvable :source-cte #{" (pr-str bogus) "}")]
+             (me/humanize (mr/explain ::lib.schema/query (assoc-in wrapped [:stages 0 :source-cte] bogus)))))
+      (testing "in a CTE body"
+        (is (not (valid? (assoc-in twice [:ctes 1 :query :stages 0 :source-cte] bogus)))))
+      (testing "in a join"
+        (is (not (valid? (assoc-in joined [:stages 0 :joins 0 :stages 0 :source-cte] bogus)))))
+      (testing "in a set-operation branch"
+        (is (not (valid? (assoc-in union [:set-operation :branches 0 :stages 0 :source-cte] bogus))))))
+    (testing "a set-operation branch can't read a CTE of the query that holds it"
+      (is (not (valid? (-> union
+                           (assoc :ctes (:ctes wrapped))
+                           (update-in [:set-operation :branches 0] dissoc :ctes))))))))

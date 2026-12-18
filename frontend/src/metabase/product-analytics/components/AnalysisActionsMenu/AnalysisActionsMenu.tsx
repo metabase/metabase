@@ -22,6 +22,7 @@ type AnalysisActionsMenuProps = {
   dataset: Dataset | undefined;
   /** The event table's query, once it's known. */
   eventQuery: Lib.Query | undefined;
+  canRevert: boolean;
   onReverted: () => void;
 };
 
@@ -30,6 +31,7 @@ export const AnalysisActionsMenu = ({
   rawSeries,
   dataset,
   eventQuery,
+  canRevert,
   onReverted,
 }: AnalysisActionsMenuProps) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -113,6 +115,7 @@ export const AnalysisActionsMenu = ({
         <AnalysisModal
           card={savedCard}
           modal={shownModal}
+          canRevert={canRevert}
           onReverted={onReverted}
           onClose={closeModal}
         />

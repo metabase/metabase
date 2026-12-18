@@ -25,6 +25,10 @@ import { CacheDurationUnit } from "metabase-types/api";
 
 import { rootId } from "./constants/simple";
 
+/** The model the cache API knows an object by: metrics and analyses are questions. */
+export const getApiCacheableModel = (model: CacheableModel) =>
+  model === "metric" || model === "product-analysis" ? "question" : model;
+
 const delay = (milliseconds: number) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 

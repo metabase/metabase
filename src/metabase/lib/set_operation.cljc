@@ -3,6 +3,7 @@
   (:require
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.set-operation.view :as lib.set-operation.view]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]))
@@ -12,37 +13,45 @@
   [query]
   (contains? query :set-operation))
 
-(defn query-for-branch
-  "A workable query for a `branch` of `query`'s set-operation, with the outer's `:database` and `:lib/metadata`
-  re-attached so the branch can be resolved in isolation."
-  [query branch]
-  (merge (perf/select-keys query [:database :lib/metadata]) branch))
+(def ^{:arglists '([query branch])} query-for-branch
+  "A workable query for a `branch` of `query`'s set-operation — re-exported from
+  [[metabase.lib.set-operation.view/query-for-branch]]."
+  lib.set-operation.view/query-for-branch)
 
 (def ^:private keys-kept-from-first-branch
   "The properties that are kept even if branches other than first disagree on them."
-  #{:name :lib/source-column-alias :lib/desired-column-alias})
+  ;; Include the triple (`:name`, `:lib/original-name`, `:lib/deduplicated-name`) so that the deduplication
+  ;; machinery sees a consistent view.
+  #{:name :lib/original-name :lib/deduplicated-name :lib/source-column-alias :lib/desired-column-alias})
+
+(def ^:private keys-invalid-for-set-operation-source
+  #{:lib/join-alias :lib/expression-name :fk-field-id})
 
 (defn returned-columns
-  "Returned columns of a set-operation query.
-
-  Position-wise: start from branch-0's column, keep branch-0's values for [[keys-kept-from-first-branch]], retag
-  `:lib/source` as `:source/set-operation`, and keep every other property only if every branch agrees; otherwise drop
-  it. Assumes construction has already enforced equal column counts and matching `:effective-type` per position."
+  "Columns returned by a set-operation query: one per position across branches, tagged `:source/set-operation`,
+  carrying the metadata the branches agree on."
   [query]
   (let [branches   (-> query :set-operation :branches)
         per-branch (perf/mapv #(lib.metadata.calculation/returned-columns (query-for-branch query %)) branches)]
     (into []
           (map-indexed
            (fn [i base-col]
-             (let [cols-at-i (perf/mapv #(nth % i) per-branch)]
-               (-> (reduce-kv (fn [acc k v]
-                                (if (or (keys-kept-from-first-branch k)
-                                        (perf/every? #(= (k %) v) (rest cols-at-i)))
-                                  acc
-                                  (dissoc acc k)))
-                              base-col
-                              base-col)
-                   (assoc :lib/source :source/set-operation)))))
+             (let [cols-at-i (perf/mapv #(nth % i) per-branch)
+                   ;; Start from branch-0's column and keep everything in `keys-kept-from-first-branch` plus
+                   ;; anything every other branch agrees on.
+                   merged    (reduce-kv (fn [acc k v]
+                                          (if (or (keys-kept-from-first-branch k)
+                                                  (perf/every? #(= (k %) v) (rest cols-at-i)))
+                                            acc
+                                            (dissoc acc k)))
+                                        base-col
+                                        base-col)
+                   ;; Recompute after the merge so that an id-style promise doesn't outlive a dropped `:id`.
+                   ref-style (if (:id merged) :original-ref-style/id :original-ref-style/name)]
+               ;; Drop regardless of agreement, since overwriting `:lib/source` invalidates them.
+               (-> (apply dissoc merged keys-invalid-for-set-operation-source)
+                   (assoc :lib/source :source/set-operation
+                          :lib/original-ref-style-for-result-metadata-purposes ref-style)))))
           (first per-branch))))
 
 (defn- same-database? [branches]

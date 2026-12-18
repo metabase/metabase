@@ -215,6 +215,7 @@ export function getParameterMappingOptions(
   if (
     !question ||
     !card.dataset_query ||
+    card.type === "product-analysis" ||
     (dashcard && isVirtualDashCard(dashcard))
   ) {
     return [];

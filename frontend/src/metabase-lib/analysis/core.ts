@@ -4,6 +4,7 @@ import * as ML from "cljs/metabase.lib.js";
 import { getDateFilterClause, getDatePickerValue } from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import type {
+  DatabaseFeature,
   JsProductAnalysis,
   ProductAnalyticsKind,
 } from "metabase-types/api";
@@ -27,6 +28,13 @@ type LibAnalysisDisplayInfo = {
     date_range: Lib.FilterClause;
   };
 }[ProductAnalyticsKind];
+
+/** What a database has to support to run a kind of analysis. */
+export function requiredFeatures(
+  kind: ProductAnalyticsKind,
+): DatabaseFeature[] {
+  return ML.analysis_required_features(kind);
+}
 
 /** A new analysis of an event table, with every default. */
 export function fromTableMetadata(

@@ -5,6 +5,13 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 # Driver Interface Changelog
 
+## Metabase 0.67.0
+
+- `:row-generators` -- new driver feature: the driver can compile a stage whose source is a `:source-sequence`,
+  the integers 0 to `:count` - 1 in one column. Defaults to `false`. A `:sql` driver that supports it implements
+  `metabase.driver.sql.query-processor/sequence->honeysql` `[driver row-count column-name]`, a new multimethod with no
+  default, which returns a HoneySQL relation of those integers, in any order, in a column named `column-name`.
+
 ## Metabase 0.66.0
 
 - Added six new feature flags for general window function handling:
@@ -21,8 +28,9 @@ summary: Changes to the Metabase driver interface, listed by release.
   returns a HoneySQL form for a standalone interval literal used as a `:range` window-frame offset. Default is the
   SQL-standard `INTERVAL '<n>' <unit>`.
 
-- New driver feature `:set-operations/union` covers both `UNION` and `UNION ALL`. Defaults to `true` for every `:sql`
-  driver.
+- Two new driver features gate SQL set-operation compilation:
+  - `:set-operations/union-all` — `UNION ALL`; defaults to `true` for every `:sql` driver.
+  - `:set-operations/union` — distinct `UNION`; defaults to `true` for every `:sql` driver.
 
 - `metabase.driver.sql.query-processor/set-operation-honeysql-op` `[driver op]` -- new multimethod returning the
   HoneySQL clause keyword to emit for an MBQL `:set-operation` `:op`. The default returns `op` unchanged.

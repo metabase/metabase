@@ -22,6 +22,7 @@ import type { AnalysisModalType } from "./types";
 type AnalysisModalProps = {
   card: Card;
   modal: AnalysisModalType;
+  canRevert: boolean;
   onReverted: () => void;
   onClose: () => void;
 };
@@ -29,6 +30,7 @@ type AnalysisModalProps = {
 export const AnalysisModal = ({
   card,
   modal,
+  canRevert,
   onReverted,
   onClose,
 }: AnalysisModalProps) => {
@@ -41,6 +43,7 @@ export const AnalysisModal = ({
       return (
         <AnalysisInfoSidesheet
           card={card}
+          canRevert={canRevert}
           onReverted={onReverted}
           onClose={onClose}
         />
@@ -66,7 +69,7 @@ export const AnalysisModal = ({
         <PLUGIN_CACHING.MetricCachingModal
           cardId={card.id}
           cardName={card.name}
-          targetModel="question"
+          targetModel="product-analysis"
           onClose={onClose}
         />
       );
@@ -92,6 +95,10 @@ export const AnalysisModal = ({
           shareUrl={Urls.productAnalysis(card.id, { includeSiteUrl: true })}
           triggeredFrom="question"
           inviteTarget={{ type: "question", id: card.id, name: card.name }}
+          inviteTargetAccessCopy={{
+            sectionLabel: t`Can view this analysis`,
+            warningMessage: t`None of the selected groups can view this analysis, so this person won't be able to see it.`,
+          }}
           onClose={onClose}
         />
       );

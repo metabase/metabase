@@ -8,12 +8,14 @@ import {
 } from "metabase-lib/test-helpers";
 import type {
   Card,
+  DatabaseFeature,
   DatetimeUnit,
   JsProductAnalysis,
   RowValue,
   TableId,
 } from "metabase-types/api";
 import {
+  COMMON_DATABASE_FEATURES,
   createMockCard,
   createMockColumn,
   createMockSegment,
@@ -92,6 +94,12 @@ export const SEGMENTS_PROVIDER = createMetadataProvider({
   }),
 });
 
+/** What a database needs to run a Cohorts analysis. The mock databases lack it. */
+export const COHORTS_DATABASE_FEATURES: DatabaseFeature[] = [
+  ...COMMON_DATABASE_FEATURES,
+  ...LibAnalysis.requiredFeatures("cohorts"),
+];
+
 /** A query on the table with nothing added. Throws when the table isn't in the metadata provider. */
 export const getTableQuery = (
   metadataProvider: Lib.MetadataProvider,
@@ -153,6 +161,28 @@ export function createHabitAnalysis(
     createNewAnalysis("habit", tableId, metadataProvider),
     changes,
   );
+}
+
+/** The display info of a Habit analysis. Throws for another kind. */
+export function getHabitInfo(
+  analysis: LibAnalysis.Analysis,
+): LibAnalysis.HabitAnalysisDisplayInfo {
+  const info = LibAnalysis.displayInfo(analysis);
+  if (info.kind !== "habit") {
+    throw new Error(`Not a Habit analysis: ${info.kind}`);
+  }
+  return info;
+}
+
+/** The display info of a Cohorts analysis. Throws for another kind. */
+export function getCohortsInfo(
+  analysis: LibAnalysis.Analysis,
+): LibAnalysis.CohortsAnalysisDisplayInfo {
+  const info = LibAnalysis.displayInfo(analysis);
+  if (info.kind !== "cohorts") {
+    throw new Error(`Not a Cohorts analysis: ${info.kind}`);
+  }
+  return info;
 }
 
 /** `createHabitAnalysis` as JSON, as a saved card holds it. */

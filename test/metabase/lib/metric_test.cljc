@@ -278,7 +278,19 @@
 
 (deftest ^:parallel available-metrics-test-4
   (testing "query with different Table -- don't return Metrics"
-    (is (nil? (lib.metric/available-metrics (lib/query metadata-provider (meta/table-metadata :orders)))))))
+    (is (nil? (lib.metric/available-metrics (lib/query metadata-provider (meta/table-metadata :orders))))))
+  (testing "a Metric on the Table through a CTE -- don't return it, a query on the Table can't use it"
+    (let [mp (lib.tu/mock-metadata-provider
+              meta/metadata-provider
+              {:cards [{:id            metric-id
+                        :name          "Count through a CTE"
+                        :type          :metric
+                        :database-id   (meta/id)
+                        :table-id      (meta/id :venues)
+                        :dataset-query (-> (lib.tu/venues-query)
+                                           (lib/wrap-as-cte "v")
+                                           (lib/aggregate (lib/count)))}]})]
+      (is (nil? (lib.metric/available-metrics (lib/query mp (meta/table-metadata :venues))))))))
 
 (deftest ^:parallel available-metrics-test-5
   (testing "for subsequent stages -- don't return Metrics (#37173)"

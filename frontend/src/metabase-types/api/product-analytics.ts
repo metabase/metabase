@@ -1,4 +1,4 @@
-export const PRODUCT_ANALYTICS_KINDS = ["habit"] as const;
+export const PRODUCT_ANALYTICS_KINDS = ["habit", "cohorts"] as const;
 
 export type ProductAnalyticsKind = (typeof PRODUCT_ANALYTICS_KINDS)[number];
 
@@ -20,3 +20,9 @@ export type ProductAnalysisGranularity = "day" | "week" | "month";
 
 /** Whether Habit shows a count of people or a percentage. */
 export type HabitAnalysisValues = "count" | "percent";
+
+/**
+ * When a person counts as back in a period: when they did the return event in
+ * that period, or in that period or any later one.
+ */
+export type CohortsReturnRule = "exactly" | "or-later";

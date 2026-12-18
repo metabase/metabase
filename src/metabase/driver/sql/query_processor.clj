@@ -19,6 +19,7 @@
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
+   [metabase.lib.walk :as lib.walk]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.query-processor.util.persisted-cache :as qp.persisted]
@@ -2210,6 +2211,22 @@
       (throw (ex-info (tru "No CTE registered for UUID {0}" source-cte-uuid)
                       {:uuid source-cte-uuid, :known (set (keys aliases))})))))
 
+;;; ------------------------------------------------- source-sequence ------------------------------------------------
+
+(defmulti sequence->honeysql
+  "HoneySQL for a relation of one integer column named `column-name`, with the rows 0, 1, ..., `row-count` - 1 in any
+  order: the source of a stage with a `:source-sequence`. Useful for drivers that support
+  `:row-generators`. There is no default implementation."
+  {:added "0.67.0", :arglists '([driver row-count column-name])}
+  driver/dispatch-on-initialized-driver
+  :hierarchy #'driver/hierarchy)
+
+(defmethod apply-top-level-clause [:sql :source-sequence]
+  [driver _top-level-clause honeysql-form {source-sequence :source-sequence}]
+  (let [relation     (sequence->honeysql driver (:count source-sequence) (lib/sequence-column-name source-sequence))
+        source-alias (->honeysql driver (h2x/identifier :table-alias source-query-alias))]
+    (update honeysql-form :from (fnil conj []) [relation [source-alias]])))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Building the HoneySQL Form                                           |
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -2225,7 +2242,8 @@
             #(vector %2 %1)
             ;; `:pivot` runs AFTER `:order-by` so it can prepend its `GROUPING(...) ASC` primary sort to the existing
             ;; ORDER BY entries.
-            [:source-table :source-cte :breakout :aggregation :fields :filter :filters :joins :order-by :pivot :page :limit])))
+            [:source-table :source-cte :source-sequence :breakout :aggregation :fields :filter :filters :joins :order-by
+             :pivot :page :limit])))
 
 (defn- query->keys-in-application-order
   "Return the keys present in an MBQL `inner-query` in the order they should be processed."
@@ -2495,14 +2513,14 @@
   (stages->honeysql* driver stages))
 
 (defn- all-stages
-  "Every stage reachable from the query-like input: its own `:stages`, each stage's joins' stages, CTE bodies' stages,
-  and set-op branches' stages."
-  [{:keys [ctes stages set-operation]}]
-  (concat (mapcat (comp all-stages :query) ctes)
-          (mapcat all-stages (:branches set-operation))
-          (mapcat (fn [stage]
-                    (cons stage (mapcat all-stages (:joins stage))))
-                  stages)))
+  "Every stage reachable from `query`: top-level stages, join-body stages, CTE-body stages, and set-operation
+  branch stages, in `lib.walk`'s traversal order."
+  [query]
+  (lib.walk/reduce-walk
+   (fn [acc _q path-type _path node]
+     (if (= path-type :lib.walk/stage) (conj acc node) acc))
+   []
+   query))
 
 (defn- hoist-ctes
   "Moves the `WITH` clauses of nested queries, e.g. multi-stage join sources, to one `WITH` clause at the top."
@@ -2514,9 +2532,14 @@
     (cond-> hsql
       (and (map? hsql) (seq @ctes)) (assoc :with @ctes))))
 
+(defn- hoisted-user-ctes
+  "The `WITH` tuples of `user-tuples`, each after the CTEs its body declares."
+  [user-tuples]
+  (into [] (mapcat #(:with (hoist-ctes {:with [%]}))) user-tuples))
+
 (defn- assign-cte-names
   "Gives each stage that compiles to a CTE a unique `::cte-name`. Walks every `:stages` vector in the query —
-  top-level, inside joins, inside CTE bodies, and inside set-op branches — and tags the compiled-stage range
+  top-level, inside joins, inside CTE bodies, and inside set-operation branches — and tags the compiled-stage range
   returned by [[first-compiled-stage-index]] (all stages except the last of each pipeline)."
   [query]
   (let [n (volatile! 0)]
@@ -2552,18 +2575,15 @@
          (not-any? native-stage-has-cte? (all-stages query)))))
 
 (defn- all-user-ctes
-  "Every user CTE reachable from the query-like input (a query, CTE body, join, or set-op branch). Walks
-  `:ctes`, each stage's `:joins`, and set-op `:branches` recursively. Ordered deepest-first so a body-nested CTE
-  precedes its container; deduplicated by `:lib/uuid`."
-  [{:keys [ctes stages set-operation]}]
-  (m/distinct-by
-   :lib/uuid
-   (concat (mapcat (comp all-user-ctes :query) ctes)
-           ctes
-           (mapcat all-user-ctes (:branches set-operation))
-           (mapcat (fn [stage]
-                     (mapcat all-user-ctes (:joins stage)))
-                   stages))))
+  "Every user CTE reachable from `query`, deduplicated by `:lib/uuid`, topologically sorted so a CTE's
+  `:source-cte` dependencies always precede it in the emitted `WITH` clause."
+  [query]
+  (let [collected (->> (lib.walk/reduce-walk-query-likes (fn [acc query-like _path]
+                                                           (into acc (:ctes query-like)))
+                                                         [] query)
+                       (m/distinct-by :lib/uuid))]
+    (vals (u/topological-sort (comp lib/source-cte-uuids :query)
+                              (into {} (map (juxt :lib/uuid identity)) collected)))))
 
 (defn- build-cte-aliases
   "UUID -> SQL alias map for `all-ctes`, with aliases suffixed to avoid name collisions."
@@ -2590,15 +2610,29 @@
   [_driver op]
   op)
 
+(def ^:private op->feature
+  {:union-all :set-operations/union-all
+   :union     :set-operations/union})
+
+(defn- assert-set-operation-supported [driver op]
+  (let [feature (op->feature op)
+        db      (when (driver-api/initialized?)
+                  (driver-api/database (driver-api/metadata-provider)))]
+    (when-not (driver/database-supports? driver feature db)
+      (throw (ex-info (tru "Database {0} does not support set operation {1}" (or (:name db) driver) op)
+                      {:db-id (:id db), :driver driver, :op op
+                       :type  driver-api/qp.error-type.driver})))))
+
 (defn- compile-query-like
-  "Compile a `::lib.util/query-like` (a query, a CTE body, or a set-op branch) to HoneySQL, without top-level
+  "Compile a `::lib.util/query-like` (a query, a CTE body, or a set-operation branch) to HoneySQL, without top-level
   stage-CTE `:with` assembly. (For that see [[compile-top-level]].)"
   [driver query-like]
   (if-let [{:keys [op branches]} (:set-operation query-like)]
     (let [branch-hsqls (mapv #(compile-query-like driver %) branches)]
       (if (= 1 (count branch-hsqls))
         (first branch-hsqls)
-        {(set-operation-honeysql-op driver op) branch-hsqls}))
+        (do (assert-set-operation-supported driver op)
+            {(set-operation-honeysql-op driver op) branch-hsqls})))
     (stages->honeysql* driver (:stages query-like))))
 
 (defn- compile-user-ctes
@@ -2623,10 +2657,12 @@
         (set-cte-aliases! (if user-ctes?
                             (build-cte-aliases all-ctes (keep ::cte-name (all-stages query')))
                             {}))
-        (let [main-hsql   (compile-query-like driver query')
-              user-tuples (when user-ctes? (compile-user-ctes driver all-ctes))]
-          (hoist-ctes (cond-> main-hsql
-                        user-ctes? (update :with #(into (vec user-tuples) %))))))
+        ;; Every CTE has to come after the CTEs it reads. A user CTE reads only other user CTEs, which
+        ;; [[all-user-ctes]] sorts, and what its own body declares. A stage CTE, including one hoisted out of a
+        ;; multi-stage join, can read any user CTE, so the user CTEs all come first.
+        (let [main-hsql (hoist-ctes (compile-query-like driver query'))]
+          (cond-> main-hsql
+            user-ctes? (update :with #(into (hoisted-user-ctes (compile-user-ctes driver all-ctes)) %)))))
 
       user-ctes?
       (throw (ex-info (tru "Driver {0} does not support :ctes" driver)

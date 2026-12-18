@@ -3,6 +3,7 @@ import type {
   SpecificDatePickerValue,
 } from "metabase/date-filters";
 import type {
+  CohortsReturnRule,
   HabitAnalysisValues,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
@@ -52,7 +53,6 @@ type CommonAnalysisDisplayInfo = {
   granularity: ProductAnalysisGranularity;
   "columns.person": ColumnUniqueKey;
   "columns.timestamp": ColumnUniqueKey;
-  breakout: BreakoutClause | null;
   drill: AnalysisDrill | null;
   /**
    * The chart settings the user changed. The ones the analysis derives
@@ -68,10 +68,21 @@ export type HabitAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   /** The event that counts as showing up. `null` when every event counts. */
   "habit.active": AnalysisEvent | null;
   "habit.values": HabitAnalysisValues;
+  breakout: BreakoutClause | null;
+};
+
+export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
+  kind: "cohorts";
+  /** The event that puts a person in a cohort. `null` when any event does. */
+  "cohorts.start": AnalysisEvent | null;
+  /** The event that counts as coming back. `null` when any event does. */
+  "cohorts.return": AnalysisEvent | null;
+  "cohorts.return_rule": CohortsReturnRule;
 };
 
 type AnalysisDisplayInfoByKind = {
   habit: HabitAnalysisDisplayInfo;
+  cohorts: CohortsAnalysisDisplayInfo;
 };
 
 /**
@@ -83,8 +94,17 @@ export type AnalysisDisplayInfo<
   K extends ProductAnalyticsKind = ProductAnalyticsKind,
 > = AnalysisDisplayInfoByKind[K];
 
-/** New values for some of what an analysis holds. */
-export type AnalysisChanges = Partial<Omit<AnalysisDisplayInfo, "kind">> & {
-  /** Replaces every filter. */
-  filters?: FilterClause[];
+type AnalysisChangesByKind = {
+  [K in ProductAnalyticsKind]: Partial<Omit<AnalysisDisplayInfo<K>, "kind">> & {
+    /** Replaces every filter. */
+    filters?: FilterClause[];
+  };
 };
+
+/**
+ * New values for some of what an analysis holds. Lib throws on a value that the
+ * analysis's kind doesn't have.
+ */
+export type AnalysisChanges<
+  K extends ProductAnalyticsKind = ProductAnalyticsKind,
+> = AnalysisChangesByKind[K];

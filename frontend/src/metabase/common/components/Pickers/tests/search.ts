@@ -68,7 +68,7 @@ const CARD_SEARCH_MODELS = {
 export type CardFixture = {
   id: number;
   name: string;
-  model: "card" | "dataset" | "metric";
+  model: "card" | "dataset" | "metric" | "product-analysis";
   collection: Collection;
 };
 

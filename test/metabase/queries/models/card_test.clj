@@ -17,6 +17,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as notebook-helpers]
    [metabase.models.interface :as mi]
    [metabase.notification.api.notification-test :as api.notification-test]
@@ -533,6 +534,63 @@
                clojure.lang.ExceptionInfo
                #"Invalid Field Filter: Field \d+ \"VENUES\"\.\"NAME\" belongs to Database \d+ \"test-data \(h2\)\", but the query is against Database \d+ \"daily-bird-counts \(h2\)\""
                (card/update-cards! [(assoc bad-card-data :id card-id)]))))))))
+
+(deftest set-operation-dataset-query-is-rejected-on-save-test
+  ;; direct consumption as `:source-card` isn't wired up yet
+  (testing "a set-operation dataset-query can't be saved as a card"
+    (let [set-op-dq (lib/union-all [(lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))
+                                    (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))])
+          base-row  {:creator_id (mt/user->id :rasta)
+                     :database_id (mt/id)
+                     :display :table
+                     :name (mt/random-name)
+                     :visualization_settings {}}]
+      (testing "create-cards! throws on a set-op dataset-query"
+        (mt/with-model-cleanup [:model/Card]
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"(?i)can't save a card with a set-operation query.*wrap it as a CTE first"
+               (card/create-cards! [(assoc base-row :dataset_query set-op-dq)])))))
+      (testing "update-cards! throws when changing a pipeline card's dataset-query to a set-op"
+        (mt/with-temp [:model/Card {card-id :id}
+                       (assoc base-row :dataset_query (lib/query (mt/metadata-provider)
+                                                                 (lib.metadata/table (mt/metadata-provider) (mt/id :venues))))]
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"(?i)can't save a card with a set-operation query.*wrap it as a CTE first"
+               (card/update-cards! [{:id card-id :dataset_query set-op-dq}]))))))))
+
+(deftest ^:parallel cte-card-dataset-query-roundtrip-test
+  (testing "a Card with a CTE dataset-query reads back with its CTEs intact"
+    (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          cte-q    (lib/wrap-as-cte venues-q "v")]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query cte-q}]
+        (let [read-back (:dataset_query (t2/select-one :model/Card :id card-id))]
+          (is (not= {} read-back))
+          (is (= 1 (count (:ctes read-back))))
+          (is (= "v" (:cte-name (first (:ctes read-back))))))))))
+
+(deftest ^:parallel set-operation-card-dataset-query-roundtrip-test
+  (testing "a Card whose dataset-query wraps a set-operation as a CTE reads back intact"
+    (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          wrapped  (lib/wrap-as-cte (lib/union-all [venues-q venues-q]) "u")]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query wrapped}]
+        (let [read-back (:dataset_query (t2/select-one :model/Card :id card-id))]
+          (is (not= {} read-back))
+          (is (= :union-all (get-in read-back [:ctes 0 :query :set-operation :op])))
+          (is (= 2 (count (get-in read-back [:ctes 0 :query :set-operation :branches])))))))))
+
+(deftest ^:parallel ^:mb/driver-tests cte-card-executes-test
+  (testing "a Card with a CTE dataset-query can be executed after read-back"
+    (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes)
+      (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+            venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+            cte-q    (lib/wrap-as-cte venues-q "v")]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query cte-q}]
+          (let [read-back (:dataset_query (t2/select-one :model/Card :id card-id))]
+            (is (= 100 (count (mt/rows (qp/process-query read-back)))))))))))
 
 (deftest normalize-parameters-test
   (testing ":parameters should get normalized when coming out of the DB"
@@ -1708,6 +1766,35 @@
           (is (= (mt/id) (:database_id updated-card)))
           (is (= (mt/id :venues) (:table_id updated-card)))
           (is (= :query (:query_type updated-card))))))))
+
+(deftest ^:parallel populate-query-fields-analysis-table-test
+  (let [mp        meta/metadata-provider
+        analysis  {:kind :cohorts, :base-query (lib/query mp (meta/table-metadata :orders))}
+        generated (lib/sequence-query mp 3)]
+    (testing "an analysis whose query starts at a row generator is on the table of its base query"
+      (is (= (meta/id :orders)
+             (:table_id (card/populate-query-fields {:dataset_query generated, :product_analysis analysis})))))
+    (testing "a query that starts at a table gives the card that table"
+      (is (= (meta/id :venues)
+             (:table_id (card/populate-query-fields {:dataset_query    (lib/query mp (meta/table-metadata :venues))
+                                                     :product_analysis analysis})))))
+    (testing "an analysis whose query starts at a row generator is on the card of its base query"
+      (is (=? {:source_card_id 1}
+              (card/populate-query-fields {:dataset_query    generated
+                                           :product_analysis (assoc analysis :base-query
+                                                                    {:lib/type :mbql/query
+                                                                     :database (meta/id)
+                                                                     :stages   [{:lib/type    :mbql.stage/mbql
+                                                                                 :source-card 1}]})}))))
+    (testing "a card that isn't an analysis has no table when its query has none"
+      (is (nil? (:table_id (card/populate-query-fields {:dataset_query generated})))))))
+
+(deftest ^:parallel populate-query-fields-cte-test
+  (testing "a query that reads a CTE is on the table or card the CTE's body reads"
+    (is (=? {:source_card_id nil, :table_id (meta/id :venues)}
+            (card/populate-query-fields {:dataset_query (lib/wrap-as-cte (lib.tu/venues-query) "v")})))
+    (is (=? {:source_card_id 1}
+            (card/populate-query-fields {:dataset_query (lib/wrap-as-cte (lib.tu/query-with-source-card) "m")})))))
 
 (deftest source-card-id-cleared-on-conversion-to-native-test
   (testing "source_card_id should be set to nil when a model-based question is converted to native SQL (#68080)"

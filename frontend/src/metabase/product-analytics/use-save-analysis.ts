@@ -90,18 +90,18 @@ export const useSaveAnalysis = ({
     savedCard !== undefined && savedCard.can_write && !savedCard.archived;
   const canSave =
     savedCard !== undefined
-      ? !savedCard.archived &&
+      ? hasUnsavedChanges &&
+        !savedCard.archived &&
         (savedCard.can_write || canWriteToCollections === true)
       : canWriteToCollections === true;
   const isSaveDisabled =
     analysis === undefined ||
     datasetQuery === undefined ||
     display === undefined ||
-    vizSettings === undefined ||
-    (savedCard !== undefined && !hasUnsavedChanges);
+    vizSettings === undefined;
 
   const handleSave = () => {
-    if (!isSaveDisabled) {
+    if (canSave && !isSaveDisabled) {
       const card: AnalysisCard = {
         name: savedCard?.name ?? name,
         type: "product-analysis",

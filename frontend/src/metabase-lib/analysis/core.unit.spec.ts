@@ -5,11 +5,15 @@ import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
   DatetimeUnit,
   JsProductAnalysis,
+  ProductAnalyticsKind,
   RowValue,
   Segment,
   TableId,
 } from "metabase-types/api";
-import { createMockSegment } from "metabase-types/api/mocks";
+import {
+  COMMON_DATABASE_FEATURES,
+  createMockSegment,
+} from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
@@ -28,6 +32,7 @@ import type {
   AnalysisDateRange,
   AnalysisDrill,
   AnalysisEvent,
+  HabitAnalysisDisplayInfo,
 } from "./types";
 
 const STAGE_INDEX = -1;
@@ -37,6 +42,10 @@ const createProvider = (segments: Segment[] = []) =>
     metadata: createMockMetadata({
       databases: [
         createSampleDatabase({
+          features: [
+            ...COMMON_DATABASE_FEATURES,
+            ...LibAnalysis.requiredFeatures("cohorts"),
+          ],
           tables: [
             createOrdersTable({
               segments,
@@ -61,12 +70,14 @@ const createProvider = (segments: Segment[] = []) =>
 const PROVIDER = createProvider();
 
 type SetupOpts = {
+  kind?: ProductAnalyticsKind;
   metadataProvider?: Lib.MetadataProvider;
   tableId?: TableId;
   changes?: AnalysisChanges;
 };
 
 const setup = ({
+  kind = "habit",
   metadataProvider = PROVIDER,
   tableId = ORDERS_ID,
   changes = {},
@@ -75,10 +86,18 @@ const setup = ({
     LibAnalysis.fromTableMetadata(
       metadataProvider,
       checkNotNull(Lib.tableMetadata(metadataProvider, tableId)),
-      "habit",
+      kind,
     ),
     changes,
   );
+
+const getHabitInfo = (analysis: Analysis): HabitAnalysisDisplayInfo => {
+  const info = LibAnalysis.displayInfo(analysis);
+  if (info.kind !== "habit") {
+    throw new Error(`Not a Habit analysis: ${info.kind}`);
+  }
+  return info;
+};
 
 const findColumn = (query: Lib.Query, name: string): Lib.ColumnMetadata =>
   checkNotNull(
@@ -168,6 +187,18 @@ const getDrill = (
   return { type: "actors", dimensions };
 };
 
+/** A drill into a cell of a Cohorts analysis's table. */
+const getCohortDrill = (analysis: Analysis, offset = 2): AnalysisDrill => {
+  const query = LibAnalysis.buildQuery(analysis);
+  return {
+    type: "actors",
+    dimensions: [
+      { column: getColumnKey(query, "cohort"), value: "2026-01-04T00:00:00Z" },
+      { column: getColumnKey(query, "offset"), value: offset },
+    ],
+  };
+};
+
 const getClauseNames = (
   query: Lib.Query,
   stageIndex: number,
@@ -230,6 +261,23 @@ describe("fromTableMetadata", () => {
     });
   });
 
+  it("gives every Cohorts setting its default, without a breakout", () => {
+    expect(LibAnalysis.displayInfo(setup({ kind: "cohorts" }))).toEqual({
+      kind: "cohorts",
+      date_range: PAST_90_DAYS,
+      counting: "person",
+      granularity: "week",
+      "columns.person": getColumnKey(ORDERS_QUERY, "USER_ID"),
+      "columns.timestamp": getColumnKey(ORDERS_QUERY, "CREATED_AT"),
+      drill: null,
+      "display.settings": {},
+      "display.colors": {},
+      "cohorts.start": null,
+      "cohorts.return": null,
+      "cohorts.return_rule": "exactly",
+    });
+  });
+
   it("gives an analysis without filters", () => {
     expect(getFilterNames(LibAnalysis.filterQuery(setup()))).toEqual([]);
   });
@@ -256,6 +304,47 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
     expect(
       LibAnalysis.toJsAnalysis(
         LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis),
+      ),
+    ).toEqual(jsAnalysis);
+  });
+
+  it("keep every Cohorts setting through JSON text", () => {
+    const analysis = setup({
+      kind: "cohorts",
+      changes: {
+        granularity: "month",
+        date_range: PAST_30_DAYS,
+        filters: [getFilter(100)],
+        "cohorts.start": { ...getEvent(200), name: "Big order" },
+        "cohorts.return": getEvent(300),
+        "cohorts.return_rule": "or-later",
+        "display.settings": { "cohort.value_format": "counts" },
+      },
+    });
+    const jsAnalysis = LibAnalysis.toJsAnalysis(
+      LibAnalysis.updateAnalysis(analysis, { drill: getCohortDrill(analysis) }),
+    );
+
+    expect(
+      LibAnalysis.toJsAnalysis(
+        LibAnalysis.fromJsAnalysis(PROVIDER, toJsonText(jsAnalysis)),
+      ),
+    ).toEqual(jsAnalysis);
+  });
+
+  it("fill in the settings a saved Cohorts analysis can leave out", () => {
+    const jsAnalysis = LibAnalysis.toJsAnalysis(setup({ kind: "cohorts" }));
+    const savedAnalysis = withoutKeys(jsAnalysis, [
+      "drill",
+      "display.settings",
+      "display.colors",
+      "cohorts.start",
+      "cohorts.return",
+    ]);
+
+    expect(
+      LibAnalysis.toJsAnalysis(
+        LibAnalysis.fromJsAnalysis(PROVIDER, savedAnalysis),
       ),
     ).toEqual(jsAnalysis);
   });
@@ -316,9 +405,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
     );
 
     const filterQuery = LibAnalysis.filterQuery(analysis);
-    const event = checkNotNull(
-      LibAnalysis.displayInfo(analysis)["habit.active"],
-    );
+    const event = checkNotNull(getHabitInfo(analysis)["habit.active"]);
     expect(getFilterNames(filterQuery)).toEqual(["Discounted"]);
     expect(getClauseNames(eventQuery, STAGE_INDEX, event.conditions)).toEqual([
       "Discounted",
@@ -526,8 +613,53 @@ describe("updateAnalysis", () => {
       "an event without conditions",
       { "habit.active": { name: null, conditions: [] } },
     ],
+    ["another kind's setting", { "cohorts.return_rule": "or-later" }],
   ])("throws when it's given %s", (_name, changes) => {
     const analysis = setup();
+
+    expect(() => LibAnalysis.updateAnalysis(analysis, changes)).toThrow(
+      "Invalid analysis",
+    );
+  });
+});
+
+describe("updateAnalysis for Cohorts", () => {
+  it.each<[string, AnalysisChanges, AnalysisChanges]>([
+    [
+      "a start event",
+      { "cohorts.start": getEvent(100) },
+      { "cohorts.start": null },
+    ],
+    [
+      "a return event",
+      { "cohorts.return": getEvent(100) },
+      { "cohorts.return": null },
+    ],
+  ])(
+    "gives the JSON it started with once %s is added and removed",
+    (_name, changes, undoChanges) => {
+      const analysis = setup({ kind: "cohorts" });
+
+      expect(
+        LibAnalysis.toJsAnalysis(
+          LibAnalysis.updateAnalysis(
+            LibAnalysis.updateAnalysis(analysis, changes),
+            undoChanges,
+          ),
+        ),
+      ).toEqual(LibAnalysis.toJsAnalysis(analysis));
+    },
+  );
+
+  it.each<[string, AnalysisChanges]>([
+    ["a breakout", { breakout: getBreakout("Product → Category") }],
+    ["another kind's setting", { "habit.values": "percent" }],
+    [
+      "an event without conditions",
+      { "cohorts.start": { name: null, conditions: [] } },
+    ],
+  ])("throws when it's given %s", (_name, changes) => {
+    const analysis = setup({ kind: "cohorts" });
 
     expect(() => LibAnalysis.updateAnalysis(analysis, changes)).toThrow(
       "Invalid analysis",
@@ -652,7 +784,7 @@ describe("displayInfo", () => {
     const column = Lib.breakoutColumn(
       query,
       STAGE_INDEX,
-      checkNotNull(LibAnalysis.displayInfo(analysis).breakout),
+      checkNotNull(getHabitInfo(analysis).breakout),
     );
 
     expect(
@@ -662,7 +794,7 @@ describe("displayInfo", () => {
 
   it("gives an event's name and conditions", () => {
     const event = checkNotNull(
-      LibAnalysis.displayInfo(
+      getHabitInfo(
         setup({
           changes: { "habit.active": { ...getEvent(100), name: "Big order" } },
         }),
@@ -834,5 +966,82 @@ describe("buildQuery", () => {
     );
 
     expect(areBuiltQueriesEqual(setOnBirthDate, movedToBirthDate)).toBe(true);
+  });
+});
+
+describe("buildQuery for Cohorts", () => {
+  const getColumnNames = (query: Lib.Query) =>
+    Lib.returnedColumns(query, STAGE_INDEX).map(
+      (column) => Lib.displayInfo(query, STAGE_INDEX, column).name,
+    );
+
+  it.each<[string, AnalysisChanges, AnalysisChanges]>([
+    [
+      "person column",
+      { "columns.person": getColumnKey(ORDERS_QUERY, "USER_ID") },
+      { "columns.person": getColumnKey(ORDERS_QUERY, "PRODUCT_ID") },
+    ],
+    ["granularity", { granularity: "week" }, { granularity: "month" }],
+    ["date range", { date_range: PAST_90_DAYS }, { date_range: PAST_30_DAYS }],
+    ["filters", { filters: [getFilter(100)] }, { filters: [] }],
+    [
+      "start event",
+      { "cohorts.start": getEvent(100) },
+      { "cohorts.start": null },
+    ],
+    [
+      "return event",
+      { "cohorts.return": getEvent(100) },
+      { "cohorts.return": null },
+    ],
+    [
+      "return rule",
+      { "cohorts.return_rule": "exactly" },
+      { "cohorts.return_rule": "or-later" },
+    ],
+  ])(
+    "builds a query that depends on the %s",
+    (_name, changes, otherChanges) => {
+      const setupCohorts = (changes: AnalysisChanges) =>
+        setup({ kind: "cohorts", changes });
+
+      expect(
+        areBuiltQueriesEqual(setupCohorts(changes), setupCohorts(changes)),
+      ).toBe(true);
+      expect(
+        areBuiltQueriesEqual(setupCohorts(changes), setupCohorts(otherChanges)),
+      ).toBe(false);
+    },
+  );
+
+  it("gives a query with the planner's result columns", () => {
+    expect(
+      getColumnNames(LibAnalysis.buildQuery(setup({ kind: "cohorts" }))),
+    ).toEqual(["cohort", "offset", "cohort_size", "retained", "avg_events"]);
+  });
+
+  it("builds a query that lists a cell's people for a drill", () => {
+    const analysis = setup({ kind: "cohorts" });
+    const withDrill = (offset: number) =>
+      LibAnalysis.updateAnalysis(analysis, {
+        drill: getCohortDrill(analysis, offset),
+      });
+
+    const columnNames = getColumnNames(LibAnalysis.buildQuery(withDrill(2)));
+    expect(columnNames).toEqual(
+      expect.arrayContaining(["USER_ID", "cohort", "offset", "events"]),
+    );
+    expect(columnNames).not.toContain("returned");
+    expect(areBuiltQueriesEqual(withDrill(2), withDrill(2))).toBe(true);
+    expect(areBuiltQueriesEqual(withDrill(2), withDrill(3))).toBe(false);
+  });
+});
+
+describe("requiredFeatures", () => {
+  it("gives more features for Cohorts, like a row generator, than for Habit", () => {
+    expect(LibAnalysis.requiredFeatures("cohorts")).toContain("row-generators");
+    expect(LibAnalysis.requiredFeatures("habit")).not.toContain(
+      "row-generators",
+    );
   });
 });

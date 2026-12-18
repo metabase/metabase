@@ -29,9 +29,11 @@
       own-name)))
 
 (mu/defn inherited-column? :- :boolean
-  "Is the `column` coming directly from a card, a native query, or a previous query stage?"
+  "Is the `column` coming directly from a card, a native query, a previous query stage, a CTE, a set operation, or a
+  sequence?"
   [column :- ::lib.schema.metadata/column]
-  (some? (#{:source/card :source/native :source/previous-stage} (:lib/source column))))
+  (some? (#{:source/card :source/native :source/previous-stage :source/cte :source/set-operation :source/sequence}
+          (:lib/source column))))
 
 (mu/defn inherited-column-name :- [:maybe :string]
   "If the field ref for this `column` should be name-based, returns the name used in the field ref.

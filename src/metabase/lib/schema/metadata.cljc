@@ -63,6 +63,8 @@
    :source/cte
    :source/native
    :source/previous-stage
+   ;; The column of the `:source-sequence` of the current stage.
+   :source/sequence
    ;; these are for things that were introduced by the current stage of the query; `:field` references should be
    ;; referenced with Field IDs if available.
    ;;
@@ -282,6 +284,7 @@
 (mr/def ::column.validate-for-source-card                (column-validate-for-source-schema :source/card))
 (mr/def ::column.validate-for-source-native              (column-validate-for-source-schema :source/native))
 (mr/def ::column.validate-for-source-previous-stage      (column-validate-for-source-schema :source/previous-stage))
+(mr/def ::column.validate-for-source-sequence            (column-validate-for-source-schema :source/sequence))
 (mr/def ::column.validate-for-source-table-defaults      (column-validate-for-source-schema :source/table-defaults))
 (mr/def ::column.validate-for-source-aggregations        (column-validate-for-source-schema :source/aggregations))
 (mr/def ::column.validate-for-source-joins               (column-validate-for-source-schema :source/joins))
@@ -299,6 +302,7 @@
    [:source/cte                 [:ref ::column.validate-for-source-cte]]
    [:source/native              [:ref ::column.validate-for-source-native]]
    [:source/previous-stage      [:ref ::column.validate-for-source-previous-stage]]
+   [:source/sequence            [:ref ::column.validate-for-source-sequence]]
    [:source/table-defaults      [:ref ::column.validate-for-source-table-defaults]]
    [:source/aggregations        [:ref ::column.validate-for-source-aggregations]]
    [:source/joins               [:ref ::column.validate-for-source-joins]]

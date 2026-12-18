@@ -21,7 +21,7 @@ export type SetupSettingsProps<K extends ProductAnalyticsKind> = {
   info: LibAnalysis.AnalysisDisplayInfo<K>;
   /** The event table's query, to build events on. */
   eventQuery: Lib.Query;
-  onChange: (changes: LibAnalysis.AnalysisChanges) => void;
+  onChange: (changes: LibAnalysis.AnalysisChanges<K>) => void;
 };
 
 /** A color of the chart that the user can pick. */
@@ -33,6 +33,12 @@ export type ColorSlot = {
   color: string;
 };
 
+/** The analysis's queries that the columns of a drill's result come from. */
+export type DrillVizSettingsQueries = {
+  breakoutQuery: Lib.Query;
+  eventQuery: Lib.Query;
+};
+
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: ToolbarOptions;
   SetupSettings: ComponentType<SetupSettingsProps<K>>;
@@ -42,15 +48,19 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   getVizSettings: (
     info: LibAnalysis.AnalysisDisplayInfo<K>,
   ) => VisualizationSettings;
+  /** Display settings the analysis starts with, which the user can change. */
+  getDefaultDisplaySettings: (
+    info: LibAnalysis.AnalysisDisplayInfo<K>,
+  ) => VisualizationSettings;
   /** The colors the user can pick, in the order the display panel lists them. */
   getColorSlots: (info: LibAnalysis.AnalysisDisplayInfo<K>) => ColorSlot[];
   /**
    * How a drill's result is shown, like titles for the analysis's own columns
-   * in it. `breakoutQuery` is the analysis's.
+   * in it.
    */
   getDrillVizSettings: (
     info: LibAnalysis.AnalysisDisplayInfo<K>,
-    breakoutQuery: Lib.Query,
+    queries: DrillVizSettingsQueries,
   ) => VisualizationSettings;
   /**
    * A title for what a drill shows, e.g. "People active on 6 days", from the

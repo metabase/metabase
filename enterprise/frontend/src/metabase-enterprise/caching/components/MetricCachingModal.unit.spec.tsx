@@ -185,14 +185,33 @@ describe("MetricCachingModal", () => {
     ).toBeInTheDocument();
   });
 
-  it("uses the wording of the target model it's given", async () => {
-    setup({ targetModel: "question" });
+  it("names a product analysis, and saves its policy as a question's", async () => {
+    setup({ targetModel: "product-analysis" });
 
     expect(
-      await screen.findByText("Clear cache for this question"),
+      await screen.findByText("Clear cache for this analysis"),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("Clear cache for this metric"),
     ).not.toBeInTheDocument();
+
+    await selectCacheStrategy(/^Duration/i);
+    await changeInput(/Cache duration/, 0, 24);
+    await userEvent.click(screen.getByTestId("strategy-form-submit-button"));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/cache", { method: "PUT" }),
+      ).toHaveLength(1);
+    });
+    const putBody: unknown = JSON.parse(
+      String(
+        fetchMock.callHistory.lastCall("path:/api/cache", { method: "PUT" })
+          ?.options.body,
+      ),
+    );
+    expect(putBody).toEqual(
+      expect.objectContaining({ model: "question", model_id: 19 }),
+    );
   });
 });

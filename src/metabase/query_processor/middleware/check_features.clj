@@ -34,9 +34,12 @@
        nil))
     (lib.walk/walk
      query
-     (fn [_query path-type _path join]
-       (when (= path-type :lib.walk/join)
-         (vswap! required-features conj! (:strategy join)))
+     (fn [_query path-type _path node]
+       (case path-type
+         :lib.walk/join  (vswap! required-features conj! (:strategy node))
+         :lib.walk/stage (when (:source-sequence node)
+                           (vswap! required-features conj! :row-generators))
+         nil)
        nil))
     (persistent! @required-features)))
 

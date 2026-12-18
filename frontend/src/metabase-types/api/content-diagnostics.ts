@@ -59,6 +59,7 @@ export const CONTENT_DIAGNOSTICS_NON_COLLECTION_FILTER_TYPES = [
   "question",
   "model",
   "metric",
+  "product-analysis",
   "dashboard",
   "document",
   "transform",

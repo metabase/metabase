@@ -1,9 +1,9 @@
 import userEvent from "@testing-library/user-event";
 
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { createSmallMultiplesSeries } from "metabase/visualizations/components/SmallMultiplesVisualization/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { RawSeries } from "metabase-types/api";
+import type { CardDisplayType, RawSeries } from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
@@ -44,7 +44,25 @@ const createScalarSeries = (value: number): RawSeries => [
 const FIRST_RESULT = createScalarSeries(111);
 const SECOND_RESULT = createScalarSeries(222);
 
+/** A cohort table's result, where the second cohort hasn't reached week 1. */
+const COHORTS_SERIES: RawSeries = [
+  {
+    card: createMockCard({ display: "cohort" }),
+    data: createMockDatasetData({
+      cols: ["cohort", "offset", "cohort_size", "retained"].map((name) =>
+        createMockColumn({ name, base_type: "type/Integer" }),
+      ),
+      rows: [
+        [1, 0, 10, 10],
+        [1, 1, 10, 5],
+        [2, 0, 20, 20],
+      ],
+    }),
+  },
+];
+
 type SetupOpts = {
+  display?: CardDisplayType;
   rawSeries?: RawSeries | null;
   isRunning?: boolean;
   error?: string;
@@ -54,6 +72,7 @@ type SetupOpts = {
 const setup = (opts: SetupOpts) => {
   const onToggleDisplay = jest.fn<void, []>();
   const getResult = ({
+    display = "bar",
     rawSeries = null,
     isRunning = false,
     error,
@@ -61,7 +80,7 @@ const setup = (opts: SetupOpts) => {
   }: SetupOpts) => (
     <AnalysisResult
       title={TITLE}
-      display="bar"
+      display={display}
       rawSeries={rawSeries}
       isRunning={isRunning}
       error={error}
@@ -142,6 +161,24 @@ describe("AnalysisResult", () => {
 
     expect(screen.getByText("The table is gone")).toBeInTheDocument();
     expect(screen.queryByTestId("visualization-root")).not.toBeInTheDocument();
+  });
+
+  describe("cohort table", () => {
+    it("warns that the result was cut, and not about the blank cells of a cohort that hasn't reached a period", async () => {
+      const [{ card, data }] = COHORTS_SERIES;
+      setup({
+        display: "cohort",
+        rawSeries: [{ card, data: { ...data, rows_truncated: 3 } }],
+      });
+
+      await userEvent.hover(await screen.findByLabelText("warning icon"));
+
+      const tooltip = await screen.findByRole("tooltip");
+      expect(within(tooltip).getAllByRole("listitem")).toHaveLength(1);
+      expect(
+        within(tooltip).getByText("Data truncated to 3 rows."),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("display options", () => {

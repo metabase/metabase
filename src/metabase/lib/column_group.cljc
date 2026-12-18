@@ -92,6 +92,8 @@
         (lib.metadata.calculation/display-info query stage-number card))
       (when-let [cte (some->> (:source-cte stage) (lib.cte/find-cte query))]
         {:display-name (:cte-name cte)})
+      (when (:source-sequence stage)
+        {:display-name (i18n/tru "Sequence")})
       ;; multi-stage queries (#30108)
       (when (next (:stages query))
         {:display-name (i18n/tru "Summaries")})

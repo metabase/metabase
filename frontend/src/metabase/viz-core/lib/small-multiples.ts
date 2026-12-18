@@ -1,3 +1,5 @@
+import { t } from "ttag";
+
 import { isDate, isNumeric } from "metabase-lib/v1/types/utils/isa";
 import type {
   DatasetColumn,
@@ -8,8 +10,18 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import { getCartesianChartModel } from "../echarts/cartesian/model";
+import { getLegendItems } from "../echarts/cartesian/model/legend";
 import { formatBreakoutValue } from "../echarts/cartesian/model/series";
+import type { LegendItem } from "../echarts/cartesian/model/types";
 import type { ComputedVisualizationSettings } from "../types";
+import type { RenderingContext } from "../types/rendering";
+
+import { extractRemappings } from "./remapping";
+import {
+  getSmallMultiplesColumn,
+  hasOneSeriesPerSmallMultiple,
+} from "./settings/small-multiples";
 
 export const MAX_SMALL_MULTIPLES = 20;
 
@@ -32,16 +44,12 @@ export type SmallMultiples = {
   groupCount: number;
 };
 
-export const getSmallMultiplesColumn = (
-  settings: VisualizationSettings,
-): string | null => {
-  const column = settings["small_multiples.column"];
-  return typeof column === "string" && column !== "" ? column : null;
+// An ad-hoc card opened from a URL can come without settings.
+type MaybeWithoutSettings = Pick<SingleSeries["card"], "display"> & {
+  visualization_settings?: VisualizationSettings;
 };
 
-export const isSmallMultiplesCard = (
-  card: Pick<SingleSeries["card"], "display" | "visualization_settings">,
-): boolean =>
+export const isSmallMultiplesCard = (card: MaybeWithoutSettings): boolean =>
   SMALL_MULTIPLES_DISPLAYS.has(card.display) &&
   getSmallMultiplesColumn(card.visualization_settings) !== null;
 
@@ -132,6 +140,9 @@ const padEntries = ({
     );
   });
 };
+
+export const getSmallMultiplesNote = (chartCount: number, groupCount: number) =>
+  t`Showing the first ${chartCount} of ${groupCount} charts`;
 
 export const getSmallMultiples = (
   rawSeries: RawSeries,
@@ -230,4 +241,33 @@ export const getSmallMultiples = (
     });
 
   return { column, charts, groupCount: entriesByGroup.size };
+};
+
+type LegendOpts = {
+  rawSeries: RawSeries;
+  settings: ComputedVisualizationSettings;
+  renderingContext: RenderingContext;
+  showAllLegendItems?: boolean;
+};
+
+/**
+ * The series of the whole result. Empty when the groups are the series, since
+ * each chart's label names its one series.
+ */
+export const getSharedLegendItems = ({
+  rawSeries,
+  settings,
+  renderingContext,
+  showAllLegendItems,
+}: LegendOpts): LegendItem[] => {
+  if (hasOneSeriesPerSmallMultiple(settings)) {
+    return [];
+  }
+  const { seriesModels } = getCartesianChartModel(
+    extractRemappings(rawSeries),
+    settings,
+    [],
+    renderingContext,
+  );
+  return getLegendItems(seriesModels, showAllLegendItems);
 };

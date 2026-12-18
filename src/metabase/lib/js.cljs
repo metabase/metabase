@@ -841,6 +841,20 @@
   (cond-> stage
     (= (:lib/type stage) :mbql.stage/native) (update :template-tags #(or % {}))))
 
+(defn- with-positional-cte-refs
+  "`a-query` with each `:source-cte` naming its CTE by position, not by `:lib/uuid`. That uuid is random like any other,
+  but a `:source-cte` holds it as a value, so two builds of one query would differ in it."
+  [a-query]
+  (let [positions (zipmap (->> (tree-seq coll? seq a-query)
+                               (mapcat #(when (map? %) (:ctes %)))
+                               (keep :lib/uuid))
+                          (range))]
+    (cond->> a-query
+      (seq positions) (perf/postwalk (fn [form]
+                                       (cond-> form
+                                         (and (map? form) (:source-cte form))
+                                         (update :source-cte #(get positions % %))))))))
+
 ;; TODO: Only the `:fields` of the last stage are compared without regard to order - does that really suffice?
 (defn- prep-query-for-equals [a-query field-ids]
   (when-let [normalized-query (some-> a-query normalize-to-clj)]
@@ -849,7 +863,8 @@
                         ;; in such a clause are not equal.
                         (lib.convert/without-cleaning #(lib.convert/->mbql5 normalized-query))
                         normalized-query)]
-      (cond-> (dissoc mbql5-query :info) ; `:info` once held a random `:card-entity-id`, and says nothing about the query.
+      (cond-> (-> (dissoc mbql5-query :info) ; `:info` once held a random `:card-entity-id`, and says nothing about the query.
+                  with-positional-cte-refs)
         (seq (:stages mbql5-query))
         (update :stages (fn [stages]
                           (-> (mapv prep-stage-for-equals stages)
@@ -2969,24 +2984,13 @@
   [analysis]
   (lib.analysis/->mbql analysis))
 
-(defn- analysis-defaults [kind]
-  {:kind kind
-   :counting :person
-   :granularity :day
-   :breakout nil
-   :drill nil
-   :display.settings {}
-   :display.colors {}
-   :habit.active nil
-   :habit.values :count})
-
 (defn ^:export analysis-from-js-analysis
   "Take a JS analysis object and turn it into an analysis state, with defaults for the settings it lacks. Throws when the
   result doesn't match the schema."
   [metadata-provider js-analysis]
   (let [analysis (lib.normalize/normalize :metabase.lib.analysis/analysis
                                           (js->clj js-analysis))
-        analysis (merge (analysis-defaults (:kind analysis)) analysis)]
+        analysis (merge (lib.analysis/defaults (:kind analysis)) analysis)]
     (-> analysis
         (update :base-query (partial lib.core/query metadata-provider))
         lib.analysis/with-typed-date-range
@@ -3011,7 +3015,7 @@
                          (or (m/find-first #(= (:name %) column-name) columns)
                              (throw (ex-info (str "No column for " role " in the event table") {:role role})))))
         timestamp    (role->column "columns.timestamp")]
-    (doto (merge (analysis-defaults (keyword kind))
+    (doto (merge (lib.analysis/defaults (keyword kind))
                  {:columns.person    (lib.metadata.column/column-unique-key (role->column "columns.person"))
                   :columns.timestamp (lib.metadata.column/column-unique-key timestamp)
                   ;; The previous 90 days.
@@ -3019,24 +3023,36 @@
                   :base-query        base-query})
       (lib.analysis/validate!))))
 
+(defn- event-display-info [{event-name :name, :keys [conditions] :as event}]
+  (when event
+    #js {"name"       event-name
+         "conditions" (to-array conditions)})) ; opaque conditions
+
+(defn- kind-display-info
+  "The display info of the settings that only the kind of `analysis` has."
+  [analysis]
+  (case (:kind analysis)
+    :habit   #js {"habit.active" (event-display-info (:habit.active analysis))
+                  "habit.values" (name (:habit.values analysis))
+                  "breakout"     (:breakout analysis)} ; opaque
+    :cohorts #js {"cohorts.start"       (event-display-info (:cohorts.start analysis))
+                  "cohorts.return"      (event-display-info (:cohorts.return analysis))
+                  "cohorts.return_rule" (name (:cohorts.return-rule analysis))}))
+
 (defn ^:export analysis-display-info
   "Return display info for analysis."
   [analysis]
-  #js {"kind" (name (:kind analysis))
-       "date_range" (:date-range analysis)
-       "counting" (name (:counting analysis))
-       "granularity" (name (:granularity analysis))
-       "columns.person" (:columns.person analysis)
-       "columns.timestamp" (:columns.timestamp analysis)
-       "breakout" (:breakout analysis) ; opaque
-       "drill" (clj->js (:drill analysis))
-       "display.settings" (clj->js (:display.settings analysis))
-       "display.colors" (clj->js (:display.colors analysis))
-       ;; kind-specific fields:
-       "habit.active" (when-let [{event-name :name, :keys [conditions]} (:habit.active analysis)]
-                        #js {"name" event-name
-                             "conditions" (to-array conditions)}) ; opaque conditions
-       "habit.values" (name (:habit.values analysis))})
+  (js/Object.assign
+   #js {"kind" (name (:kind analysis))
+        "date_range" (:date-range analysis)
+        "counting" (name (:counting analysis))
+        "granularity" (name (:granularity analysis))
+        "columns.person" (:columns.person analysis)
+        "columns.timestamp" (:columns.timestamp analysis)
+        "drill" (clj->js (:drill analysis))
+        "display.settings" (clj->js (:display.settings analysis))
+        "display.colors" (clj->js (:display.colors analysis))}
+   (kind-display-info analysis)))
 
 (defn- remove-filters [a-query]
   (lib.util/update-query-stage a-query -1 dissoc :filters))
@@ -3067,3 +3083,8 @@
   "Return the query used for events."
   [analysis]
   (remove-filters (:base-query analysis)))
+
+(defn ^:export analysis-required-features
+  "The database features an analysis of `kind` needs, as an array of feature names."
+  [kind]
+  (to-array (map u/qualified-name (lib.analysis/required-features (keyword kind)))))

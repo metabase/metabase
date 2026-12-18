@@ -14,7 +14,7 @@ import {
 import {
   MAX_SMALL_MULTIPLES,
   getSmallMultiples,
-  getSmallMultiplesColumn,
+  getSmallMultiplesNote,
   isSmallMultiplesCard,
 } from "./small-multiples";
 
@@ -66,16 +66,6 @@ const setup = (opts: SetupOpts) =>
 const getRows = (opts: SetupOpts) =>
   setup(opts)?.charts.map(({ series }) => series[0].data.rows);
 
-describe("getSmallMultiplesColumn", () => {
-  it.each([
-    { settings: { "small_multiples.column": "plan" }, expected: "plan" },
-    { settings: { "small_multiples.column": "" }, expected: null },
-    { settings: {}, expected: null },
-  ])("returns $expected for $settings", ({ settings, expected }) => {
-    expect(getSmallMultiplesColumn(settings)).toBe(expected);
-  });
-});
-
 describe("isSmallMultiplesCard", () => {
   it.each<{ display: CardDisplayType; column?: string; expected: boolean }>([
     { display: "bar", column: "plan", expected: true },
@@ -94,6 +84,10 @@ describe("isSmallMultiplesCard", () => {
       expect(isSmallMultiplesCard(card)).toBe(expected);
     },
   );
+
+  it("is false for a card with no settings, as one opened from a URL can be", () => {
+    expect(isSmallMultiplesCard({ display: "bar" })).toBe(false);
+  });
 });
 
 describe("getSmallMultiples", () => {
@@ -425,5 +419,13 @@ describe("getSmallMultiples", () => {
         multiples?.charts[0].series[0].data.untranslatedRows,
       ).toBeUndefined();
     });
+  });
+});
+
+describe("getSmallMultiplesNote", () => {
+  it("says how many of the charts are drawn", () => {
+    expect(getSmallMultiplesNote(12, 30)).toBe(
+      "Showing the first 12 of 30 charts",
+    );
   });
 });

@@ -1,6 +1,7 @@
 (ns metabase.lib.analysis
   (:require
    [malli.error :as me]
+   [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.column :as column]
@@ -28,28 +29,23 @@
    [:type       [:ref ::lib.schema.common/keyword]]
    [:dimensions [:sequential [:ref ::drill.dimension]]]])
 
-;; this looks like the same thing as lib.schema/product-analysis, but it's
-;; subtly different: the name field under habit.active is not used here while
-;; it needs to be persisted, and this map accepts :drill while the other does
-;; not because it's never persisted.
-(mr/def ::analysis
-  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map}
-   [:kind [:enum {:decode/normalize keyword} :habit]]
+(mr/def ::event
+  "The rows that match every one of `:conditions`. The planner doesn't read its name."
+  [:map {:decode/normalize lib.schema.common/normalize-map}
+   [:name [:maybe :string]]
+   [:conditions [:sequential {:min 1} ::lib.schema.expression/boolean]]])
+
+(mr/def ::analysis.common
+  "What every kind of analysis has."
+  [:map {:closed true}
    [:base-query ::lib.schema/query]
    ;; A condition on a column of the base query, which the planner moves to the `:columns.timestamp` column. Only one
    ;; that Lib's date filter parts functions read is valid, which [[validate!]] checks.
    [:date-range [:ref ::lib.schema.expression/boolean]]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:drill        {:optional true} [:maybe [:ref ::drill]]] ; never saved
-   [:habit.active {:optional true} [:maybe [:map {:decode/normalize lib.schema.common/normalize-map}
-                                            [:name [:maybe :string]]
-                                            [:conditions [:sequential {:min 1}
-                                                          ::lib.schema.expression/boolean]]]]]
-   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-   [:granularity [:enum {:decode/normalize keyword} :day :week]]
    [:counting [:enum {:decode/normalize keyword} :person]]
-   [:breakout {:optional true} [:maybe ::lib.schema/breakout]]
+   [:drill {:optional true} [:maybe [:ref ::drill]]] ; never saved
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
@@ -60,6 +56,50 @@
                                       {:decode/normalize #(cond-> % (map? %)
                                                                   (perf/update-keys lib.schema.common/normalize-string-key))}
                                       :string :string]]])
+
+(mr/def ::analysis
+  "An analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
+  [:multi {;; Here rather than on each kind's map, because the dispatch reads `:kind`.
+           :decode/normalize lib.schema.common/normalize-map
+           :dispatch         (fn [analysis] (some-> (:kind analysis) keyword))
+           :error/message    "Invalid analysis :kind"}
+   [:habit   [:merge
+              ::analysis.common
+              [:map {:closed true}
+               [:kind [:= {:decode/normalize keyword} :habit]]
+               [:granularity [:enum {:decode/normalize keyword} :day :week]]
+               [:habit.active {:optional true} [:maybe [:ref ::event]]]
+               [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
+               [:breakout {:optional true} [:maybe ::lib.schema/breakout]]]]]
+   [:cohorts [:merge
+              ::analysis.common
+              [:map {:closed true}
+               [:kind [:= {:decode/normalize keyword} :cohorts]]
+               [:granularity [:enum {:decode/normalize keyword} :day :week :month]]
+               [:cohorts.start {:optional true} [:maybe [:ref ::event]]]
+               [:cohorts.return {:optional true} [:maybe [:ref ::event]]]
+               [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]]]]])
+
+(def ^:private common-defaults
+  {:counting         :person
+   :drill            nil
+   :display.settings {}
+   :display.colors   {}})
+
+(def ^:private defaults-by-kind
+  {:habit   {:granularity  :day
+             :habit.active nil
+             :habit.values :count
+             :breakout     nil}
+   :cohorts {:granularity         :week
+             :cohorts.start       nil
+             :cohorts.return      nil
+             :cohorts.return-rule :exactly}})
+
+(defn defaults
+  "The settings a new analysis of `kind` starts with, apart from the ones that depend on its event table."
+  [kind]
+  (merge {:kind kind} common-defaults (get defaults-by-kind kind)))
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))
@@ -124,6 +164,66 @@
         new-column-ref (lib/ref (lib/with-temporal-bucket new-column unit))]
     (lib/fresh-uuids (into [operator options new-column-ref] args))))
 
+(defn- event-rows
+  "The rows of `query` that match every condition of `event`, which `query` then has as the expression `event-name`.
+  Every row when there is no `event`."
+  [query event-name event]
+  (if event
+    (let [query (add-events query {event-name (:conditions event)})]
+      (lib/filter query (lib/expression-ref query event-name)))
+    query))
+
+(defn- relative-bounds
+  [{:keys [value unit offset-value offset-unit options]}]
+  (let [current?    (:include-current options)
+        [start end] (cond
+                      (neg? value) [value (if current? 0 -1)]
+                      (pos? value) [(if current? 0 1) value]
+                      :else        [0 0])
+        moment      (fn [units-from-now]
+                      (cond-> (lib/relative-datetime units-from-now unit)
+                        (and offset-value offset-unit) (lib/+ (lib/interval offset-value offset-unit))))]
+    {:start (moment start), :end (moment (inc end))}))
+
+(defn- with-numeric-value
+  "`date-range` with the `:last` or `:next` of a `:time-interval` as the number of units it means, which
+  [[lib/relative-date-filter-parts]] reads."
+  [[tag opts column value unit :as date-range]]
+  (if-let [n (and (= :time-interval tag) ({:last -1, :next 1} value))]
+    [tag opts column n unit]
+    date-range))
+
+(defn- one-unit-bounds
+  "The bounds of `date-range` when it is `[:= column [:relative-datetime n unit]]`, which keeps the one `unit`, the
+  bucket of `column`, that is `n` from the current one. A `:current` moment is the current unit of the bucket."
+  [[tag _opts column moment :as date-range]]
+  (when (and (= := tag) (= 4 (count date-range)))
+    (let [[moment-tag _opts n moment-unit] moment
+          unit                             (:unit (lib/temporal-bucket column))
+          n                                (if (= :current n) 0 n)]
+      (when (and (= :relative-datetime moment-tag) unit (number? n) (contains? #{nil unit} moment-unit))
+        {:start (lib/relative-datetime n unit), :end (lib/relative-datetime (inc n) unit)}))))
+
+(defn- specific-bounds
+  [[operator _options _column from to] with-time?]
+  (when-let [to (case operator
+                  :=       from
+                  :between to
+                  nil)]
+    {:start from
+     :end   (lib/+ (lib/datetime to) (lib/interval 1 (if with-time? :minute :day)))}))
+
+(defn date-range-bounds
+  "The bounds of `date-range`, a condition on a temporal column of `query`: `:start`, the first moment it keeps, and
+  `:end`, the first moment after it. Each is an expression for a moment, or a date string.
+
+  nil for a range that is open on a side or isn't one span, like one that leaves out the weekends."
+  [query date-range]
+  (or (some-> (lib/relative-date-filter-parts query -1 (with-numeric-value date-range)) relative-bounds)
+      (one-unit-bounds date-range)
+      (when-let [{:keys [with-time?]} (lib/specific-date-filter-parts query -1 date-range)]
+        (specific-bounds date-range with-time?))))
+
 (defmulti ->mbql
   "Convert the given analysis state into MBQL."
   {:arglists '([analysis-state])}
@@ -133,12 +233,14 @@
   [{:keys [kind]}]
   (throw (ex-info "unsupported analysis kind" {:kind kind})))
 
-(defn- habit-period-aggregation [habit-values]
+(defn- habit-period-aggregation
+  "`percent-group` are the columns a percent is a share within: none for a share of everyone."
+  [habit-values percent-group]
   (case habit-values
     :count   (lib/count)
     :percent (lib// (lib/count)
                     (lib/window (lib/sum (lib/count))
-                                {:partition-by []}))))
+                                {:partition-by percent-group}))))
 
 (defn- filter-to-cell
   "Filters the last stage of `actors-query`, which has a row per actor, to the actors in the clicked cell. Throws when
@@ -174,14 +276,19 @@
         (lib/expression "breakout" window)
         (lib/append-stage))))
 
-(defn- add-breakout [query column-name source-ref]
+(defn- breakout-column
+  "The column of `query` named `column-name`, with any temporal bucket and binning of `source-ref`."
+  [query column-name source-ref]
   (let [[col]   (filter #(= column-name (:lib/original-name %))
                         (lib/breakoutable-columns query))
         bucket  (some-> source-ref lib/temporal-bucket)
         binning (some-> source-ref lib/binning)]
-    (lib/breakout query (cond-> col
-                          bucket  (lib/with-temporal-bucket bucket)
-                          binning (lib/with-binning binning)))))
+    (cond-> col
+      bucket  (lib/with-temporal-bucket bucket)
+      binning (lib/with-binning binning))))
+
+(defn- add-breakout [query column-name source-ref]
+  (lib/breakout query (breakout-column query column-name source-ref)))
 
 (defn- drill->mbql
   "The query `drill` asks for, from `actors-query`, whose last stage has a row per actor and the columns the drill's
@@ -191,25 +298,54 @@
     :actors (-> (filter-to-cell actors-query dimensions) project-visible-columns)
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
-(defmethod ->mbql :habit
-  [{:keys [base-query date-range granularity drill breakout]
-    habit-values :habit.values
-    habit-active :habit.active
-    person-column-key :columns.person timestamp-column-key :columns.timestamp}]
+(def ^:private features-by-kind
+  {:habit   [:nested-queries :expressions :window-functions]
+   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime :now]})
+
+(defn required-features
+  "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
+  [kind]
+  (get features-by-kind kind []))
+
+(defn- check-features
+  "Throws a 400 when the database of `base-query` lacks one of the [[required-features]] of `kind`."
+  [base-query kind]
+  (when-let [missing (seq (remove #(lib.metadata/database-supports? base-query %) (required-features kind)))]
+    (throw (ex-info (i18n/tru "This database doesn''t support this kind of analysis.")
+                    {:status-code 400, :missing-features (vec missing)}))))
+
+(defn- resolve-inputs
+  "What every planner needs from `analysis`: `:timestamp-column` and `:person-column`, its role columns, and its
+  `:date-range` on the Event time column. Throws when the database can't run the analysis, or the base query lacks a
+  role column."
+  [{:keys [kind base-query date-range]
+    person-column-key :columns.person, timestamp-column-key :columns.timestamp}]
+  (check-features base-query kind)
   (let [timestamp-column (or (column/column-with-unique-key base-query timestamp-column-key)
                              (throw (ex-info (i18n/tru "Couldn''t find the Event time column")
                                              {:status-code 400, :column timestamp-column-key})))
-        person-column (or (column/column-with-unique-key base-query person-column-key)
-                          (throw (ex-info (i18n/tru "Couldn''t find the Person column")
-                                          {:status-code 400, :column person-column-key})))
-        base-query (cond-> base-query
-                     date-range (lib/filter (replace-date-range-column base-query date-range timestamp-column)))
-        base-query (add-events base-query
-                               (cond-> {}
-                                 habit-active (assoc "habit.active" (:conditions habit-active))))
-        actors-query (-> base-query
-                         (cond-> habit-active
-                           (lib/filter (lib/expression-ref base-query "habit.active")))
+        person-column    (or (column/column-with-unique-key base-query person-column-key)
+                             (throw (ex-info (i18n/tru "Couldn''t find the Person column")
+                                             {:status-code 400, :column person-column-key})))]
+    {:timestamp-column timestamp-column
+     :person-column    person-column
+     :date-range       (when date-range
+                         (replace-date-range-column base-query date-range timestamp-column))}))
+
+(defn- in-date-range
+  "The rows of `base-query` that `date-range` keeps. Every row when there is none."
+  [base-query date-range]
+  (cond-> base-query
+    date-range (lib/filter date-range)))
+
+(defmethod ->mbql :habit
+  [{:keys [base-query granularity drill breakout]
+    habit-values :habit.values
+    habit-active :habit.active
+    :as          analysis}]
+  (let [{:keys [date-range timestamp-column person-column]} (resolve-inputs analysis)
+        actors-query (-> (in-date-range base-query date-range)
+                         (event-rows "habit.active" habit-active)
                          (cond-> breakout (add-breakout-window breakout person-column
                                                                timestamp-column))
                          (lib/aggregate (named (lib/distinct
@@ -220,10 +356,368 @@
                          lib/append-stage)]
     (if drill
       (drill->mbql actors-query drill)
-      (-> actors-query
-          (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
-          (cond-> breakout (add-breakout "breakout" breakout))
-          (add-breakout "periods" nil)))))
+      (let [percent-group (if breakout
+                            [(lib/ref (breakout-column actors-query "breakout" breakout))]
+                            [])]
+        (-> actors-query
+            (lib/aggregate (named (habit-period-aggregation habit-values percent-group) "people"))
+            (cond-> breakout (add-breakout "breakout" breakout))
+            (add-breakout "periods" nil))))))
+
+(defn- joined-columns
+  "The columns `query` returns, as a query that joins it under `join-alias` sees them."
+  [query join-alias]
+  (map #(lib/with-join-alias % join-alias)
+       (lib/returned-columns (lib/append-stage query))))
+
+(defn- as-cte
+  "A query that reads `query` as a CTE named `cte-name`."
+  [query cte-name]
+  ;; Fresh ids, because the CTE keeps `query`'s clauses, and the query it ends up in may have them too.
+  (lib/wrap-as-cte (update query :stages lib/fresh-uuids) cte-name))
+
+(defn- with-ctes-of
+  "`query`, also declaring the CTEs `other-query` declares."
+  [query other-query]
+  (let [declared (into #{} (map :lib/uuid) (:ctes query))
+        missing  (remove (comp declared :lib/uuid) (:ctes other-query))]
+    (cond-> query
+      (seq missing) (update :ctes (fnil into []) missing))))
+
+(defn- join-query
+  "Joins `joined-query` to the last stage of `query` under `join-alias`. The stage returns the joined query's
+  `fields`. A CTE that `joined-query` declares moves to `query`, where other joins can read it too."
+  [query joined-query join-alias strategy conditions fields]
+  (lib/join (with-ctes-of query joined-query)
+            ;; The CTEs leave the clause, not the joined query: on its own, a query has to declare the CTEs it reads.
+            (-> (lib/join-clause joined-query conditions strategy)
+                (dissoc :ctes)
+                ;; The joined query shares clauses with `query`, and a query can't repeat a `:lib/uuid`.
+                lib/fresh-uuids
+                (lib/with-join-alias join-alias)
+                (lib/with-join-fields fields))))
+
+(defn- cohort-activity
+  "A row per `person-column` and `period` of `base-query`, with the columns person, period, `starts` and `events`,
+  then `cohort`, `last_return` and `last`. `starts` is how many `start` events and `events` how many `return` events
+  the person did in the period. `starts` is left out when there is no `start` event, because then every event is one.
+  With no `return` event, every event is a return event.
+
+  The rest is the same in every row of a person: `cohort` is the first period they did a start event in, or nil when
+  they did none, and `last_return`, there only when `or-later?`, the last period they did a return event in. `last`,
+  there only when `last?`, is the last period of all. They are columns here, so the queries reading the activity need
+  no other source, and a database that reads a CTE again at each use reads the events fewer times.
+
+  Rows with no person are kept: their periods are periods of the analysis too."
+  [base-query person-column period {:keys [start return or-later? last?]}]
+  (let [query                         (add-events base-query (cond-> {}
+                                                               start  (assoc "cohorts.start" (:conditions start))
+                                                               return (assoc "cohorts.return" (:conditions return))))
+        matching                      (fn [event-name] (lib/count-where (lib/expression-ref query event-name)))
+        counts                        (-> query
+                                          (cond-> start (lib/aggregate (named (matching "cohorts.start") "starts")))
+                                          (lib/aggregate (named (if return (matching "cohorts.return") (lib/count))
+                                                                "events"))
+                                          (lib/breakout person-column)
+                                          (lib/breakout period)
+                                          lib/append-stage)
+        [person period-column & more] (lib/returned-columns counts)
+        events                        (last more)
+        ;; A function, because each window needs refs of its own.
+        per-person                    (fn [] {:partition-by [(lib/ref person)]})]
+    (-> counts
+        (lib/expression "cohort" (lib/window (lib/min (if start
+                                                        (lib/case [[(lib/> (first more) 0) period-column]])
+                                                        period-column))
+                                             (per-person)))
+        (cond-> or-later?
+          (lib/expression "last_return" (lib/window (lib/max (lib/case [[(lib/> events 0) period-column]]))
+                                                    (per-person))))
+        (cond-> last?
+          (lib/expression "last" (lib/window (lib/max period-column) {}))))))
+
+(defn- activity-columns
+  "The columns of `activity`, from [[cohort-activity]], as a map. A column the activity doesn't have is nil."
+  [activity]
+  (let [[person period & more] (lib/returned-columns activity)
+        by-name                (m/index-by :name more)]
+    {:person      person
+     :period      period
+     :starts      (by-name "starts")
+     :events      (by-name "events")
+     :cohort      (by-name "cohort")
+     :last-return (by-name "last_return")
+     :last-period (by-name "last")}))
+
+(defn- periods-between
+  "How many periods of `granularity` `to` is after `from`."
+  [from to granularity]
+  (lib/expression-clause :datetime-diff [from to granularity] nil))
+
+(defn- cohort-bounds
+  "A one-row query of `activity`, from [[cohort-activity]], with the columns `first` and `last`: its first and last
+  period."
+  [activity]
+  (let [{:keys [period]} (activity-columns activity)]
+    (-> activity
+        (lib/aggregate (named (lib/min period) "first"))
+        (lib/aggregate (named (lib/max period) "last")))))
+
+(defn- range-moment
+  "`bound`, a `:start` or `:end` of [[date-range-bounds]], as an expression of its own. A date string becomes a
+  datetime, because some databases, like ClickHouse, don't take a string where a datetime goes."
+  [bound]
+  (if (string? bound)
+    (lib/datetime bound)
+    (lib/fresh-uuids bound)))
+
+(defn- observed-until
+  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]], but not one
+  after now: the last moment a Cohorts analysis observes. A period that hasn't begun can't be observed yet."
+  [{:keys [end]}]
+  (let [last-moment #(lib/+ (range-moment end) (lib/interval -1 :second))]
+    (lib/case [[(lib/> (last-moment) (lib/now)) (lib/now)]] (last-moment))))
+
+(def ^:private max-offsets
+  "How many periods of each granularity after it a Cohorts analysis can observe a cohort: 100 years of them."
+  {:day 36525, :week 5218, :month 1200})
+
+(defn- cohort-offsets
+  "A row per offset a cohort can be observed at, with the one column `offset`: 0, 1, ... up to how many periods of
+  `granularity` the `last` period of `bounds`, from [[cohort-bounds]], is after its `first`, but at most
+  [[max-offsets]]. Every offset is in it, also one nobody came back at."
+  [bounds granularity]
+  (let [offsets                    (lib/sequence-query bounds (max-offsets granularity) {:column-name "offset"})
+        [offset]                   (lib/returned-columns offsets)
+        [first-period last-period] (joined-columns bounds "bounds")]
+    (join-query offsets bounds "bounds" :inner-join
+                [(lib/<= offset (periods-between first-period last-period granularity))]
+                :none)))
+
+(defn- range-offsets
+  "A row per offset a cohort can be observed at, with the one column `offset`: 0, 1, ... up to how many periods of
+  `granularity` the date range with the bounds `range-bounds` spans, from [[date-range-bounds]], but at most
+  [[max-offsets]]. `mp` is where the query gets its metadata."
+  [mp {:keys [start], :as range-bounds} granularity]
+  (let [offsets  (lib/sequence-query mp (max-offsets granularity) {:column-name "offset"})
+        [offset] (lib/returned-columns offsets)]
+    ;; One more, because the range can start inside the first cohort's period. Each cohort's own end comes later, in
+    ;; [[cohort-grid]].
+    (lib/filter offsets (lib/<= offset (lib/+ (periods-between (range-moment start)
+                                                               (observed-until range-bounds)
+                                                               granularity)
+                                              1)))))
+
+(defn- member-activity
+  "The rows of `activity`, from [[cohort-activity]], of the people who have a cohort: the cohorts' members."
+  [activity]
+  (let [{:keys [person cohort]} (activity-columns activity)]
+    ;; The rows without a person would form one more person, who never comes back: a join doesn't match a missing
+    ;; person to itself.
+    (-> activity
+        (lib/filter (lib/not-null person))
+        (lib/filter (lib/not-null cohort)))))
+
+(defn- cohort-people
+  "A row per person of `activity`, from [[cohort-activity]], who has a cohort, with the columns person, `cohort`,
+  `max_offset` and, when `or-later?`, `return_offset`, in that order. `max_offset` is how many periods of
+  `granularity` the end is after the person's cohort: the last offset they can be observed at. The end is
+  [[observed-until]] of `range-bounds`, from [[date-range-bounds]], or without them, the last period of
+  all. `return_offset` is how many periods their last return is after their cohort, or nil when they never came back."
+  [activity range-bounds or-later? granularity]
+  (let [{:keys [person cohort last-period last-return]} (activity-columns activity)
+        ;; The columns are the same in every row of a person.
+        people (-> (member-activity activity)
+                   (lib/aggregate (named (lib/min cohort) "cohort"))
+                   (cond-> (not range-bounds)
+                     (lib/aggregate (named (lib/max last-period) "last")))
+                   (cond-> or-later?
+                     (lib/aggregate (named (lib/max last-return) "last_return")))
+                   (lib/breakout person)
+                   lib/append-stage)
+        [person cohort & more] (lib/returned-columns people)
+        end (if range-bounds
+              (observed-until range-bounds)
+              (first more))
+        last-return (when or-later? (last more))
+        query (-> people
+                  (lib/expression "max_offset" (periods-between cohort end granularity))
+                  (cond-> or-later?
+                    (lib/expression "return_offset" (periods-between cohort last-return granularity))))]
+    (lib/with-fields query (cond-> [person cohort (lib/expression-ref query "max_offset")]
+                             or-later? (conj (lib/expression-ref query "return_offset"))))))
+
+(defn- activity-offsets
+  "A row per person of `activity`, from [[cohort-activity]], who has a cohort, and period they did something in, with
+  the columns person, `offset`, `events`, `cohort` and, when `or-later?`, `last_returned`, in that order. `offset` is
+  how many periods of `granularity` the period is after the person's cohort, and `last_returned` is 1 in the period
+  of their last return, else 0."
+  [activity or-later? granularity]
+  (let [{:keys [person period events cohort last-return]} (activity-columns activity)
+        query (-> (member-activity activity)
+                  (lib/expression "offset" (periods-between cohort period granularity))
+                  (cond-> or-later?
+                    (lib/expression "last_returned" (lib/case [[(lib/= period last-return) 1]] 0))))]
+    (lib/with-fields query (cond-> [person (lib/expression-ref query "offset") events cohort]
+                             or-later? (conj (lib/expression-ref query "last_returned"))))))
+
+(defn- cohort-actors
+  "A row per person and offset they can be observed at, with the columns person, `cohort`, `offset`, `events` and
+  `returned`, in that order, which is the order a drill lists them in. `events` is how many return events they did
+  `offset` periods after their cohort, and `returned` is 1 when they came back then by the return rule, else 0.
+
+  `offsets` is from [[cohort-offsets]], `people` from [[cohort-people]] and `offset-activity` from
+  [[activity-offsets]]. With `or-later?`, a person came back at every offset up to their last return. Without it,
+  only at the offsets they did a return event at."
+  [offsets people offset-activity or-later?]
+  (let [actors (lib/append-stage offsets)
+        [offset] (lib/returned-columns actors)
+        [person cohort max-offset return-offset] (joined-columns people "people")
+        [activity-person activity-offset activity-events] (joined-columns offset-activity "activity")
+        ;; ClickHouse gives the columns of a row that a left join doesn't match their default value, not NULL, so
+        ;; nothing here tests a column of the activity for NULL: its `events` are 0 either way.
+        events #(lib/coalesce activity-events 0)
+        returned? (if or-later?
+                    ;; `return_offset` comes from the inner join, so it is NULL only when the person never came back.
+                    (lib/>= return-offset offset)
+                    (lib/> (events) 0))]
+    ;; The offsets come first and the people are joined to them. A database without hash joins runs a joined query
+    ;; again for every row before it. That is cheap for the few offsets, and the join after them looks a person up,
+    ;; which an index on the person column answers.
+    (-> actors
+        (join-query people "people" :inner-join [(lib/<= offset max-offset)] :none)
+        (join-query offset-activity "activity" :left-join [(lib/= person activity-person)
+                                                           (lib/= offset activity-offset)] :none)
+        (lib/expression "cohort" cohort)
+        (lib/expression "events" (events))
+        (lib/expression "returned" (lib/case [[returned? 1]] 0))
+        (as-> query (lib/with-fields query [person
+                                            (lib/expression-ref query "cohort")
+                                            offset
+                                            (lib/expression-ref query "events")
+                                            (lib/expression-ref query "returned")]))
+        lib/append-stage)))
+
+(defn- cohort-sizes
+  "A row per cohort of `people`, from [[cohort-people]], with the columns `cohort`, `cohort_size` and `max_offset`, in
+  that order: how many people it has, and the last offset it can be observed at."
+  [people]
+  (let [sizes (lib/append-stage people)
+        [_person cohort max-offset] (lib/returned-columns sizes)]
+    (-> sizes
+        (lib/aggregate (named (lib/count) "cohort_size"))
+        ;; The same for everyone in a cohort: the periods from it to the last one.
+        (lib/aggregate (named (lib/max max-offset) "max_offset"))
+        (lib/breakout cohort))))
+
+(defn- cohort-grid
+  "A row per cohort of `sizes`, from [[cohort-sizes]], and offset of `offsets`, from [[cohort-offsets]], it can be
+  observed at, with the columns `offset`, `cohort` and `cohort_size`, in that order."
+  [offsets sizes]
+  (let [grid                            (lib/append-stage offsets)
+        [offset]                        (lib/returned-columns grid)
+        [cohort cohort-size max-offset] (joined-columns sizes "cohorts")]
+    (-> grid
+        (join-query sizes "cohorts" :inner-join [(lib/<= offset max-offset)] :none)
+        ;; Expressions, so the columns go on under their own names, not the join's: a drill names the cohort.
+        (lib/expression "cohort" cohort)
+        (lib/expression "cohort_size" cohort-size)
+        lib/append-stage)))
+
+(defn- cohort-returns
+  "A row per cohort and offset of `offset-activity`, from [[activity-offsets]], with the columns `cohort`, `offset`,
+  `returners`, `events` and, when `or-later?`, `last_returners`, in that order: how many people of the cohort did a
+  return event that many periods after it, how many return events they did, and how many of them did their last one
+  then."
+  [offset-activity or-later?]
+  (let [returns (lib/append-stage offset-activity)
+        [_person offset events cohort last-returned] (lib/returned-columns returns)]
+    (-> returns
+        ;; Not `count-where`, whose SQL sums 1s and 0.0s, so the count would come back as a decimal.
+        (lib/aggregate (named (lib/sum (lib/case [[(lib/> events 0) 1]] 0)) "returners"))
+        (lib/aggregate (named (lib/sum events) "events"))
+        (cond-> or-later? (lib/aggregate (named (lib/sum last-returned) "last_returners")))
+        (lib/breakout cohort)
+        (lib/breakout offset))))
+
+(defn- cohort-cells
+  "A row per cohort and offset of `grid`, from [[cohort-grid]], with the columns `cohort`, `offset`, `cohort_size`,
+  `retained` and `avg_events`: how many people can be observed at the offset, how many of them came back by the return
+  rule, and the events per person who did a return event at that very offset. `returns` is from [[cohort-returns]].
+
+  Each table here has a row per cohort, not per person."
+  [grid returns or-later? granularity]
+  (let [[offset cohort] (lib/returned-columns grid)
+        [returns-cohort returns-offset returners events last-returners] (joined-columns returns "returns")
+        ;; ClickHouse gives the columns of a row that a left join doesn't match their default value, not NULL, so
+        ;; the counts are 0 for an offset nobody came back at either way.
+        retained (if or-later?
+                   ;; The people whose last return is at this offset or a later one.
+                   (lib/window (lib/sum (lib/coalesce last-returners 0))
+                               {:partition-by [(lib/ref cohort)]
+                                :order-by     [[(lib/ref offset) :desc]]})
+                   (lib/coalesce returners 0))
+        cells (-> grid
+                  (join-query returns "returns" :left-join
+                              [(lib/= cohort returns-cohort) (lib/= offset returns-offset)]
+                              :none)
+                  (lib/expression "retained" retained)
+                  (lib/expression "avg_events" (lib// events returners))
+                  lib/append-stage)
+        [offset cohort cohort-size retained avg-events] (lib/returned-columns cells)]
+    ;; Each cohort and offset already is one row, so the aggregations only pass its values on. The breakouts give the
+    ;; result its order, and the cohort its unit, which tells the result's readers what a period is.
+    (-> cells
+        (lib/aggregate (named (lib/max cohort-size) "cohort_size"))
+        (lib/aggregate (named (lib/max retained) "retained"))
+        (lib/aggregate (named (lib/max avg-events) "avg_events"))
+        (lib/breakout (lib/with-temporal-bucket cohort granularity))
+        (lib/breakout offset))))
+
+(defn- cohort-drill->mbql
+  "The query `drill` asks for, from `actors-query`, from [[cohort-actors]]: only the people who came back."
+  [actors-query drill]
+  (let [[_person _cohort _offset _events returned] (lib/returned-columns actors-query)]
+    (-> actors-query
+        (lib/filter (lib/= returned 1))
+        (drill->mbql drill)
+        ;; It is 1 in every row that is left.
+        (lib/remove-field -1 returned))))
+
+(defmethod ->mbql :cohorts
+  [{:keys [base-query granularity drill]
+    start       :cohorts.start
+    return      :cohorts.return
+    return-rule :cohorts.return-rule
+    :as         analysis}]
+  (let [{:keys [date-range timestamp-column person-column]} (resolve-inputs analysis)
+        base-query      (in-date-range base-query date-range)
+        period          (lib/with-temporal-bucket timestamp-column granularity)
+        or-later?       (case return-rule
+                          :exactly  false
+                          :or-later true
+                          (throw (ex-info "unsupported return rule" {:return-rule return-rule})))
+        range-bounds    (some->> date-range (date-range-bounds base-query))
+        ;; The people, the returns and, for a range without bounds, the bounds all read the activity, a CTE, so a
+        ;; database that keeps a CTE reads the events once, and one that reads it again at each use, two or three
+        ;; times.
+        activity        (as-cte (cohort-activity base-query person-column period {:start     start
+                                                                                  :return    return
+                                                                                  :or-later? or-later?
+                                                                                  :last?     (not range-bounds)})
+                                "activity")
+        offsets         (if range-bounds
+                          (range-offsets activity range-bounds granularity)
+                          (cohort-offsets (cohort-bounds activity) granularity))
+        people          (cohort-people activity range-bounds or-later? granularity)
+        offset-activity (activity-offsets activity or-later? granularity)]
+    (if drill
+      ;; Only the drill needs a row per person, and only for one cell.
+      (cohort-drill->mbql (cohort-actors offsets people offset-activity or-later?) drill)
+      (cohort-cells (cohort-grid offsets (cohort-sizes people))
+                    (cohort-returns offset-activity or-later?)
+                    or-later?
+                    granularity))))
 
 (defn validate!
   "Returns `analysis`, or throws when it doesn't match the schema or its date range isn't a [[date-range?]]. Its base

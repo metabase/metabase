@@ -4,7 +4,10 @@ import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type { ProductAnalysisGranularity } from "metabase-types/api";
 
 import { getBreakoutName } from "../breakout";
-import { HabitSetupSettings } from "../components/HabitSetupSettings";
+import {
+  HabitSetupSettings,
+  getPercentLabel,
+} from "../components/HabitSetupSettings";
 
 import {
   getAxisTitleSettings,
@@ -58,18 +61,22 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
           ? [PERIODS_COLUMN, BREAKOUT_COLUMN]
           : [PERIODS_COLUMN],
       "graph.metrics": [PEOPLE_COLUMN],
-      ...getSeriesSettings(PEOPLE_COLUMN, t`People`, info["display.colors"]),
+      ...(info.breakout === null
+        ? getSeriesSettings(PEOPLE_COLUMN, t`People`, info["display.colors"])
+        : {}),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
       ...getAxisTitleSettings({
         x: getPeriodsTitle(info.granularity),
-        y: isPercent ? t`Percent of total` : t`People`,
+        y: isPercent ? getPercentLabel(info) : t`People`,
       }),
     };
   },
+  getDefaultDisplaySettings: ({ breakout }) =>
+    breakout !== null ? { "small_multiples.column": BREAKOUT_COLUMN } : {},
   // A breakout's series are its groups, which the palette colors.
   getColorSlots: (info) =>
     info.breakout !== null ? [] : [getSeriesColorSlot(info["display.colors"])],
-  getDrillVizSettings: ({ granularity, breakout }, breakoutQuery) => ({
+  getDrillVizSettings: ({ granularity, breakout }, { breakoutQuery }) => ({
     column_settings: {
       [getColumnKey({ name: PERIODS_COLUMN })]: {
         column_title: getPeriodsTitle(granularity),

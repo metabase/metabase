@@ -1,5 +1,5 @@
 import { color } from "metabase/ui/colors";
-import * as LibAnalysis from "metabase-lib/analysis";
+import type * as LibAnalysis from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type { RowValue } from "metabase-types/api";
@@ -11,6 +11,7 @@ import {
   ORDERS_EVENT_TABLE,
   createHabitAnalysis,
   getBreakoutClause,
+  getHabitInfo,
   getTableQuery,
 } from "../test-utils";
 
@@ -20,7 +21,7 @@ const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 const BY_CATEGORY = getBreakoutClause(TABLE_QUERY, "Product → Category");
 const BY_MONTH = getBreakoutClause(TABLE_QUERY, "Created At", "month");
 
-const INFO = LibAnalysis.displayInfo(
+const INFO = getHabitInfo(
   createHabitAnalysis(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER),
 );
 
@@ -46,6 +47,25 @@ describe("HABIT_CONFIG.getVizSettings", () => {
     expect(vizSettings.column_settings?.[PEOPLE_KEY]).toEqual({
       number_style: "percent",
     });
+  });
+
+  it("shows people as a percent of their group", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings({
+      ...INFO,
+      "habit.values": "percent",
+      breakout: BY_CATEGORY,
+    });
+
+    expect(vizSettings["graph.y_axis.title_text"]).toBe("Percent of the group");
+  });
+
+  it("doesn't choose colors for a breakout's groups", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings({
+      ...INFO,
+      breakout: BY_CATEGORY,
+    });
+
+    expect(vizSettings.series_settings).toBeUndefined();
   });
 
   it("shows a series per group of a breakout", () => {
@@ -82,6 +102,21 @@ describe("HABIT_CONFIG.getVizSettings", () => {
   });
 });
 
+describe("HABIT_CONFIG.getDefaultDisplaySettings", () => {
+  it("starts with a chart per group of a breakout", () => {
+    expect(
+      HABIT_CONFIG.getDefaultDisplaySettings({
+        ...INFO,
+        breakout: BY_CATEGORY,
+      }),
+    ).toEqual({ "small_multiples.column": "breakout" });
+  });
+
+  it("starts with one chart without a breakout", () => {
+    expect(HABIT_CONFIG.getDefaultDisplaySettings(INFO)).toEqual({});
+  });
+});
+
 describe("HABIT_CONFIG.getColorSlots", () => {
   it("offers the chart's one color, which starts as the shared color", () => {
     expect(HABIT_CONFIG.getColorSlots(INFO)).toEqual([
@@ -114,9 +149,10 @@ describe("HABIT_CONFIG.getDrillVizSettings", () => {
     settings: LibAnalysis.HabitAnalysisDisplayInfo,
     column: string,
   ) =>
-    HABIT_CONFIG.getDrillVizSettings(settings, TABLE_QUERY).column_settings?.[
-      getColumnKey({ name: column })
-    ]?.column_title;
+    HABIT_CONFIG.getDrillVizSettings(settings, {
+      breakoutQuery: TABLE_QUERY,
+      eventQuery: TABLE_QUERY,
+    }).column_settings?.[getColumnKey({ name: column })]?.column_title;
 
   it.each([
     { granularity: "day", title: "Days active" },

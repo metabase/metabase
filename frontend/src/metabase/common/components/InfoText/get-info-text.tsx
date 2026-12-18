@@ -36,6 +36,7 @@ export const getInfoText = (
     case "indexed-entity":
       return getActionInfoText(result);
     case "card":
+    case "product-analysis":
       return getCardInfoText(result);
     case "dataset":
     default:

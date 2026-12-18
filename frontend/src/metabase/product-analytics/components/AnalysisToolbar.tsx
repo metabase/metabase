@@ -6,6 +6,7 @@ import type * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CardDisplayType,
+  ProductAnalyticsKind,
   Table,
   TableId,
   VisualizationSettings,
@@ -24,6 +25,7 @@ import { GranularityButton } from "./toolbar/GranularityButton";
 import { SetupButton } from "./toolbar/SetupButton";
 
 type AnalysisToolbarProps = {
+  kind: ProductAnalyticsKind;
   table: Table | undefined;
   isTableLoading: boolean;
   isTablePickerInitiallyOpened: boolean;
@@ -54,6 +56,7 @@ type AnalysisToolbarProps = {
 
 /** The controls every analysis shares. */
 export const AnalysisToolbar = ({
+  kind,
   table,
   isTableLoading,
   isTablePickerInitiallyOpened,
@@ -85,6 +88,7 @@ export const AnalysisToolbar = ({
       <Button.Group>
         {onTableChange !== undefined ? (
           <EventTablePicker
+            kind={kind}
             table={table}
             isLoading={isTableLoading}
             isInitiallyOpened={isTablePickerInitiallyOpened}
@@ -123,11 +127,13 @@ export const AnalysisToolbar = ({
       {analysisInfo !== undefined && (
         <Button.Group>
           <CountingMenu value={analysisInfo.counting} />
-          <BreakoutButton
-            query={breakoutQuery}
-            value={analysisInfo.breakout}
-            onChange={(breakout) => onChangeAnalysis({ breakout })}
-          />
+          {"breakout" in analysisInfo && (
+            <BreakoutButton
+              query={breakoutQuery}
+              value={analysisInfo.breakout}
+              onChange={(breakout) => onChangeAnalysis({ breakout })}
+            />
+          )}
         </Button.Group>
       )}
       <SetupButton

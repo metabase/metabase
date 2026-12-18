@@ -19,6 +19,8 @@ describe("getChartImageBlob", () => {
 interface SetupOpts {
   scrollHeight: number;
   clientHeight: number;
+  scrollWidth?: number;
+  clientWidth?: number;
   childHeights?: number[];
   isMarked?: boolean;
 }
@@ -26,6 +28,8 @@ interface SetupOpts {
 const setup = ({
   scrollHeight,
   clientHeight,
+  scrollWidth = 400,
+  clientWidth = 400,
   childHeights = [],
   isMarked = true,
 }: SetupOpts) => {
@@ -37,6 +41,8 @@ const setup = ({
   Object.defineProperties(content, {
     scrollHeight: { value: scrollHeight },
     clientHeight: { value: clientHeight },
+    scrollWidth: { value: scrollWidth },
+    clientWidth: { value: clientWidth },
   });
   const children = childHeights.map((height) => {
     const child = document.createElement("div");
@@ -59,8 +65,25 @@ describe("measureScrollContent", () => {
     });
 
     expect(measureScrollContent(chart)).toEqual({
+      hiddenWidth: 0,
       hiddenHeight: 600,
       childHeights: [294, 294, 294],
+    });
+  });
+
+  it("measures the content scrolled out of view sideways", () => {
+    const { chart } = setup({
+      scrollHeight: 300,
+      clientHeight: 300,
+      scrollWidth: 1200,
+      clientWidth: 400,
+      childHeights: [300],
+    });
+
+    expect(measureScrollContent(chart)).toEqual({
+      hiddenWidth: 800,
+      hiddenHeight: 0,
+      childHeights: [300],
     });
   });
 
@@ -79,20 +102,60 @@ describe("measureScrollContent", () => {
 });
 
 describe("showScrollContent", () => {
-  it("makes the chart as tall as asked, and keeps the height of each child of the container", () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("makes the chart as wide and as tall as asked, and keeps the height of each child of the container", () => {
     const { chart, children } = setup({
       scrollHeight: 900,
       clientHeight: 300,
       childHeights: [294, 28],
     });
+    // jsdom computes a position only for an element in the document that sets one.
+    chart.style.position = "static";
+    document.body.append(chart);
 
-    showScrollContent(chart, 1000, {
-      hiddenHeight: 600,
-      childHeights: [294, 28],
+    showScrollContent(
+      chart,
+      { width: 1200, height: 1000 },
+      { hiddenWidth: 800, hiddenHeight: 600, childHeights: [294, 28] },
+    );
+
+    expect(chart).toHaveStyle({
+      flex: "none",
+      position: "relative",
+      width: "1200px",
+      height: "1000px",
     });
-
-    expect(chart).toHaveStyle({ height: "1000px" });
     expect(children[0]).toHaveStyle({ flex: "0 0 294px" });
     expect(children[1]).toHaveStyle({ flex: "0 0 28px" });
+  });
+
+  it("leaves the width of a chart that hides nothing sideways", () => {
+    const { chart } = setup({ scrollHeight: 900, clientHeight: 300 });
+    chart.style.width = "50%";
+
+    showScrollContent(
+      chart,
+      { width: 400, height: 900 },
+      { hiddenWidth: 0, hiddenHeight: 600, childHeights: [] },
+    );
+
+    expect(chart).toHaveStyle({ width: "50%", height: "900px" });
+  });
+
+  it("keeps the position of a chart that already has one", () => {
+    const { chart } = setup({ scrollHeight: 900, clientHeight: 300 });
+    chart.style.position = "absolute";
+    document.body.append(chart);
+
+    showScrollContent(
+      chart,
+      { width: 400, height: 900 },
+      { hiddenWidth: 0, hiddenHeight: 600, childHeights: [] },
+    );
+
+    expect(chart).toHaveStyle({ position: "absolute" });
   });
 });

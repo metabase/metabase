@@ -26,6 +26,7 @@ import { waitForRequestsToSettle } from "__support__/utils";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
 import { Outlet, Route } from "metabase/router";
+import * as LibAnalysis from "metabase-lib/analysis";
 import type {
   Collection,
   Database,
@@ -35,6 +36,7 @@ import {
   createMockCollection,
   createMockCollectionItemFromCollection,
   createMockDashboard,
+  createMockDatabase,
   createMockUser,
   createMockUserMetabotPermissions,
   createMockUserPermissions,
@@ -56,6 +58,10 @@ type SetupOpts = {
 };
 
 const SAMPLE_DATABASE = createSampleDatabase();
+const COHORTS_DATABASE = createMockDatabase({
+  id: 2,
+  features: LibAnalysis.requiredFeatures("cohorts"),
+});
 const COLLECTION = createMockCollection();
 
 async function setup({
@@ -193,6 +199,44 @@ describe("NewItemMenu", () => {
 
     await userEvent.click(habit);
     expect(store.getState().app.isNavbarOpen).toBe(false);
+  });
+
+  it("disables a kind of analysis that none of the databases can run, and says why", async () => {
+    await setup();
+
+    await userEvent.click(await screen.findByText("Product analysis"));
+    const cohorts = await screen.findByRole("menuitem", {
+      name: /Cohort retention/,
+    });
+
+    expect(cohorts).toHaveAttribute("aria-disabled", "true");
+    expect(cohorts).not.toHaveAttribute("href");
+    await userEvent.hover(cohorts);
+    expect(
+      await screen.findByText(
+        "None of your databases support this kind of analysis.",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.click(cohorts);
+    expect(
+      screen.getByRole("menuitem", { name: /Cohort retention/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a kind of analysis that one of the databases can run", async () => {
+    await setup({ databases: [SAMPLE_DATABASE, COHORTS_DATABASE] });
+
+    await userEvent.click(await screen.findByText("Product analysis"));
+
+    const cohorts = await screen.findByRole("menuitem", {
+      name: /Cohort retention/,
+    });
+    expect(cohorts).toHaveAttribute(
+      "href",
+      "/product-analysis/new?kind=cohorts",
+    );
+    expect(cohorts).not.toHaveAttribute("aria-disabled");
   });
 
   it("doesn't offer Product analysis without data access", async () => {

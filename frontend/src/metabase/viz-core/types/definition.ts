@@ -204,6 +204,12 @@ export type VisualizationSettingsDefinitions = {
   "card.hide_empty"?: SeriesSettingDefinition<Value, Props>;
   "card.title"?: SeriesSettingDefinition<Value, Props>;
   click_behavior?: SeriesSettingDefinition<Value, Props>;
+  "cohort.color"?: SeriesSettingDefinition<Value, Props>;
+  "cohort.color_scale"?: SeriesSettingDefinition<Value, Props>;
+  "cohort.density"?: SeriesSettingDefinition<Value, Props>;
+  "cohort.show_initial_count"?: SeriesSettingDefinition<Value, Props>;
+  "cohort.tooltip_columns"?: SeriesSettingDefinition<Value, Props>;
+  "cohort.value_format"?: SeriesSettingDefinition<Value, Props>;
   color?: SingleSeriesSettingDefinition<Value, Props>;
   column?: DatasetColumnSettingDefinition<Value, Props>;
   column_settings?: DatasetColumnSettingDefinition<Value, Props>;
@@ -266,6 +272,7 @@ export type VisualizationSettingsDefinitions = {
   "graph.show_trendline"?: SeriesSettingDefinition<Value, Props>;
   "graph.show_values"?: SeriesSettingDefinition<Value, Props>;
   "graph.split_panels"?: SeriesSettingDefinition<Value, Props>;
+  "small_multiples.column"?: SeriesSettingDefinition<Value, Props>;
   "graph.stack_value_format"?: SeriesSettingDefinition<
     Value,
     ChartSettingSegmentedControlProps

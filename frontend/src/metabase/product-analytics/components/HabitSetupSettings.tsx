@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
+import type { HabitAnalysisDisplayInfo } from "metabase-lib/analysis";
 import type { HabitAnalysisValues } from "metabase-types/api";
 
 import type { SetupSettingsProps } from "../analyses/types";
@@ -9,9 +10,17 @@ import { SegmentedControlWidget } from "./SegmentedControlWidget";
 import { SetupSetting } from "./SetupSetting";
 import { EventDefinitionWidget } from "./event-definition/EventDefinitionWidget";
 
-const getHabitValuesItems = (): SegmentedControlItem<HabitAnalysisValues>[] => [
+/** What Habit's percentages are a percent of. */
+export const getPercentLabel = ({
+  breakout,
+}: Pick<HabitAnalysisDisplayInfo, "breakout">) =>
+  breakout !== null ? t`Percent of the group` : t`Percent of total`;
+
+const getHabitValuesItems = (
+  info: HabitAnalysisDisplayInfo,
+): SegmentedControlItem<HabitAnalysisValues>[] => [
   { label: t`People`, value: "count" },
-  { label: t`Percent of total`, value: "percent" },
+  { label: getPercentLabel(info), value: "percent" },
 ];
 
 /** What the setup panel shows for a Habit analysis. */
@@ -34,7 +43,7 @@ export const HabitSetupSettings = ({
       <SegmentedControlWidget
         id="habit.values"
         value={info["habit.values"]}
-        data={getHabitValuesItems()}
+        data={getHabitValuesItems(info)}
         onChange={(values) => onChange({ "habit.values": values })}
       />
     </SetupSetting>

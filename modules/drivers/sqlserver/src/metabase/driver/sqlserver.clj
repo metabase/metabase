@@ -1,6 +1,6 @@
 (ns metabase.driver.sqlserver
   "Driver for SQLServer databases. Uses the official Microsoft JDBC driver under the hood (pre-0.25.0, used jTDS)."
-  (:refer-clojure :exclude [empty? mapv get-in not-empty])
+  (:refer-clojure :exclude [empty? mapv get-in not-empty some])
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
@@ -29,6 +29,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.lib.walk :as lib.walk]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
@@ -37,7 +38,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :refer [empty? mapv get-in not-empty]]
+   [metabase.util.performance :refer [empty? mapv get-in not-empty some]]
    [next.jdbc :as next.jdbc])
   (:import
    (com.microsoft.sqlserver.jdbc ISQLServerConnection)
@@ -1074,42 +1075,18 @@
   (and (:order-by stage)
        (not (:limit stage))))
 
-(declare fix-order-bys fix-query-like)
-
-(defn- fix-ctes
-  "Apply [[fix-query-like]] to each CTE body — always treated as an inner subquery."
-  [ctes]
-  (mapv #(update % :query fix-query-like true) ctes))
-
-(defn- fix-query-like
-  "Apply `fix-order-bys` to the stages of a query-like (a CTE body or a set-op branch), recursing into nested `:ctes`
-  and set-op branches. Leaves keys the shape doesn't carry untouched (a set-op body has no `:stages`; a pipeline body
-  has no `:set-operation`)."
-  [body inner-subquery?]
-  (cond-> body
-    (seq (:stages body))
-    (update :stages fix-order-bys inner-subquery?)
-
-    (seq (:ctes body))
-    (update :ctes fix-ctes)
-
-    (seq (-> body :set-operation :branches))
-    (update-in [:set-operation :branches]
-               (fn [branches] (mapv #(fix-query-like % inner-subquery?) branches)))))
+(defn- inner-subquery-path?
+  "True when a walk `path` traverses into a CTE body or a join body."
+  [path]
+  (boolean (some #{:ctes :joins} path)))
 
 (defn- fix-order-bys
-  "`inner-subquery?` = these stages are inside a join or CTE body."
   [stages inner-subquery?]
   (let [n (count stages)]
     (vec
      (map-indexed
       (fn [i stage]
-        (let [last? (= i (dec n))
-              ;; recurse into any joins first — each join's own `:stages` is a fresh derived table, and the join may
-              ;; carry its own `:ctes` that compile to the same top-level WITH as the outer query.
-              stage (cond-> stage
-                      (:joins stage)
-                      (update :joins (fn [joins] (mapv #(fix-query-like % true) joins))))]
+        (let [last? (= i (dec n))]
           (cond
             ;; last stage inside a subquery → the outer context controls ordering, drop the ORDER BY
             (and last? inner-subquery? (has-order-by-without-limit? stage))
@@ -1122,14 +1099,17 @@
             :else stage)))
       stages))))
 
+(defn- fix-order-bys-everywhere [query]
+  (lib.walk/walk-query-likes
+   query
+   (fn [q path]
+     (when (seq (:stages q))
+       (update q :stages fix-order-bys (inner-subquery-path? path))))))
+
 (defmethod sql.qp/preprocess :sqlserver
   [driver query]
-  (let [parent-method (get-method sql.qp/preprocess :sql)
-        preprocessed  (parent-method driver query)]
-    (-> preprocessed
-        (update :stages fix-order-bys false)
-        (cond-> (seq (:ctes preprocessed))
-          (update :ctes fix-ctes)))))
+  (let [parent-method (get-method sql.qp/preprocess :sql)]
+    (fix-order-bys-everywhere (parent-method driver query))))
 
 ;; SQL server only supports setting holdability at the connection level, not the statement level, as per
 ;; https://docs.microsoft.com/en-us/sql/connect/jdbc/using-holdability?view=sql-server-ver15

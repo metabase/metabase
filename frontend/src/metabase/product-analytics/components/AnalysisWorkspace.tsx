@@ -1,25 +1,32 @@
 import { useDisclosure } from "@mantine/hooks";
-import { useCallback, useMemo } from "react";
+import { type ReactNode, useCallback, useMemo } from "react";
 import { useLatest } from "react-use";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
+import { ViewOnlyBadge } from "metabase/common/components/ViewOnlyBadge";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
 import { useToast } from "metabase/common/hooks";
 import { useMetadataProvider } from "metabase/metadata-store";
-import { isEventTableSetUp } from "metabase/product-analytics-core";
+import {
+  canDatabaseRunAnalysisKind,
+  isEventTableSetUp,
+} from "metabase/product-analytics-core";
 import { useLocation } from "metabase/router";
 import { Group, Paper, Stack } from "metabase/ui";
+import { is403Error } from "metabase/utils/errors";
 import * as Lib from "metabase-lib";
 import * as LibAnalysis from "metabase-lib/analysis";
 import type {
   Card,
   JsProductAnalysis,
   ProductAnalyticsKind,
+  RawSeries,
   SegmentId,
+  Table,
   TableId,
   VisualizationSettings,
 } from "metabase-types/api";
@@ -57,6 +64,7 @@ import { ArchivedAnalysisBanner } from "./ArchivedAnalysisBanner";
 import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 import { DrillModal } from "./DrillModal";
 import { FilterPills } from "./FilterPills";
+import { KindNotSupported } from "./KindNotSupported";
 import { SetupPanel } from "./SetupPanel";
 import { TableNotSetUp } from "./TableNotSetUp";
 import { SegmentsPanel } from "./segments/SegmentsPanel";
@@ -102,7 +110,9 @@ type AnalysisWorkspaceProps = {
  * segments panel, the setup panel, the result and the display panel side by
  * side. Without a table, the toolbar's table picker opens and nothing shows
  * below. Picking a table runs the analysis, and each change to its query
- * reruns it. A saved analysis runs its card until its query changes.
+ * reruns it. A saved analysis runs its card until its query changes. It's
+ * view-only, its card's result with nothing that changes the analysis, for a
+ * viewer who can't load the table, and on a table an admin hid.
  */
 export const AnalysisWorkspace = ({
   kind,
@@ -115,8 +125,16 @@ export const AnalysisWorkspace = ({
   const { table, isLoading, error } = useLoadTableWithMetadata(tableId, {
     includeForeignTables: true,
   });
-  const isTableSetUp = table !== undefined && isEventTableSetUp(table);
-  const eventTable = isTableSetUp ? table : undefined;
+  const hiddenTableName =
+    table?.data_layer === "hidden" ? table.display_name : undefined;
+  const isViewOnly =
+    saved !== undefined && (is403Error(error) || hiddenTableName !== undefined);
+  // The metadata store leaves hidden tables out, so nothing can be built on
+  // one.
+  const eventTable =
+    table !== undefined && !isViewOnly && canAnalyzeTable(table, kind)
+      ? table
+      : undefined;
   const [areFiltersExpanded, { open: expandFilters, toggle: toggleFilters }] =
     useDisclosure(false);
   // A saved analysis opens on its result. A new one opens on its setup, and
@@ -161,7 +179,7 @@ export const AnalysisWorkspace = ({
     eventQuery,
     title,
     display,
-    derivedVizSettings,
+    analysisVizSettings,
     vizSettings,
     colorSlots,
     query,
@@ -175,7 +193,12 @@ export const AnalysisWorkspace = ({
     analysis,
     analysisInfo,
     // A display change is drawn over the same result, so the card still runs.
-    cardId: shouldRunSavedQuery ? saved?.card.id : undefined,
+    // A view-only analysis can't change, whatever the URL holds.
+    cardId:
+      saved !== undefined && (isViewOnly || shouldRunSavedQuery)
+        ? saved.card.id
+        : undefined,
+    viewOnlyCard: isViewOnly ? saved.card : undefined,
   });
   const analysisError =
     newAnalysis?.error !== undefined
@@ -224,17 +247,17 @@ export const AnalysisWorkspace = ({
   const displayChart = useMemo(
     (): DisplayPanelChart | null =>
       shownRawSeries !== null &&
-      derivedVizSettings !== undefined &&
+      analysisVizSettings !== undefined &&
       vizSettings !== undefined &&
       colorSlots !== undefined
         ? {
             series: shownRawSeries,
             settings: vizSettings,
-            derivedSettings: derivedVizSettings,
+            analysisSettings: analysisVizSettings,
             colorSlots,
           }
         : null,
-    [shownRawSeries, derivedVizSettings, vizSettings, colorSlots],
+    [shownRawSeries, analysisVizSettings, vizSettings, colorSlots],
   );
 
   const mode = useMemo(
@@ -260,10 +283,15 @@ export const AnalysisWorkspace = ({
   );
   const drillVizSettings = useMemo(
     () =>
-      analysisInfo !== undefined && breakoutQuery !== undefined
-        ? config.getDrillVizSettings(analysisInfo, breakoutQuery)
+      analysisInfo !== undefined &&
+      breakoutQuery !== undefined &&
+      eventQuery !== undefined
+        ? config.getDrillVizSettings(analysisInfo, {
+            breakoutQuery,
+            eventQuery,
+          })
         : {},
-    [config, analysisInfo, breakoutQuery],
+    [config, analysisInfo, breakoutQuery, eventQuery],
   );
 
   const {
@@ -328,81 +356,86 @@ export const AnalysisWorkspace = ({
     [displayColors, onChangeAnalysis],
   );
 
+  const actionsMenu = (
+    <AnalysisActionsMenu
+      savedCard={saved?.card}
+      rawSeries={rawSeries}
+      dataset={dataset}
+      eventQuery={eventQuery}
+      canRevert={!isViewOnly}
+      onReverted={handleReverted}
+    />
+  );
+
+  if (isViewOnly) {
+    return (
+      <ViewOnlyAnalysis
+        kind={kind}
+        card={saved.card}
+        hiddenTableName={hiddenTableName}
+        actionsMenu={actionsMenu}
+        rawSeries={shownRawSeries}
+        isRunning={isRunning}
+        error={analysisError}
+        onRename={canRename ? handleRename : undefined}
+      />
+    );
+  }
+
   return (
     <SegmentDragProvider>
-      <Stack flex={1} h="100%" gap={0} bg="background_page-secondary">
-        {saved?.card.archived && <ArchivedAnalysisBanner card={saved.card} />}
-        <Stack
-          className={S.header}
-          gap="md"
-          pl="xxl"
-          pr="lg"
-          pt="lg"
-          pb="md"
-          bg="background_page-primary"
-        >
-          <AnalysisTitle
-            kind={kind}
-            tableName={table?.display_name}
-            savedName={saved?.card.name}
-            moderationReviews={saved?.card.moderation_reviews}
-            onRename={canRename ? handleRename : undefined}
-          />
-          <AnalysisToolbar
-            table={table}
-            isTableLoading={isLoading}
-            isTablePickerInitiallyOpened={tableId === undefined}
-            analysisInfo={analysisInfo}
-            options={config.options}
-            display={display}
-            vizSettings={vizSettings}
-            query={query}
-            filterQuery={filterQuery}
-            breakoutQuery={breakoutQuery}
-            areFiltersExpanded={areFiltersExpanded}
-            isSegmentsOpen={isSegmentsOpen}
-            isSetupOpen={isSetupOpen}
-            canSave={canSave}
-            isSaveDisabled={isSaveDisabled}
-            actionsMenu={
-              <AnalysisActionsMenu
-                savedCard={saved?.card}
-                rawSeries={rawSeries}
-                dataset={dataset}
-                eventQuery={eventQuery}
-                onReverted={handleReverted}
-              />
-            }
-            roleColumnChanges={roleColumnChanges}
-            onTableChange={onTableChange}
-            onChangeAnalysis={onChangeAnalysis}
-            onToggleFilters={toggleFilters}
-            onAddFilter={handleFilterAdd}
-            onToggleSegments={toggleSegments}
-            onToggleSetup={toggleSetup}
-            onSave={handleSave}
-            onUpdateRoleColumns={handleUpdateRoleColumns}
-          />
-          {areFiltersExpanded &&
-            filterQuery !== undefined &&
-            filterCount > 0 && (
-              <FilterPills
-                query={filterQuery}
-                onChange={handleFilterQueryChange}
-              />
-            )}
-        </Stack>
+      <WorkspaceLayout
+        card={saved?.card}
+        header={
+          <>
+            <AnalysisTitle
+              kind={kind}
+              tableName={table?.display_name}
+              savedName={saved?.card.name}
+              moderationReviews={saved?.card.moderation_reviews}
+              onRename={canRename ? handleRename : undefined}
+            />
+            <AnalysisToolbar
+              kind={kind}
+              table={table}
+              isTableLoading={isLoading}
+              isTablePickerInitiallyOpened={tableId === undefined}
+              analysisInfo={analysisInfo}
+              options={config.options}
+              display={display}
+              vizSettings={vizSettings}
+              query={query}
+              filterQuery={filterQuery}
+              breakoutQuery={breakoutQuery}
+              areFiltersExpanded={areFiltersExpanded}
+              isSegmentsOpen={isSegmentsOpen}
+              isSetupOpen={isSetupOpen}
+              canSave={canSave}
+              isSaveDisabled={isSaveDisabled}
+              actionsMenu={actionsMenu}
+              roleColumnChanges={roleColumnChanges}
+              onTableChange={onTableChange}
+              onChangeAnalysis={onChangeAnalysis}
+              onToggleFilters={toggleFilters}
+              onAddFilter={handleFilterAdd}
+              onToggleSegments={toggleSegments}
+              onToggleSetup={toggleSetup}
+              onSave={handleSave}
+              onUpdateRoleColumns={handleUpdateRoleColumns}
+            />
+            {areFiltersExpanded &&
+              filterQuery !== undefined &&
+              filterCount > 0 && (
+                <FilterPills
+                  query={filterQuery}
+                  onChange={handleFilterQueryChange}
+                />
+              )}
+          </>
+        }
+      >
         {tableId !== undefined && (
-          <Group
-            flex={1}
-            mih={0}
-            py="lg"
-            pl="xxl"
-            pr="lg"
-            gap="lg"
-            align="stretch"
-            wrap="nowrap"
-          >
+          <WorkspaceBody>
             {isSegmentsOpen && eventTable !== undefined && (
               <SegmentsPanel
                 table={eventTable}
@@ -422,37 +455,35 @@ export const AnalysisWorkspace = ({
                   />
                 </SetupPanel>
               )}
-            <Paper
-              withBorder
-              radius="md"
-              p="lg"
-              flex={1}
-              miw={0}
-              display="flex"
-            >
+            <ResultPanel>
               <LoadingAndErrorWrapper
                 className={S.result}
                 loading={isLoading}
                 error={error}
               >
-                {table !== undefined &&
-                  (isTableSetUp ? (
-                    <AnalysisResult
-                      title={title}
-                      display={display}
-                      rawSeries={shownRawSeries}
-                      isRunning={isRunning}
-                      error={analysisError}
-                      mode={mode}
-                      isDisplayOpen={isDisplayOpen}
-                      onToggleDisplay={toggleDisplay}
+                {eventTable !== undefined ? (
+                  <AnalysisResult
+                    title={title}
+                    display={display}
+                    rawSeries={shownRawSeries}
+                    isRunning={isRunning}
+                    error={analysisError}
+                    mode={mode}
+                    isDisplayOpen={isDisplayOpen}
+                    onToggleDisplay={toggleDisplay}
+                  />
+                ) : (
+                  table !== undefined && (
+                    <UnavailableTable
+                      table={table}
+                      kind={kind}
+                      canPickTable={onTableChange !== undefined}
                     />
-                  ) : (
-                    <TableNotSetUp table={table} />
-                  ))}
+                  )
+                )}
               </LoadingAndErrorWrapper>
-            </Paper>
-            {isDisplayOpen && isTableSetUp && (
+            </ResultPanel>
+            {isDisplayOpen && eventTable !== undefined && (
               <DisplayPanel
                 chart={displayChart}
                 onChangeSettings={handleDisplaySettingsChange}
@@ -460,7 +491,7 @@ export const AnalysisWorkspace = ({
                 onClose={closeDisplay}
               />
             )}
-          </Group>
+          </WorkspaceBody>
         )}
         {analysisInfo?.drill != null &&
           drill !== undefined &&
@@ -489,7 +520,142 @@ export const AnalysisWorkspace = ({
           isEnabled={!saved?.card.archived && hasUnsavedChanges}
           isLocationAllowed={isLocationAllowed}
         />
-      </Stack>
+      </WorkspaceLayout>
     </SegmentDragProvider>
   );
 };
+
+type WorkspaceLayoutProps = {
+  /** A saved analysis's card, which shows a banner while it's in the trash. */
+  card: Card | undefined;
+  header: ReactNode;
+  children: ReactNode;
+};
+
+const WorkspaceLayout = ({ card, header, children }: WorkspaceLayoutProps) => (
+  <Stack flex={1} h="100%" gap={0} bg="background_page-secondary">
+    {card?.archived && <ArchivedAnalysisBanner card={card} />}
+    <Stack
+      className={S.header}
+      gap="md"
+      pl="xxl"
+      pr="lg"
+      pt="lg"
+      pb="md"
+      bg="background_page-primary"
+    >
+      {header}
+    </Stack>
+    {children}
+  </Stack>
+);
+
+const canTableDatabaseRunKind = (table: Table, kind: ProductAnalyticsKind) =>
+  table.db === undefined || canDatabaseRunAnalysisKind(table.db, kind);
+
+const canAnalyzeTable = (table: Table, kind: ProductAnalyticsKind) =>
+  isEventTableSetUp(table) && canTableDatabaseRunKind(table, kind);
+
+type UnavailableTableProps = {
+  table: Table;
+  kind: ProductAnalyticsKind;
+  canPickTable: boolean;
+};
+
+const UnavailableTable = ({
+  table,
+  kind,
+  canPickTable,
+}: UnavailableTableProps) =>
+  canTableDatabaseRunKind(table, kind) ? (
+    <TableNotSetUp table={table} />
+  ) : (
+    <KindNotSupported canPickTable={canPickTable} />
+  );
+
+const WorkspaceBody = ({ children }: { children: ReactNode }) => (
+  <Group
+    flex={1}
+    mih={0}
+    py="lg"
+    pl="xxl"
+    pr="lg"
+    gap="lg"
+    align="stretch"
+    wrap="nowrap"
+  >
+    {children}
+  </Group>
+);
+
+const ResultPanel = ({ children }: { children: ReactNode }) => (
+  <Paper withBorder radius="md" p="lg" flex={1} miw={0} display="flex">
+    {children}
+  </Paper>
+);
+
+type ViewOnlyAnalysisProps = {
+  kind: ProductAnalyticsKind;
+  card: Card;
+  /** The event table's name, when it's view-only because an admin hid it. */
+  hiddenTableName: string | undefined;
+  actionsMenu: ReactNode;
+  rawSeries: RawSeries | null;
+  isRunning: boolean;
+  error: string | undefined;
+  onRename?: (name: string) => Promise<boolean>;
+};
+
+/**
+ * A saved analysis that can't be changed: the card's name and result, drawn
+ * with the card's own display and viz settings.
+ */
+const ViewOnlyAnalysis = ({
+  kind,
+  card,
+  hiddenTableName,
+  actionsMenu,
+  rawSeries,
+  isRunning,
+  error,
+  onRename,
+}: ViewOnlyAnalysisProps) => (
+  <WorkspaceLayout
+    card={card}
+    header={
+      <Group justify="space-between" wrap="nowrap">
+        <Group gap="sm" wrap="nowrap">
+          <AnalysisTitle
+            kind={kind}
+            tableName={undefined}
+            savedName={card.name}
+            moderationReviews={card.moderation_reviews}
+            onRename={onRename}
+          />
+          <ViewOnlyBadge
+            message={
+              hiddenTableName !== undefined
+                ? c("{0} is a table name")
+                    .t`One of the administrators hid the source table “${hiddenTableName}”, making this analysis view-only.`
+                : undefined
+            }
+          />
+        </Group>
+        {actionsMenu}
+      </Group>
+    }
+  >
+    <WorkspaceBody>
+      <ResultPanel>
+        <AnalysisResult
+          title={undefined}
+          display={card.display}
+          rawSeries={rawSeries}
+          isRunning={isRunning}
+          error={error}
+          isDisplayOpen={false}
+        />
+      </ResultPanel>
+    </WorkspaceBody>
+  </WorkspaceLayout>
+);

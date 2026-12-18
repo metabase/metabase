@@ -1,0 +1,65 @@
+import type { DatasetColumn, RowValue } from "metabase-types/api";
+
+export const COHORT_COLUMN_NAMES = [
+  "cohort",
+  "offset",
+  "cohort_size",
+  "retained",
+] as const;
+
+type CohortColumnName = (typeof COHORT_COLUMN_NAMES)[number];
+
+export const COHORT_VALUE_FORMATS = ["percent", "counts"] as const;
+
+export type CohortValueFormat = (typeof COHORT_VALUE_FORMATS)[number];
+
+export const COHORT_COLOR_SCALES = ["table", "column"] as const;
+
+export type CohortColorScale = (typeof COHORT_COLOR_SCALES)[number];
+
+export const COHORT_DENSITIES = ["loose", "compact"] as const;
+
+type CohortDensity = (typeof COHORT_DENSITIES)[number];
+
+/**
+ * The table's computed settings. None are optional, because the definition
+ * gives each one a default, and uses it in place of an invalid stored value.
+ */
+export type CohortTableSettings = {
+  "cohort.value_format": CohortValueFormat;
+  "cohort.tooltip_columns": string[];
+  "cohort.color": string;
+  "cohort.color_scale": CohortColorScale;
+  "cohort.show_initial_count": boolean;
+  "cohort.density": CohortDensity;
+};
+
+export type CohortColumns = Record<CohortColumnName, DatasetColumn>;
+
+export type CohortCellDetail = {
+  value: number;
+  column: DatasetColumn;
+};
+
+export type CohortCell = {
+  offset: number;
+  retained: number;
+  size: number;
+  details: CohortCellDetail[];
+};
+
+export type CohortRow = {
+  cohort: RowValue;
+  initialCount: number | null;
+  cells: ReadonlyMap<number, CohortCell>;
+};
+
+export type CohortGrid = {
+  rows: CohortRow[];
+  offsets: number[];
+};
+
+export type CohortCellColors = {
+  background: string;
+  text: string;
+};

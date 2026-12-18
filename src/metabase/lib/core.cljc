@@ -113,6 +113,7 @@
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.schema.util]
    [metabase.lib.segment :as lib.segment]
+   [metabase.lib.sequence :as lib.sequence]
    [metabase.lib.serialize]
    [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.stage :as lib.stage]
@@ -1541,8 +1542,12 @@
   cte-by-name
   cte-metadata
   ctes
+  source-cte-uuids
   with-source-cte
   wrap-as-cte]
+ [lib.sequence
+  sequence-column-name
+  sequence-columns]
  [lib.set-operation
   query-for-branch
   set-operation
@@ -1693,6 +1698,7 @@
   preview-query
   query
   query-from-legacy-inner-query
+  sequence-query
   stage-count
   uses-metric?
   uses-segment?
@@ -1764,6 +1770,7 @@
   normalized-mbql-version
   previous-stage
   previous-stage-number
+  primary-source-stage
   query-stage
   update-query-stage]
  [metabase.lib.util.unique-name-generator

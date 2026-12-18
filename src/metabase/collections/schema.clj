@@ -29,6 +29,7 @@
                                "dataset"
                                "metric"
                                "dashboard"
+                               "product-analysis"
                                "snippet"
                                "collection"
                                "indexed-entity"

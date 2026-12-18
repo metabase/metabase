@@ -4,6 +4,7 @@ import { getErrorMessage } from "metabase/api/utils";
 import * as Lib from "metabase-lib";
 import * as LibAnalysis from "metabase-lib/analysis";
 import type {
+  Card,
   CardDisplayType,
   CardId,
   Dataset,
@@ -14,7 +15,10 @@ import type {
 
 import { getAnalysisConfig } from "./analyses/config";
 import type { ColorSlot } from "./analyses/types";
-import { applyDisplaySettings } from "./display-settings";
+import {
+  type AnalysisChartSettings,
+  applyDisplaySettings,
+} from "./display-settings";
 import { useAnalysisRun } from "./use-analysis-run";
 import { useStableQuery } from "./use-stable-value";
 
@@ -26,7 +30,7 @@ type AnalysisBuild =
   | {
       title: string;
       display: CardDisplayType;
-      derivedVizSettings: VisualizationSettings;
+      analysisVizSettings: AnalysisChartSettings;
       vizSettings: VisualizationSettings;
       colorSlots: ColorSlot[];
       query: Lib.Query;
@@ -36,7 +40,7 @@ type AnalysisBuild =
   | {
       title?: never;
       display?: never;
-      derivedVizSettings?: never;
+      analysisVizSettings?: never;
       vizSettings?: never;
       colorSlots?: never;
       query?: never;
@@ -58,13 +62,16 @@ function buildAnalysis(
 ): AnalysisBuild {
   try {
     const config = getAnalysisConfig(info.kind);
-    const derivedVizSettings = config.getVizSettings(info);
+    const analysisVizSettings: AnalysisChartSettings = {
+      defaultSettings: config.getDefaultDisplaySettings(info),
+      derivedSettings: config.getVizSettings(info),
+    };
     return {
       title: config.getTitle(info),
       display: config.getDisplay(info),
-      derivedVizSettings,
+      analysisVizSettings,
       vizSettings: applyDisplaySettings(
-        derivedVizSettings,
+        analysisVizSettings,
         info["display.settings"],
       ),
       colorSlots: config.getColorSlots(info),
@@ -116,6 +123,12 @@ type UseAnalysisOptions = {
    * the saved one.
    */
   cardId?: CardId;
+  /**
+   * The saved card of a viewer who can't load the table. With no table to
+   * build the analysis from, its result is drawn with the card's own display
+   * and viz settings.
+   */
+  viewOnlyCard?: Card;
 };
 
 type UseAnalysisResult = {
@@ -131,9 +144,9 @@ type UseAnalysisResult = {
   /** The title, display, viz settings and color slots are undefined along with `query`. */
   title: string | undefined;
   display: CardDisplayType | undefined;
-  /** The chart settings the analysis derives, before the user's changes. */
-  derivedVizSettings: VisualizationSettings | undefined;
-  /** The user's display settings, with the derived chart settings over them. */
+  /** The chart settings the analysis gives, before the user's changes. */
+  analysisVizSettings: AnalysisChartSettings | undefined;
+  /** The analysis's chart settings, with the user's display settings. */
   vizSettings: VisualizationSettings | undefined;
   colorSlots: ColorSlot[] | undefined;
   /**
@@ -161,6 +174,7 @@ export const useAnalysis = ({
   analysis,
   analysisInfo,
   cardId,
+  viewOnlyCard,
 }: UseAnalysisOptions): UseAnalysisResult => {
   const build = useMemo(
     () =>
@@ -185,27 +199,29 @@ export const useAnalysis = ({
     isRunning,
   } = useAnalysisRun({ cardId, datasetQuery });
 
-  const rawSeries = useMemo(
-    (): RawSeries | null =>
-      build?.query !== undefined &&
-      datasetQuery !== undefined &&
-      dataset?.data !== undefined &&
-      dataset.error === undefined
-        ? [
-            {
-              card: {
-                id: cardId,
-                name: build.title,
-                display: build.display,
-                visualization_settings: build.vizSettings,
-                dataset_query: datasetQuery,
-              },
-              data: dataset.data,
-            },
-          ]
-        : null,
-    [build, datasetQuery, dataset, cardId],
-  );
+  const rawSeries = useMemo((): RawSeries | null => {
+    if (dataset?.data === undefined || dataset.error !== undefined) {
+      return null;
+    }
+    if (build?.query !== undefined && datasetQuery !== undefined) {
+      return [
+        {
+          card: {
+            id: cardId,
+            type: "product-analysis",
+            name: build.title,
+            display: build.display,
+            visualization_settings: build.vizSettings,
+            dataset_query: datasetQuery,
+          },
+          data: dataset.data,
+        },
+      ];
+    }
+    return viewOnlyCard !== undefined
+      ? [{ card: viewOnlyCard, data: dataset.data }]
+      : null;
+  }, [build, datasetQuery, dataset, cardId, viewOnlyCard]);
 
   // A query that fails still answers 202, with its error in the body.
   const error =
@@ -216,7 +232,7 @@ export const useAnalysis = ({
     eventQuery: pickerQueries?.eventQuery,
     title: build?.title,
     display: build?.display,
-    derivedVizSettings: build?.derivedVizSettings,
+    analysisVizSettings: build?.analysisVizSettings,
     vizSettings: build?.vizSettings,
     colorSlots: build?.colorSlots,
     query,

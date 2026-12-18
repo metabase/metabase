@@ -323,10 +323,15 @@ export {
 } from "./lib/renderer_utils";
 export {
   MAX_SMALL_MULTIPLES,
+  getSharedLegendItems,
   getSmallMultiples,
-  getSmallMultiplesColumn,
+  getSmallMultiplesNote,
   isSmallMultiplesCard,
 } from "./lib/small-multiples";
+export {
+  SMALL_MULTIPLES_SETTINGS,
+  isProductAnalysisSeries,
+} from "./lib/settings/small-multiples";
 export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";
 export {
   getSensibleDisplays,
@@ -497,6 +502,7 @@ export type { ComputedVisualizationSettings } from "./types/computed-settings";
 export type {
   ColumnSettingDefinition,
   FormattableColumn,
+  SeriesSettingDefinition,
   SettingsExtra,
   VisualizationDefinition,
   VisualizationGridSize,

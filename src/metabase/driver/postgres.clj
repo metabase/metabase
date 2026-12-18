@@ -134,6 +134,7 @@
                  ;; Index sync is turned off across the application as it is not used ATM.
                  #_:index-info
                  :database-replication
+                 :row-generators
                  :stage-ctes/nest-single-row-aggregation]]
   (defmethod driver/database-supports? [:postgres feature]
     [driver _feat _db]
@@ -907,6 +908,11 @@
     (and
      (some? stored-field)
      (driver-api/json-field? stored-field))))
+
+(defmethod sql.qp/sequence->honeysql :postgres
+  [driver row-count column-name]
+  {:select [[[:generate_series [:inline 0] [:inline (dec row-count)]]
+             [(sql.qp/->honeysql driver (h2x/identifier :field-alias column-name))]]]})
 
 (defmethod sql.qp/->honeysql [:postgres :desc]
   [driver clause]

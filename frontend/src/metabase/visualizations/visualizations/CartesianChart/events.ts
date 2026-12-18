@@ -52,6 +52,7 @@ import {
   isBreakoutSeries,
   isLineXBrushRange,
   isNumericAxis,
+  isProductAnalysisSeries,
   isQuarterInterval,
   isRemappedToString,
   isTimeSeriesAxis,
@@ -335,6 +336,10 @@ export const canBrush = (
 
   if (onBrush) {
     return true;
+  }
+
+  if (isProductAnalysisSeries(series)) {
+    return false;
   }
 
   // Can't filter an aggregation in the stage that produces it (metabase#71073).

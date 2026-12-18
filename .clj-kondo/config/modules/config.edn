@@ -2507,7 +2507,6 @@
            lib
            lib.analysis
            lib.be
-           lib.metadata
            lib.schema
            models
            parameters
@@ -5269,6 +5268,7 @@
            database-routing
            driver
            events
+           lib
            lib.metadata
            lib.schema
            models
