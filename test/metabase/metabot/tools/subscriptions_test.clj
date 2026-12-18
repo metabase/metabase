@@ -100,7 +100,7 @@
                                           :cron_schedule "0 0 7 ? * 1L *"}]
                          :handlers      [{:channel_type :channel/slack
                                           :recipients   [{:type    :notification-recipient/raw-value
-                                                          :details {:value "#data-team"}}]}]}
+                                                          :details {:value "#data-team" :channel_id "C123"}}]}]}
                         notification))
                 (is (= 2 (count (get-in notification [:payload :dashboard_subscription_dashcards])))))
               (testing "it is scheduled"

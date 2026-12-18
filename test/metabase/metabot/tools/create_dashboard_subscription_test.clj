@@ -57,7 +57,7 @@
                                       :cron_schedule "0 0 9 * * ? *"}]
                      :handlers      [{:channel_type :channel/slack
                                       :recipients   [{:type    :notification-recipient/raw-value
-                                                      :details {:value "#data-team"}}]}]}
+                                                      :details {:value "#data-team" :channel_id "C123"}}]}]}
                     notification))))))))
 
 (deftest ^:parallel outside-slack-test

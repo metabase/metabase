@@ -20,7 +20,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- create-notification!
-  "Create the dashboard notification that sends `dashcards` of `dashboard` to the Slack `channel` on `schedule`, and
+  "Create the dashboard notification that sends `dashcards` of `dashboard` to the cached Slack `channel` on `schedule`, and
   return it. It stores no filter values, so the dashboard's own filters apply at send."
   [{dashboard-id :id} dashcards channel schedule]
   (tools.create-alert/do-with-refusal
@@ -37,8 +37,7 @@
       :subscriptions [{:type          :notification-subscription/cron
                        :cron_schedule (tools.create-alert/schedule->cron schedule)}]
       :handlers      [{:channel_type :channel/slack
-                       :recipients   [{:type    :notification-recipient/raw-value
-                                       :details {:value channel}}]}]})))
+                       :recipients   [(tools.create-alert/slack-recipient channel)]}]})))
 
 (defn- dashboard-for-subscription [dashboard-id]
   (let [dashboard (tools/with-entity {:kind :dashboard :id dashboard-id}
@@ -58,12 +57,12 @@
 (defn- subscribe-to-dashboard! [{dashboard-id :id :as dashboard} channel schedule]
   (let [notification (create-notification! dashboard (:dashcards dashboard) channel schedule)]
     {:output (str "Created subscription " (:id notification) " to dashboard \"" (:name dashboard) "\" (ID " dashboard-id
-                  "), posting to " channel ".")}))
+                  "), posting to " (:display-name channel) ".")}))
 
 (defn create-dashboard-subscription!
   "Subscribe Slack `channel` to dashboard `dashboard-id` and return the tool result.
 
-  `channel` is a display name from Metabase's cached list of Slack channels. Delivery follows `schedule`.
+  `channel` is an entry, `{:display-name :id}`, of Metabase's cached list of Slack channels. Delivery follows `schedule`.
   Throws the declared not-found error when the dashboard is missing or unreadable, and an
   unrecoverable error when the user can read it but may not subscribe to it."
   [{:keys [dashboard-id channel schedule]}]
@@ -98,8 +97,10 @@
   (handle [_ {:keys [dashboard_id slack_channel schedule]} _ctx]
     (tools.create-alert/check-slack-configured!)
     (let [dashboard (dashboard-for-subscription dashboard_id)
-          channel   (or (:display-name (channel.settings/find-cached-slack-channel-or-username slack_channel))
-                        (unknown-slack-channel! {:slack-channel slack_channel}))]
+          entry     (channel.settings/find-cached-slack-channel-or-username slack_channel)
+          channel   (if (:display-name entry)
+                      entry
+                      (unknown-slack-channel! {:slack-channel slack_channel}))]
       (subscribe-to-dashboard! dashboard channel schedule))))
 
 (def create-dashboard-subscription-tool
