@@ -66,11 +66,13 @@
     (if term
       ;; A miss is the usual answer, not a failure: most words have no company definition, and the description
       ;; tells the model to look terms up before it knows which are defined. As an error it would count against the
-      ;; tool in MCP analytics and read to the model as a call it got wrong.
+      ;; tool in MCP analytics and read to the model as a call it got wrong. The line says only what was checked:
+      ;; matching is exact, so "transaction" misses an entry named "Transactions", and telling the model no
+      ;; definition applies would override the one the instance wrote down.
       (common/success-content
        (if-let [matches (seq (find-entries entries term))]
          (common/list-envelope (mapv #(select-keys % [:term :definition]) matches))
-         (message/msg ["%s" "No glossary entry for %s, so read it in its ordinary sense."]
+         (message/msg ["%s" "No glossary entry matches %s exactly; glossary() lists every term."]
                       (message/data (common/list-envelope []))
                       term)))
       ;; The page is cut in memory because the module reads the table whole. That bounds the response, which is

@@ -54,8 +54,9 @@
     (testing "an unknown term is an empty result naming the term, not an error: most words have no entry"
       (let [result (call {:term "not-a-term"})]
         (is (not (:isError result)) (text-of result))
-        (is (str/includes? (text-of result) "No glossary entry for"))
-        (is (str/includes? (text-of result) "not-a-term"))))))
+        (is (str/includes? (text-of result) "No glossary entry matches"))
+        (is (str/includes? (text-of result) "not-a-term"))
+        (is (str/includes? (text-of result) "{\"data\":[],\"returned\":0}"))))))
 
 (deftest lookup-returns-every-case-variant-test
   (testing "GHY-4522: `term` is unique case-SENSITIVELY, so \"ARR\" and \"arr\" are two legitimate entries with two
@@ -110,14 +111,25 @@
             (is (= [{:term "Account" :definition definition}]
                    (:data (json/decode+kw json))))))))))
 
+(deftest lookup-near-miss-points-at-the-listing-test
+  (testing "matching is exact, so a singular lookup misses a plural entry; the miss must not claim no definition
+            applies, only that none matched, and point at the listing that would show the near term"
+    (mt/with-empty-h2-app-db!
+      (t2/insert! :model/Glossary [{:term "Transactions" :definition "Settled purchases, excluding refunds"}])
+      (let [text (text-of (call {:term "transaction"}))]
+        (is (str/includes? text "exactly"))
+        (is (str/includes? text "glossary()"))
+        (is (not (str/includes? text "ordinary sense")))))))
+
 (deftest lookup-against-an-empty-glossary-test
   (testing "GHY-4522: an unknown term against a glossary with nothing in it gets the same answer as any other
             unknown term — nothing defined is not special-cased into a different answer"
     (mt/with-empty-h2-app-db!
       (let [result (call {:term "not-a-term"})]
         (is (not (:isError result)) (text-of result))
-        (is (str/includes? (text-of result) "No glossary entry for"))
-        (is (str/includes? (text-of result) "not-a-term"))))))
+        (is (str/includes? (text-of result) "No glossary entry matches"))
+        (is (str/includes? (text-of result) "not-a-term"))
+        (is (str/includes? (text-of result) "{\"data\":[],\"returned\":0}"))))))
 
 (deftest list-all-test
   (testing "GHY-4522: glossary() lists terms with their definitions"
