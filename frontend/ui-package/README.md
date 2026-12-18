@@ -69,7 +69,7 @@ Color names are the ones in Metabase's theme, such as `core-brand` and `text-pri
 
 Keep existing dependencies within these ranges. For example, Day.js `1.11.17` needs an update. The Mantine range matches the CSS shipped in `styles.css`.
 
-Declare peers directly if your app imports them or your package manager doesn't install them automatically. TypeScript declarations are included. Importing `@metabase/ui` also loads Metabase's Mantine type augmentation.
+Declare peers directly if your app imports them or your package manager doesn't install them automatically. TypeScript declarations are included. Importing `@metabase/ui` does not change the types of native Mantine components.
 
 For a nonce-based `style-src` Content Security Policy, install `get-nonce` in the host and call `setNonce(nonce)` before mounting the provider. Use the same server-generated nonce as the one in your response policy. Mantine and the modal scroll lock use that shared nonce for their generated style tags.
 
@@ -77,7 +77,8 @@ For a nonce-based `style-src` Content Security Policy, install `get-nonce` in th
 
 - You can import the package in Node.js without browser globals. Server-side rendering and hydration are not supported.
 - One provider per page.
-- The stylesheet and the provider affect the whole page. They set variables on `:root`. The baseline sets `box-sizing` on every element, makes form controls inherit the font, and sets the font and colors on `body`. Mantine sets `data-mantine-color-scheme` on `<html>`.
+- By default, the stylesheet and provider affect the whole page. They set variables on `:root`, apply the baseline to `body` and its descendants, and set `data-mantine-color-scheme` on `<html>`.
+- To embed the UI in one part of a host page, import `@metabase/ui/scoped.css` **instead of** `@metabase/ui/styles.css` and render `<MetabaseUIProvider scoped>`. The provider adds a wrapper and mounts its default portals inside it. This requires a browser with CSS `@scope` support. If the host uses Mantine, keep its own stylesheet imports. Explicit portal targets outside the wrapper are not styled by the scoped stylesheet. Modals still lock page scrolling by default.
 - The color scheme is controlled only by the `colorScheme` prop. `useColorScheme()` reports it, and its setters do nothing.
 - No custom color palette.
 - Not tested next to the Metabase embedding SDK.
