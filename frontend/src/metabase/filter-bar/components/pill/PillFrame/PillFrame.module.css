@@ -81,6 +81,14 @@
       0 0 0 2px var(--mb-color-feedback-negative);
   }
 
+  &[data-text],
+  &[data-text]:hover {
+    padding: 0;
+    background-color: transparent;
+    color: inherit;
+    box-shadow: none;
+  }
+
   & .remove:not(:hover) {
     color: var(--filter-bar-pill-remove-color, var(--ai-color));
   }

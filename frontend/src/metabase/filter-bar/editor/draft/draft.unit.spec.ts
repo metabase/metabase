@@ -25,7 +25,7 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { findPartStep, getInputs, readDraft } from "./read";
+import { findPartStep, getInputs, isTextDraft, readDraft } from "./read";
 import type { ColumnPart, OperatorPart } from "./types";
 
 const A = pill("A");
@@ -80,6 +80,13 @@ const createWithDraft = (
   return { editor };
 };
 
+const setupColumnDraft = () => {
+  const { editor } = setup({ tokensByTree: [[A]] });
+  insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
+  const read = () => readDraft(getCaretDraft(editor));
+  return { editor, read };
+};
+
 const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
   const { editor } = setup({ tokensByTree: [[A]] });
   const operatorPart = toOperatorPart(operator);
@@ -90,10 +97,7 @@ const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
     { column: COLUMN_PART, operator: operatorPart, values },
     "value",
   );
-  const read = () => {
-    const draft = getCaretDraft(editor);
-    return readDraft(draft);
-  };
+  const read = () => readDraft(getCaretDraft(editor));
   const inputs = () => getInputs(getCaretDraft(editor));
   return { editor, operatorPart, read, inputs };
 };
@@ -212,17 +216,11 @@ describe("draft", () => {
     );
 
     it("keeps a new filter on ← from the operator to the column", () => {
-      const { editor } = setup({ tokensByTree: [[]] });
-      insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
+      const { editor, read } = setupColumnDraft();
       press(editor, "ArrowLeft");
-      expect(readDraft(getCaretDraft(editor))).toMatchObject({
-        step: "column",
-        edited: COLUMN_PART,
-      });
+      expect(read()).toMatchObject({ step: "column", edited: COLUMN_PART });
       press(editor, "ArrowLeft");
-      expect(readDraft(getCaretDraft(editor))).toMatchObject({
-        step: "column",
-      });
+      expect(read()).toMatchObject({ step: "column" });
     });
 
     it("lets the browser move the caret within the text", () => {
@@ -321,13 +319,9 @@ describe("draft", () => {
     );
 
     it("keeps a new filter with no text on select all", () => {
-      const { editor } = setup({ tokensByTree: [[]] });
-      insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
+      const { editor, read } = setupColumnDraft();
       editor.commands.selectAll();
-      expect(readDraft(getCaretDraft(editor))).toMatchObject({
-        step: "operator",
-        column: COLUMN_PART,
-      });
+      expect(read()).toMatchObject({ step: "operator", column: COLUMN_PART });
     });
 
     it.each(["Backspace", "Delete"])(
@@ -356,6 +350,34 @@ describe("draft", () => {
     });
   });
 
+  describe("isTextDraft", () => {
+    const isText = (editor: Editor) => isTextDraft(getCaretDraft(editor).node);
+
+    it("is true for typed text", () => {
+      const { editor } = createWithDraft([A], 1, "st");
+      expect(isText(editor)).toBe(true);
+    });
+
+    it("is false once a column is picked, even while it is edited", () => {
+      const { editor } = setupColumnDraft();
+      expect(isText(editor)).toBe(false);
+      press(editor, "ArrowLeft");
+      type(editor, "x");
+      expect(isText(editor)).toBe(false);
+    });
+
+    it("is false for a pill being edited, even with only typed text left", () => {
+      const { editor, read, inputs } = setupPillDraft(LIST, []);
+      expect(isText(editor)).toBe(false);
+      press(editor, "Backspace");
+      type(editor, "x");
+      editor.commands.setTextSelection(inputs()[0].from);
+      press(editor, "Backspace");
+      expect(read()).toMatchObject({ column: null, operator: null, text: "x" });
+      expect(isText(editor)).toBe(false);
+    });
+  });
+
   describe("findPartStep", () => {
     it("matches an empty query at a bare caret", () => {
       const { editor } = setup({ tokensByTree: [[A, AND, B]] });
@@ -376,8 +398,7 @@ describe("draft", () => {
     });
 
     it("matches the operator step once the draft has a column", () => {
-      const { editor } = setup({ tokensByTree: [[A]] });
-      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
+      const { editor } = setupColumnDraft();
       type(editor, "is");
       expect(findPartStep(editor.state.selection.$from)).toMatchObject({
         range: { from: 1, to: 8 },
@@ -386,8 +407,7 @@ describe("draft", () => {
     });
 
     it("does not match once the draft has an operator", () => {
-      const { editor } = setup({ tokensByTree: [[A]] });
-      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
+      const { editor } = setupColumnDraft();
       placeDraftInput(
         editor,
         getCaretDraft(editor),
@@ -417,15 +437,13 @@ describe("draft", () => {
     });
 
     it("keeps and / or as text after the column", () => {
-      const { editor } = setup({ tokensByTree: [[A]] });
-      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
+      const { editor } = setupColumnDraft();
       type(editor, "or ");
       expect(findDraft(editor)?.text).toBe("or ");
     });
 
     it("removes the column on Backspace right after it", () => {
-      const { editor } = setup({ tokensByTree: [[A]] });
-      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
+      const { editor } = setupColumnDraft();
       press(editor, "Backspace");
       expect(findDraft(editor)).toBeNull();
     });
