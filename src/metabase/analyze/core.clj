@@ -34,6 +34,7 @@
   data-sensitivity-fields
   fields-to-fingerprint
   fingerprint-field-counts
+  fingerprint-origins-of-tables
   incomplete-analysis-fields
   name-field-counts
   normal-field-counts
