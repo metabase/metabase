@@ -2497,7 +2497,8 @@
 (deftest ^:synchronized rename-table-in-non-default-schema-test
   (mt/test-driver :sqlserver
     (doseq [[label schema from to] [["plain names" "rename_s" "old_t" "new_t"]
-                                    ["names that need quoting" "rename-[s]'" "old-[t]'" "new-[t]'"]]
+                                    ["names that need quoting" "rename-[s]'" "old-[t]'" "new-[t]'"]
+                                    ["names outside the code page" "スキーマ" "古い" "新しい"]]
             :let [schema  (str schema (subs (str (random-uuid)) 0 8))
                   exists? #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
                                                  {:schema schema, :name %})]]
