@@ -10,6 +10,11 @@ export function extractEntityId(slug = "") {
   return Number.isSafeInteger(id) ? id : undefined;
 }
 
+/** `url` with the segment of a page's tab, or as it is for the default tab. */
+export function withTab(url: string, tab?: string) {
+  return tab === undefined ? url : `${url}/${tab}`;
+}
+
 function flattenParam([key, value]: [string, unknown]) {
   if (value instanceof Array) {
     return value.map((p) => [key, p]);
