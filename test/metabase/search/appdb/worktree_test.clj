@@ -351,6 +351,31 @@
                                                            "card")
                                               (str wt-card))})))))))))))
 
+(deftest ^:synchronized queued-deletes-carry-their-worktree-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (do-with-worktree-index!
+     (fn [worktree-id]
+       (let [test-queue    (queue/delay-queue)
+             after-commits (atom clojure.lang.PersistentQueue/EMPTY)]
+         (with-redefs [search.ingestion/queue                  test-queue
+                       search.ingestion/pending-updates        (atom 0)
+                       search.ingestion/index-worker-exists?   (constantly true)
+                       ;; keep each callback, including those a callback registers, to run once the scope has ended
+                       mdb/do-after-commit                     (fn [thunk] (swap! after-commits conj thunk))]
+           ;; a delete hands its search work off this way, see `metabase.search.events`
+           (search/after-commit! "delete" (fn [] (search/delete! :model/Card [Integer/MAX_VALUE])))
+           ;; an outer transaction can commit after the worktree's scope has ended
+           (mdb/with-default-worktree-scope
+             (loop []
+               (when-let [thunk (peek @after-commits)]
+                 (swap! after-commits pop)
+                 (thunk)
+                 (recur))))
+           (testing "a delete made in a worktree queues its tombstones with the worktree's id"
+             (is (= [worktree-id]
+                    (distinct (map (comp #'search.ingestion/message-worktree-id :value) test-queue)))))))))))
+
 (deftest ^:synchronized sync-write-in-every-worktree-updates-main-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)

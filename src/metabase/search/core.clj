@@ -308,23 +308,29 @@
 (defn after-commit!
   "Run each of `steps` in order once the enclosing transaction commits; a rollback discards them.
   A step that throws is logged, naming the work by `description`, and the steps after it still run.
-  An interrupt stops the remaining steps."
+  An interrupt stops the remaining steps.
+  The steps run in the remote sync worktree scope of this call, which an outer transaction can outlive."
   [description & steps]
-  (mdb/do-after-commit
-   (fn []
-     (reduce (fn [_ step]
-               (try
-                 (step)
-                 nil
-                 ;; Later steps are skipped: on an interrupted thread their queries fail at once and log a second error.
-                 (catch InterruptedException e
-                   (.interrupt (Thread/currentThread))
-                   (log/errorf e "Interrupted; skipping the rest of the search-index handoff: %s" description)
-                   (reduced nil))
-                 (catch Throwable e
-                   (log/errorf e "Failed search-index handoff: %s" description))))
-             nil
-             steps))))
+  (let [scope (mdb/worktree-scope)]
+    (mdb/do-after-commit
+     (fn []
+       (mdb/do-with-worktree-scope
+        scope
+        (fn []
+          (reduce (fn [_ step]
+                    (try
+                      (step)
+                      nil
+                      ;; Later steps are skipped: on an interrupted thread their queries fail at once and log a second
+                      ;; error.
+                      (catch InterruptedException e
+                        (.interrupt (Thread/currentThread))
+                        (log/errorf e "Interrupted; skipping the rest of the search-index handoff: %s" description)
+                        (reduced nil))
+                      (catch Throwable e
+                        (log/errorf e "Failed search-index handoff: %s" description))))
+                  nil
+                  steps)))))))
 
 ;; Ingestion re-derives what these messages name, and purges a document named by its own id once its row is gone.
 (defn update-changed!
