@@ -43,7 +43,7 @@
 
 (p/import-vars [collection.root root-collection root-collection-with-ui-details])
 
-(declare create-collections! update-collections!)
+(declare create-collections! location-path->ids update-collections!)
 
 (def ^:private RootCollection
   "Schema for things that are instances of [[metabase.collections.models.collection.root.RootCollection]]."
@@ -525,18 +525,27 @@
                              (or (collection.root/unrestricted-snippets? collection)
                                  (perms/collection-permission-at-least? (get permissions id) :read))))))))))
 
+(defn- read-only-folder-ids
+  "The ids of the data actions Collections that hold an unarchived HTTP action, themselves or in a Collection under
+  them, which only an import writes, as it alone writes HTTP actions."
+  []
+  (into #{}
+        (mapcat (fn [{:keys [id location]}] (cons id (location-path->ids location))))
+        (collections.db/http-action-folders)))
+
 (defn- hydrate-can-write
   "Sets `:can_write` on each of `collections` to whether the current user writes it: not the audit Collection, the
-  trash or anything in it, with write permission or open to everyone, and not kept read-only by remote sync. A root
-  Collection among them answers for itself, and is read-only where synced content is read-only and remote sync always
-  syncs its namespace."
+  trash or anything in it, with write permission or open to everyone, not kept read-only by remote sync, and not a
+  data actions Collection that holds an HTTP action, itself or below it. A root Collection among them answers for
+  itself, and is read-only where synced content is read-only and remote sync always syncs its namespace."
   [collections]
   (let [rows        (into [] (remove #(or (nil? %) (collection.root/is-root-collection? %))) collections)
         _           (run! check-can-write-keys rows)
         permissions (collection-permissions rows)
         audit-ids   (when (seq rows) (audit/audit-collection-ids))
         roots       (root-permissions collections :read-and-write)
-        sync-writable? (remote-sync-writable-pred)]
+        sync-writable? (remote-sync-writable-pred)
+        read-only      (delay (read-only-folder-ids))]
     (for [{:keys [id] :as collection} collections]
       (cond
         (nil? collection)
@@ -553,7 +562,9 @@
                      (not (is-trash-or-descendant? collection))
                      (or (collection.root/unrestricted-snippets? collection)
                          (perms/collection-permission-at-least? (get permissions id) :read-and-write))
-                     (sync-writable? collection))))))))
+                     (sync-writable? collection)
+                     (not (and (= data-actions-ns (some-> (:namespace collection) keyword))
+                               (contains? @read-only id))))))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Collection :can_read]
   [_model _k collections]
@@ -589,21 +600,24 @@
 
 (defn content-writable-collection-ids
   "The ids among `collection-ids`, a nil id for the root Collection of the `:root-namespace` option included, of the
-  Collections whose content the current user writes, from one permission read and, where synced content is read-only,
-  one more: those they write, that remote sync leaves writable and, with the `:audit-rules?` option, as for Cards and
-  Dashboards, that aren't the audit Collection. The nil id counts as left writable by remote sync for every
+  Collections whose content the current user writes, from one permission read, one more where synced content is
+  read-only, and one for the data actions Collections that hold an HTTP action: those they write, that remote sync
+  leaves writable, that hold no HTTP action, themselves or below them, and, with the `:audit-rules?` option, as for
+  Cards and Dashboards, that aren't the audit Collection. The nil id counts as left writable by remote sync for every
   `:root-namespace`, an always-synced one included."
   [collection-ids {:keys [audit-rules?] :as options}]
   (let [permissions   (perms/collection-permissions-for-user (api/current-user-info) (vec collection-ids)
                                                              (select-keys options [:root-namespace]))
         sync-writable (cond-> (remote-sync-writable-collection-ids (keys permissions))
                         (not ((remote-sync-writable-pred) {:namespace (:root-namespace options)})) (disj nil))
-        audit-id      (when audit-rules? (:audit-collection-id (audit/audit-collection-ids)))]
+        audit-id      (when audit-rules? (:audit-collection-id (audit/audit-collection-ids)))
+        read-only     (delay (read-only-folder-ids))]
     (into #{}
           (filter (fn [id]
                     (and (perms/collection-permission-at-least? (get permissions id) :read-and-write)
                          (not (and id (= id audit-id)))
-                         (contains? sync-writable id))))
+                         (contains? sync-writable id)
+                         (not (and id (contains? @read-only id))))))
           (keys permissions))))
 
 (defn- check-content-keys

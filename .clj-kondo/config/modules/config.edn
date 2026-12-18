@@ -4533,10 +4533,20 @@
    :api #{}
    :uses #{premium-features enterprise/sso}}
 
+  enterprise/http-actions
+  {:team       "Data Apps"
+   :codeowners true
+   :api #{metabase-enterprise.http-actions.init}
+   :uses #{actions
+           premium-features
+           util
+           enterprise/http-request}}
+
   enterprise/http-request
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-request.init
+   :api #{metabase-enterprise.http-request.core
+          metabase-enterprise.http-request.init
           metabase-enterprise.http-request.schema}
    :uses #{app-db
            events

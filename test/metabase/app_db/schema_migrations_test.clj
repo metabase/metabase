@@ -6521,3 +6521,26 @@
             (is (some? (t2/insert! :search_index_metadata
                                    (assoc (index-row (str "search_index__" (name column))) column value)))
                 (str "a row that differs only in " (name column)))))))))
+
+(deftest http-action-rollback-deletes-http-actions-test
+  (testing "a rollback to before tors79 deletes the HTTP actions, and keeps the other actions"
+    (impl/test-migrations ["tors79"] [migrate!]
+      (let [boundary       (with-open [conn (.getConnection (mdb/data-source))]
+                             (liquibase/with-liquibase [liquibase conn]
+                               (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            insert-action! (fn [action]
+                             (t2/insert-returning-pk! :action (merge {:name       (mt/random-name)
+                                                                      :entity_id  (u/generate-nano-id)
+                                                                      :created_at [:now]
+                                                                      :updated_at [:now]}
+                                                                     action)))]
+        (migrate!)
+        (let [implicit-id (insert-action! {:type "implicit"})]
+          (insert-action! {:type        "http_action"
+                           :http_action (json/encode {:service "crmservicehttpaction1"
+                                                      :request {:method "GET" :path "/discounts"}})})
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= {implicit-id "implicit"}
+                 (t2/select-fn->fn :id :type :action))))))))

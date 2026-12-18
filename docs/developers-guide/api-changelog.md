@@ -150,6 +150,27 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Where remote sync keeps synced content read-only, `POST /api/collection` returns `403 Forbidden` for a new
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
+- Actions have a new type, `http_action`, for HTTP actions, which send a request to a third-party service.
+  - Every action that the `/api/action` endpoints return, but for `GET /api/action/public`, has the field
+    `http_action`. It is `null` except on an HTTP action, where it holds its definition: the entity id of the service
+    it calls as `service`, its `parameters`, its `request` (`method`, the `path` after the service's URL, and maybe
+    `headers`, `query`, `body` and `timeout_ms`) and maybe its `response`. The service's URL, headers, timeout,
+    identity and response settings apply to the action; a header of the action replaces the service's of the same
+    name, ignoring case. Only the service decides whether the user's identity is sent: an action's `request` can't
+    have `sign_identity`.
+  - Only a remote-sync import writes HTTP actions, which are files in the synced repository. `POST /api/action`,
+    `PUT /api/action/:id` and `DELETE /api/action/:id` answer `403` for an HTTP action, for every user, and an HTTP
+    action's `can_write` is `false`. An HTTP action's name starts with a letter and holds only letters, digits and
+    underscores. Its `collection_id` is a collection of the `data-actions` namespace, or `null` for the root of that
+    namespace; a write that puts it anywhere else answers `400`. It can't be public. An HTTP action has no `model_id`,
+    `parameters`, `parameter_mappings` or `visualization_settings`; its `parameters` in responses are computed from its
+    definition.
+  - A `data-actions` collection that holds an HTTP action, itself or in a collection below it, is read-only: its
+    `can_write` is `false`, as is that of every action in it. Its permissions stay editable.
+  - `GET /api/action` leaves HTTP actions out, unless `type` is `http_action`, which needs the Data Apps premium
+    feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
+    `GET /api/collection/:id/items` for a `data-actions` collection or its root. A data app never reads them:
+    `GET /api/action/:id` answers `403`.
 
 - `PUT /api/collection/graph` with the `data-actions` namespace accepts `read` for tenant groups, on a data actions
   collection or on the namespace's root, so that a data app runs the actions there that it lists for tenant users.

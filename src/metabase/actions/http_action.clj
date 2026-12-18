@@ -1,0 +1,58 @@
+(ns metabase.actions.http-action
+  "Actions that send an HTTP request, of type `http_action`, as the rest of the actions module
+  sees them: their types, the feature they need, and the hooks into their checks and parameters, which the data apps
+  feature implements."
+  (:require
+   [clojure.string :as str]
+   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]))
+
+(set! *warn-on-reflection* true)
+
+(defn http-type?
+  "Whether `action-or-type`, an Action or the type of one, is an HTTP action."
+  [action-or-type]
+  (= :http_action (some-> (if (map? action-or-type) (:type action-or-type) action-or-type) keyword)))
+
+(defn check-enabled
+  "Throws a 402 unless the instance has the data apps feature, which HTTP actions need. Given `action-or-type`, only
+  when it is an HTTP action."
+  ([]
+   (premium-features/assert-has-feature :data-apps (tru "HTTP actions")))
+  ([action-or-type]
+   (when (http-type? action-or-type)
+     (check-enabled))))
+
+(def checked-columns
+  "The columns of an Action that [[validate!]] reads."
+  #{:name :type :http_action
+    :model_id :public_uuid :parameters :parameter_mappings :visualization_settings})
+
+(defn errors-summary
+  "`errors`, messages by key, as one line."
+  [errors]
+  (str/join "; " (for [[k message] (sort-by key errors)] (str (u/qualified-name k) ": " message))))
+
+(defenterprise validate!
+  "Throws a 400 whose `:errors` map the path of each wrong part of the first of the HTTP `actions`, about to be written,
+  that is wrong, unless their names and definitions are valid. Only an import writes them, so an action whose service
+  is missing is stored, broken until its service comes. Without the data apps feature they are stored unchecked."
+  metabase-enterprise.http-actions.resolve
+  [_actions]
+  nil)
+
+(defenterprise without-unknown-keys
+  "`definition`, the `http_action` of an HTTP action, without the keys its schema doesn't declare, which an import
+  drops as it drops the keys any entity's spec doesn't read. Kept whole without the enterprise code, which holds the
+  schemas."
+  metabase-enterprise.http-actions.resolve
+  [definition]
+  definition)
+
+(defenterprise computed-parameters
+  "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
+  every Action. None without the data apps feature."
+  metabase-enterprise.http-actions.parameter
+  [_http-action-map]
+  [])
