@@ -7,20 +7,21 @@ import { defineQuery } from "embedding-sdk-package/hooks/public/use-metabase-que
 import { mockDataAppQuery, mockDataAppQueryError } from "../data-app-queries";
 
 const ORDERS_QUERY = defineQuery({
-  source: {
-    type: "card",
-    entityId: "ordersQuestionEntity",
-    name: "Orders list",
-    columns: [
-      { type: "column", name: "id", displayName: "ID", jsType: "number" },
-      {
-        type: "column",
-        name: "status",
-        displayName: "Status",
-        jsType: "string",
-      },
-      { type: "column", name: "total", displayName: "Total", jsType: "number" },
-    ],
+  entityId: "ordersQuestionEntity",
+  columns: {
+    id: { type: "column", name: "id", displayName: "ID", jsType: "number" },
+    status: {
+      type: "column",
+      name: "status",
+      displayName: "Status",
+      jsType: "string",
+    },
+    total: {
+      type: "column",
+      name: "total",
+      displayName: "Total",
+      jsType: "number",
+    },
   },
 });
 

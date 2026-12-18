@@ -20,6 +20,16 @@
           (is (some (comp #(re-find (re-pattern message) %) :msg) logs)
               "Recent message not found in `logger/logs`"))))))
 
+(deftest logs-context-test
+  (testing "Each event has the log context that Metabase set, without the mb- prefix"
+    (let [marker (str "logs-context-test " (random-uuid))]
+      (mt/with-log-level :warn
+        (log/with-thread-context {:db-id 42, :db-name "Toucans"}
+          (log/warn marker))
+        (is (=? {:context {:db-id "42", :db-name "Toucans"}}
+                (some #(when (= marker (:msg %)) %)
+                      (mt/user-http-request :crowberto :get 200 "logger/logs"))))))))
+
 (deftest logs-returns-the-newest-250-test
   (testing "The response holds only the newest 250 buffered events, though the buffer keeps more"
     (let [marker (str "logs-returns-the-newest-250-test " (random-uuid))]

@@ -12,11 +12,13 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.curation :as metabot.curation]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -411,18 +413,19 @@
                     (filter #(= "collection" (:model %)) dirty)))))))))
 
 (deftest dirty-lists-snippet-in-snippets-root-test
-  (remote-sync.tu/with-repository [url]
-    (remote-sync.tu/with-remote-sync [url :read-write]
-      (let [dirty (fn [model id]
-                    (filterv (comp #{[model id]} (juxt :model :id))
-                             (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))]
-        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
-                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
-          (testing "the local changes list a new card in a synced collection"
-            (is (=? [{:name "Synced card" :sync_status "create"}] (dirty "card" (:id card)))))
-          (mt/with-temp [:model/NativeQuerySnippet snippet {:name "Root snippet"}]
-            (testing "the local changes list a new snippet in the root of the snippets namespace"
-              (is (=? [{:name "Root snippet" :sync_status "create"}] (dirty "nativequerysnippet" (:id snippet)))))))))))
+  (collections.tu/with-library-synced
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (let [dirty (fn [model id]
+                      (filterv (comp #{[model id]} (juxt :model :id))
+                               (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))]
+          (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                         :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+            (testing "the local changes list a new card in a synced collection"
+              (is (=? [{:name "Synced card" :sync_status "create"}] (dirty "card" (:id card)))))
+            (mt/with-temp [:model/NativeQuerySnippet snippet {:name "Root snippet"}]
+              (testing "the local changes list a new snippet in the root of the snippets namespace"
+                (is (=? [{:name "Root snippet" :sync_status "create"}] (dirty "nativequerysnippet" (:id snippet))))))))))))
 
 (deftest trash-question-used-by-synced-dashboard-test
   (remote-sync.tu/with-repository [url]
@@ -708,15 +711,16 @@
                                     {:collections (assoc (zipmap ids (repeat true)) (first children) true)})
               (is (empty? (synced collections))))))))))
 
-(deftest settings-refuse-unsyncing-library-test
+(deftest settings-choose-whether-library-and-transforms-sync-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
-      (mt/with-temp [:model/Collection library {:name "Library" :location "/" :type "library" :is_remote_synced true}]
-        (testing "the Library keeps syncing"
-          (is (re-find #"The Library always syncs"
-                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
-                                             {:collections {(:id library) false}})))
-          (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id library)))))))))
+      (mt/with-temporary-setting-values [git-sync-transforms true]
+        (mt/with-temp [:model/Collection library {:name "Library" :location "/" :type "library" :is_remote_synced true}]
+          (doseq [[transforms-key synced?] [[:git-sync-transforms false] [:remote-sync-transforms true]]]
+            (testing (str "the Library and transforms, under " transforms-key ", are set to " synced?)
+              (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                    {transforms-key synced? :collections {(:id library) synced?}})
+              (is (= [synced? synced?] [(remote-sync/library-synced?) (remote-sync/transforms-synced?)])))))))))
 
 (deftest settings-refuse-read-only-while-worktrees-exist-test
   (remote-sync.tu/with-repository [url]
