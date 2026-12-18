@@ -11,6 +11,7 @@ import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 
 import { DataTestRunSection } from "../components/DataTestOverview/DataTestRunSection";
 
+import { SuiteMenu } from "./SuiteEditActions";
 import { SuiteMemberTable } from "./SuiteMemberTable";
 import { RunSuiteButton, SuiteHeader } from "./components";
 import type { SuiteMemberRow } from "./types";
@@ -41,7 +42,11 @@ export function TestSuiteOverviewPage() {
 
   return (
     <PageContainer data-testid="test-suite-overview">
-      <SuiteHeader suite={suite} selectedTab="overview" />
+      <SuiteHeader
+        suite={suite}
+        selectedTab="overview"
+        menu={<SuiteMenu suite={suite} />}
+      />
       <DataTestRunSection
         lastRun={suite.last_run}
         label={t`Run this suite`}

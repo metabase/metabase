@@ -55,6 +55,10 @@ function useSegmentName(segmentId: SegmentId) {
   return useTableItemName("segment", segmentId);
 }
 
+function useListAllSegmentTestsQuery() {
+  return useListSegmentTestsQuery({ "include-archived": true });
+}
+
 export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   useGetTestQuery: useGetSegmentTestQuery,
   useListTestsQuery: useListSegmentTestsBySubjectQuery,
@@ -62,11 +66,13 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: getSegmentId,
   useTestUrls: useSegmentTestUrlsByTest,
+  useListAllTestsQuery: useListAllSegmentTestsQuery,
   getSuiteMemberUrl: getSegmentSuiteMemberUrl,
   useSubjectName: useSegmentName,
   testType: "segment",
   icon: modelIconMap.segment,
   getTypeLabel: () => t`Segment test`,
+  getTypePluralLabel: () => t`Segment tests`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the segment on the test data and checks the rows it matches. The real tables aren't touched.`,

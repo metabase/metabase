@@ -129,6 +129,8 @@ describe("DataStudioLayout", () => {
       "/data-studio/test-suites",
       "/data-studio/test-suites/3",
       "/data-studio/test-suites/3/runs/9",
+      "/data-studio/test-suites/new",
+      "/data-studio/test-suites/3/edit",
       "/data-studio/test-fixtures",
       "/data-studio/test-fixtures/1/tests",
     ])(

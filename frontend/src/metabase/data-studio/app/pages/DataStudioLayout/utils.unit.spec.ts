@@ -38,6 +38,8 @@ describe("getCurrentTab", () => {
     ${"/data-studio/test-suites/3"}                | ${"tests"}
     ${"/data-studio/test-suites/3/runs"}           | ${"tests"}
     ${"/data-studio/test-suites/3/runs/9"}         | ${"tests"}
+    ${"/data-studio/test-suites/new"}              | ${"tests"}
+    ${"/data-studio/test-suites/3/edit"}           | ${"tests"}
   `(
     "should return '$expectedTab' for pathname '$pathname'",
     ({ pathname, expectedTab }) => {

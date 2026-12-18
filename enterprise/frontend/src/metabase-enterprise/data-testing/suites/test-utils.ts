@@ -1,12 +1,14 @@
 import {
   setupGetTransformEndpoint,
+  setupListDataTestsEndpoint,
   setupMeasureEndpoint,
 } from "__support__/server-mocks";
 import { screen, within } from "__support__/ui";
-import type { Measure } from "metabase-types/api";
+import type { Measure, ReadableTestSuiteMember } from "metabase-types/api";
 import {
   createMockTestSuiteMember,
   createMockTransform,
+  createMockTransformTest,
 } from "metabase-types/api/mocks";
 
 export const PAID_ORDERS_TRANSFORM_ID = 10;
@@ -34,6 +36,27 @@ export function setupSuiteSubjects({ measures = [] }: SuiteSubjectsOpts = {}) {
   setupGetTransformEndpoint(
     createMockTransform({ id: PAID_ORDERS_TRANSFORM_ID, name: "Paid orders" }),
   );
+}
+
+function toTransformTest(member: ReadableTestSuiteMember) {
+  return createMockTransformTest({
+    id: member.test_id,
+    entity_id: member.test_entity_id,
+    name: member.name,
+    transform_id: member.subject_id,
+  });
+}
+
+export function setupSuiteTestCatalog() {
+  setupListDataTestsEndpoint(
+    "transform",
+    [PAID_ORDERS_TEST, REFUNDS_TEST].map(toTransformTest),
+  );
+  setupListDataTestsEndpoint("card", []);
+  setupListDataTestsEndpoint("segment", []);
+  setupListDataTestsEndpoint("action", []);
+  setupListDataTestsEndpoint("measure", []);
+  setupSuiteSubjects();
 }
 
 export function getCell(row: HTMLElement, columnName: string) {

@@ -91,11 +91,13 @@ export type DataTestTypeDefinition<T extends DataTest> = {
   }) => DataTestReadOnlyResult;
   getSubjectId: (test: T) => DataTestSubjectId;
   useTestUrls: () => DataTestUrls<T>;
+  useListAllTestsQuery: () => DataTestQueryResult<T[]>;
   getSuiteMemberUrl: (member: ReadableTestSuiteMember) => string | undefined;
   useSubjectName: (subjectId: DataTestSubjectId) => string | undefined;
   testType: DataTestType;
   icon: IconName;
   getTypeLabel: () => string;
+  getTypePluralLabel: () => string;
   getListLabel: () => string;
   getRunDescription: () => string;
   SubjectLink: ComponentType<{ test: T }>;

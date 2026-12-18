@@ -34,6 +34,10 @@ function useCardName(cardId: CardId) {
   return useGetCardQuery({ id: cardId }).data?.name;
 }
 
+function useListAllCardTestsQuery() {
+  return useListCardTestsQuery({ "include-archived": true });
+}
+
 export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   useGetTestQuery: useGetCardTestQuery,
   useListTestsQuery: useListCardTestsBySubjectQuery,
@@ -41,12 +45,14 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.card_id,
   useTestUrls: () => CARD_TEST_URLS,
+  useListAllTestsQuery: useListAllCardTestsQuery,
   getSuiteMemberUrl: (member) =>
     Urls.dataStudioMetricTest(member.subject_id, member.test_id),
   useSubjectName: useCardName,
   testType: "card",
   icon: modelIconMap.metric,
   getTypeLabel: () => t`Metric test`,
+  getTypePluralLabel: () => t`Metric tests`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the query on the test data and checks the rows it returns. The real tables aren't touched.`,

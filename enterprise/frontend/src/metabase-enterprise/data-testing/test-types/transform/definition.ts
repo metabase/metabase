@@ -34,6 +34,10 @@ function useTransformName(transformId: TransformId) {
   return useGetTransformQuery(transformId).data?.name;
 }
 
+function useListAllTransformTestsQuery() {
+  return useListTransformTestsQuery({});
+}
+
 export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   useGetTestQuery: useGetTransformTestQuery,
   useListTestsQuery: useListTransformTestsBySubjectQuery,
@@ -41,12 +45,14 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.transform_id,
   useTestUrls: () => TRANSFORM_TEST_URLS,
+  useListAllTestsQuery: useListAllTransformTestsQuery,
   getSuiteMemberUrl: (member) =>
     Urls.transformTest(member.subject_id, member.test_id),
   useSubjectName: useTransformName,
   testType: "transform",
   icon: modelIconMap.transform,
   getTypeLabel: () => t`Transform test`,
+  getTypePluralLabel: () => t`Transform tests`,
   getListLabel: () => t`Transform tests`,
   getRunDescription: () =>
     t`Runs the transform on the test data and checks its output. The real tables aren't touched.`,

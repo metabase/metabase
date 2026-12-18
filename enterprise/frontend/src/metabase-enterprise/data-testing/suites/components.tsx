@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
@@ -26,15 +26,25 @@ import { getDataTestTypeDefinition } from "../test-types";
 import type { DataTestTab } from "../types";
 import { getRunStatusInfo } from "../utils";
 
+import type {
+  SuiteCatalogTest,
+  SuiteCatalogTestOf,
+} from "./use-suite-test-catalog";
 import { getSuiteRunErrorMessage } from "./utils";
 
 type SuiteHeaderProps = {
   suite: TestSuite;
   selectedTab: DataTestTab;
   run?: TestSuiteRun;
+  menu?: ReactNode;
 };
 
-export function SuiteHeader({ suite, selectedTab, run }: SuiteHeaderProps) {
+export function SuiteHeader({
+  suite,
+  selectedTab,
+  run,
+  menu,
+}: SuiteHeaderProps) {
   return (
     <DataTestHeader
       test={suite}
@@ -42,6 +52,7 @@ export function SuiteHeader({ suite, selectedTab, run }: SuiteHeaderProps) {
       runsUrl={Urls.dataStudioTestSuiteRuns(suite.id)}
       selectedTab={selectedTab}
       run={run}
+      menu={menu}
       renderBreadcrumbs={(suiteBreadcrumbs) => (
         <DataStudioBreadcrumbs>
           <Link to={Urls.dataStudioTestSuites()}>{t`Tests`}</Link>
@@ -111,6 +122,26 @@ function DataTestSubjectName({
 }) {
   const name = getDataTestTypeDefinition(testType).useSubjectName(
     member.subject_id,
+  );
+  return name !== undefined ? <Ellipsified>{name}</Ellipsified> : null;
+}
+
+export function CatalogTestSubject({
+  catalogTest,
+}: {
+  catalogTest: SuiteCatalogTest;
+}) {
+  return <CatalogTestSubjectName catalogTest={catalogTest} />;
+}
+
+function CatalogTestSubjectName<K extends DataTestType>({
+  catalogTest,
+}: {
+  catalogTest: SuiteCatalogTestOf<K>;
+}) {
+  const definition = getDataTestTypeDefinition(catalogTest.testType);
+  const name = definition.useSubjectName(
+    definition.getSubjectId(catalogTest.test),
   );
   return name !== undefined ? <Ellipsified>{name}</Ellipsified> : null;
 }

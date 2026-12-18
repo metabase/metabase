@@ -36,6 +36,10 @@ function useActionName(actionId: WritebackActionId) {
   return useGetActionQuery({ id: actionId }).data?.name;
 }
 
+function useListAllActionTestsQuery() {
+  return useListActionTestsQuery({ "include-archived": true });
+}
+
 export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useGetTestQuery: useGetActionTestQuery,
   useListTestsQuery: useListActionTestsBySubjectQuery,
@@ -43,12 +47,14 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.action_id,
   useTestUrls: () => ACTION_TEST_URLS,
+  useListAllTestsQuery: useListAllActionTestsQuery,
   getSuiteMemberUrl: (member) =>
     Urls.dataStudioActionTest(member.subject_id, member.test_id),
   useSubjectName: useActionName,
   testType: "action",
   icon: modelIconMap.action,
   getTypeLabel: () => t`Action test`,
+  getTypePluralLabel: () => t`Action tests`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
     t`Runs the action on the test data, then checks the test tables. The run is rolled back, but SQL that a rollback can't undo can still change real data.`,

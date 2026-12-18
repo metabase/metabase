@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import {
@@ -12,9 +13,10 @@ export type TestsTab = "suites" | "fixtures";
 
 type TestsHeaderProps = {
   selectedTab: TestsTab;
+  actions?: ReactNode;
 };
 
-export function TestsHeader({ selectedTab }: TestsHeaderProps) {
+export function TestsHeader({ selectedTab, actions }: TestsHeaderProps) {
   const tabs: PillTab[] = [
     {
       label: t`Suites`,
@@ -35,6 +37,7 @@ export function TestsHeader({ selectedTab }: TestsHeaderProps) {
       data-testid="tests-header"
       breadcrumbs={<DataStudioBreadcrumbs>{t`Tests`}</DataStudioBreadcrumbs>}
       tabs={<PillTabNavigation tabs={tabs} />}
+      actions={actions}
       py={0}
       mb="lg"
     />
