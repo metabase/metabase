@@ -9,15 +9,16 @@
    [toucan2.core :as t2]))
 
 (mu/defn channels
-  "Every Channel, also the inactive ones, with its decrypted `:details`. It does not check the current user: the caller
-  makes sure that the user may read Channels, and keeps the secrets of the details, such as `:auth-info`, to itself."
+  "Every Channel, also the inactive ones, with its decrypted `:details`, in id order. It does not check the current
+  user: the caller makes sure that the user may read Channels, and keeps the secrets of the details, such as
+  `:auth-info`, to itself."
   []
-  (t2/select :model/Channel))
+  (t2/select :model/Channel {:order-by [[:id :asc]]}))
 
 (mu/defn active-channels
-  "The active Channels."
+  "The active Channels, in id order."
   []
-  (t2/select :model/Channel :active true))
+  (t2/select :model/Channel :active true {:order-by [[:id :asc]]}))
 
 (mu/defn channel-name-exists?
   "Whether a Channel named `channel-name` exists."

@@ -13,7 +13,8 @@
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
    [metabase.test :as mt]
    [toucan2.core :as t2]
-   [toucan2.jdbc.query :as t2.jdbc.query]))
+   [toucan2.jdbc.query :as t2.jdbc.query]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (defn run-with-dependencies-setup!
   "Run `thunk` with the metadata provider of the test database, as Rasta and with the dependencies feature, each write
@@ -118,14 +119,18 @@
     (thunk)))
 
 (defn app-db-sql-args
-  "The statements that `thunk` sends to the app DB, in order, each as its SQL followed by its parameters."
+  "The statements that `thunk` sends to the app DB, in order, each as its SQL followed by its parameters. Like
+  `t2/with-call-count`, it leaves out the statements of the checks that run on a timer, such as the Settings cache
+  check, which unbind `t2.pipeline/*call-count-thunk*`."
   [thunk]
   (let [statements (atom [])
         run-query  (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
-    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model sql-args opts]
-                                                                  (swap! statements conj (vec sql-args))
-                                                                  (run-query rf init conn model sql-args opts))]
-      (thunk))
+    (binding [t2.pipeline/*call-count-thunk* (or t2.pipeline/*call-count-thunk* (constantly nil))]
+      (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model sql-args opts]
+                                                                    (when t2.pipeline/*call-count-thunk*
+                                                                      (swap! statements conj (vec sql-args)))
+                                                                    (run-query rf init conn model sql-args opts))]
+        (thunk)))
     @statements))
 
 (defn app-db-statements
