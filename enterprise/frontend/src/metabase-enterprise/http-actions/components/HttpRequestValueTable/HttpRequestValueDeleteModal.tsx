@@ -9,13 +9,20 @@ import type { StoredHttpRequestValue } from "./utils";
 type HttpRequestValueDeleteModalProps<Stored extends StoredHttpRequestValue> = {
   stored: Stored;
   onDelete: (stored: Stored) => Promise<unknown>;
+  /** Called once it's deleted, before `onClose`. */
+  onDeleted?: () => void;
   onClose: () => void;
 };
 
 /** Confirms deleting a stored secret or variable, listing the actions that use it. */
 export function HttpRequestValueDeleteModal<
   Stored extends StoredHttpRequestValue,
->({ stored, onDelete, onClose }: HttpRequestValueDeleteModalProps<Stored>) {
+>({
+  stored,
+  onDelete,
+  onDeleted,
+  onClose,
+}: HttpRequestValueDeleteModalProps<Stored>) {
   return (
     <ChangeConfirmModal
       title={t`Delete ${stored.name}?`}
@@ -39,6 +46,7 @@ export function HttpRequestValueDeleteModal<
       confirmButtonText={t`Delete`}
       successMessage={t`${stored.name} deleted`}
       onConfirm={() => onDelete(stored)}
+      onSuccess={onDeleted}
       onClose={onClose}
     />
   );

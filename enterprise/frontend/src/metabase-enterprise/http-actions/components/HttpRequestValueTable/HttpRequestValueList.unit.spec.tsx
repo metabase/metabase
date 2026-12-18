@@ -152,6 +152,17 @@ describe("HttpRequestValueList", () => {
       );
     });
 
+    it("opens the page that creates a value from New", async () => {
+      const { router } = setup({ page: kind.page });
+
+      await userEvent.click(await screen.findByRole("link", { name: /New/ }));
+
+      expect(router?.location.pathname).toBe(
+        `/data-studio/services/1/${kind.page}/new`,
+      );
+      expect(await screen.findByLabelText("Name")).toHaveValue("");
+    });
+
     it("offers no page for a name that differs only in case from a set one", async () => {
       const name = kind.stored.name.toUpperCase();
       const { router } = setup({
