@@ -629,6 +629,45 @@
         (is (str/includes? block (same-orders-line)))
         (is (not (str/includes? block "<table id=")))))))
 
+(def ^:private section-like-sql
+  "SQL with lines that look like a table description."
+  (str/join "\n" ["SELECT '" "<table id=\"1\", name=\"T\">" "x" "</table>" "' AS html FROM ORDERS"]))
+
+(defn- later-block-of
+  "The `<context>` block of a later turn that views `item`, after a turn whose full block viewed the same `item`."
+  [item]
+  (let [viewing {:current_user_time "2026-10-20T10:05:00Z" :user_is_viewing [item]}
+        earlier (str "<context>\n" (user-context/format-viewing-context viewing) "\n</context>\nHi")]
+    (:block (messages/render-context-block viewing (later-turn-memory [earlier]) false))))
+
+(deftest later-turn-block-keeps-sql-that-looks-like-a-section-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "the SQL of the SQL editor stays as written, and the table it uses is still shortened"
+      (let [block (later-block-of {:type        "adhoc"
+                                   :id          "query-1"
+                                   :query       (lib/native-query (mt/metadata-provider) section-like-sql)
+                                   :sql_engine  "h2"
+                                   :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS"
+                                                  :database_schema "PUBLIC" :description nil}]})]
+        (is (str/includes? block section-like-sql))
+        (is (str/includes? block (same-orders-line)))))
+    (testing "SQL with a line of backticks before the lines that look like a section stays as written"
+      (let [sql   (str/replace-first section-like-sql "SELECT '\n" "SELECT '\n```\n")
+            block (later-block-of {:type       "adhoc"
+                                   :id         "query-1"
+                                   :query      (lib/native-query (mt/metadata-provider) sql)
+                                   :sql_engine "h2"})]
+        (is (str/includes? block sql))))
+    (testing "the selected text of the code editor stays as written"
+      (let [block (later-block-of {:type    "code_editor"
+                                   :buffers [{:id        "buffer-1"
+                                              :source    {:language "sql" :database_id (mt/id)}
+                                              :selection {:start {:line 1 :column 0}
+                                                          :end   {:line 5 :column 21}
+                                                          :text  section-like-sql}}]})]
+        (is (str/includes? block section-like-sql))
+        (is (not (str/includes? block "earlier in this conversation")))))))
+
 (deftest later-turn-block-keeps-a-table-whose-latest-description-differs-test
   (mt/with-current-user (mt/user->id :crowberto)
     (testing "the history holds the description of ORDERS, then a changed one: this turn describes ORDERS in full"

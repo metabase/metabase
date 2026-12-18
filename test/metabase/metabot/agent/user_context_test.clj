@@ -128,7 +128,8 @@
             result (user-context/format-viewing-context context)]
         (is (some? result))
         (is (re-find #"Selected lines:" result))
-        (is (re-find #"SELECT \* FROM foo" result))))
+        (testing "the selected text is in a code block of the buffer's language"
+          (is (str/includes? result "Selected text:\n```sql\nSELECT * FROM foo\n```\n")))))
     (testing "formats code editor with no buffers"
       (let [context {:user_is_viewing [{:type "code_editor"
                                         :buffers []}]}

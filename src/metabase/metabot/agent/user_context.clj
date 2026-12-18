@@ -606,7 +606,9 @@
                  (when-let [{:keys [start end text]} selection]
                    (te/lines
                     (te/field "Selected lines" (str (:line start) "-" (:line end)))
-                    (te/field "Selected text" text))))))))
+                    ;; In a code block, so that nothing in it is read as an item description (see
+                    ;; `metabase.metabot.agent.described-sections`).
+                    (te/field "Selected text" (te/code text (:language source))))))))))
 
 (defn format-viewing-context
   "Format user's current viewing context.

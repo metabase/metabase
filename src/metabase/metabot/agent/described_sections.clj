@@ -82,19 +82,33 @@
 
 (defn- segments
   "`text` cut into segments in order: `{:text s}` for plain text, and the section map with its `:text` for a section.
-  The `:text` of all segments, joined with newlines, is `text`."
+  The `:text` of all segments, joined with newlines, is `text`.
+
+  A code block holds the user's own text, such as SQL or the selected text of the code editor, so nothing in it is a
+  section. A code block starts on a line that starts with three or more backticks. It ends on a line of at least as
+  many backticks and nothing else, or at the end of the text (the CommonMark rule, which `metabase.metabot.tmpl/code`
+  follows)."
   [text]
   (let [lines (str/split text #"\n" -1)
         join  #(str/join "\n" (subvec lines %1 %2))]
-    (loop [i 0, plain-start 0, acc []]
+    ;; `fence` is the number of backticks of the open code block, or nil outside a code block.
+    (loop [i 0, plain-start 0, fence nil, acc []]
       (let [flush #(cond-> % (< plain-start i) (conj {:text (join plain-start i)}))]
         (if (>= i (count lines))
           (flush acc)
-          (let [{:keys [end section]} (scan-at lines i)]
+          (let [[_ run tail] (re-find #"(?s)^(`*)(.*)$" (nth lines i))
+                backticks    (count run)
+                closes?      (and fence (>= backticks fence) (str/blank? tail))]
             (cond
-              section (recur (inc end) (inc end) (conj (flush acc) (assoc section :text (join i (inc end)))))
-              end     (recur (inc end) plain-start acc)
-              :else   (recur (inc i) plain-start acc))))))))
+              closes?          (recur (inc i) plain-start nil acc)
+              fence            (recur (inc i) plain-start fence acc)
+              (>= backticks 3) (recur (inc i) plain-start backticks acc)
+              :else
+              (let [{:keys [end section]} (scan-at lines i)]
+                (cond
+                  section (recur (inc end) (inc end) nil (conj (flush acc) (assoc section :text (join i (inc end)))))
+                  end     (recur (inc end) plain-start nil acc)
+                  :else   (recur (inc i) plain-start nil acc))))))))))
 
 (defn- latest-descriptions
   "A map of each section key to the text of its latest full section in `texts`, which are in message order."

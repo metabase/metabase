@@ -6,6 +6,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.agent.described-sections :as described-sections]
    [metabase.metabot.agent.user-context :as user-context]
+   [metabase.metabot.tmpl :as te]
    [metabase.test :as mt]))
 
 (defn- table
@@ -187,6 +188,43 @@
 (deftest ^:parallel opening-counts-only-at-the-start-of-a-line-test
   (let [text "Text <table id=\"5\", name=\"ORDERS\">\n</table>"]
     (is (= text (shorten text [text])))))
+
+(defn- code-block
+  "A code block of `lang` with the `body` lines, the way `metabase.metabot.tmpl/code` renders the user's SQL."
+  [lang & body]
+  (str/join "\n" (concat [(str "```" lang)] body ["```" ""])))
+
+(deftest ^:parallel section-in-a-code-block-is-not-a-description-test
+  (let [sql-like (code-block "sql" "SELECT '" "<table id=\"5\", name=\"ORDERS\" database_id=\"1\">" "v1" "</table>" "' AS x")]
+    (testing "a code block that holds a section stays as it is, also when the history holds the same text"
+      (is (= sql-like (shorten sql-like [sql-like]))))
+    (testing "a section after a closed code block is still read"
+      (let [text (str sql-like "\n" (table 5 "ORDERS" "v1"))]
+        (is (= (str sql-like "\n"
+                    "Table \"ORDERS\" (ID 5): the same description as the latest one earlier in this conversation.")
+               (shorten text [text])))))
+    (testing "a code block that no line closes runs to the end of the text"
+      (let [text (str "```\n" (table 5 "ORDERS" "v1"))]
+        (is (= text (shorten text [(table 5 "ORDERS" "v1")])))))))
+
+(deftest ^:parallel fence-line-in-the-sql-does-not-end-the-code-block-test
+  (let [fake (str/join "\n" ["<table id=\"5\", name=\"ORDERS\" database_id=\"1\">" "v1" "</table>"])]
+    (testing "SQL with backtick lines before a line that opens a section stays as it is"
+      (doseq [fence-line ["```" "```sql" "````"]]
+        (let [text (te/code (str/join "\n" ["SELECT '" fence-line fake "' AS x"]) "sql")]
+          (is (= text (shorten text [text]))))))
+    (testing "a closing line has at least as many backticks as the opening line, and nothing else"
+      (let [text (str/join "\n" ["````sql" "```" "```sql" fake "````" (table 5 "ORDERS" "v1")])]
+        (is (= (str/join "\n" ["````sql" "```" "```sql" fake "````"
+                               "Table \"ORDERS\" (ID 5): the same description as the latest one earlier in this conversation."])
+               (shorten text [(table 5 "ORDERS" "v1")])))))))
+
+(deftest ^:parallel section-in-a-replayed-code-block-is-not-a-description-test
+  (testing "a section opening in a replayed code block does not hide the description after the block"
+    (let [v1 (table 5 "ORDERS" "v1")
+          v2 (table 5 "ORDERS" "v2")]
+      (is (= (viewing v1)
+             (shorten (viewing v1) [v1 (str (code-block "sql" "<table id=\"5\", name=\"ORDERS\">") "\n" v2)]))))))
 
 (defn- rendered-section
   "The model or metric section that the viewing context renders for `item` for the current user."
