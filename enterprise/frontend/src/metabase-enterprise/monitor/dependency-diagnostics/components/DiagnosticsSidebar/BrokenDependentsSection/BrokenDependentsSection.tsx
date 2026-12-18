@@ -80,7 +80,7 @@ export function BrokenDependentsSection({
     <Stack role="region" aria-label={getDependentErrorNodesLabel()}>
       <Group justify="space-between" wrap="nowrap">
         <Group gap="sm" wrap="nowrap">
-          <Badge color="negative" size="sm">
+          <Badge color="negative" size="lg">
             {count}
           </Badge>
           <Title order={5}>

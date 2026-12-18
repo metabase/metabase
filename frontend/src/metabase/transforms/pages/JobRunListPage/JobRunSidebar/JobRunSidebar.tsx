@@ -89,7 +89,7 @@ export const JobRunSidebar = memo(function JobRunSidebar({
             <JobRunInfoSection run={run} />
             <Stack gap="lg">
               <Group gap="sm" wrap="nowrap">
-                <Badge color="brand" size="sm" variant="filled">
+                <Badge color="brand" size="lg" variant="filled">
                   {transformRuns.length}
                 </Badge>
                 <Title order={5}>{t`Transforms`}</Title>
