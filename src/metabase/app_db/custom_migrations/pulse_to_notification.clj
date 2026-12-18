@@ -195,16 +195,21 @@
   (triggers/key (format "metabase.task.send-pulse.trigger.%d.%s" pulse-id (str/replace cron " " "_"))))
 
 (defn- decode-details
-  "The decoded `details` of a pulse channel, which is encrypted at rest when there is a key. An empty map when it
-  cannot be read."
+  "`{:details m}`, the decoded `details` of a pulse channel, which is encrypted at rest when there is a key; nil or
+  blank details are an empty map. When they cannot be read, `{:details {} :unreadable? true}`."
   [pulse-id pc]
-  (try
-    (let [details (some-> (:details pc) encryption/maybe-decrypt-accepting-plaintext json/decode)]
-      (if (map? details) details {}))
-    (catch Throwable e
-      (log/warnf "Pulse %d: cannot read the details of its channel %d, treating them as empty: %s"
-                 pulse-id (:id pc) (ex-message e))
-      {})))
+  (let [raw (:details pc)]
+    (if (or (nil? raw) (and (string? raw) (str/blank? raw)))
+      {:details {}}
+      (try
+        (let [details (-> raw encryption/maybe-decrypt-accepting-plaintext json/decode)]
+          (cond
+            (map? details) {:details details}
+            (nil? details) {:details {}}
+            :else          {:details {} :unreadable? true}))
+        (catch Throwable e
+          (log/warnf "Pulse %d: cannot read the details of its channel %d: %s" pulse-id (:id pc) (.getName (class e)))
+          {:details {} :unreadable? true})))))
 
 (defn- clean-subject
   "The subject as the handler details schema accepts it: trimmed, line breaks as spaces, at most 255 characters.
@@ -232,12 +237,17 @@
   (or (not (coll? x))
       (and (sequential? x) (not-any? coll? x))))
 
-(defn- parameter-entry?
-  "Whether the pulse parameter entry `p` can migrate: it has an id, and its value is a parameter value."
+(defn- parameter-id?
+  "Whether the pulse parameter entry `p` has an id."
   [p]
   (and (map? p)
        (let [id (get p "id")]
-         (and (string? id) (not (str/blank? id))))
+         (and (string? id) (not (str/blank? id))))))
+
+(defn- parameter-entry?
+  "Whether the pulse parameter entry `p` can migrate: it has an id, and its value is a parameter value."
+  [p]
+  (and (parameter-id? p)
        (parameter-value? (get p "value"))))
 
 (defn- parameter-key?
@@ -252,25 +262,42 @@
     false))
 
 (defn- clean-parameters
-  "The pulse parameters as a JSON string for a notification: the entries that can migrate, with only the keys a
-  notification keeps. Logs what it drops."
+  "`{:parameters json :off-reasons [..]}`: the entries that can migrate, with only the keys a notification keeps, and
+  the drops that could make it send more, which turn it off. Logs the other drops."
   [pulse-id parameters]
-  (let [decoded (try (some-> parameters json/decode)
-                     (catch Throwable _ ::unreadable))]
-    (if-not (sequential? decoded)
-      (do (log/warnf "Pulse %d: its parameters are not a list, so none are migrated" pulse-id)
-          "[]")
+  (let [decoded (if (or (nil? parameters) (and (string? parameters) (str/blank? parameters)))
+                  nil
+                  (try (json/decode parameters)
+                       (catch Throwable _ ::unreadable)))]
+    (cond
+      (or (nil? decoded) (and (map? decoded) (empty? decoded)))
+      {:parameters "[]"}
+
+      (not (sequential? decoded))
+      {:parameters "[]" :off-reasons ["its parameters cannot be read as a list"]}
+
+      :else
       (let [entries      (filterv parameter-entry? decoded)
             kept         (mapv #(into {} (filter (fn [[k v]] (parameter-key? k v))) %) entries)
-            dropped      (remove parameter-entry? decoded)
+            id-less      (remove parameter-id? decoded)
+            bad-values   (filterv #(and (parameter-id? %) (not (parameter-entry? %))) decoded)
+            bad-defaults (filterv #(and (nil? (get % "value"))
+                                        (contains? % "default")
+                                        (not (parameter-key? "default" (get % "default"))))
+                                  entries)
             dropped-keys (into (sorted-set) (mapcat #(remove (set (keys %2)) (keys %1)) entries kept))]
-        (when (or (seq dropped) (seq dropped-keys))
-          (log/warnf (str "Pulse %d: dropped %d parameter(s) %s, without an id or with a value that is not a scalar or a "
-                          "list of scalars, and the parameter keys %s, which a notification does not keep or whose "
-                          "values it refuses")
-                     pulse-id (count dropped) (pr-str (mapv #(when (map? %) (get % "id")) dropped))
-                     (pr-str (vec dropped-keys))))
-        (json/encode kept)))))
+        (when (or (seq id-less) (seq dropped-keys))
+          (log/warnf (str "Pulse %d: dropped %d parameter(s) without an id, and the parameter keys %s, which a "
+                          "notification does not keep or whose values it refuses")
+                     pulse-id (count id-less) (pr-str (vec dropped-keys))))
+        {:parameters  (json/encode kept)
+         :off-reasons (cond-> []
+                        (seq bad-values)
+                        (conj (format "the values of its filters %s cannot be converted"
+                                      (pr-str (mapv #(get % "id") bad-values))))
+                        (seq bad-defaults)
+                        (conj (format "the defaults of its filters %s, which have no value, cannot be converted"
+                                      (pr-str (mapv #(get % "id") bad-defaults)))))}))))
 
 (defn- recipient-details
   [m]
@@ -279,9 +306,8 @@
 (defn- channel->handler
   "The handler of the pulse channel `pc`, with its recipients, or nil, with a log, when it cannot be migrated. The
   handler of an archived pulse is active, as archiving turned its channels off."
-  [pulse pc user-ids]
+  [pulse pc details user-ids]
   (let [pulse-id (:id pulse)
-        details  (decode-details pulse-id pc)
         base     {:active     (if (:archived pulse) true (boolean (:enabled pc)))
                   :created_at (:created_at pc)
                   :updated_at (:updated_at pc)
@@ -317,28 +343,35 @@
                  pulse-id (pr-str (:channel_type pc)) (:id pc)))))
 
 (defn- pulse-groups
-  "The schedule groups of a pulse: a vector of `{:cron .. :channels [[pc handler] ..]}`, one for each distinct cron
-  of its channels that can be migrated, as the SendPulse triggers were."
+  "`{:groups [..] :unreadable [..] :dropped [..]}`: the schedule groups of a pulse, `{:cron .. :channels [[pc handler]
+  ..]}`, one for each distinct cron of its channels that can be migrated, as the SendPulse triggers were; the ids of
+  its channels whose details cannot be read, and of those among them dropped for it."
   [pulse pcs pc-id->user-ids]
-  (let [pulse-id (:id pulse)]
-    (into []
-          (keep (fn [[cron pcs+handlers]]
-                  (if cron
-                    {:cron cron :channels pcs+handlers}
-                    (log/infof "Pulse %d: skipped its channels %s, their schedules %s have no cron form"
-                               pulse-id (pr-str (mapv (comp :id first) pcs+handlers))
-                               (pr-str (mapv #(select-keys (first %) [:schedule_type :schedule_hour :schedule_day
-                                                                      :schedule_frame])
-                                             pcs+handlers))))))
-          (group-by (comp subscription-cron first)
-                    (keep (fn [pc]
-                            (when-let [handler (channel->handler pulse pc (get pc-id->user-ids (:id pc)))]
-                              [pc handler]))
-                          pcs)))))
+  (let [pulse-id (:id pulse)
+        channels (mapv (fn [pc]
+                         (let [{:keys [details unreadable?]} (decode-details pulse-id pc)]
+                           {:pc          pc
+                            :unreadable? unreadable?
+                            :handler     (channel->handler pulse pc details (get pc-id->user-ids (:id pc)))}))
+                       pcs)
+        groups   (into []
+                       (keep (fn [[cron pcs+handlers]]
+                               (if cron
+                                 {:cron cron :channels pcs+handlers}
+                                 (log/infof "Pulse %d: skipped its channels %s, their schedules %s have no cron form"
+                                            pulse-id (pr-str (mapv (comp :id first) pcs+handlers))
+                                            (pr-str (mapv #(select-keys (first %) [:schedule_type :schedule_hour
+                                                                                   :schedule_day :schedule_frame])
+                                                          pcs+handlers))))))
+                       (group-by (comp subscription-cron first)
+                                 (keep (fn [{:keys [pc handler]}] (when handler [pc handler])) channels)))]
+    {:groups     groups
+     :unreadable (into [] (comp (filter :unreadable?) (map (comp :id :pc))) channels)
+     :dropped    (into [] (comp (filter :unreadable?) (remove :handler) (map (comp :id :pc))) channels)}))
 
 (defn- insert-group!
-  "Insert the notification of one schedule `group` of `pulse` and what it holds."
-  [pulse parameters dashcards {:keys [cron channels]}]
+  "Insert the notification of one schedule `group` of `pulse` and what it holds, inactive unless `active?`."
+  [pulse active? parameters dashcards {:keys [cron channels]}]
   (let [worktree-id (:worktree_id pulse)
         timestamps  {:created_at (:created_at pulse) :updated_at (:updated_at pulse)}
         payload-id  (t2/insert-returning-pk! :notification_dashboard
@@ -357,7 +390,7 @@
                                              (assoc timestamps
                                                     :payload_type "notification/dashboard"
                                                     :payload_id   payload-id
-                                                    :active       (not (:archived pulse))
+                                                    :active       active?
                                                     :creator_id   (:creator_id pulse)
                                                     :worktree_id  worktree-id))]
     (t2/insert! :notification_subscription {:notification_id id
@@ -412,26 +445,33 @@
 
 (defn- migrate-pulse!
   "Migrate `pulse`, in one transaction, and return `{:outcome ..., :trigger-keys [..]}`. The outcome is `:migrated`,
-  `:already-migrated`, a keyword for why it is `:skipped`, or `:failed`. The trigger keys are those of the SendPulse
-  triggers of the schedule groups the pulse has as notifications."
+  `:turned-off` (migrated inactive, as it could send more than before), `:already-migrated`, a keyword for why it is
+  `:skipped`, or `:failed`. The trigger keys are those of the SendPulse triggers of the schedule groups the pulse has
+  as notifications."
   [pulse {:keys [pcs pc-id->user-ids pulse-cards dashboard-ids card-ids dashcard-ids migrated-pulse-ids]}]
-  (let [pulse-id (:id pulse)]
+  (let [pulse-id (:id pulse)
+        dash-id  (:dashboard_id pulse)]
     (cond
-      (nil? (:dashboard_id pulse))
+      (nil? dash-id)
       (do (log/infof "Pulse %d: skipped, it has no dashboard" pulse-id)
           {:outcome :no-dashboard})
 
-      (not (contains? dashboard-ids (:dashboard_id pulse)))
-      (do (log/infof "Pulse %d: skipped, its dashboard %d does not exist" pulse-id (:dashboard_id pulse))
+      (not (contains? dashboard-ids dash-id))
+      (do (log/infof "Pulse %d: skipped, its dashboard %d does not exist" pulse-id dash-id)
           {:outcome :missing-dashboard})
 
       :else
-      (let [already? (contains? migrated-pulse-ids pulse-id)
-            groups   (pulse-groups pulse pcs pc-id->user-ids)
-            keys*    (mapv #(dashboard-trigger-key pulse-id (:cron %)) groups)]
+      (let [already?                            (contains? migrated-pulse-ids pulse-id)
+            {:keys [groups unreadable dropped]} (pulse-groups pulse pcs pc-id->user-ids)
+            keys*                               (mapv #(dashboard-trigger-key pulse-id (:cron %)) groups)]
         (cond
           already?
           {:outcome :already-migrated :trigger-keys keys*}
+
+          (and (empty? groups) (seq dropped))
+          (do (log/errorf "Pulse %d (dashboard %d): not migrated, the details of its channels %s cannot be read, and they have no other recipient"
+                          pulse-id dash-id (pr-str dropped))
+              {:outcome :failed})
 
           (empty? groups)
           (do (log/infof "Pulse %d: skipped, it has no channel that can be migrated" pulse-id)
@@ -439,12 +479,22 @@
 
           :else
           (try
-            (let [parameters (clean-parameters pulse-id (:parameters pulse))
-                  dashcards  (dashcard-rows pulse-id pulse-cards card-ids dashcard-ids)]
+            (let [{:keys [parameters off-reasons]} (clean-parameters pulse-id (:parameters pulse))
+                  off-reasons (cond-> (vec off-reasons)
+                                (seq unreadable)
+                                (conj (format "the details of its channels %s cannot be read" (pr-str unreadable)))
+                                (seq dropped)
+                                (conj (format "its channels %s, left with no recipient, were dropped" (pr-str dropped))))
+                  dashcards   (dashcard-rows pulse-id pulse-cards card-ids dashcard-ids)
+                  active?     (and (not (:archived pulse)) (empty? off-reasons))]
               (t2/with-transaction [_conn]
                 (doseq [group groups]
-                  (insert-group! pulse parameters dashcards group)))
-              {:outcome :migrated :trigger-keys keys*})
+                  (insert-group! pulse active? parameters dashcards group)))
+              (if (seq off-reasons)
+                (do (log/errorf "Pulse %d (dashboard %d): migrated turned off, because %s"
+                                pulse-id dash-id (str/join "; " off-reasons))
+                    {:outcome :turned-off :trigger-keys keys*})
+                {:outcome :migrated :trigger-keys keys*}))
             (catch Throwable e
               (when (connection-failure? e)
                 (throw e))
