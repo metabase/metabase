@@ -99,6 +99,8 @@ describe("issue 34414", () => {
   });
 
   it("populate field values after re-adding filter on model field (metabase#34414)", () => {
+    H.mockFullAppEmbedding();
+
     H.createQuestion(PRODUCTS_MODEL_DETAILS).then((response) => {
       const modelId = response.body.id;
 
@@ -321,6 +323,7 @@ describe(
   { tags: "@mongo" },
   () => {
     beforeEach(() => {
+      H.mockFullAppEmbedding();
       H.restore("mongo-5");
       cy.signInAsAdmin();
 

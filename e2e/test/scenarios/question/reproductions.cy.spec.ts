@@ -25,6 +25,7 @@ describe("issue 39487", () => {
     "calendar has constant size when using single date picker filter (metabase#39487)",
     { viewportHeight: 1000 },
     () => {
+      H.mockFullAppEmbedding();
       createTimeSeriesQuestionWithFilter([">", CREATED_AT_FIELD, "2015-01-01"]); // 5 day rows
 
       cy.log("timeseries filter button");
@@ -72,6 +73,7 @@ describe("issue 39487", () => {
     "calendar has constant size when using date range picker filter, and text inputs are in sync with the calendar inputs (metabase#39487, metabase#64602)",
     { viewportHeight: 1000 },
     () => {
+      H.mockFullAppEmbedding();
       createTimeSeriesQuestionWithFilter([
         "between",
         CREATED_AT_FIELD,
@@ -144,6 +146,8 @@ describe("issue 39487", () => {
   );
 
   it("date picker is scrollable when overflows (metabase#39487)", () => {
+    H.mockFullAppEmbedding();
+
     createTimeSeriesQuestionWithFilter([
       ">",
       CREATED_AT_FIELD,
@@ -583,6 +587,8 @@ describe("issue 74500", () => {
   });
 
   it("keeps the side it opened on while its content grows", () => {
+    H.mockFullAppEmbedding();
+
     const filterTrigger = () =>
       H.getNotebookStep("filter").findByText("Total is greater than 20");
 

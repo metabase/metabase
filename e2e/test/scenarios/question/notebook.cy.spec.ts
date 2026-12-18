@@ -295,6 +295,8 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
   });
 
   it("should be able to drag-n-drop query clauses", () => {
+    H.mockFullAppEmbedding();
+
     type MoveElementOpts = {
       name: string;
       horizontal?: number;
@@ -457,6 +459,8 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
   });
 
   it("should not shrink the remove clause button (metabase#50128)", () => {
+    H.mockFullAppEmbedding();
+
     const CUSTOM_COLUMN_LONG_NAME = "very-very-very-long-name";
 
     // The issue is reproducible on all viewports, but the smaller the viewport is,
