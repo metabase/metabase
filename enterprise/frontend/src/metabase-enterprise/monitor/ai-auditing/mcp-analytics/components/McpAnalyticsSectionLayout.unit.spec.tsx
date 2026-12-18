@@ -50,6 +50,7 @@ const TOOL_NAME_FIELD_ID = MCP_TOOL_CALLS_TABLE_ID * 100 + 2;
 const STATUS_FIELD_ID = MCP_TOOL_CALLS_TABLE_ID * 100 + 3;
 const ERROR_TYPE_FIELD_ID = MCP_TOOL_CALLS_TABLE_ID * 100 + 10;
 const ERROR_MESSAGE_FIELD_ID = MCP_TOOL_CALLS_TABLE_ID * 100 + 11;
+const ERROR_CATEGORY_FIELD_ID = MCP_TOOL_CALLS_TABLE_ID * 100 + 12;
 
 const BASE_TYPE = {
   text: "type/Text",
@@ -102,6 +103,7 @@ const auditDatabase: Database = createMockDatabase({
       ["text", "ip_address", null],
       ["text", "error_type", "type/Category"],
       ["text", "error_message", null],
+      ["text", "error_category", "type/Category"],
     ]),
     buildTable(GROUP_MEMBERS_TABLE_ID, "v_group_members", [
       ["integer", "user_id", "type/Description"],
@@ -369,7 +371,7 @@ describe("McpAnalyticsSectionLayout", () => {
     });
     expect(await screen.findByText("Calls by tool")).toBeInTheDocument();
     // The errors section renders because the (mocked) error count is > 0.
-    expect(await screen.findByText("Errors by type")).toBeInTheDocument();
+    expect(await screen.findByText("Errors by category")).toBeInTheDocument();
   });
 
   it("navigates to the /events route and renders the row-level table", async () => {
@@ -570,6 +572,9 @@ describe("McpAnalyticsSectionLayout", () => {
     const ERROR_TOOL = "e2e_error_tool";
     // The view maps JSON-RPC error_code -32602 to this error_type.
     const ERROR_TYPE = "Invalid params";
+    // The view returns error_category as stored; the table shows its label.
+    const ERROR_CATEGORY = "invalid_arguments";
+    const ERROR_CATEGORY_LABEL = "Invalid arguments";
     const ERROR_MESSAGE = "missing required argument: query";
 
     const FIELD_NAME_BY_ID = new Map(
@@ -587,6 +592,7 @@ describe("McpAnalyticsSectionLayout", () => {
         status: "error",
         duration_ms: 7,
         error_type: ERROR_TYPE,
+        error_category: ERROR_CATEGORY,
         error_message: ERROR_MESSAGE,
       },
       {
@@ -597,6 +603,7 @@ describe("McpAnalyticsSectionLayout", () => {
         status: "success",
         duration_ms: 42,
         error_type: null,
+        error_category: null,
         error_message: null,
       },
     ];
@@ -669,7 +676,7 @@ describe("McpAnalyticsSectionLayout", () => {
       expect(
         await screen.findByRole("heading", { name: "Errors" }),
       ).toBeInTheDocument();
-      expect(screen.getByText("Errors by type")).toBeInTheDocument();
+      expect(screen.getByText("Errors by category")).toBeInTheDocument();
     });
 
     it("hides the Errors section on the Usage tab when no call failed", async () => {
@@ -681,7 +688,7 @@ describe("McpAnalyticsSectionLayout", () => {
       expect(
         screen.queryByRole("heading", { name: "Errors" }),
       ).not.toBeInTheDocument();
-      expect(screen.queryByText("Errors by type")).not.toBeInTheDocument();
+      expect(screen.queryByText("Errors by category")).not.toBeInTheDocument();
     });
 
     const setupEventsPage = async (hasPii: boolean) => {
@@ -717,14 +724,24 @@ describe("McpAnalyticsSectionLayout", () => {
       return { table, errorRow, successRow, requestedFieldIds };
     };
 
-    it("lists failed tool calls with their error type, without the error message when PII retention is off", async () => {
+    it("lists failed tool calls with their error category and type, without the error message when PII retention is off", async () => {
       const { table, errorRow, successRow, requestedFieldIds } =
         await setupEventsPage(false);
 
       expect(within(errorRow).getByText(ERROR_TYPE)).toBeInTheDocument();
       expect(
+        within(errorRow).getByText(ERROR_CATEGORY_LABEL),
+      ).toBeInTheDocument();
+      expect(
+        within(errorRow).queryByText(ERROR_CATEGORY),
+      ).not.toBeInTheDocument();
+      expect(
         within(successRow).queryByText(ERROR_TYPE),
       ).not.toBeInTheDocument();
+      expect(
+        within(successRow).queryByText(ERROR_CATEGORY_LABEL),
+      ).not.toBeInTheDocument();
+      expect(requestedFieldIds).toContain(ERROR_CATEGORY_FIELD_ID);
       expect(requestedFieldIds).toContain(TOOL_NAME_FIELD_ID);
       expect(requestedFieldIds).toContain(ERROR_TYPE_FIELD_ID);
       expect(requestedFieldIds).not.toContain(ERROR_MESSAGE_FIELD_ID);
