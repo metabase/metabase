@@ -329,6 +329,31 @@
                                                                {"create_sql_query" nil} [])
                          "When writing raw SQL")))))
 
+(deftest ^:parallel percentage-rule-reaches-every-query-surface-test
+  (testing "the unscaled-percentage rule renders whenever Metabot can build a query, notebook or SQL"
+    (let [rule   "never multiplied by 100"
+          render (fn [perms tools]
+                   (binding [scope/*current-user-metabot-permissions* perms]
+                     (prompts/build-system-message-content {:prompt-template "internal.selmer"} {} tools [])))]
+      (testing "SQL only: no notebook tool, so no MBQL shape rules"
+        (let [content (render {:permission/metabot-sql-generation :yes
+                               :permission/metabot-nlq            :no
+                               :permission/metabot-other-tools    :yes}
+                              {"create_sql_query" nil})]
+          (is (not (str/includes? content "# MBQL shape rules")))
+          (is (str/includes? content rule))
+          (is (str/includes? content "cast counts to a decimal type"))))
+      (testing "notebook only: the rule without the SQL cast advice"
+        (let [content (render {:permission/metabot-sql-generation :no
+                               :permission/metabot-nlq            :yes
+                               :permission/metabot-other-tools    :yes}
+                              {"construct_notebook_query" nil})]
+          (is (str/includes? content rule))
+          (is (not (str/includes? content "cast counts to a decimal type")))))
+      (testing "both: the rule renders once"
+        (let [content (render scope/all-yes-permissions {"construct_notebook_query" nil, "create_sql_query" nil})]
+          (is (= 1 (count (re-seq (re-pattern rule) content)))))))))
+
 (deftest ^:parallel dashboard-write-guidance-follows-the-tool-test
   (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
     (let [render (fn [template tools]
