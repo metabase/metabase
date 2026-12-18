@@ -182,6 +182,7 @@ import {
   NewSegmentSidebar,
   useSidePanel,
 } from "./CreateSidebars";
+import CreateS from "./CreateSidebars.module.css";
 import { DefinitionEditor, ReadOnlyFormula } from "./DefinitionEditor";
 import { EntitySidebar, MeasureSidebar, SidebarSection } from "./EntitySidebar";
 import { HeadlineValue } from "./HeadlineValue";
@@ -1290,16 +1291,15 @@ function MetricEditorPage({
               </Box>
             )}
           </Card>
-          <CreateBesideChart
+          <BesideChartColumn
             height={chartHeightsOf(isSections, isMappingBelow).card}
             sidePanel={sidePanel}
             draft={draft}
             onChange={setDraft}
             onCreateSegment={onCreateSegment}
-          />
-          {sidebarBeside && (
-            <Stack flex="0 0 360px" mah={680} style={{ overflow: "auto" }}>
-              {sidebarBeside(
+            about={
+              sidebarBeside &&
+              sidebarBeside(
                 sourceTablesOf(draft, resolver, nameOf),
                 <FormulaDefinition
                   key="definition"
@@ -1307,9 +1307,9 @@ function MetricEditorPage({
                   nameOf={nameOf}
                   segments={segments}
                 />,
-              )}
-            </Stack>
-          )}
+              )
+            }
+          />
         </Flex>
       )}
       {isSections ? null : sidebarCards}
@@ -1373,19 +1373,49 @@ type CreatePanelContentProps = {
   onCreateSegment: (segment: Segment) => void;
 };
 
-/** V8 beside chart: New measure / segment in About's place, not in the side panel. */
-function CreateBesideChart({
+/**
+ * Right of the chart: About's panel, or in V8 beside chart, New measure /
+ * segment in its place and wider.
+ */
+function BesideChartColumn({
   height,
+  about,
   ...props
-}: CreatePanelContentProps & { height: number | string }) {
+}: CreatePanelContentProps & {
+  height: number | string;
+  /** About's panel, when it's shown. */
+  about: ReactNode;
+}) {
   const isCreateBesideChart = useIsCreateBesideChart();
   const kind = props.sidePanel.panel?.kind;
-  const isCreating = kind === "measure" || kind === "segment";
-  return isCreateBesideChart && isCreating ? (
-    <Box flex="0 0 360px" miw={0} h={height}>
-      <CreatePanelContent {...props} />
+  const isCreating =
+    isCreateBesideChart && (kind === "measure" || kind === "segment");
+  if (!isCreating && !about) {
+    return null;
+  }
+  return (
+    // One column for both, so its width can animate between them.
+    <Box
+      className={cx(CreateS.besideChartColumn, {
+        [CreateS.wide]: isCreating,
+      })}
+    >
+      {isCreating ? (
+        <Box key="create" className={CreateS.fadeIn} h={height}>
+          <CreatePanelContent {...props} />
+        </Box>
+      ) : (
+        <Stack
+          key="about"
+          className={CreateS.fadeIn}
+          mah={680}
+          style={{ overflow: "auto" }}
+        >
+          {about}
+        </Stack>
+      )}
     </Box>
-  ) : null;
+  );
 }
 
 /** V8: New measure or New segment, while one is asked for. */

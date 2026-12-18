@@ -8,3 +8,32 @@
   border-radius: var(--mantine-radius-xxs);
   overflow: hidden;
 }
+
+/* Right of the chart: About's width, wider while New measure / segment is there. */
+.besideChartColumn {
+  flex: 0 0 360px;
+  min-width: 0;
+  transition: flex-basis 200ms ease-out;
+
+  &.wide {
+    flex-basis: 480px;
+  }
+}
+
+.fadeIn {
+  animation: fade-in 200ms ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .besideChartColumn,
+  .fadeIn {
+    transition: none;
+    animation: none;
+  }
+}
