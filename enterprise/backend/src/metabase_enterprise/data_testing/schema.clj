@@ -857,8 +857,8 @@
    :passed :failed :refused :error :forbidden :missing])
 
 (mr/def ::test-suite-run.error
-  "Why a member did not pass or fail: the `:error_code` of a refusal, as the test's own run endpoint gives it, and a
-  message."
+  "Why a suite member, or a test of an ad hoc run, did not pass or fail: a message, and the `:error_code` of a
+  refusal."
   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
    [:error_code {:optional true} :string]
    [:message    [:maybe :string]]])
@@ -909,6 +909,51 @@
    [:suite_id ms/PositiveInt]
    [:status   [:enum :passed :failed :timeout]]
    [:members  [:sequential ::test-suite-run.member]]])
+
+(mr/def ::adhoc-run.selection
+  "Which tests of an archive an ad hoc run runs: `:all`, or those with the entity ids given, at least one."
+  [:or [:= :all] [:sequential {:min 1} ms/NonBlankString]])
+
+(mr/def ::adhoc-run.status
+  "The outcome of one test of an ad hoc run. `:passed`, `:failed`: the run happened. `:refused`: the run was refused,
+  before or after it started, for a reason that has an `:error_code`, or for missing permission; or the test is of a
+  type that ad hoc runs do not run. `:missing`: neither the archive nor the instance has the subject the test names,
+  or the archive has no test with an entity id the run was asked for. `:error`: importing the subject, or the run,
+  failed for any other reason."
+  [:enum :passed :failed :refused :missing :error])
+
+(mr/def ::adhoc-run.test-result
+  "The outcome of one test file of an ad hoc run: the test, its file in the archive, the subject it ran against and
+  whether that came from the archive or the instance, its status, and the run's result or why there is none."
+  [:map {:closed true}
+   [:test_type ::test-type]
+   [:entity_id :string]
+   [:name      :string]
+   [:file      :string]
+   [:subject   [:map {:closed true}
+                [:entity_id :string]
+                [:from      [:maybe [:enum :archive :instance]]]]]
+   [:status    ::adhoc-run.status]
+   [:result    {:optional true} ::run-result]
+   [:error     {:optional true} ::test-suite-run.error]])
+
+(mr/def ::adhoc-run.unknown-test
+  "The outcome of an entity id an ad hoc run was asked to run and the archive has no test with: missing."
+  [:map {:closed true}
+   [:entity_id :string]
+   [:status    [:= :missing]]
+   [:error     ::test-suite-run.error]])
+
+(mr/def ::adhoc-run.result
+  "The outcome of one test an ad hoc run was asked for: a test file of the archive, or an entity id it lacks."
+  [:or ::adhoc-run.test-result ::adhoc-run.unknown-test])
+
+(mr/def ::adhoc-run
+  "The outcome of an ad hoc run: `:passed` iff every test passed, and each test's result: the test files sorted by
+  file, then the entity ids the archive lacks."
+  [:map {:closed true}
+   [:status  [:enum :passed :failed]]
+   [:results [:sequential ::adhoc-run.result]]])
 
 (mr/def ::test-suite-runs.response
   "A page of the runs of a suite, each with the user who started it."

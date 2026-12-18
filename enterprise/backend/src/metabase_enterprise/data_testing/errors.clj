@@ -6,7 +6,8 @@
   happen, or could not be completed. A failing expectation is not an error — it is a result, and
   it rides back on the expectation that produced it."
   (:require
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -62,6 +63,7 @@
 
    ;; 501 — not built yet
    ::unsupported-format         501  ; The expectation is of a type the schema knows and no `build` method handles.
+   ::unsupported-test-type      501  ; An ad hoc run of a test of a type that ad hoc runs do not run.
    ::now-on-native-sql          501}); The test sets `now` on SQL written by hand; pinning the clock there is not built.
 
 (def all
@@ -96,6 +98,16 @@
    error-type :- :keyword]
   ;; From the keyword's name, so the two cannot drift; the keyword's namespace is a source location, not vocabulary.
   (str prefix "." (name error-type)))
+
+(mu/defn refusal-error :- [:maybe [:map {:closed true}
+                                   [:error_code :string]
+                                   [:message    [:maybe :string]]]]
+  "The `:error_code` and message of `e` when it is a typed refusal, under the endpoint family of `test-type`, else nil."
+  [test-type :- :keyword
+   e         :- (ms/InstanceOfClass Throwable)]
+  (when-let [error-type (:error-type (ex-data e))]
+    {:error_code (code (str (name test-type) "-test") error-type)
+     :message    (ex-message e)}))
 
 (mu/defn status-code :- :int
   "The HTTP status for `error-type`, or 500 for an untyped or unknown one."

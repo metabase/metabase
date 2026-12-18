@@ -5,7 +5,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.serialization.api :as api.serialization]
+   [metabase-enterprise.serialization.archive :as archive]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.search.core :as search]
@@ -232,6 +232,26 @@
     (is (=? {:status "failed", :results [{:file collection-path}]}
             (ts/post-archive 200 "lint" {collection-path (collection-file {:name 1})})))))
 
+(deftest duplicate-entity-test
+  (testing "two files that hold the same entity are an error that names both, where an import used to read one"
+    (let [files {collection-path              (collection-file {})
+                 "collections/main/copy.yaml" (collection-file {})}
+          both  "collections/main/copy.yaml, collections/main/first.yaml"]
+      (mt/with-premium-features #{:serialization}
+        (testing "lint"
+          (is (=? {:status  "failed"
+                   :results [{:rule_id "read-error" :file collection-path :message (re-pattern (str ".*" both))}]}
+                  (ts/post-archive 200 "lint" files))))
+        (testing "normalize"
+          (is (str/includes? (ts/post-archive 422 "normalize" files) both))))
+      (do-in-empty-app-db
+       (testing "import"
+         (is (str/includes? (import-log 500 "" files) "collections/main/first.yaml"))
+         (is (not (t2/exists? :model/Collection :entity_id first-id))))
+       (testing "import with `continue_on_error`, which reads the first file by path and logs the error, naming both"
+         (is (str/includes? (import-log 200 "?continue_on_error=true" files) both))
+         (is (t2/exists? :model/Collection :entity_id first-id)))))))
+
 (deftest normalize-errors-test
   (mt/with-premium-features #{:serialization}
     (testing "files that do not read or do not match their schema"
@@ -263,14 +283,22 @@
           (ts/post-bytes :crowberto 422 endpoint (.getBytes "text" "UTF-8")))
         (testing "an archive without a directory of an export"
           (ts/post-archive 400 endpoint {"other/first.yaml" (collection-file {})}))
+        (testing "an archive with two directories of an export, which names both"
+          (let [body (ts/post-bytes :crowberto 400 endpoint
+                                    (u.compress/tgz-bytes
+                                     (update-vals {(str "one/" collection-path) (collection-file {})
+                                                   (str "two/" collection-path) (collection-file {})}
+                                                  #(.getBytes ^String % "UTF-8"))))]
+            ;; An import answers with its log.
+            (is (str/includes? (if (string? body) body (slurp (io/input-stream body))) "one, two"))))
         (testing "an archive over the limits"
-          (with-redefs [api.serialization/unpack-limits {:max-entries 0}]
+          (with-redefs [archive/unpack-limits {:max-entries 0}]
             (ts/post-archive 422 endpoint {collection-path (collection-file {})})))))))
 
 (deftest temporary-files-test
   (testing "the endpoints delete the files they unpack"
     (do-in-empty-app-db
-     (let [files #(set (.list (io/file api.serialization/parent-dir)))
+     (let [files #(set (.list (io/file archive/parent-dir)))
            known (files)
            valid {collection-path (collection-file {})}]
        (import-log 200 "?reindex=false" valid)
