@@ -1,12 +1,17 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupHttpActionsEndpoints } from "__support__/server-mocks";
-import { screen, within } from "__support__/ui";
+import {
+  getRouteRequestBodies,
+  setupHttpActionsEndpoints,
+  setupTestActionEndpoint,
+} from "__support__/server-mocks";
+import { screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
-import type { HttpAction } from "metabase-types/api";
+import type { HttpAction, HttpActionResponse } from "metabase-types/api";
 import {
   MOCK_HTTP_SERVICE_ENTITY_ID,
+  createMockActionTestResult,
   createMockHttpAction,
   createMockHttpService,
 } from "metabase-types/api/mocks";
@@ -64,6 +69,14 @@ function getRegion(name: string) {
   return screen.getByRole("region", { name });
 }
 
+async function sendTest() {
+  await userEvent.type(
+    await screen.findByRole("textbox", { name: /Deal/ }),
+    "5",
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+}
+
 describe("HttpActionPage", () => {
   afterEach(() => {
     reinitialize();
@@ -93,6 +106,88 @@ describe("HttpActionPage", () => {
       expect(
         within(description).getByText("Asks the CRM for a discount on a deal"),
       ).toBeInTheDocument();
+    });
+
+    it("shows the saved definition as values, and a JSON body in a read-only code editor", async () => {
+      setup();
+
+      const request = await screen.findByRole("region", { name: "Request" });
+      expect(within(request).getByText("POST")).toBeInTheDocument();
+      expect(
+        within(request).getByText("/deals/{{params.deal_id}}"),
+      ).toBeInTheDocument();
+      expect(within(getRegion("Body")).getByText("JSON")).toBeInTheDocument();
+      const jsonBody = await screen.findByLabelText("JSON body");
+      expect(jsonBody).toHaveTextContent('"source": "metabase"');
+      expect(screen.getAllByRole("textbox")).toEqual([jsonBody]);
+      expect(jsonBody).toBeDisabled();
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: "Parameters" }));
+      const dealId = await screen.findByRole("region", { name: "Deal Id" });
+      expect(within(dealId).getByText("Required")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
+      expect(
+        await screen.findByRole("region", { name: "Result" }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows the query parameters, headers, form body, timeout and result fields it sets", async () => {
+      setup({
+        action: createMockHttpAction({
+          ...REQUEST_DISCOUNT,
+          http_action: {
+            ...REQUEST_DISCOUNT.http_action,
+            parameters: [
+              ...(REQUEST_DISCOUNT.http_action.parameters ?? []),
+              { slug: "source", type: "string" },
+              { slug: "note", type: "string" },
+            ],
+            request: {
+              ...REQUEST_DISCOUNT.http_action.request,
+              query: { source: "{{params.source}}" },
+              body: { type: "form", content: { note: "{{params.note}}" } },
+              timeout_ms: 5000,
+            },
+            response: {
+              result: {
+                ok: { path: "ok", type: "boolean" },
+                request_id: { path: "data.id", type: "string" },
+              },
+            },
+          },
+        }),
+      });
+
+      const query = await screen.findByRole("region", {
+        name: "Query parameters",
+      });
+      expect(within(query).getByText("source")).toBeInTheDocument();
+      expect(within(query).getByText("{{params.source}}")).toBeInTheDocument();
+      const headers = getRegion("Headers");
+      expect(within(headers).getByText("X-Source")).toBeInTheDocument();
+      expect(within(headers).getByText("metabase")).toBeInTheDocument();
+      expect(
+        within(headers).queryByText("No headers of its own"),
+      ).not.toBeInTheDocument();
+      const body = getRegion("Body");
+      expect(within(body).getByText("Form")).toBeInTheDocument();
+      expect(within(body).getByText("note")).toBeInTheDocument();
+      expect(within(body).getByText("{{params.note}}")).toBeInTheDocument();
+      const timeout = getRegion("Timeout");
+      expect(within(timeout).getByText("5s")).toBeInTheDocument();
+      expect(
+        within(timeout).queryByText("From the service"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
+      const result = await screen.findByRole("region", { name: "Result" });
+      expect(within(result).getByText("request_id")).toBeInTheDocument();
+      expect(within(result).getByText("data.id")).toBeInTheDocument();
+      expect(within(result).getByText("String")).toBeInTheDocument();
+      // a path that is the field's name isn't shown again
+      expect(within(result).getAllByText("ok")).toHaveLength(1);
     });
 
     it("says what the action doesn't set, with the service's timeout", async () => {
@@ -209,6 +304,139 @@ describe("HttpActionPage", () => {
       expect(
         within(request).queryByText("From the service"),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("parameters", () => {
+    it("shows every parameter as a card of its fields, and links the request on the Definition tab", async () => {
+      const { router } = setup({
+        initialRoute: "/data-studio/actions/1/parameters",
+      });
+
+      const dealId = await screen.findByRole("region", { name: "Deal Id" });
+      for (const text of [
+        "{{params.deal_id}}",
+        "Integer",
+        "No description",
+        "Required",
+        "No default",
+        "No minimum",
+        "No maximum",
+      ]) {
+        expect(within(dealId).getByText(text)).toBeInTheDocument();
+      }
+      expect(within(dealId).queryByText("Not used")).not.toBeInTheDocument();
+      const legacy = getRegion("Legacy");
+      expect(within(legacy).getByText("Not used")).toBeInTheDocument();
+      expect(within(legacy).getByText("Optional")).toBeInTheDocument();
+      expect(
+        within(legacy).getByText("Maximum length: 65536"),
+      ).toBeInTheDocument();
+      expect(within(legacy).getByText("Default")).toBeInTheDocument();
+
+      await userEvent.click(
+        within(getRegion("Parameters")).getByRole("link", {
+          name: "the request",
+        }),
+      );
+      expect(
+        await screen.findByRole("region", { name: "Request" }),
+      ).toBeInTheDocument();
+      expect(router?.location.pathname).toBe("/data-studio/actions/1");
+    });
+
+    it("shows an enum's values and the defaults and visibility set", async () => {
+      setup({
+        initialRoute: "/data-studio/actions/1/parameters",
+        action: createMockHttpAction({
+          ...REQUEST_DISCOUNT,
+          http_action: {
+            ...REQUEST_DISCOUNT.http_action,
+            parameters: [
+              {
+                slug: "stage",
+                type: "enum",
+                values: ["open", "won"],
+                default: "open",
+                hidden: true,
+                description: "The deal's stage",
+              },
+            ],
+          },
+        }),
+      });
+
+      const stage = await screen.findByRole("region", { name: "Stage" });
+      for (const text of [
+        "Enum",
+        "The deal's stage",
+        "Hidden",
+        "Values: open, won",
+        "Default: open",
+      ]) {
+        expect(within(stage).getByText(text)).toBeInTheDocument();
+      }
+    });
+  });
+
+  describe("response", () => {
+    it.each([
+      {
+        response: { error_message: "errors[0].message" },
+        region: "Error message",
+        text: "errors[0].message",
+      },
+      {
+        response: { success_status: [200, 201] },
+        region: "Success statuses",
+        text: "200, 201",
+      },
+      {
+        response: {
+          result: {
+            stage: { type: "enum", path: "deal.stage", values: ["open"] },
+          },
+        },
+        region: "Result",
+        text: "Enum: open",
+      },
+    ] satisfies {
+      response: HttpActionResponse;
+      region: string;
+      text: string;
+    }[])(
+      "shows the service's $region while the action has none of its own, as from the service",
+      async ({ response, region, text }) => {
+        setup({
+          initialRoute: "/data-studio/actions/1/response",
+          action: createMockHttpAction({
+            ...REQUEST_DISCOUNT,
+            http_action: { ...REQUEST_DISCOUNT.http_action, response: {} },
+          }),
+          services: [createMockHttpService({ ...CRM_SERVICE, response })],
+        });
+
+        const element = await screen.findByRole("region", { name: region });
+        expect(within(element).getByText(text)).toBeInTheDocument();
+        expect(
+          within(element).getByText("From the service"),
+        ).toBeInTheDocument();
+      },
+    );
+  });
+
+  describe("test", () => {
+    it("runs the saved action from the Test tab", async () => {
+      setupTestActionEndpoint(createMockActionTestResult());
+      setup({ initialRoute: "/data-studio/actions/1/test" });
+
+      await sendTest();
+
+      await waitFor(() =>
+        expect(getRouteRequestBodies("action-test")).toEqual([
+          { action_id: REQUEST_DISCOUNT.id, parameters: { deal_id: 5 } },
+        ]),
+      );
     });
   });
 

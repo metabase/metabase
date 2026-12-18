@@ -2,6 +2,8 @@ import { match } from "ts-pattern";
 import _ from "underscore";
 
 import type {
+  HttpActionDefinition,
+  HttpActionParameter,
   HttpActionRequest,
   HttpService,
   IconName,
@@ -9,6 +11,10 @@ import type {
 import { isObject } from "metabase-types/guards";
 
 export const DEFAULT_TIMEOUT_MS = 10000;
+
+// the widths of inputs that hold a short value, the same on every page that has one
+export const SHORT_INPUT_WIDTH = "24rem";
+export const NUMBER_INPUT_WIDTH = "12rem";
 
 export function toIndentedJson(value: unknown): string {
   return JSON.stringify(value, null, 2);
@@ -112,4 +118,39 @@ function getJsonStrings(content: unknown): string[] {
   return isObject(content)
     ? Object.values(content).flatMap(getJsonStrings)
     : [];
+}
+
+export type ParameterItem = {
+  parameter: HttpActionParameter;
+  /** Whether a `{{params.x}}` placeholder uses the parameter. */
+  isUsed: boolean;
+};
+
+/** The parameters of `definition`, each marked with whether a placeholder uses it. */
+export function getParameterItems({
+  parameters = [],
+  request,
+}: HttpActionDefinition): ParameterItem[] {
+  const usedSlugs = scanPlaceholders(getRequestTemplates(request)).params;
+  return parameters.map((parameter) => ({
+    parameter,
+    isUsed: usedSlugs.includes(parameter.slug),
+  }));
+}
+
+export type HttpParameterType = HttpActionParameter["type"];
+
+export type HttpParameterValue = string | number | boolean;
+
+/** Whether `value` is a value of a parameter of `type`. NaN, a number input's text that isn't a number yet, isn't one. */
+export function isValueOfType(
+  value: unknown,
+  type: HttpParameterType,
+): boolean {
+  return match(type)
+    .with("string", "date", "datetime", "enum", () => typeof value === "string")
+    .with("integer", () => Number.isInteger(value))
+    .with("number", () => Number.isFinite(value))
+    .with("boolean", () => typeof value === "boolean")
+    .exhaustive();
 }
