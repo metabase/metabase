@@ -18,6 +18,7 @@
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.send :as notification.send]
    [metabase.notification.settings :as notification.settings]
+   [metabase.notification.task.send :as notification.task.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.task-history.core :as task-history]
    [metabase.task-history.models.task-run :as task-run]
@@ -1444,3 +1445,42 @@
               (testing "control: the cases cover both answers"
                 (is (= #{true false}
                        (set (map #(boolean (#'notification.send/deliverable-handler? %)) (:handlers hydrated)))))))))))))
+
+(deftest send-skips-handler-whose-channel-is-of-another-type-test
+  (testing "a handler stored with a channel of another type sends nothing, and the other handlers still send (GDGT-3743)"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/Channel {http-id :id} {:type    :channel/http
+                                                   :details {:url         "https://metabase.com/testhttp"
+                                                             :auth-method "none"}}]
+        (doseq [[payload-type with-notification] [[:dashboard notification.tu/do-with-dashboard-notification]
+                                                  [:card      notification.tu/do-with-card-notification]]]
+          (testing (name payload-type)
+            (with-notification
+              {:subscriptions [notification.tu/default-cron-subscription]
+               :handlers      [(email-handler ["good@example.com"])
+                               (email-handler ["bad@example.com"])]}
+              (fn [n]
+                (let [bad-id (:id (second (:handlers n)))
+                      check  (fn [messages]
+                               (is (nil? (:channel/http messages)))
+                               (is (= #{"good@example.com"} (sent-email-recipients messages)))
+                               (is (=? {:status       :failed
+                                        :task_details {:ex-data {:failed-handlers [{:handler_id bad-id
+                                                                                    :channel_id http-id
+                                                                                    :error_type "notification/channel-type-mismatch"}]}}}
+                                       (latest-task-history-entry "notification-send" (:id n)))))]
+                  ;; bypasses the API, which refuses it, as a handler stored before that check can be
+                  (t2/update! :model/NotificationHandler :id bad-id {:channel_id http-id})
+                  (testing "the scheduled send"
+                    (let [messages (atom {})]
+                      (with-redefs [channel/send! (fn [channel message]
+                                                    (swap! messages update (:type channel) u/conjv message))]
+                        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                              (notification.tu/with-javascript-visualization-stub
+                                                (notification.tu/with-send-notification-sync
+                                                  (#'notification.task.send/send-notification*
+                                                   (-> n :subscriptions first :id)))))))
+                      (check @messages)))
+                  (testing "POST /api/notification/:id/send"
+                    (check (notification.tu/with-captured-channel-send!
+                             (mt/user-http-request :crowberto :post 502 (format "notification/%d/send" (:id n)))))))))))))))
