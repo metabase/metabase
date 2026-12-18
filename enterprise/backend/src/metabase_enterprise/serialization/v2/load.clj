@@ -63,7 +63,7 @@
                                        (load-settings! (into [] (keep second) (serdes.ingest/ingested ingestion settings))
                                                        continue-on-error))
                                  (catch Exception e
-                                   (when (some #(= :serialization/query-schema-error (:type (ex-data %)))
+                                   (when (some serialization/schema-error?
                                                (take-while some? (iterate ex-cause e)))
                                      (log/warn (str "Pass continue_on_error to skip the entities whose query this Metabase's query "
                                                     "schema rejects, or set MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION=true to skip "

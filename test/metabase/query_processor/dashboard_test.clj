@@ -207,10 +207,8 @@
                                                    :database_id   (mt/id)
                                                    :table_id      (mt/id :orders)
                                                    :dataset_query (count-of-orders-by-created-at-query)}]
-        ;; A metric created before v64. A raw UPDATE, because before-insert stamps the current `card_schema`.
-        (t2/query-one {:update (t2/table-name :model/Card)
-                       :set    {:card_schema 23}
-                       :where  [:= :id old-metric]})
+        ;; A metric created before v64.
+        (metrics.tu/make-old-metric! old-metric)
         (doseq [[description metric-id] {"a metric created in v64 or later" new-metric
                                          "a metric created before v64"      old-metric}]
           (testing description
@@ -226,7 +224,9 @@
                             :dataset_query
                             lib/breakouts))))
               (testing "reading it stores nothing"
-                (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+                (is (= {:curated_dimensions               nil
+                        :dimensions_for_downgrade         nil
+                        :dimension_mappings_for_downgrade nil}
                        (metrics.tu/stored-dimension-list metric-id)))))))))))
 
 (deftest dashboard-metric-uses-default-curated-dimension-test
@@ -286,16 +286,11 @@
                       :type               :metric
                       :database_id        (mt/id)
                       :dataset_query      (mt/native-query {:query "SELECT COUNT(*) AS count FROM ORDERS"})
-                      :dimensions         [{:id             dimension-id
-                                            :display-name   "Count"
-                                            :effective-type :type/Integer
-                                            :status         :status/active
-                                            :default        true}]
-                      :dimension_mappings [{:type         :table
-                                            :dimension-id dimension-id
-                                            :target       [:field {:base-type :type/Integer
-                                                                   :lib/uuid  (str (random-uuid))}
-                                                           "count"]}]}]
+                      :curated_dimensions [{:id           dimension-id
+                                            :name         "count"
+                                            :column       "COUNT"
+                                            :display-name "Count"
+                                            :default      true}]}]
         (let [original (t2/select-one :model/Card :id metric-id)
               card     (mt/as-admin
                          (qp.dashboard/card-with-default-metric-dimension original))]

@@ -138,7 +138,7 @@
                           :dataset_query (lib/native-query (lib-be/application-database-metadata-provider (:id db))
                                                            "SELECT 1 AS ID"))]
     (:id (first (actions.models/create-actions!
-                 [(lib/normalize ::actions.schema/action.for-insert
+                 [(lib/normalize ::actions.schema/action.create
                                  {:type          :query
                                   :name          "Refund"
                                   :model_id      (:id model)

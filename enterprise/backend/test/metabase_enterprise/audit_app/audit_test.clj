@@ -16,7 +16,6 @@
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.plugins.core :as plugins]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-processor :as qp]
    [metabase.sync.core :as sync.core]
    [metabase.sync.sync :as sync]
@@ -83,7 +82,7 @@
                  :human_readable_field_id (field-id "v_content" "name")}
                 (t2/select-one :model/Dimension :field_id (field-id "v_query_log" "card_qualified_id"))))))
     (testing "Cards in the audit collection have non-empty :result_metadata after installation"
-      (let [audit-cards             (t2/select (card-schema/selection [:name]) :database_id audit/audit-db-id)
+      (let [audit-cards             (t2/select [:model/Card :id :name :result_metadata] :database_id audit/audit-db-id)
             audit-cards-no-metadata (filter (comp empty? :result_metadata) audit-cards)]
         (is (seq audit-cards))
         (is (empty? audit-cards-no-metadata)

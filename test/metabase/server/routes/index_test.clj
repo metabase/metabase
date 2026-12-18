@@ -5,7 +5,8 @@
    [metabase.config.core :as config]
    [metabase.server.routes.index :as index]
    [metabase.test :as mt]
-   [metabase.util.i18n :as i18n]))
+   [metabase.util.i18n :as i18n]
+   [metabase.util.json :as json]))
 
 (deftest ^:parallel catalogue-locale-test
   (testing "a locale with a catalogue resolves to itself (#9938)"
@@ -60,6 +61,13 @@
     ;; but we can override with the user locale
     (binding [i18n/*user-locale* "fr"]
       (is (= "fr" (:language (#'index/template-parameters false {})))))))
+
+(deftest bootstrap-json-includes-admin-write-public-read-settings-test
+  (testing "the entrypoint's bootstrap settings include `:admin-write-public-read` settings, which the login page reads"
+    (mt/with-temporary-setting-values [google-auth-client-id "pretend-client-id.apps.googleusercontent.com"]
+      (let [bootstrap (json/decode+kw (:bootstrapJSON (#'index/template-parameters false {})))]
+        (is (true? (:enable-password-login bootstrap)))
+        (is (= "pretend-client-id.apps.googleusercontent.com" (:google-auth-client-id bootstrap)))))))
 
 (deftest base-href-keeps-the-case-of-the-site-path-test
   (testing "the document's assets, bundled fonts included, load relative to <base href> (#82893)"
