@@ -260,13 +260,14 @@ jobs:
                 });
                 if (data.artifacts.some((artifact) => !artifact.expired)) {
                   console.log(`${name} is available`);
+                  core.setOutput("available", "true");
                   return;
                 }
               } catch (error) {
                 console.log(`Looking up ${name} failed, retrying: ${error.message}`);
               }
               if (Date.now() >= deadline) {
-                core.setFailed(`${name} is not available yet; generating the snapshots in this job instead`);
+                core.notice(`${name} is not available yet. Generating the snapshots in this job instead.`);
                 return;
               }
               await sleep(10_000);
@@ -274,7 +275,7 @@ jobs:
 
       - name: Download database snapshots
         id: snapshots
-        if: ${{ steps.wait-snapshots.outcome == 'success' }}
+        if: ${{ steps.wait-snapshots.outputs.available == 'true' }}
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
