@@ -2,7 +2,11 @@ import type { Extension } from "@codemirror/state";
 import { EditorView, tooltips } from "@codemirror/view";
 import { useMemo } from "react";
 
-import { suggestions } from "metabase/querying/expressions";
+import {
+  type GetColumnValues,
+  type OpenExpressionList,
+  suggestions,
+} from "metabase/querying/expressions";
 import { isNotNull } from "metabase/utils/types";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
@@ -17,6 +21,10 @@ type Options = {
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
   database: Pick<Database, "features"> | undefined;
+  hasLinter?: boolean;
+  hasCodeAssistance?: boolean;
+  openExpressionList?: OpenExpressionList;
+  getColumnValues?: GetColumnValues;
   extensions?: Extension[];
 };
 
@@ -41,6 +49,10 @@ export function useExtensions(options: Options): Extension[] {
     availableColumns,
     availableMetrics,
     database,
+    hasLinter,
+    hasCodeAssistance,
+    openExpressionList,
+    getColumnValues,
     extensions: extra = [],
   } = options;
 
@@ -53,6 +65,7 @@ export function useExtensions(options: Options): Extension[] {
         availableColumns,
         availableMetrics,
         database,
+        hasLinter,
       }),
       expander(),
       suggestions({
@@ -62,6 +75,9 @@ export function useExtensions(options: Options): Extension[] {
         availableColumns,
         availableMetrics,
         database,
+        hasCodeAssistance,
+        openExpressionList,
+        getColumnValues,
       }),
       tooltips({
         position: "fixed",
@@ -78,6 +94,10 @@ export function useExtensions(options: Options): Extension[] {
     stageIndex,
     availableColumns,
     database,
+    hasLinter,
+    hasCodeAssistance,
+    openExpressionList,
+    getColumnValues,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     ...extra,
   ]);

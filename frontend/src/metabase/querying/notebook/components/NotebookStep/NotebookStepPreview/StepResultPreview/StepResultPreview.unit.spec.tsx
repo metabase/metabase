@@ -2,7 +2,7 @@ import { renderWithProviders, screen } from "__support__/ui";
 import { HEADER_HEIGHT, ROW_HEIGHT } from "metabase/data-grid/constants";
 import { createMockDataset } from "metabase-types/api/mocks";
 
-import { VisualizationPreview } from "./NotebookStepPreview";
+import { VisualizationPreview } from "./StepResultPreview";
 
 const PREVIEW_BORDERS_HEIGHT = 2;
 

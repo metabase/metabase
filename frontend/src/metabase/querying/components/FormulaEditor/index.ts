@@ -15,6 +15,7 @@ export type {
 export {
   editExpression,
   findExpression,
+  getDefaultFormulaName,
   getFormulaColumns,
   isDefaultFormulaName,
   renameAggregationDependents,

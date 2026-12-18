@@ -1,0 +1,1 @@
+export { FunctionDetail } from "./FunctionDetail";

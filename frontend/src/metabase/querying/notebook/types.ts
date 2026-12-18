@@ -73,6 +73,30 @@ export interface NotebookStepProps {
   reportTimezone: string;
   readOnly?: boolean;
   updateQuery: NotebookQueryUpdate;
+  draftPreview?: NotebookStepDraftPreview;
+}
+
+/**
+ * Shows a query that the working question doesn't have yet in the step's preview.
+ */
+export interface NotebookStepDraftPreview {
+  /** Opens the preview on `query`. The same query again keeps the loaded rows. */
+  show: (query: Lib.Query) => void;
+  /**
+   * Drops the draft query. The preview keeps the visibility that the user chose last, or
+   * the one it had before `show`, and an open preview loads the step's query again. Does
+   * nothing after `commit`.
+   */
+  discard: () => void;
+  /** Drops the draft query once the question has it, and keeps the preview open. */
+  commit: () => void;
+  /** Drops the draft query and closes the preview. */
+  close: () => void;
+  /**
+   * While `refresh` is set, the shown rows are out of date for the draft, and the
+   * preview's Refresh calls it instead of loading the step's query.
+   */
+  setDraftRefresh: (refresh: (() => void) | null) => void;
 }
 
 export interface NotebookStepHeaderProps {

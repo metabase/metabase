@@ -42,7 +42,7 @@ registerVisualizations();
 
 const DATABASE = createSampleDatabase({ auto_run_queries: true });
 
-const GENERATE_FORMULA_PATH = "path:/api/metabot/custom-expression/generate";
+const GENERATE_FORMULA_PATH = "path:/api/custom-expression/generate";
 
 const GROUPING = "Created At: Month";
 

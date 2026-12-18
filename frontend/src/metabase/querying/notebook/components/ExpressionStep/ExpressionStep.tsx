@@ -1,205 +1,181 @@
-import { type JSX, useMemo } from "react";
+import { type JSX, useMemo, useRef, useState } from "react";
+import { useMount } from "react-use";
+import { t } from "ttag";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
-import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import * as Lib from "metabase-lib";
-import { getUniqueExpressionName } from "metabase-lib/v1/queries/utils/expression";
 
+import type { NotebookStepProps } from "../../types";
 import {
-  ExpressionWidget,
-  useExpressionWidgetChunk,
-} from "../../../components/expressions/ExpressionWidget";
-import type { NotebookQueryUpdate, NotebookStepProps } from "../../types";
-import { ClauseStep } from "../ClauseStep";
+  ClauseStepDndContext,
+  ClauseStepDndItem,
+  type PillRename,
+  useFocusAfterClose,
+} from "../ClauseStep";
+import { NotebookCell } from "../NotebookCell";
+import {
+  useFormulaUpdate,
+  useNotebookEditor,
+  useStepEditor,
+} from "../NotebookEditorProvider";
+
+import { CustomColumnEditor } from "./CustomColumnEditor";
+import { ExpressionAddButton } from "./ExpressionAddButton";
+import { ExpressionPill } from "./ExpressionPill";
+import S from "./ExpressionStep.module.css";
+import { renameExpression } from "./rename-expression";
+import { useRemoveExpression } from "./use-remove-expression";
+
+type DraftCustomName = {
+  session: number;
+  name: string;
+};
 
 export const ExpressionStep = ({
   color,
   updateQuery,
   isLastOpened,
   reportTimezone,
-  readOnly,
+  readOnly = false,
   step,
+  draftPreview,
 }: NotebookStepProps): JSX.Element => {
   const { query, stageIndex } = step;
-  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
+  const { updateFormula, removeAfterRename } = useFormulaUpdate(
+    query,
+    stageIndex,
+    "expression",
+    updateQuery,
+  );
   const tc = useTranslateContent();
-
-  // A new custom column opens its popover as soon as the step appears. The
-  // widget is a separate chunk, so hold the popover shut until it arrives:
-  // `renderPopover` returning null disables it.
-  const isWidgetLoaded = useExpressionWidgetChunk();
+  const { isDirty, isDiscardPending } = useNotebookEditor();
+  const stepEditor = useStepEditor(step.id, draftPreview);
+  const { editor } = stepEditor;
+  const [draftName, setDraftName] = useState<string>();
+  const [draftCustomName, setDraftCustomName] =
+    useState<DraftCustomName | null>(null);
+  const addButtonRef = useFocusAfterClose<HTMLButtonElement>(
+    stepEditor.isDraftOpen,
+  );
+  const draftPillRef = useRef<HTMLDivElement>(null);
+  const customName =
+    editor !== null && draftCustomName?.session === editor.session
+      ? draftCustomName.name
+      : undefined;
 
   const expressions = useMemo(
     () => Lib.expressions(query, stageIndex),
     [query, stageIndex],
   );
 
-  const renderExpressionName = (expression: Lib.ExpressionClause) => {
-    return tc(Lib.displayInfo(query, stageIndex, expression).longDisplayName);
-  };
+  useMount(() => {
+    if (isLastOpened && !readOnly) {
+      stepEditor.openDraft();
+    }
+  });
 
-  const handleReorderExpression = (
+  const handleReorder = (
     sourceClause: Lib.ExpressionClause,
     targetClause: Lib.ExpressionClause,
   ) => {
-    const nextQuery = Lib.swapClauses(
-      query,
-      stageIndex,
-      sourceClause,
-      targetClause,
-    );
-    updateQuery(nextQuery);
+    updateQuery(Lib.swapClauses(query, stageIndex, sourceClause, targetClause));
   };
 
-  const handleRemoveExpression = (clause: Lib.ExpressionClause) => {
-    const nextQuery = Lib.removeClause(query, stageIndex, clause);
-    updateQuery(nextQuery);
-  };
-
-  return (
-    <ClauseStep
-      color={color}
-      items={expressions}
-      renderName={renderExpressionName}
-      readOnly={readOnly}
-      renderPopover={({ item, index: expressionIndex, onClose }) =>
-        !isWidgetLoaded ? null : (
-          <ExpressionPopover
-            query={query}
-            stageIndex={stageIndex}
-            expression={item}
-            expressionIndex={expressionIndex}
-            reportTimezone={reportTimezone}
-            updateQuery={updateQuery}
-            isCurrentQuery={isCurrentQuery}
-            onClose={onClose}
-            readOnly={readOnly}
-          />
-        )
-      }
-      isLastOpened={isLastOpened}
-      onReorder={handleReorderExpression}
-      onRemove={handleRemoveExpression}
-    />
-  );
-};
-
-type ExpressionPopoverProps = {
-  query: Lib.Query;
-  stageIndex: number;
-  expression: Lib.ExpressionClause | undefined;
-  expressionIndex: number | undefined;
-  reportTimezone: string;
-  updateQuery: NotebookQueryUpdate;
-  isCurrentQuery: () => boolean;
-  onClose: () => void;
-  readOnly?: boolean;
-};
-
-function ExpressionPopover({
-  query,
-  stageIndex,
-  expression,
-  expressionIndex,
-  reportTimezone,
-  updateQuery,
-  isCurrentQuery,
-  onClose,
-  readOnly,
-}: ExpressionPopoverProps) {
-  const expressionInfo = useMemo(
-    () =>
-      expression ? Lib.displayInfo(query, stageIndex, expression) : undefined,
-    [query, stageIndex, expression],
-  );
-
-  const availableColumns = useMemo(
-    () => Lib.expressionableColumns(query, stageIndex, expressionIndex),
-    [query, stageIndex, expressionIndex],
-  );
-
-  const handleChangeClause = async (
-    name: string,
-    clause: Lib.ExpressionClause,
-  ) => {
-    const uniqueName = getUniqueClauseName(query, stageIndex, expression, name);
-    const namedClause = Lib.withExpressionName(clause, uniqueName);
-    const isUpdate = expression != null;
-
-    if (isUpdate) {
-      const nextQuery = Lib.replaceClause(
-        query,
-        stageIndex,
-        expression,
-        namedClause,
-      );
-      if (uniqueName === expressionInfo?.displayName) {
-        updateQuery(nextQuery, { isInPlaceColumnChange: true });
-        return;
-      }
-
-      const renamedQuery =
-        await import("metabase/querying/components/FormulaEditor")
-          .then(({ renameDependentFormulas }) =>
-            renameDependentFormulas(
-              query,
-              nextQuery,
-              stageIndex,
-              expressionIndex !== undefined
-                ? { type: "expression", index: expressionIndex }
-                : undefined,
-            ),
-          )
-          .then((result) => result.query)
-          .catch((error) => {
-            console.error(error);
-            return nextQuery;
-          });
-      if (!isCurrentQuery()) {
-        return;
-      }
-      updateQuery(renamedQuery, { isInPlaceColumnChange: true });
-    } else {
-      const nextQuery = Lib.expression(
-        query,
-        stageIndex,
-        uniqueName,
-        namedClause,
-      );
-      updateQuery(nextQuery);
-    }
-  };
-
-  return (
-    <ExpressionWidget
-      query={query}
-      stageIndex={stageIndex}
-      expressionIndex={expressionIndex}
-      availableColumns={availableColumns}
-      name={expressionInfo?.displayName}
-      clause={expression}
-      withName
-      onChangeClause={handleChangeClause}
-      reportTimezone={reportTimezone}
-      onClose={onClose}
-      readOnly={readOnly}
-    />
-  );
-}
-
-const getUniqueClauseName = (
-  query: Lib.Query,
-  stageIndex: number,
-  clause: Lib.ExpressionClause | undefined,
-  name: string,
-) => {
-  // exclude the current clause so that it can be updated without renaming
-  const queryWithoutCurrentClause =
-    clause != null ? Lib.removeClause(query, stageIndex, clause) : query;
-  const uniqueName = getUniqueExpressionName(
-    queryWithoutCurrentClause,
+  const { removeExpression, confirmationModal } = useRemoveExpression({
     stageIndex,
+    stepEditor,
+    updateQuery,
+    onRemove: () => (addButtonRef.current ?? draftPillRef.current)?.focus(),
+  });
+
+  // cancels a delayed click, which would replace the action that an open prompt confirms
+  const canOpen = !readOnly && !isDiscardPending && confirmationModal === null;
+
+  const handleRemove = (index: number) =>
+    removeAfterRename((currentQuery) => removeExpression(currentQuery, index));
+
+  const getRename = (index: number, name: string): PillRename => ({
     name,
+    onStart: stepEditor.startRename,
+    onRename: (name) =>
+      updateFormula(
+        renameExpression(query, stageIndex, expressions[index], name),
+        index,
+      ),
+  });
+
+  const getDraftRename = (session: number): PillRename => ({
+    name: customName ?? draftName ?? "",
+    onStart: () => !isDiscardPending,
+    onRename: (name) => setDraftCustomName({ session, name }),
+  });
+
+  return (
+    <>
+      <NotebookCell color={color}>
+        <ClauseStepDndContext items={expressions} onReorder={handleReorder}>
+          {expressions.map((clause, index) => {
+            const { displayName, longDisplayName } = Lib.displayInfo(
+              query,
+              stageIndex,
+              clause,
+            );
+            return (
+              <ClauseStepDndItem
+                key={index}
+                className={S.item}
+                index={index}
+                readOnly={readOnly}
+                hasSortableAttributes={false}
+              >
+                <ExpressionPill
+                  name={tc(longDisplayName)}
+                  isSelected={stepEditor.isEdited(clause)}
+                  hasUnappliedChanges={stepEditor.isEdited(clause) && isDirty}
+                  readOnly={readOnly}
+                  rename={readOnly ? undefined : getRename(index, displayName)}
+                  onOpen={
+                    canOpen ? () => stepEditor.toggleClause(clause) : undefined
+                  }
+                  onRemove={readOnly ? undefined : () => handleRemove(index)}
+                />
+              </ClauseStepDndItem>
+            );
+          })}
+        </ClauseStepDndContext>
+        {editor?.target.type === "new" && (
+          <ExpressionPill
+            ref={draftPillRef}
+            name={customName ?? draftName ?? t`Untitled`}
+            isPlaceholder={customName === undefined && draftName === undefined}
+            isSelected
+            rename={getDraftRename(editor.session)}
+            onRemove={stepEditor.closeDraft}
+          />
+        )}
+        {!readOnly && !stepEditor.isDraftOpen && (
+          <ExpressionAddButton
+            ref={addButtonRef}
+            onClick={() => stepEditor.openDraft()}
+          />
+        )}
+      </NotebookCell>
+      {editor !== null && (
+        <CustomColumnEditor
+          key={editor.session}
+          query={query}
+          stageIndex={stageIndex}
+          target={editor.target}
+          customName={customName}
+          reportTimezone={reportTimezone}
+          draftPreview={draftPreview}
+          updateQuery={(nextQuery) =>
+            updateFormula(nextQuery, expressions.findIndex(stepEditor.isEdited))
+          }
+          onDraftNameChange={setDraftName}
+        />
+      )}
+      {confirmationModal}
+    </>
   );
-  return uniqueName;
 };

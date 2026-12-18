@@ -1,0 +1,154 @@
+import { isNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
+
+import type { ColumnPreviewSpec } from "./types";
+
+export const PREVIEW_CANDIDATE_ROW_LIMIT = 200;
+
+/**
+ * The query that previews the custom columns of a stage: it returns only the primary key, the
+ * input columns and the custom columns, for up to 200 rows. Null without custom columns.
+ * The primary key columns come first in `inputColumns`, in metadata order, when the source
+ * has a primary key.
+ *
+ * `query` must end at the stage's custom columns, as the step preview query does, so that
+ * earlier stages, joins and filters apply.
+ */
+export function getCustomColumnPreview(
+  query: Lib.Query,
+  stageIndex: number,
+): ColumnPreviewSpec | null {
+  const expressions = Lib.expressions(query, stageIndex);
+  if (expressions.length === 0) {
+    return null;
+  }
+
+  const readColumns = getColumnsReadByExpressions(
+    query,
+    stageIndex,
+    expressions,
+  );
+  const primaryKeyColumns = getPrimaryKeyColumns(query, stageIndex);
+  const inputColumns = [
+    ...primaryKeyColumns,
+    ...readColumns.filter(
+      (column) =>
+        Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
+        null,
+    ),
+  ];
+
+  const previewQuery = Lib.limit(
+    withInputFields(query, stageIndex, inputColumns),
+    stageIndex,
+    PREVIEW_CANDIDATE_ROW_LIMIT,
+  );
+  const calculatedColumns = Lib.returnedColumns(
+    previewQuery,
+    stageIndex,
+  ).filter(
+    (column) => Lib.displayInfo(previewQuery, stageIndex, column).isCalculated,
+  );
+
+  return {
+    type: "custom-column",
+    query: previewQuery,
+    stageIndex,
+    inputColumns,
+    calculatedColumns,
+  };
+}
+
+/**
+ * The columns that the custom columns read, in the order they first appear. A custom
+ * column that reads another one of the stage is covered by reading that one's inputs too,
+ * because all custom columns of the stage are visited.
+ */
+function getColumnsReadByExpressions(
+  query: Lib.Query,
+  stageIndex: number,
+  expressions: Lib.ExpressionClause[],
+) {
+  const columns: Lib.ColumnMetadata[] = [];
+  const visit = (part: Lib.ExpressionParts | Lib.ExpressionArg) => {
+    if (Lib.isColumnMetadata(part)) {
+      const isInput =
+        !Lib.displayInfo(query, stageIndex, part).isCalculated &&
+        Lib.findMatchingColumn(query, stageIndex, part, columns) === null;
+      if (isInput) {
+        columns.push(part);
+      }
+    } else if (Lib.isExpressionParts(part)) {
+      part.args.forEach(visit);
+    }
+  };
+  expressions.forEach((expression) =>
+    visit(Lib.expressionParts(query, stageIndex, expression)),
+  );
+  return columns;
+}
+
+/** All the primary key columns, because a key can span several columns. */
+export function getPrimaryKeyColumns(query: Lib.Query, stageIndex: number) {
+  return Lib.fieldableColumns(query, stageIndex).filter((column) =>
+    Lib.isPrimaryKey(column),
+  );
+}
+
+/**
+ * Projects only the input columns and the custom columns. Explicit joins list their own
+ * fields, so each join keeps only the inputs that come from it.
+ */
+export function withInputFields(
+  query: Lib.Query,
+  stageIndex: number,
+  inputColumns: Lib.ColumnMetadata[],
+) {
+  const joinedInputs: Lib.ColumnMetadata[] = [];
+  const stageInputs: Lib.ColumnMetadata[] = [];
+  inputColumns.forEach((column) => {
+    const { isFromJoin } = Lib.displayInfo(query, stageIndex, column);
+    (isFromJoin ? joinedInputs : stageInputs).push(column);
+  });
+
+  const queryWithJoinFields = Lib.joins(query, stageIndex).reduce(
+    (query, join) => {
+      const joinAlias = Lib.displayInfo(query, stageIndex, join).name;
+      const joinInputs = joinedInputs.filter(
+        (column) => getJoinAlias(query, stageIndex, column) === joinAlias,
+      );
+      return Lib.replaceClause(
+        query,
+        stageIndex,
+        join,
+        Lib.withJoinFields(join, joinInputs.length > 0 ? joinInputs : "none"),
+      );
+    },
+    query,
+  );
+
+  // an empty list removes the projection and returns every column, so the custom columns
+  // are listed too
+  const expressionColumns = Lib.visibleColumns(
+    queryWithJoinFields,
+    stageIndex,
+  ).filter(
+    (column) =>
+      Lib.displayInfo(queryWithJoinFields, stageIndex, column).isCalculated,
+  );
+  return Lib.withFields(queryWithJoinFields, stageIndex, [
+    ...stageInputs,
+    ...expressionColumns,
+  ]);
+}
+
+function getJoinAlias(
+  query: Lib.Query,
+  stageIndex: number,
+  column: Lib.ColumnMetadata,
+) {
+  const [, , options] = Lib.legacyRef(query, stageIndex, column);
+  return isNotNull(options) && "join-alias" in options
+    ? options["join-alias"]
+    : undefined;
+}

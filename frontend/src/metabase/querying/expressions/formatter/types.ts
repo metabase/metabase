@@ -16,3 +16,8 @@ export type FormatClauseOptions = {
   query: Lib.Query;
   stageIndex: number;
 } & FormatOptions;
+
+export type ExpressionPartsPrinter = (
+  root: ExpressionNode,
+  options: FormatOptions,
+) => string;

@@ -18,6 +18,7 @@ import type {
   NotebookStepType,
 } from "../../types";
 import { NotebookProvider } from "../Notebook/context";
+import { NotebookEditorProvider } from "../NotebookEditorProvider";
 
 import { NotebookStep } from "./NotebookStep";
 
@@ -39,14 +40,16 @@ function setup({ step = createMockNotebookStep() }: SetupOpts = {}) {
 
   renderWithProviders(
     <NotebookProvider>
-      <NotebookStep
-        step={step}
-        isLastStep={false}
-        isLastOpened={false}
-        reportTimezone="Europe/London"
-        openStep={openStep}
-        updateQuery={updateQuery}
-      />
+      <NotebookEditorProvider>
+        <NotebookStep
+          step={step}
+          isLastStep={false}
+          isLastOpened={false}
+          reportTimezone="Europe/London"
+          openStep={openStep}
+          updateQuery={updateQuery}
+        />
+      </NotebookEditorProvider>
     </NotebookProvider>,
   );
 
