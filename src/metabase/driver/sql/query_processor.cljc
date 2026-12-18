@@ -3,17 +3,18 @@
   (:refer-clojure :exclude [some mapv every? get-in select-keys empty? not-empty])
   (:require
    #?@(:clj
-       ([java-time.api :as t]
-        [metabase.driver.sql.query-processor.deprecated :as sql.qp.deprecated]
+       ([metabase.driver.sql.query-processor.deprecated :as sql.qp.deprecated]
         [metabase.lib.metadata.protocols :as lib.metadata.protocols]
         [metabase.query-processor.util.persisted-cache :as qp.persisted]
-        [metabase.util.date-2 :as u.date]
-        [toucan2.pipeline :as t2.pipeline]))
+        [toucan2.pipeline :as t2.pipeline])
+       :cljs
+       (["@js-joda/core" :refer [LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime]]))
    [clojure.math :as math]
    [clojure.string :as str]
    [honey.sql :as sql]
    [honey.sql.helpers :as sql.helpers]
    [honey.sql.protocols]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
@@ -27,6 +28,7 @@
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.util :as u]
+   [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -383,17 +385,16 @@
   (boolean (and database-type
                 (not (contains? #{"timestamp" "datetime"} (u/lower-case-en database-type))))))
 
-#?(:clj
-   (defmethod current-datetime-honeysql-form ::pinned-now
-     [driver]
-     (let [clock-form    ((get-method current-datetime-honeysql-form (driver/dispatch-on-initialized-driver driver))
-                          driver)
-           database-type (h2x/database-type clock-form)
-           now           (qp.timezone/now)]
-       (cond-> [:raw (inline-value driver (if (zoned-type? database-type)
-                                            (t/offset-date-time now)
-                                            (t/local-date-time now)))]
-         database-type (h2x/with-database-type-info database-type)))))
+(defmethod current-datetime-honeysql-form ::pinned-now
+  [driver]
+  (let [clock-form    ((get-method current-datetime-honeysql-form (driver/dispatch-on-initialized-driver driver))
+                       driver)
+        database-type (h2x/database-type clock-form)
+        now           (qp.timezone/now)]
+    (cond-> [:raw (inline-value driver (if (zoned-type? database-type)
+                                         (t/offset-date-time now)
+                                         (t/local-date-time now)))]
+      database-type (h2x/with-database-type-info database-type))))
 
 ;; TODO - rename this to `temporal-bucket` or something that better describes what it actually does
 (defmulti date
@@ -416,7 +417,8 @@
 (defmethod date [:sql :week-of-year]
   [driver _ expr]
   ;; Some DBs truncate when doing integer division, therefore force float arithmetic
-  (->honeysql driver [:ceil {} (compiled (h2x// (date driver :day-of-year (date driver :week expr)) 7.0))]))
+  (->honeysql driver [:ceil {} (compiled (h2x// (date driver :day-of-year (date driver :week expr))
+                                                (h2x/inline-float 7.0)))]))
 
 (defmethod date [:sql :month-of-year]    [_driver _ expr] (h2x/month expr))
 (defmethod date [:sql :quarter-of-year]  [_driver _ expr] (h2x/quarter expr))
@@ -478,7 +480,9 @@
                                              (days-till-start-of-first-full-week driver honeysql-expr))
         total-full-week-days               (h2x/- (date driver :day-of-year honeysql-expr)
                                                   days-till-start-of-first-full-week)
-        total-full-weeks                   (->honeysql driver [:ceil {} (compiled (h2x// total-full-week-days 7.0))])]
+        days-per-week                      (h2x/inline-float 7.0)
+        total-full-weeks                   (->honeysql driver [:ceil {} (compiled (h2x// total-full-week-days
+                                                                                         days-per-week))])]
     (->integer driver (h2x/+ 1 total-full-weeks))))
 
 ;; ISO8501 consider the first week of the year is the week that contains the 1st Thursday and week starts on Monday.
@@ -605,15 +609,15 @@
 
 (defmethod unix-timestamp->honeysql [:sql :milliseconds]
   [driver _ expr]
-  (unix-timestamp->honeysql driver :seconds (h2x// expr 1000.0)))
+  (unix-timestamp->honeysql driver :seconds (h2x// expr (h2x/inline-float 1000.0))))
 
 (defmethod unix-timestamp->honeysql [:sql :microseconds]
   [driver _ expr]
-  (unix-timestamp->honeysql driver :seconds (h2x// expr 1000000.0)))
+  (unix-timestamp->honeysql driver :seconds (h2x// expr (h2x/inline-float 1000000.0))))
 
 (defmethod unix-timestamp->honeysql [:sql :nanoseconds]
   [driver _ expr]
-  (unix-timestamp->honeysql driver :seconds (h2x// expr 1000000000.0)))
+  (unix-timestamp->honeysql driver :seconds (h2x// expr (h2x/inline-float 1000000000.0))))
 
 (defmulti cast-temporal-byte
   "Cast a byte field"
@@ -696,35 +700,29 @@
      [_driver n]
      (honey.sql.protocols/sqlize n)))
 
-#?(:clj
-   (defmethod inline-value [:sql LocalTime]
-     [_driver t]
-     (format "time '%s'" (u.date/format "HH:mm:ss.SSS" t))))
+(defmethod inline-value [:sql LocalTime]
+  [_driver t]
+  (lib.util/format "time '%s'" (u.date/format "HH:mm:ss.SSS" t)))
 
-#?(:clj
-   (defmethod inline-value [:sql OffsetTime]
-     [_driver t]
-     (format "time with time zone '%s'" (u.date/format "HH:mm:ss.SSS xxx" t))))
+(defmethod inline-value [:sql OffsetTime]
+  [_driver t]
+  (lib.util/format "time with time zone '%s'" (u.date/format "HH:mm:ss.SSS xxx" t)))
 
-#?(:clj
-   (defmethod inline-value [:sql LocalDate]
-     [_driver t]
-     (format "date '%s'" (u.date/format t))))
+(defmethod inline-value [:sql LocalDate]
+  [_driver t]
+  (lib.util/format "date '%s'" (u.date/format t)))
 
-#?(:clj
-   (defmethod inline-value [:sql LocalDateTime]
-     [_driver t]
-     (format "timestamp '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS" t))))
+(defmethod inline-value [:sql LocalDateTime]
+  [_driver t]
+  (lib.util/format "timestamp '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS" t)))
 
-#?(:clj
-   (defmethod inline-value [:sql OffsetDateTime]
-     [_driver t]
-     (format "timestamp with time zone '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS xxx" t))))
+(defmethod inline-value [:sql OffsetDateTime]
+  [_driver t]
+  (lib.util/format "timestamp with time zone '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS xxx" t)))
 
-#?(:clj
-   (defmethod inline-value [:sql ZonedDateTime]
-     [driver t]
-     (inline-value driver (t/offset-date-time t))))
+(defmethod inline-value [:sql ZonedDateTime]
+  [driver t]
+  (inline-value driver (t/offset-date-time t)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Low-Level ->honeysql impls                                           |
@@ -957,21 +955,44 @@
   [_driver identifier]
   identifier)
 
+(defn- binning-float
+  "`n`, a number of the `:binning` options that the JVM has as a double, because
+  [[metabase.query-processor.middleware.binning]] computes it with floating-point arithmetic. ClojureScript has one
+  type of number, so there the result is `n` marked as a float, which is written as the JVM writes the double: `20.0`,
+  and not `20`. On the JVM it is `n` itself."
+  [n]
+  #?(:clj  n
+     :cljs (h2x/inline-float n)))
+
 (defn apply-binning
   "Apply `:binning` options from a `:field` clause; return a new HoneySQL form that bins `honeysql-form`
-  appropriately."
-  [{{:keys [bin-width min-value _max-value]} :binning} honeysql-form]
+  appropriately. Throws when the options have no `:min-value` or no `:bin-width`."
+  [{{:keys [bin-width min-value _max-value], binning-strategy :strategy, :as binning} :binning} honeysql-form]
+  ;; without this check, a nil minimum fails in `zero?` on the JVM, with a NullPointerException, and ClojureScript
+  ;; writes a nil minimum or width into the SQL as nothing: `FLOOR((x - ) / )`
+  (when-not (and min-value bin-width)
+    (throw (ex-info (str "Cannot bin a column without the :min-value and the :bin-width of its bins. The query"
+                         " processor works them out for a binned column in a stage, and not for one in the"
+                         " :conditions or the :fields of a join.")
+                    {:binning binning})))
   ;;
   ;; Equation is | (value - min) |
   ;;             | ------------- | * bin-width + min-value
   ;;             |_  bin-width  _|
   ;;
-  (cond-> honeysql-form
-    (not (zero? min-value)) (h2x/- min-value)
-    true                    (h2x// bin-width)
-    true                    h2x/floor
-    true                    (h2x/* bin-width)
-    (not (zero? min-value)) (h2x/+ min-value)))
+  (let [zero-min-value? (zero? min-value)
+        min-value       (binning-float min-value)
+        ;; the width of the `:bin-width` strategy is not computed: the query gives it, or, for a coordinate with the
+        ;; `:default` strategy, a setting does. It stays as it is here, so a whole width that the JVM has as a
+        ;; double, such as 10.0, is written as 10 in ClojureScript
+        bin-width       (cond-> bin-width
+                          (not= binning-strategy :bin-width) binning-float)]
+    (cond-> honeysql-form
+      (not zero-min-value?) (h2x/- min-value)
+      true                  (h2x// bin-width)
+      true                  h2x/floor
+      true                  (h2x/* bin-width)
+      (not zero-min-value?) (h2x/+ min-value))))
 
 (mu/defn- field-source-table-aliases :- [:maybe [:sequential :metabase.lib.schema.common/non-blank-string]]
   "Get sequence of alias that should be used to qualify a `:field` clause when compiling (e.g. left-hand side of an

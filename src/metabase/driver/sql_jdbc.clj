@@ -12,6 +12,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.metadata :as sql-jdbc.metadata]
+   [metabase.driver.sql-jdbc.query-processor :as sql-jdbc.qp]
    [metabase.driver.sql-jdbc.quoting :refer [dot-qualified quote-columns quote-identifier
                                              quote-table with-quoting]]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
@@ -30,7 +31,8 @@
 
 (set! *warn-on-reflection* true)
 
-(comment sql-jdbc.actions/keep-me)
+(comment sql-jdbc.actions/keep-me
+         sql-jdbc.qp/keep-me)
 
 (driver/register! :sql-jdbc, :parent :sql, :abstract? true)
 
@@ -163,21 +165,7 @@
   [driver database table]
   (sql-jdbc.sync/describe-table-indexes driver database table))
 
-(defmethod sql.qp/cast-temporal-string [:sql-jdbc :Coercion/ISO8601->DateTime]
-  [_driver _semantic_type expr]
-  (h2x/->timestamp expr))
-
-(defmethod sql.qp/cast-temporal-string [:sql-jdbc :Coercion/ISO8601->Date]
-  [_driver _semantic_type expr]
-  (h2x/->date expr))
-
-(defmethod sql.qp/cast-temporal-string [:sql-jdbc :Coercion/ISO8601->Time]
-  [_driver _semantic_type expr]
-  (h2x/->time expr))
-
-(defmethod sql.qp/cast-temporal-string [:sql-jdbc :Coercion/YYYYMMDDHHMMSSString->Temporal]
-  [_driver _semantic_type expr]
-  (h2x/->timestamp expr))
+;;; The methods for [[metabase.driver.sql.query-processor]] are in [[metabase.driver.sql-jdbc.query-processor]].
 
 (defn- create-table!-sql
   [driver table-name column-definitions & {:keys [primary-key]}]

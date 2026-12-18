@@ -6,6 +6,7 @@
   There is no driver to ask what a database supports, so [[database-supports?]] reads [[features]]: one list for each
   driver, made once on the JVM with `metabase.driver.util/features`."
   (:require
+   [metabase.driver.built-in-features :as built-in-features]
    [metabase.lib.core :as lib]
    [metabase.util.malli :as mu]))
 
@@ -21,14 +22,14 @@
   (isa? hierarchy driver ::driver))
 
 (mu/defn register!
-  "Register `driver`, with `parent` or a list of parents, as on the JVM. `abstract?` is accepted and not recorded:
-  the tool compiles for an abstract driver such as `:sql` too."
+  "Register `driver`, with `parent` or a collection of parents, as on the JVM. `abstract?` is accepted and not
+  recorded: the tool compiles for an abstract driver such as `:sql` too."
   [driver :- :keyword
-   & {:keys [parent]} :- [:* [:or :keyword :boolean [:sequential :keyword]]]]
+   & {:keys [parent]} :- [:* [:or :keyword :boolean [:sequential :keyword] [:set :keyword]]]]
   (doseq [parent-driver (cond
-                          (nil? parent)        [::driver]
-                          (sequential? parent) parent
-                          :else                [parent])]
+                          (nil? parent)  [::driver]
+                          (coll? parent) parent
+                          :else          [parent])]
     (set! hierarchy (derive hierarchy driver parent-driver)))
   nil)
 
@@ -50,53 +51,10 @@
       (throw (ex-info (str "The driver " driver " is not part of this build.") {:driver driver})))
     driver))
 
-(def ^:private built-in-features
-  "The features of each driver that can be compiled for. On the JVM a driver decides what it supports, from its code
-  and from the database it is connected to. There is neither here. Each list is what
-  `(metabase.driver.util/features driver {:lib/type :metadata/database, :id 2147483647, :engine driver})` returned on
-  the JVM on 2026-12-16, for a database with no details and no version, without the `:test/` features that only the
-  test code of a driver declares."
-  {:sql #{:advanced-math-expressions
-          :basic-aggregations
-          :binning
-          :case-sensitivity-string-filter-options
-          :database-routing
-          :date-arithmetics
-          :dependencies/native
-          :distinct-where
-          :expression-aggregations
-          :expressions
-          :expressions/date
-          :expressions/datetime
-          :expressions/text
-          :expressions/today
-          :fingerprint
-          :full-join
-          :inner-join
-          :left-join
-          :metadata/key-constraints
-          :native-parameter-card-reference
-          :native-parameters
-          :native-temporal-units
-          :nested-queries
-          :parameterized-sql
-          :parameters/table-reference
-          :percentile-aggregations
-          :regex
-          :regex/lookaheads-and-lookbehinds
-          :right-join
-          :saved-question-sandboxing
-          :schemas
-          :standard-deviation-aggregations
-          :temporal-extract
-          :upload-with-auto-pk
-          :window-functions/cumulative
-          :window-functions/offset}})
-
 (mu/defn features :- [:set :keyword]
-  "The features that `driver` supports."
+  "The features that `driver` supports: the list that [[metabase.driver.built-in-features/features]] has for it."
   [driver :- :keyword]
-  (or (get built-in-features driver)
+  (or (get built-in-features/features driver)
       (throw (ex-info (str "This build has no list of features for the driver " driver ".") {:driver driver}))))
 
 (mu/defn database-supports? :- :boolean
@@ -117,6 +75,12 @@
    alias-name :- :string]
   ;; the same length as `metabase.driver.impl/default-alias-max-length-bytes`
   (lib/truncate-alias alias-name 60))
+
+(defmulti db-start-of-week
+  "Return the day that is considered to be the start of week by `driver`, as on the JVM: a keyword such as `:sunday`."
+  {:arglists '([driver])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
 
 (defmulti mbql->native
   "Compile `query`, a preprocessed MBQL 5 query, to a native query for `driver`, as on the JVM."

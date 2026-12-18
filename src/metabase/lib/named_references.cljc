@@ -33,7 +33,10 @@
     `:fingerprint`. Keys can be strings, in kebab-case or in snake_case, as in parsed JSON.
 
   - The `:fields` of a table are taken to be all of its columns. The table then needs no `SELECT *`, and a ref to a
-    column that is not listed, or with another `:base-type` than the listed one, is an error."
+    column that is not listed, or with another `:base-type` than the listed one, is an error.
+
+  The pre-pass also takes `::settings`: the settings of a Metabase instance that change what a query means, which are
+  the day that a week starts on and the report timezone. They are not part of the query or of the barebones metadata."
   (:refer-clojure :exclude [every? get-in mapv select-keys some])
   (:require
    #?@(:clj
@@ -787,7 +790,27 @@
    [:tables   [:sequential ::lib.schema.metadata/table]]
    [:columns  [:sequential ::lib.schema.metadata/column]]])
 
-(#?(:clj p/deftype+ :cljs deftype) ^:private ShimMetadataProvider [metadata]
+(mr/def ::settings
+  "The settings of the Metabase instance that a query with named references is compiled for, which the query does not
+  carry. Whoever calls the pre-pass gives them, and the shim metadata provider answers Lib and the query processor
+  with them:
+
+  - `:start-of-week`, the day that a week starts on. Without it Lib takes Sunday, which is what a Metabase with the
+    default settings has.
+
+  - `:report-timezone`, the ID of the timezone that results are reported in, such as `\"America/New_York\"`."
+  [:map
+   {:closed true}
+   [:start-of-week   {:optional true} [:enum :monday :tuesday :wednesday :thursday :friday :saturday :sunday]]
+   [:report-timezone {:optional true} [:maybe ::lib.schema.common/non-blank-string]]])
+
+(def ^:private default-settings
+  "The settings that Lib reads to bin a column with the `:default` strategy, with the values that a Metabase with the
+  default settings has. The shim metadata provider always answers with these."
+  {:breakout-bins-num  8
+   :breakout-bin-width 10.0})
+
+(#?(:clj p/deftype+ :cljs deftype) ^:private ShimMetadataProvider [metadata settings]
   lib.metadata.protocols/MetadataProvider
   (database [_this]
     (:database metadata))
@@ -798,31 +821,34 @@
             :metadata/table  (:tables metadata)
             :metadata/column (:columns metadata)
             nil)))
-  (setting [_this _setting-key]
-    nil)
+  (setting [_this setting-key]
+    (get settings setting-key))
 
   #?@(:clj
       (Object
        (equals [_this another]
                (and (instance? ShimMetadataProvider another)
-                    (= metadata (.metadata ^ShimMetadataProvider another))))
+                    (= metadata (.metadata ^ShimMetadataProvider another))
+                    (= settings (.settings ^ShimMetadataProvider another))))
        (hashCode [_this]
-                 (hash metadata))
+                 (hash [metadata settings]))
        pretty/PrettyPrintable
        (pretty [_this]
-               (list `->ShimMetadataProvider metadata)))
+               (list `->ShimMetadataProvider metadata settings)))
       :cljs
       (IEquiv
        (-equiv [_this another]
                (and (instance? ShimMetadataProvider another)
-                    (= metadata (.-metadata ^ShimMetadataProvider another))))
+                    (= metadata (.-metadata ^ShimMetadataProvider another))
+                    (= settings (.-settings ^ShimMetadataProvider another))))
        IHash
        (-hash [_this]
-              (hash metadata)))))
+              (hash [metadata settings])))))
 
 (mu/defn- shim-metadata-provider :- ::lib.schema.metadata/metadata-provider
-  [metadata :- ::shim-metadata]
-  (->ShimMetadataProvider metadata))
+  [metadata :- ::shim-metadata
+   settings :- [:maybe ::settings]]
+  (->ShimMetadataProvider metadata (merge default-settings settings)))
 
 (mu/defn named-references->query :- ::lib.schema/query
   "The pre-pass. Turn `named-query`, MBQL with named references, into a regular MBQL 5 query whose metadata provider
@@ -837,6 +863,9 @@
 
   `metadata` is optional barebones metadata, for what the query cannot carry; the docstring of this namespace has its
   shape. A table whose columns it lists gets those columns in the shim metadata, with everything it says about them.
+
+  `settings` are optional `::settings`: the start of the week and the report timezone of the Metabase instance that
+  the query is compiled for. The metadata provider of the result answers [[metabase.lib.metadata/setting]] with them.
 
   Throws an `ex-info` whose `:type` is one of:
 
@@ -857,6 +886,12 @@
   ([named-query :- ::undecoded-query
     database    :- ::lib.schema.metadata/database
     metadata    :- [:maybe ::undecoded-metadata]]
+   (named-references->query named-query database metadata nil))
+
+  ([named-query :- ::undecoded-query
+    database    :- ::lib.schema.metadata/database
+    metadata    :- [:maybe ::undecoded-metadata]
+    settings    :- [:maybe ::settings]]
    (let [named-query (decode named-query)
          metadata    (some-> metadata decode-metadata)
          table->id   (number-tables named-query)
@@ -872,7 +907,8 @@
             (shim-metadata-provider
              {:database database
               :tables   (shim-tables (:id database) table->id metadata)
-              :columns  columns})
+              :columns  columns}
+             settings)
             query)
        check-binning))))
 

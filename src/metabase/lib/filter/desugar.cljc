@@ -1,11 +1,10 @@
 (ns metabase.lib.filter.desugar
   (:refer-clojure :exclude [some mapv])
   (:require
-   #?@(:clj ([metabase.lib.filter.desugar.jvm :as lib.filter.desugar.jvm]
-             [metabase.util.i18n :as i18n])
-       :cljs ([metabase.util.log :as log]))
+   #?(:clj [metabase.util.i18n :as i18n])
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.filter :as lib.filter]
+   [metabase.lib.filter.desugar.host-and-domain :as lib.filter.desugar.host-and-domain]
    [metabase.lib.filter.simplify-compound :as lib.filter.simplify-compound]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -332,16 +331,10 @@
   to compile."
   [time-config :- ::lib.schema.common/time-config
    expression  :- ::clause]
-  ;; The `mbql.jvm-u/desugar-host-and-domain` is implemented only for jvm because regexes are not compatible with
-  ;; Safari.
-  (let [desugar-host-and-domain* #?(:clj  lib.filter.desugar.jvm/desugar-host-and-domain
-                                    :cljs (fn [x]
-                                            (log/warn "`desugar-host-and-domain` implemented only on JVM.")
-                                            x))]
-    (desugar-temporal-names time-config
-                            (-> expression
-                                desugar-divide-with-extra-args
-                                desugar-host-and-domain*))))
+  (desugar-temporal-names time-config
+                          (-> expression
+                              desugar-divide-with-extra-args
+                              lib.filter.desugar.host-and-domain/desugar-host-and-domain)))
 
 (mu/defn- maybe-desugar-expression :- ::clause
   [time-config :- ::lib.schema.common/time-config

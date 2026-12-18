@@ -62,14 +62,14 @@
     (is (= ["INTERVAL '-2.5 year'"]
            (sql/format-expr [::h2x/postgres-interval -2.5 :year])))
     (are [amount unit msg] (thrown-with-msg?
-                            AssertionError
+                            clojure.lang.ExceptionInfo
                             msg
                             (sql/format-expr [::h2x/postgres-interval amount unit]))
-      "2"  :day  #"\QAssert failed: (number? amount)\E"
-      :day 2     #"\QAssert failed: (number? amount)\E"
-      2    "day" #"\QAssert failed: (#{:day :hour :week :second :month :year :millisecond :minute} unit)\E"
-      2    2     #"\QAssert failed: (#{:day :hour :week :second :month :year :millisecond :minute} unit)\E"
-      2    :can  #"\QAssert failed: (#{:day :hour :week :second :month :year :millisecond :minute} unit)\E")))
+      "2"  :day  #"Invalid interval amount"
+      :day 2     #"Invalid interval amount"
+      2    "day" #"Invalid temporal unit: \"day\""
+      2    2     #"Invalid temporal unit: 2"
+      2    :can  #"Invalid temporal unit: :can")))
 
 (deftest ^:parallel format-test
   (testing "Basic format test not including a specific quoting option"

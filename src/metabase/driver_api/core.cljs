@@ -1,7 +1,7 @@
 (ns metabase.driver-api.core
   "A ClojureScript shim of the JVM namespace `metabase.driver-api.core`, for the `mbql-compile` tool
-  ([[metabase.query-processor.mbql-compile]]). It has only the vars that [[metabase.driver.sql.query-processor]] uses
-  to compile a query to SQL. The JVM never loads this file.
+  ([[metabase.query-processor.mbql-compile]]). It has only the vars that [[metabase.driver.sql.query-processor]] and
+  the SQL of the drivers use to compile a query to SQL. The JVM never loads this file.
 
   It has no macros: the macros of a ClojureScript namespace come from the Clojure namespace of the same name, and
   loading the JVM `driver-api` in the ClojureScript compiler would load most of Metabase. Code that both platforms
@@ -11,6 +11,7 @@
   `qp.error-type.invalid-query`: ClojureScript cannot define a var with such a name. Code that both platforms compile
   uses the keyword or the var that they stand for."
   (:require
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.query-processor.store :as qp.store]
@@ -23,6 +24,8 @@
 (shared.ns/import-fns
  [add
   add-alias-info]
+ [lib
+  json-field?]
  [lib.metadata
   database
   field

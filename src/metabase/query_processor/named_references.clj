@@ -2,7 +2,10 @@
   "Compile MBQL with named references on the JVM. [[metabase.lib.named-references]] describes the format."
   (:refer-clojure :exclude [compile])
   (:require
+   [medley.core :as m]
+   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.query-processor.compile :as qp.compile]
@@ -42,6 +45,8 @@
   The query goes through the regular preprocessing middleware and the regular compiler of the driver. Between the two,
   a stage that would need the list of columns of a table, when `metadata` does not have it, is made to select `*`.
 
+  The start of the week and the report timezone are those of the settings of this instance, as for any other query.
+
   The database of the query is not in the application database, so the middleware that would look it up there for
   database routing and impersonation is skipped. Other enterprise middleware still reads the application database,
   so one has to be set up, as for any other use of the query processor."
@@ -52,7 +57,10 @@
   ([driver      :- :keyword
     named-query :- :metabase.lib.named-references/undecoded-query
     metadata    :- [:maybe :metabase.lib.named-references/undecoded-metadata]]
-   (let [query (lib/named-references->query named-query (database driver) metadata)]
+   ;; the query processor reads these two settings itself. Lib reads the start of the week from the metadata provider
+   ;; of the query, which is a shim that knows only the settings that it is given
+   (let [settings (m/assoc-some {:start-of-week (lib-be/start-of-week)} :report-timezone (driver/report-timezone))
+         query    (lib/named-references->query named-query (database driver) metadata settings)]
      (binding [qp.i/*skip-middleware-because-app-db-access* true]
        (qp.setup/with-qp-setup [query query]
          (-> (qp.preprocess/preprocess query)

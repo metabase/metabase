@@ -2,11 +2,21 @@
   "MBQL with named references in, Postgres SQL out. The query is the only input: these tests need no test data, no
   synced metadata and no Postgres."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.driver :as driver]
    [metabase.query-processor.named-references :as qp.named-references]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.query-processor.timezone :as qp.timezone]
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util.json :as json])
+  (:import
+   (java.io File)
+   (java.time.temporal Temporal)))
+
+(set! *warn-on-reflection* true)
 
 ;;; the enterprise preprocessing middleware reads the application database, for example for workspace table remappings
 (use-fixtures :once (fixtures/initialize :db))
@@ -809,3 +819,113 @@
                               :fields       [(field :type/Integer "id")]
                               :joins        [(assoc-in products-join [:conditions 0 3]
                                                        (field :type/Integer "id" {:join-alias "pp"}))]}]})))))
+
+;;; not parallel: it changes settings of the instance
+(deftest instance-settings-test
+  (testing "the start of the week and the report timezone are those of the instance, for the query processor and for Lib"
+    (let [query (fn [base-type filter-clause]
+                  {:stages [{:source-table orders
+                             :aggregation  [[:count {}]]
+                             :filters      [(assoc filter-clause 2 (field base-type "created_at"))]}]})
+          ;; Lib rewrites `:during`, the query processor rewrites the comparison with a week, and both need the day
+          ;; that starts the week. 2024-03-13 is a Wednesday
+          during (query :type/DateTime [:during {} nil "2024-03-13" :week])
+          week   (query :type/DateTime [:= {} nil "2024-03-13"])
+          week   (assoc-in week [:stages 0 :filters 0 2 1 :temporal-unit] :week)
+          day    (query :type/DateTimeWithLocalTZ [:= {} nil "2024-07-04"])
+          params (fn [named-query]
+                   (mapv str (:params (compile-to-postgres named-query))))]
+      (doseq [[start-of-week expected] {:sunday ["2024-03-10T00:00" "2024-03-17T00:00"]
+                                        :monday ["2024-03-11T00:00" "2024-03-18T00:00"]
+                                        :friday ["2024-03-08T00:00" "2024-03-15T00:00"]}]
+        (testing start-of-week
+          (mt/with-temporary-setting-values [start-of-week start-of-week]
+            (is (= expected
+                   (params during)))
+            (is (= expected
+                   (params week))))))
+      (doseq [[report-timezone expected] {nil                ["2024-07-04T00:00Z" "2024-07-05T00:00Z"]
+                                          "America/New_York" ["2024-07-04T00:00-04:00" "2024-07-05T00:00-04:00"]}]
+        (testing (pr-str report-timezone)
+          (mt/with-temporary-setting-values [report-timezone report-timezone]
+            (is (= expected
+                   (params day)))))))))
+
+(defn- example-arguments
+  "What the file of example `file-name` in `arguments` says: the report timezone, the start of the week and the
+  pinned clock that the example is compiled with, under the names of the command-line arguments of the tool. An
+  example with no such file is compiled with the default settings."
+  [file-name]
+  (let [arguments-file (io/file "test_resources/mbql_compile/arguments" file-name)]
+    (when (.exists arguments-file)
+      (json/decode (slurp arguments-file)))))
+
+(defn- printed-example
+  "What the `mbql-compile` tool prints for example `file-name`, as the regular query processor compiles it: the SQL,
+  and the parameters, a date or a time as its text."
+  [file-name]
+  (let [directory              (io/file "test_resources/mbql_compile")
+        metadata-file          (io/file directory "metadata" file-name)
+        now                    (get (example-arguments file-name) "now")
+        compile-example        (fn []
+                                 (compile-to-postgres
+                                  (json/decode (slurp (io/file directory "examples" file-name)))
+                                  (when (.exists metadata-file)
+                                    (json/decode (slurp metadata-file)))))
+        {:keys [query params]} (if now
+                                 (qp.timezone/do-with-pinned-now (t/instant now) compile-example)
+                                 (compile-example))]
+    {"sql"    query
+     "params" (mapv (fn [param]
+                      (cond-> param
+                        (instance? Temporal param) str))
+                    params)}))
+
+(defn- expected-example
+  "What the file of example `file-name` in `expected/postgres` has."
+  [file-name]
+  (json/decode (slurp (io/file "test_resources/mbql_compile/expected/postgres" file-name))))
+
+(defn- file-names
+  "The names of the files in `subdirectory` of the directory of examples."
+  [subdirectory]
+  (into (sorted-set)
+        (map #(.getName ^File %))
+        (.listFiles (io/file "test_resources/mbql_compile" subdirectory))))
+
+(defn- well-formed-example-names []
+  (into (sorted-set)
+        (remove #(str/starts-with? % "invalid-"))
+        (file-names "examples")))
+
+(deftest ^:parallel examples-test
+  (testing (str "the example queries of the `mbql-compile` tool compile to the SQL in `expected/postgres`. The tool is"
+                " tested against the same files, in [[metabase.query-processor.mbql-compile-test]], so it prints what"
+                " the regular query processor gives. An example can have barebones metadata, in a file of its name in"
+                " `metadata`.")
+    (testing "every example that is well formed has its expected SQL"
+      (is (seq (well-formed-example-names)))
+      (is (= (well-formed-example-names)
+             (file-names "expected/postgres"))))
+    (testing "every file of arguments is for an example"
+      (is (seq (file-names "arguments")))
+      (is (every? (well-formed-example-names) (file-names "arguments"))))
+    (doseq [file-name (well-formed-example-names)
+            ;; [[examples-with-settings-test]] has the others
+            :when     (empty? (dissoc (example-arguments file-name) "now"))]
+      (testing file-name
+        (is (= (expected-example file-name)
+               (printed-example file-name)))))))
+
+;;; not parallel: it changes settings of the instance
+(deftest examples-with-settings-test
+  (testing (str "an example with a report timezone or a start of the week in its file in `arguments` compiles to its"
+                " expected SQL with those as the settings of the instance")
+    (doseq [file-name (well-formed-example-names)
+            :let      [{:strs [timezone start-of-week], :as arguments} (example-arguments file-name)]
+            :when     (seq (dissoc arguments "now"))]
+      (testing file-name
+        (mt/with-temporary-setting-values [report-timezone timezone
+                                           start-of-week   (keyword (or start-of-week "sunday"))]
+          (is (= (expected-example file-name)
+                 (printed-example file-name))))))))

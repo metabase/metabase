@@ -51,6 +51,36 @@
              denominator (.denominator ^clojure.lang.Ratio this)]
          (format* "(%d.0 / %d.0)" numerator denominator)))))
 
+#?(:cljs
+   (defn- double-text
+     "The text of the double `n` as `Double.toString` writes it on the JVM: with a decimal point, as `1000.0`, from
+  a thousandth up to ten million, and with an exponent, as `1.0E9`, below and above. JavaScript writes `1000` and
+  `1000000000`."
+     [n]
+     (cond
+       (not (js/Number.isFinite n))
+       (str n)
+
+       (zero? n)
+       (if (js/Object.is n -0.0) "-0.0" "0.0")
+
+       ;; this namespace has its own `abs`
+       (and (>= (js/Math.abs n) 1e-3) (< (js/Math.abs n) 1e7))
+       (let [s (str n)]
+         (cond-> s
+           (not (str/includes? s ".")) (str ".0")))
+
+       :else
+       ;; `Double.toString` writes at least two digits. Where the shortest text of the number has one, it writes the
+       ;; two digits that are closest to the number, and for the smallest doubles those are not that digit and a
+       ;; zero: `4.9E-324`, where the shortest text is `5e-324`
+       (let [shortest            (.toExponential n)
+             [mantissa exponent] (str/split (if (str/includes? shortest ".")
+                                              shortest
+                                              (.toExponential n 1))
+                                            #"e")]
+         (str mantissa "E" (str/replace exponent "+" ""))))))
+
 ;;; ClojureScript has one type of number, and writes a whole one with no decimal point: `(str 2.0)` is `"2"`. So where
 ;;; the JVM inlines a double into SQL, ClojureScript needs a value that says it is one. PostgreSQL divides `1 / 2` as
 ;;; integers, to 0, and `1.0 / 2.0` to 0.5.
@@ -58,9 +88,7 @@
    (deftype InlineFloat [n]
      sql.protocols/InlineValue
      (sqlize [_this]
-       (let [s (str n)]
-         (cond-> s
-           (re-matches #"-?\d+" s) (str ".0"))))
+       (double-text n))
 
      IEquiv
      (-equiv [_this another]
@@ -766,18 +794,22 @@
     :mysql    (with-database-type-info [:now [:inline 6]] "timestamp")
     :postgres (with-database-type-info :%now "timestamptz")))
 
+(def ^:private postgres-interval-units
+  #{:millisecond :second :minute :hour :day :week :month :year})
+
 (defn- format-postgres-interval
-  "Generate a Postgres 'INTERVAL' literal.
+  "Generate a Postgres 'INTERVAL' literal. Throws unless `amount` is a number and `unit` is one of
+  [[postgres-interval-units]]: both are written into the SQL as they are.
 
     (sql/format-expr [::postgres-interval 2 :day])
     =>
     [\"INTERVAL '2 day'\"]"
-  ;; I tried to write this with Malli but couldn't figure out how to make it work. See
-  ;; https://metaboat.slack.com/archives/CKZEMT1MJ/p1676076592468909
   [_fn [amount unit]]
-  {:pre [(number? amount)
-         (#{:millisecond :second :minute :hour :day :week :month :year} unit)]}
-  [(format* "INTERVAL '%s %s'" #?(:clj (num amount) :cljs amount) (name unit))])
+  (when-not (number? amount)
+    (throw (ex-info "Invalid interval amount" {:amount amount})))
+  (when-not (contains? postgres-interval-units unit)
+    (throw (ex-info (str "Invalid temporal unit: " (pr-str unit)) {:unit unit})))
+  [(format* "INTERVAL '%s %s'" amount (name unit))])
 
 (sql/register-fn! ::postgres-interval #'format-postgres-interval)
 

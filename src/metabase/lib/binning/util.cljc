@@ -118,6 +118,14 @@
 
 (def ^:private pleasing-numbers [1 1.25 2 2.5 3 5 7.5 10])
 
+(defn- power-of-ten
+  "10 to the power of `n`, an integer. In ClojureScript it is read from its decimal form, which gives the double that
+  is nearest to the power: JavaScript's `Math.pow` gives a little less for some negative `n`, and `Math.pow(10, -5)`
+  is 0.000009999999999999999, where the JVM gives 1.0E-5."
+  [n]
+  #?(:clj  (math/pow 10 n)
+     :cljs (parse-double (str "1e" n))))
+
 (mu/defn nicer-bin-width :- ::lib.schema.binning/bin-width
   "Calculate the bin width we should use for `:num-bins` binning based on `min-value` and `max-value`, taken from a
   column's fingerprint... rather than simply doing
@@ -129,7 +137,7 @@
    max-value :- number?
    num-bins  :- ::lib.schema.binning/num-bins]
   (let [min-bin-width (calculate-bin-width min-value max-value num-bins)
-        scale         (math/pow 10 (u/order-of-magnitude min-bin-width))]
+        scale         (power-of-ten (u/order-of-magnitude min-bin-width))]
     (some (fn [pleasing-number]
             (let [candidate-width (* pleasing-number scale)]
               (when (>= candidate-width min-bin-width)

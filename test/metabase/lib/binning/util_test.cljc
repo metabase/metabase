@@ -131,7 +131,11 @@
     27      135      8  20.0
     -0.0002 10000.34 8  2000.0
     8.94    159.35   10 20.0
-    1.0     4.0      8  0.5))
+    1.0     4.0      8  0.5
+    ;; a width of 1.0E-4 or 1.0E-5: in JavaScript `Math.pow` gives a little less than these powers of 10, and with it
+    ;; the first is 1.25E-4 and the second 1.25E-5
+    0.0     0.0008   8   1.0E-4
+    0.00012 0.00093  100 1.0E-5))
 
 (deftest ^:parallel nicer-breakout-test
   (are [strategy opts expected] (= expected

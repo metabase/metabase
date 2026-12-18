@@ -52,6 +52,7 @@
    ;; so let's just live with the 1 unordered namespace require for now. :skull:
    ^{:clj-kondo/ignore [:unsorted-required-namespaces]}
    ["dayjs/plugin/weekOfYear" :as weekOfYear]
+   [clojure.string :as str]
    [metabase.util.time.impl-common :as common]))
 
 ;; Initialize dayjs plugins
@@ -653,9 +654,9 @@
 
 (def ^:private iso-8601-format-strings
   "Format strings for ISO-8601 output by type and precision."
-  {:offset-date-time {:millis "YYYY-MM-DDTHH:mm:ss.SSS[Z]"
-                      :second "YYYY-MM-DDTHH:mm:ss[Z]"
-                      :minute "YYYY-MM-DDTHH:mm[Z]"}
+  {:offset-date-time {:millis "YYYY-MM-DDTHH:mm:ss.SSSZ"
+                      :second "YYYY-MM-DDTHH:mm:ssZ"
+                      :minute "YYYY-MM-DDTHH:mmZ"}
    :local-date-time  {:millis "YYYY-MM-DDTHH:mm:ss.SSS"
                       :second "YYYY-MM-DDTHH:mm:ss"
                       :minute "YYYY-MM-DDTHH:mm"}
@@ -676,7 +677,8 @@
                             (pos? (.millisecond t)) (:millis formats)
                             (pos? (.second t))      (:second formats)
                             :else                   (:minute formats)))]
-    (.format t format-string)))
+    ;; Day.js writes the offset of UTC as `+00:00`, and `java.time` writes it as `Z`
+    (str/replace (.format t format-string) #"\+00:00$" "Z")))
 
 (defn- ^dayjs ->dayjs
   "Convert a value to a dayjs instance. Handles strings, js/Date, and dayjs instances."

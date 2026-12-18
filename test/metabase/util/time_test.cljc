@@ -512,6 +512,39 @@
       (finally
         #?(:cljs (.tz.setDefault dayjs))))))
 
+(deftest ^:parallel truncate-datetime-with-offset-test
+  (testing "a date and time with an offset is truncated at that offset, and keeps it"
+    (are [unit expected] (= expected
+                            (shared.ut/truncate time-config "2024-03-13T23:30:15.5-05:00" unit))
+      :millisecond "2024-03-13T23:30:15.500-05:00"
+      :second      "2024-03-13T23:30:15-05:00"
+      :minute      "2024-03-13T23:30-05:00"
+      :hour        "2024-03-13T23:00-05:00"
+      :day         "2024-03-13T00:00-05:00"
+      ;; a Wednesday
+      :week        "2024-03-10T00:00-05:00"
+      :month       "2024-03-01T00:00-05:00"
+      :quarter     "2024-01-01T00:00-05:00"
+      :year        "2024-01-01T00:00-05:00")
+    (is (= "2024-03-13T00:00+05:30"
+           (shared.ut/truncate time-config "2024-03-13T23:30:00+05:30" :day)))))
+
+(deftest ^:parallel add-datetime-with-offset-test
+  (testing "a date and time with an offset keeps it when a unit is added"
+    (are [unit expected] (= expected
+                            (shared.ut/add "2024-03-10T23:30:00-05:00" unit 2))
+      :millisecond "2024-03-10T23:30:00.002-05:00"
+      :second      "2024-03-10T23:30:02-05:00"
+      :minute      "2024-03-10T23:32-05:00"
+      :hour        "2024-03-11T01:30-05:00"
+      :day         "2024-03-12T23:30-05:00"
+      :week        "2024-03-24T23:30-05:00"
+      :month       "2024-05-10T23:30-05:00"
+      :quarter     "2024-09-10T23:30-05:00"
+      :year        "2026-03-10T23:30-05:00")
+    (is (= "2024-03-11T01:30+05:30"
+           (shared.ut/add "2024-03-10T23:30:00+05:30" :hour 2)))))
+
 (deftest ^:parallel zulu-add-time-test
   (testing "Time addition in string format works (#53724)"
     #?(:cljs (.tz.setDefault dayjs "Europe/Helsinki"))

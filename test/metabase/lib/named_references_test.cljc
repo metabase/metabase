@@ -3,6 +3,7 @@
    #?@(:clj  ([metabase.util.malli.fn :as mu.fn])
        :cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [deftest is testing]]
+   [metabase.lib.date-time :as lib.date-time]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.named-references :as lib.named-references]
    [metabase.lib.schema :as lib.schema]
@@ -615,6 +616,43 @@
     (testing "listing the column is not enough"
       (is (=? {:type ::lib.named-references/missing-metadata, :needs :column-min-max}
               (error #(->query named-query {:fields orders-fields})))))))
+
+(deftest ^:parallel binning-settings-test
+  (testing "the default binning strategy reads the number of bins from a setting, and a query with named references comes
+           with no settings: its metadata provider has the defaults of Metabase for binning, and no other setting"
+    (let [query (->query {:stages [{:source-table orders}]})]
+      (is (= 8
+             (lib.metadata/setting query :breakout-bins-num)))
+      (is (= 10.0
+             (lib.metadata/setting query :breakout-bin-width)))
+      (is (nil? (lib.metadata/setting query :start-of-week)))
+      (is (nil? (lib.metadata/setting query :report-timezone))))))
+
+(deftest ^:parallel settings-test
+  (let [named-query {:stages [{:source-table orders}]}
+        ->query     (fn [settings]
+                      (lib.named-references/named-references->query named-query database nil settings))]
+    (testing "the metadata provider of the query answers with the settings that the pre-pass is given"
+      (let [query (->query {:start-of-week :monday, :report-timezone "America/New_York"})]
+        (is (= :monday
+               (lib.metadata/setting query :start-of-week)))
+        (is (= "America/New_York"
+               (lib.metadata/setting query :report-timezone)))
+        (testing "and Lib takes the start of the week from there"
+          (is (= {:start-of-week :monday}
+                 (lib.date-time/config query))))
+        (testing "the defaults for binning are still there"
+          (is (= 8
+                 (lib.metadata/setting query :breakout-bins-num))))))
+    (testing "without a start of the week, Lib takes Sunday"
+      (is (= {:start-of-week :sunday}
+             (lib.date-time/config (->query nil))
+             (lib.date-time/config (->query {:report-timezone "UTC"})))))
+    (testing "two queries with other settings are not the same query"
+      (is (= (->query {:start-of-week :monday})
+             (->query {:start-of-week :monday})))
+      (is (not= (->query {:start-of-week :monday})
+                (->query {:start-of-week :tuesday}))))))
 
 (deftest ^:parallel metadata-binning-join-column-test
   (testing "binning a column of a join needs the fingerprint of that column, not of a column of that name in another table"

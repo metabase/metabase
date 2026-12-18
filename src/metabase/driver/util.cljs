@@ -6,6 +6,11 @@
    [metabase.driver :as driver]
    [metabase.util.malli :as mu]))
 
+(mu/defn database->driver :- :keyword
+  "The driver of `database`, which is the metadata of a database."
+  [database :- [:map [:engine [:or :keyword :string]]]]
+  (keyword (:engine database)))
+
 (mu/defn features :- [:set :keyword]
   "The features that `driver` supports. `database` is not asked: see [[metabase.driver/features]]."
   [driver    :- :keyword

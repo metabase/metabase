@@ -3,9 +3,11 @@
   information; parses datetime string literals when appropriate."
   (:refer-clojure :exclude [select-keys])
   (:require
-   #?@(:clj
-       ([java-time.api :as t]
-        [metabase.util.date-2 :as u.date]))
+   #?@(:cljs
+       (["@js-joda/core" :refer [LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime]]
+        ;; this middleware puts js-joda values into the query, and this namespace tells Lib their types
+        [metabase.lib.schema.literal.js-joda]))
+   [java-time.api :as t]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
@@ -17,6 +19,7 @@
    ;; every path still reads field metadata from the ambient store when it's initialized, even the deprecated mbql5 shim
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.timezone :as qp.timezone]
+   [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
@@ -27,19 +30,10 @@
 
 #?(:clj (set! *warn-on-reflection* true))
 
-;;; ClojureScript does not have the temporal half of this namespace yet: the `java.time` classes, and the parsing of
-;;; temporal strings. A literal that needs it is an error there, and not a literal that is silently left as a string.
-#?(:cljs
-   (defn- throw-temporal-literal-not-supported [s]
-     (throw (ex-info (str "Temporal literals do not compile yet: " (pr-str s) " would have to be parsed as a date or a"
-                          " time.")
-                     {:type qp.error-type/unsupported-feature, :literal s}))))
+#?(:cljs (comment metabase.lib.schema.literal.js-joda/keep-me))
 
-(defn- parse-temporal-string
-  "Parse the temporal string `s` with no timezone to read it in."
-  [s]
-  #?(:clj  (u.date/parse s)
-     :cljs (throw-temporal-literal-not-supported s)))
+;;; The temporal classes of this namespace are those of `java.time` on the JVM, and those of js-joda in ClojureScript,
+;;; which have the same names.
 
 (defn- type-info-from-col [col]
   (when col
@@ -73,176 +67,170 @@
   hierarchy
   (make-hierarchy))
 
-#?(:clj
-   (defn- derive!
-     "Make `parent` an ancestor of `tag` in the temporal-class [[hierarchy]]."
-     [tag parent]
-     (alter-var-root #'hierarchy derive tag parent)
-     nil))
+(defn- derive!
+  "Make `parent` an ancestor of `tag` in the temporal-class [[hierarchy]]."
+  [tag parent]
+  #?(:clj  (alter-var-root #'hierarchy derive tag parent)
+     :cljs (set! hierarchy (derive hierarchy tag parent)))
+  nil)
 
 (defmulti ^:private add-type-info
   "Wraps value literals in `:value` clauses that includes base type info about the Field they're being compared against
   for easy driver QP implementation. Temporal literals (e.g., ISO-8601 strings) get wrapped in `:time` or
   `:absolute-datetime` instead which includes unit as well; temporal strings get parsed and converted to "
   {:arglists '([x info & {:keys [parse-datetime-strings?]}])}
-  ;; ClojureScript has no class hierarchy to dispatch on. It has methods for nil, for a string, and for any other value.
-  (fn [x & _]
-    #?(:clj  (class x)
-       :cljs (cond
-               (nil? x)    nil
-               (string? x) js/String
-               :else       js/Object)))
+  (fn [x & _] (type x))
   :hierarchy #'hierarchy)
 
 (defmethod add-type-info nil
   [_ info & _]
   (lib/value info nil))
 
-(defmethod add-type-info #?(:clj Object :cljs js/Object)
+;; ClojureScript has no class that every value is an instance of, so the method for a value of any other type is the
+;; default one on both platforms
+(defmethod add-type-info :default
   [this info & _]
   (lib/value info this))
 
-#?(:clj
-   (do
-     (derive! LocalDate      ::->absolute-datetime)
-     (derive! LocalDateTime  ::->absolute-datetime)
-     (derive! OffsetDateTime ::->absolute-datetime)
-     (derive! ZonedDateTime  ::->absolute-datetime)
+(derive! LocalDate      ::->absolute-datetime)
+(derive! LocalDateTime  ::->absolute-datetime)
+(derive! OffsetDateTime ::->absolute-datetime)
+(derive! ZonedDateTime  ::->absolute-datetime)
 
-     (prefer-method add-type-info ::->absolute-datetime Object)
+(defmethod add-type-info ::->absolute-datetime
+  [this info & _]
+  (lib/absolute-datetime this (get info :unit :default)))
 
-     (defmethod add-type-info ::->absolute-datetime
-       [this info & _]
-       (lib/absolute-datetime this (get info :unit :default)))
+(derive! LocalTime  ::->time)
+(derive! OffsetTime ::->time)
 
-     (derive! LocalTime  ::->time)
-     (derive! OffsetTime ::->time)
+(defmethod add-type-info ::->time
+  [this info & _]
+  (lib/time this (get info :unit :default)))
 
-     (prefer-method add-type-info ::->time Object)
+(defmulti ^:private coerce-temporal
+  "Coerce temporal value `t` to `target-class`, or throw an Exception if it is an invalid conversion."
+  {:arglists '([t target-class])}
+  (fn [t target-class]
+    [(type t) target-class]))
 
-     (defmethod add-type-info ::->time
-       [this info & _]
-       (lib/time this (get info :unit :default)))
+(defn- throw-invalid-conversion [message]
+  (throw (ex-info message {:type qp.error-type/invalid-query})))
 
-     (defmulti ^:private coerce-temporal
-       "Coerce temporal value `t` to `target-class`, or throw an Exception if it is an invalid conversion."
-       {:arglists '([t target-class])}
-       (fn [t target-class]
-         [(class t) target-class]))
+(defn- throw-invalid-date []
+  (throw-invalid-conversion (i18n/tru "Invalid date literal: expected a date, got a time")))
 
-     (defn- throw-invalid-conversion [message]
-       (throw (ex-info message {:type qp.error-type/invalid-query})))
+(defmethod coerce-temporal [LocalDate      LocalDate] [t _target-class]  t)
+(defmethod coerce-temporal [LocalTime      LocalDate] [_t _target-class] (throw-invalid-date))
+(defmethod coerce-temporal [OffsetTime     LocalDate] [_t _target-class] (throw-invalid-date))
+(defmethod coerce-temporal [LocalDateTime  LocalDate] [t _target-class]  (t/local-date t))
+(defmethod coerce-temporal [OffsetDateTime LocalDate] [t _target-class]  (t/local-date t))
+(defmethod coerce-temporal [ZonedDateTime  LocalDate] [t _target-class]  (t/local-date t))
 
-     (defn- throw-invalid-date []
-       (throw-invalid-conversion (i18n/tru "Invalid date literal: expected a date, got a time")))
+(defn- throw-invalid-time []
+  (throw-invalid-conversion (i18n/tru "Invalid time literal: expected a time, got a date")))
 
-     (defmethod coerce-temporal [java.time.LocalDate      java.time.LocalDate] [t _target-class]  t)
-     (defmethod coerce-temporal [java.time.LocalTime      java.time.LocalDate] [_t _target-class] (throw-invalid-date))
-     (defmethod coerce-temporal [java.time.OffsetTime     java.time.LocalDate] [_t _target-class] (throw-invalid-date))
-     (defmethod coerce-temporal [java.time.LocalDateTime  java.time.LocalDate] [t _target-class]  (t/local-date t))
-     (defmethod coerce-temporal [java.time.OffsetDateTime java.time.LocalDate] [t _target-class]  (t/local-date t))
-     (defmethod coerce-temporal [java.time.ZonedDateTime  java.time.LocalDate] [t _target-class]  (t/local-date t))
+(defn- LocalTime->OffsetTime [t]
+  (if (= (qp.timezone/results-timezone-id) "UTC")
+    (t/offset-time t (t/zone-offset 0))
+    ;; if the zone is something else, we'll just have to make do with a LocalTime, since there's no way to determine
+    ;; what the appropriate offset to use for something like `US/Pacific` is for a give TIME with no DATE associated
+    ;; with it.
+    t))
 
-     (defn- throw-invalid-time []
-       (throw-invalid-conversion (i18n/tru "Invalid time literal: expected a time, got a date")))
+(defmethod coerce-temporal [LocalDate      LocalTime] [_t _target-class] (throw-invalid-time))
+(defmethod coerce-temporal [LocalTime      LocalTime] [t _target-class]  t)
+(defmethod coerce-temporal [OffsetTime     LocalTime] [t _target-class]  (t/local-time t))
+(defmethod coerce-temporal [LocalDateTime  LocalTime] [t _target-class]  (t/local-time t))
+(defmethod coerce-temporal [OffsetDateTime LocalTime] [t _target-class]  (t/local-time t))
+(defmethod coerce-temporal [ZonedDateTime  LocalTime] [t _target-class]  (t/local-time t))
 
-     (defn- LocalTime->OffsetTime [t]
-       (if (= (qp.timezone/results-timezone-id) "UTC")
-         (t/offset-time t (t/zone-offset 0))
-         ;; if the zone is something else, we'll just have to make do with a LocalTime, since there's no way to determine
-         ;; what the appropriate offset to use for something like `US/Pacific` is for a give TIME with no DATE associated
-         ;; with it.
-         t))
+(defmethod coerce-temporal [LocalDate      OffsetTime] [_t _target-class] (throw-invalid-time))
+(defmethod coerce-temporal [LocalTime      OffsetTime] [t _target-class]  (LocalTime->OffsetTime t))
+(defmethod coerce-temporal [OffsetTime     OffsetTime] [t _target-class]  t)
+(defmethod coerce-temporal [LocalDateTime  OffsetTime] [t target-class]   (coerce-temporal (t/local-time t) target-class))
+(defmethod coerce-temporal [OffsetDateTime OffsetTime] [t _target-class]  (t/offset-time t))
+(defmethod coerce-temporal [ZonedDateTime  OffsetTime] [t _target-class]  (t/offset-time t))
 
-     (defmethod coerce-temporal [LocalDate      LocalTime] [_t _target-class] (throw-invalid-time))
-     (defmethod coerce-temporal [LocalTime      LocalTime] [t _target-class]  t)
-     (defmethod coerce-temporal [OffsetTime     LocalTime] [t _target-class]  (t/local-time t))
-     (defmethod coerce-temporal [LocalDateTime  LocalTime] [t _target-class]  (t/local-time t))
-     (defmethod coerce-temporal [OffsetDateTime LocalTime] [t _target-class]  (t/local-time t))
-     (defmethod coerce-temporal [ZonedDateTime  LocalTime] [t _target-class]  (t/local-time t))
+(defn- throw-invalid-datetime []
+  (throw-invalid-conversion (i18n/tru "Invalid datetime literal: expected a date or datetime, got a time")))
 
-     (defmethod coerce-temporal [LocalDate      OffsetTime] [_t _target-class] (throw-invalid-time))
-     (defmethod coerce-temporal [LocalTime      OffsetTime] [t _target-class]  (LocalTime->OffsetTime t))
-     (defmethod coerce-temporal [OffsetTime     OffsetTime] [t _target-class]  t)
-     (defmethod coerce-temporal [LocalDateTime  OffsetTime] [t target-class]   (coerce-temporal (t/local-time t) target-class))
-     (defmethod coerce-temporal [OffsetDateTime OffsetTime] [t _target-class]  (t/offset-time t))
-     (defmethod coerce-temporal [ZonedDateTime  OffsetTime] [t _target-class]  (t/offset-time t))
+(defmethod coerce-temporal [LocalDate      LocalDateTime] [t _target-class]  (t/local-date-time t (t/local-time 0)))
+(defmethod coerce-temporal [LocalTime      LocalDateTime] [_t _target-class] (throw-invalid-datetime))
+(defmethod coerce-temporal [OffsetTime     LocalDateTime] [_t _target-class] (throw-invalid-datetime))
+(defmethod coerce-temporal [LocalDateTime  LocalDateTime] [t _target-class]  t)
+(defmethod coerce-temporal [OffsetDateTime LocalDateTime] [t _target-class]  (t/local-date-time t))
+(defmethod coerce-temporal [ZonedDateTime  LocalDateTime] [t _target-class]  (t/local-date-time t))
 
-     (defn- throw-invalid-datetime []
-       (throw-invalid-conversion (i18n/tru "Invalid datetime literal: expected a date or datetime, got a time")))
+(defmethod coerce-temporal [LocalDate      OffsetDateTime] [t target-class]   (coerce-temporal (t/local-date-time t (t/local-time 0)) target-class))
+(defmethod coerce-temporal [LocalTime      OffsetDateTime] [_t _target-class] (throw-invalid-datetime))
+(defmethod coerce-temporal [OffsetTime     OffsetDateTime] [_t _target-class] (throw-invalid-datetime))
+(defmethod coerce-temporal [LocalDateTime  OffsetDateTime] [t _target-class]  (t/offset-date-time t (qp.timezone/results-timezone-id)))
+(defmethod coerce-temporal [OffsetDateTime OffsetDateTime] [t _target-class]  t)
+(defmethod coerce-temporal [ZonedDateTime  OffsetDateTime] [t _target-class]  (t/offset-date-time t))
 
-     (defmethod coerce-temporal [LocalDate      LocalDateTime] [t _target-class]  (t/local-date-time t (t/local-time 0)))
-     (defmethod coerce-temporal [LocalTime      LocalDateTime] [_t _target-class] (throw-invalid-datetime))
-     (defmethod coerce-temporal [OffsetTime     LocalDateTime] [_t _target-class] (throw-invalid-datetime))
-     (defmethod coerce-temporal [LocalDateTime  LocalDateTime] [t _target-class]  t)
-     (defmethod coerce-temporal [OffsetDateTime LocalDateTime] [t _target-class]  (t/local-date-time t))
-     (defmethod coerce-temporal [ZonedDateTime  LocalDateTime] [t _target-class]  (t/local-date-time t))
+(defmethod coerce-temporal [LocalDate      ZonedDateTime] [t target-class]   (coerce-temporal (t/local-date-time t (t/local-time 0)) target-class))
+(defmethod coerce-temporal [LocalTime      ZonedDateTime] [_t _target-class] (throw-invalid-datetime))
+(defmethod coerce-temporal [OffsetTime     ZonedDateTime] [_t _target-class] (throw-invalid-datetime))
+(defmethod coerce-temporal [LocalDateTime  ZonedDateTime] [t _target-class]  (t/zoned-date-time t (t/zone-id (qp.timezone/results-timezone-id))))
+(defmethod coerce-temporal [OffsetDateTime ZonedDateTime] [t _target-class]  t) ; OffsetDateTime is perfectly fine.
+(defmethod coerce-temporal [ZonedDateTime  ZonedDateTime] [t _target-class]  t)
 
-     (defmethod coerce-temporal [LocalDate      OffsetDateTime] [t target-class]   (coerce-temporal (t/local-date-time t (t/local-time 0)) target-class))
-     (defmethod coerce-temporal [LocalTime      OffsetDateTime] [_t _target-class] (throw-invalid-datetime))
-     (defmethod coerce-temporal [OffsetTime     OffsetDateTime] [_t _target-class] (throw-invalid-datetime))
-     (defmethod coerce-temporal [LocalDateTime  OffsetDateTime] [t _target-class]  (t/offset-date-time t (qp.timezone/results-timezone-id)))
-     (defmethod coerce-temporal [OffsetDateTime OffsetDateTime] [t _target-class]  t)
-     (defmethod coerce-temporal [ZonedDateTime  OffsetDateTime] [t _target-class]  (t/offset-date-time t))
+(defn- parse-temporal-string-literal-to-class [s target-class]
+  (coerce-temporal (u.date/parse s) target-class))
 
-     (defmethod coerce-temporal [LocalDate      ZonedDateTime] [t target-class]   (coerce-temporal (t/local-date-time t (t/local-time 0)) target-class))
-     (defmethod coerce-temporal [LocalTime      ZonedDateTime] [_t _target-class] (throw-invalid-datetime))
-     (defmethod coerce-temporal [OffsetTime     ZonedDateTime] [_t _target-class] (throw-invalid-datetime))
-     (defmethod coerce-temporal [LocalDateTime  ZonedDateTime] [t _target-class]  (t/zoned-date-time t (t/zone-id (qp.timezone/results-timezone-id))))
-     (defmethod coerce-temporal [OffsetDateTime ZonedDateTime] [t _target-class]  t) ; OffsetDateTime is perfectly fine.
-     (defmethod coerce-temporal [ZonedDateTime  ZonedDateTime] [t _target-class]  t)
+(defmulti ^:private parse-temporal-string-literal
+  "Parse a temporal string literal like `2024-03-20` for use in a filter against a column with `effective-type`, e.g.
+  `:type/Date`. The effective-type of the target column affects what we parse the string as; for example we'd parse
+  the string above as a `LocalDate` for a `:type/Date` and a `OffsetDateTime` for a
+  `:type/DateTimeWithTZ`."
+  {:arglists '([effective-type s target-unit])}
+  (fn [effective-type _s _target-unit]
+    effective-type))
 
-     (defn- parse-temporal-string-literal-to-class [s target-class]
-       (coerce-temporal (u.date/parse s) target-class))
+(defmethod parse-temporal-string-literal :default
+  [_effective-type s target-unit]
+  (let [t (u.date/parse s (qp.timezone/results-timezone-id))]
+    (lib/absolute-datetime t target-unit)))
 
-     (defmulti ^:private parse-temporal-string-literal
-       "Parse a temporal string literal like `2024-03-20` for use in a filter against a column with `effective-type`, e.g.
-       `:type/Date`. The effective-type of the target column affects what we parse the string as; for example we'd parse
-       the string above as a `LocalDate` for a `:type/Date` and a `OffsetDateTime` for a
-       `:type/DateTimeWithTZ`."
-       {:arglists '([effective-type s target-unit])}
-       (fn [effective-type _s _target-unit]
-         effective-type))
+(defmethod parse-temporal-string-literal :type/Date
+  [_effective-type s target-unit]
+  (let [t (parse-temporal-string-literal-to-class s LocalDate)]
+    (lib/absolute-datetime t target-unit)))
 
-     (defmethod parse-temporal-string-literal :default
-       [_effective-type s target-unit]
-       (let [t (u.date/parse s (qp.timezone/results-timezone-id))]
-         (lib/absolute-datetime t target-unit)))
+(defmethod parse-temporal-string-literal :type/Time
+  [_effective-type s target-unit]
+  (let [t (parse-temporal-string-literal-to-class s LocalTime)]
+    (lib/time t target-unit)))
 
-     (defmethod parse-temporal-string-literal :type/Date
-       [_effective-type s target-unit]
-       (let [t (parse-temporal-string-literal-to-class s LocalDate)]
-         (lib/absolute-datetime t target-unit)))
+(defmethod parse-temporal-string-literal :type/TimeWithTZ
+  [_effective-type s target-unit]
+  (let [t (parse-temporal-string-literal-to-class s OffsetTime)]
+    (lib/time t target-unit)))
 
-     (defmethod parse-temporal-string-literal :type/Time
-       [_effective-type s target-unit]
-       (let [t (parse-temporal-string-literal-to-class s LocalTime)]
-         (lib/time t target-unit)))
+(defn- parse-datetime-string-literal [s target-unit klass]
+  (let [t (parse-temporal-string-literal-to-class s klass)
+        target-unit (if (and (= target-unit :default)
+                             (try
+                               (t/local-date s)
+                               true
+                               (catch #?(:clj Exception :cljs :default) _
+                                 false)))
+                      :day
+                      target-unit)]
+    (lib/absolute-datetime t target-unit)))
 
-     (defmethod parse-temporal-string-literal :type/TimeWithTZ
-       [_effective-type s target-unit]
-       (let [t (parse-temporal-string-literal-to-class s OffsetTime)]
-         (lib/time t target-unit)))
+(defmethod parse-temporal-string-literal :type/DateTime
+  [_effective-type s target-unit]
+  (parse-datetime-string-literal s target-unit LocalDateTime))
 
-     (defn- parse-datetime-string-literal [s target-unit klass]
-       (let [t (parse-temporal-string-literal-to-class s klass)
-             target-unit (if (and (= target-unit :default)
-                                  (try (LocalDate/parse s) true (catch Exception _ false)))
-                           :day
-                           target-unit)]
-         (lib/absolute-datetime t target-unit)))
+(defmethod parse-temporal-string-literal :type/DateTimeWithTZ
+  [_effective-type s target-unit]
+  (parse-datetime-string-literal s target-unit OffsetDateTime))
 
-     (defmethod parse-temporal-string-literal :type/DateTime
-       [_effective-type s target-unit]
-       (parse-datetime-string-literal s target-unit LocalDateTime))
-
-     (defmethod parse-temporal-string-literal :type/DateTimeWithTZ
-       [_effective-type s target-unit]
-       (parse-datetime-string-literal s target-unit OffsetDateTime))
-
-     (defmethod parse-temporal-string-literal :type/DateTimeWithZoneID
-       [_effective-type s target-unit]
-       (parse-datetime-string-literal s target-unit ZonedDateTime))))
+(defmethod parse-temporal-string-literal :type/DateTimeWithZoneID
+  [_effective-type s target-unit]
+  (parse-datetime-string-literal s target-unit ZonedDateTime))
 
 (defmethod add-type-info #?(:clj String :cljs js/String)
   [s {:keys [unit], :as col} & {:keys [parse-datetime-strings?]
@@ -250,9 +238,8 @@
   (if (and (or unit (when col (lib.types.isa/temporal? col)))
            parse-datetime-strings?
            (seq s))
-    #?(:clj  (let [effective-type ((some-fn :effective-type :base-type) col)]
-               (parse-temporal-string-literal effective-type s (or unit :default)))
-       :cljs (throw-temporal-literal-not-supported s))
+    (let [effective-type ((some-fn :effective-type :base-type) col)]
+      (parse-temporal-string-literal effective-type s (or unit :default)))
     (lib/value col s)))
 
 ;;; -------------------------------------------- wrap-literals-in-clause ---------------------------------------------
@@ -316,7 +303,7 @@
     ;; pre-parse to a `java.time` value (no field type / report timezone to apply here) so the result
     ;; is the literal's own value — a date-only string stays a `LocalDate`, not a timezone-dependent
     ;; instant — rather than routing through the tz-aware string path.
-    (add-type-info (parse-temporal-string s) {:unit (or unit :default)})
+    (add-type-info (u.date/parse s) {:unit (or unit :default)})
     x))
 
 (defn- wrap-value-literals-in-clause
@@ -349,10 +336,10 @@
       [tag opts (parse-fieldless-literal x) (parse-fieldless-literal y)])
 
     [:datetime-diff opts (x :guard string?) (y :guard string?) unit]
-    [:datetime-diff opts (add-type-info (parse-temporal-string x) nil) (add-type-info (parse-temporal-string y) nil) unit]
+    [:datetime-diff opts (add-type-info (u.date/parse x) nil) (add-type-info (u.date/parse y) nil) unit]
 
     [(tag :guard #{:datetime-add :datetime-subtract :convert-timezone :temporal-extract}) opts (field :guard string?) & args]
-    (into [tag opts (add-type-info (parse-temporal-string field) nil)] args)
+    (into [tag opts (add-type-info (u.date/parse field) nil)] args)
 
     ;; wrap each bound independently so a *mixed* `:between` — e.g. a string-valued `:absolute-datetime`
     ;; on one side and `:now` / `:relative-datetime` / an already-parsed `:absolute-datetime` on the

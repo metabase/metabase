@@ -15,6 +15,7 @@
    [metabase.driver :as driver]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.postgres.actions :as postgres.actions]
+   [metabase.driver.postgres.query-processor :as postgres.qp]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc.actions :as sql-jdbc.actions]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -54,7 +55,7 @@
 
 (deftest ^:parallel extract-test
   (is (= ["extract(month from NOW())"]
-         (sql.qp/format-honeysql :postgres (#'postgres/extract :month :%now)))))
+         (sql.qp/format-honeysql :postgres (#'postgres.qp/extract :month :%now)))))
 
 (deftest ^:parallel hour-bucketing-time-without-database-type-test
   (testing (str "Hour bucketing on a TIME-typed expression without `:database-type` (as happens for "
