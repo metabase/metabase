@@ -460,18 +460,25 @@
   that names no column still loads every result."
   (into [:model/DataTestRun] run-columns))
 
+(def ^:private tested-columns
+  "The DataTestRun columns that record what the run tested, a [[::data-testing.schema/tested-definition]]."
+  [:subject_revision_id :test_revision_id :subject_definition_hash :test_definition_hash])
+
 (mu/defn insert-test-run! :- ::data-testing.schema/data-test-run
-  "Insert a started DataTestRun of the `test-type` test `test-id` that reads `database-id`, and return it."
+  "Insert a started DataTestRun of the `test-type` test `test-id` that reads `database-id` and tests `tested`, and
+  return it. With no `tested`, the run records nothing of what it tests."
   [test-type    :- ::data-testing.schema/test-type
    test-id      :- ms/PositiveInt
    initiated-by :- [:maybe ::lib.schema.id/user]
-   database-id  :- [:maybe ::lib.schema.id/database]]
+   database-id  :- [:maybe ::lib.schema.id/database]
+   tested       :- [:maybe ::data-testing.schema/tested-definition]]
   (t2/insert-returning-instance! :model/DataTestRun
-                                 {:test_type    test-type
-                                  :test_id      test-id
-                                  :initiated_by initiated-by
-                                  :database_id  database-id
-                                  :status       :started}))
+                                 (merge {:test_type    test-type
+                                         :test_id      test-id
+                                         :initiated_by initiated-by
+                                         :database_id  database-id
+                                         :status       :started}
+                                        tested)))
 
 (mu/defn- test-of-run-exists-clause :- vector?
   "Holds for a DataTestRun whose `test-type` test exists and was created no later than the run started."
@@ -543,13 +550,18 @@
 (mu/defn test-run-detail :- [:maybe [:merge
                                      ::data-testing.schema/data-test-run
                                      [:map {:closed true}
-                                      [:result {:optional true} [:maybe ::data-testing.schema/stored-run-result]]]]]
-  "The run if it belongs to this test and started no earlier than the test was created. Include its result when requested."
+                                      [:result                  {:optional true} [:maybe ::data-testing.schema/stored-run-result]]
+                                      [:subject_revision_id     [:maybe ms/PositiveInt]]
+                                      [:test_revision_id        [:maybe ms/PositiveInt]]
+                                      [:subject_definition_hash [:maybe ::data-testing.schema/definition-hash]]
+                                      [:test_definition_hash    [:maybe ::data-testing.schema/definition-hash]]]]]
+  "The run, with what it tested, if it belongs to this test and started no earlier than the test was created. Include
+  its result when requested. What it tested is nil for a run recorded before runs recorded it."
   [test-type       :- ::data-testing.schema/test-type
    test-id         :- ms/PositiveInt
    run-id          :- ms/PositiveInt
    include-result? :- :boolean]
-  (t2/select-one (cond-> run-without-result include-result? (conj :result))
+  (t2/select-one (cond-> (into run-without-result tested-columns) include-result? (conj :result))
                  {:where [:and
                           [:= (run-col :id) run-id]
                           (runs-of-tests-clause test-type #{test-id})]}))

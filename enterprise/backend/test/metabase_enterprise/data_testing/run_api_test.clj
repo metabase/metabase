@@ -16,6 +16,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
+   [metabase.revisions.core :as revisions]
    [metabase.test :as mt]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -365,6 +366,89 @@
                     :expectations [{:type :empty :name "never reached" :sql "SELECT * FROM public.people_summary"}]}
                    (fn [_response run]
                      (is (=? {:status "error" :result nil} run)))))))))))
+
+(defn- latest-revision-id
+  "The id of the newest Revision of the `model` row `id`."
+  [model id]
+  (:id (revisions/latest-revision (name model) id)))
+
+(deftest run-names-what-it-tested-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Transform   {transform-id :id}                   {:source {:type :query :query (people-query)}
+                                                                              :target {:type     "table"
+                                                                                       :schema   "public"
+                                                                                       :name     "people_summary"
+                                                                                       :database (mt/id)}}
+                     :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "abc"
+                                                                                 :columns      [{:name "id" :cast_type "INTEGER"}
+                                                                                                {:name "name" :cast_type "VARCHAR"}]
+                                                                                 :fixture_rows [{"id" 1 "name" "abc"}]}]
+        (mt/with-model-cleanup [:model/TransformTest]
+          ;; Writes through the API, by a user, so that each records a Revision.
+          (mt/user-http-request :crowberto :put 200 (str "transform/" transform-id) {:name "People"})
+          (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/transform-test"
+                                                    {:transform_id transform-id
+                                                     :name         "no abc"
+                                                     :inputs       [{:table      {:schema "public" :name "people"}
+                                                                     :format     "fixture"
+                                                                     :fixture_id fixture-eid}]
+                                                     :expectations [{:type "empty"
+                                                                     :name "no abc"
+                                                                     :sql  "SELECT * FROM public.people_summary WHERE name = 'abc'"}]})
+                _             (t2/update! :model/TransformTest :id test-id {:created_at created-before-its-runs})
+                run!          (fn []
+                                (mt/user-http-request :crowberto :post 200 (format "ee/transform-test/%d/run" test-id))
+                                (newest-run :transform test-id))
+                tested-revisions {:subject_revision_id (latest-revision-id :model/Transform transform-id)
+                                  :test_revision_id    (latest-revision-id :model/TransformTest test-id)}
+                {run-id :id :as run} (run!)
+                get-run       #(mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id))]
+            (testing "a failed run names the Revisions it tested, and nothing changed since"
+              (is (some? (:subject_revision_id tested-revisions)))
+              (is (some? (:test_revision_id tested-revisions)))
+              (is (=? (merge tested-revisions {:status "failed" :subject_changed false :test_changed false})
+                      run))
+              (testing "and keeps its hashes to itself"
+                (is (not-any? #(contains? run %) [:subject_definition_hash :test_definition_hash]))))
+            (testing "an edit of the subject's name changes nothing a run reads"
+              (mt/user-http-request :crowberto :put 200 (str "transform/" transform-id) {:name "Renamed"})
+              (is (=? (merge tested-revisions {:subject_changed false :test_changed false})
+                      (get-run))))
+            (testing "after the subject's query is edited, the run still names the Revision it tested, and the subject changed"
+              (mt/user-http-request :crowberto :put 200 (str "transform/" transform-id)
+                                    {:source {:type  "query"
+                                              :query (lib/native-query (mt/metadata-provider)
+                                                                       "SELECT id, name FROM public.people WHERE id > 0")}})
+              (is (not= (:subject_revision_id tested-revisions) (latest-revision-id :model/Transform transform-id)))
+              (is (=? (merge tested-revisions {:subject_changed true :test_changed false})
+                      (get-run))))
+            (testing "after the fixture the test names is edited, the test changed"
+              (mt/user-http-request :crowberto :put 200 (str "ee/test-fixture/" fixture-id) {:rows [{"id" 2 "name" "def"}]})
+              (is (=? (merge tested-revisions {:subject_changed true :test_changed true})
+                      (get-run))))
+            (testing "a run after an edit of the test that records no Revision names no Revision of the test"
+              (t2/update! :model/TransformTest :id test-id
+                          {:expectations [{:type "empty" :name "no def" :sql "SELECT * FROM public.people_summary WHERE name = 'def'"}]})
+              (is (=? {:status              "failed"
+                       :subject_revision_id (latest-revision-id :model/Transform transform-id)
+                       :test_revision_id    nil
+                       :subject_changed     false
+                       :test_changed        false}
+                      (run!))))))))))
+
+(deftest run-recorded-before-runs-recorded-what-they-tested-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Transform     {transform-id :id} {}
+                   :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                            :created_at   #t "2026-01-01T10:00:00Z"}
+                   :model/DataTestRun   {run-id :id}       {:test_type  :transform
+                                                            :test_id    test-id
+                                                            :status     :failed
+                                                            :start_time #t "2026-02-01T10:00:00Z"}]
+      (testing "a run that recorded nothing of what it tested reads as not knowing whether it changed"
+        (is (=? {:subject_revision_id nil :test_revision_id nil :subject_changed nil :test_changed nil}
+                (mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id))))))))
 
 (deftest card-test-run-stores-what-its-caller-received-test
   (mt/test-driver :postgres

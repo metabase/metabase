@@ -32,6 +32,8 @@
   Before the run, the warehouse sees only the query of the default login's table privileges; a bad test is rejected
   before any temp table exists."
   (:require
+   [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.string :as str]
    [java-time.api :as t]
    [malli.core :as mc]
@@ -50,6 +52,7 @@
    [metabase-enterprise.data-testing.subject.measure]
    [metabase-enterprise.data-testing.subject.segment]
    [metabase-enterprise.data-testing.subject.transform]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.analytics.core :as analytics]
@@ -67,10 +70,12 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.timezone :as qp.timezone]
+   [metabase.revisions.core :as revisions]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -118,6 +123,75 @@
   "The [[::definition]] of `test-fields`, a saved test or a request body that may hold other keys."
   [test-fields]
   (select-keys test-fields definition-keys))
+
+;;; ----------------------------------------------- What a run tested -----------------------------------------------
+
+(defn- canonical
+  "`x` with the keys of each map as strings in sorted order and the keys whose value is nil left out, so that one
+  definition encodes as one JSON whether it was read from its row or from the snapshot of a Revision."
+  [x]
+  (cond
+    (map? x)        (into (sorted-map)
+                          (keep (fn [[k v]] (when (some? v) [(u/qualified-name k) (canonical v)])))
+                          x)
+    (sequential? x) (mapv canonical x)
+    :else           x))
+
+(mu/defn- definition-hash :- ::data-testing.schema/definition-hash
+  "The SHA-256 of the JSON of `definition` in [[canonical]] form, in lower-case hex."
+  [definition :- :map]
+  (-> definition canonical json/encode buddy-hash/sha256 codecs/bytes->hex))
+
+(defn- subject-definition
+  "What a run of a `subject-type` test reads of `subject`: the keys that the type's spec lists."
+  [subject-type subject]
+  (select-keys subject (:subject-definition-keys (data-testing.test-type/spec subject-type))))
+
+(defn- own-test-definition
+  "What a run of `saved-test`, a `subject-type` test, reads of the test itself: its [[::definition]] and the id of its
+  subject."
+  [subject-type saved-test]
+  (assoc (test-definition saved-test)
+         :subject_id (get saved-test (:subject-key (data-testing.test-type/spec subject-type)))))
+
+(mu/defn definition-hashes :- [:map {:closed true}
+                               [:subject_definition_hash ::data-testing.schema/definition-hash]
+                               [:test_definition_hash    ::data-testing.schema/definition-hash]]
+  "The hashes of what a run of `saved-test`, a `subject-type` test, reads of `subject`, and of the test and `fixtures`,
+  the fixtures by entity id that its inputs name. Two runs that read the same have the same hashes."
+  [subject-type :- ::data-testing.subject/subject-type
+   subject      :- [:maybe :map]
+   saved-test   :- ::data-testing.schema/saved-test
+   fixtures     :- [:map-of :string :map]]
+  {:subject_definition_hash (definition-hash (subject-definition subject-type subject))
+   :test_definition_hash    (definition-hash {:test     (own-test-definition subject-type saved-test)
+                                              :fixtures (update-vals fixtures #(select-keys % [:columns :rows]))})})
+
+(defn- verified-revision-id
+  "The id of the latest Revision of the `model` row with `id` when `definition-of` its snapshot is `definition`, that
+  is when the Revision is what a run read, and nil otherwise: a write without a user, such as an import or a remote
+  sync, makes no Revision, so the latest one can be older than the row."
+  [model id definition-of definition]
+  (when-let [{revision-id :id snapshot :object} (revisions/latest-revision (name model) id)]
+    (when (= (definition-hash definition) (definition-hash (definition-of snapshot)))
+      revision-id)))
+
+(mu/defn- tested :- ::data-testing.schema/tested-definition
+  "What a run of `saved-test` against `subject`, a `subject-type`, tests, read as it starts: the hashes of
+  [[definition-hashes]], with the contents of the fixtures it names read now, and the Revisions of the subject and the
+  test that are what the run reads."
+  [subject-type :- ::data-testing.subject/subject-type
+   subject      :- ::data-testing.subject/subject
+   saved-test   :- ::data-testing.schema/saved-test]
+  (let [{test-model :model :keys [subject-model]} (data-testing.test-type/spec subject-type)]
+    (assoc (definition-hashes subject-type subject saved-test
+             (data-testing.fixture/fixtures-by-entity-id [(:inputs saved-test)]))
+           :subject_revision_id (verified-revision-id subject-model (:id subject)
+                                                      #(subject-definition subject-type %)
+                                                      (subject-definition subject-type subject))
+           :test_revision_id    (verified-revision-id test-model (:id saved-test)
+                                                      #(own-test-definition subject-type %)
+                                                      (own-test-definition subject-type saved-test)))))
 
 (mr/def ::built-expectation
   "An expectation built by [[expectations.protocol/build]]."
@@ -684,14 +758,16 @@
              ;; fails.
              (when (= ::data-testing.errors/privilege-check-failed (:error-type (ex-data e)))
                (let [{run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*
-                                                                        (:database-id (ex-data e)))]
+                                                                        (:database-id (ex-data e))
+                                                                        (tested subject-type subject saved-test))]
                  (try
                    (when on-start
                      (on-start run-id))
                    (finally
                      (data-testing.run-tracking/finish-run! run-id :error (run-refusal subject-type e))))))
              (throw e)))
-         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
+         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database)
+                                                            (tested subject-type subject saved-test))
          timer        (u/start-timer)
          final-status (atom :error)
          stored       (atom nil)]
