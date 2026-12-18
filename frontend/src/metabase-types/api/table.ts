@@ -169,6 +169,9 @@ export interface UpdateTableRequest {
   owner_email?: string | null;
   owner_user_id?: UserId | null;
   collection_id?: CollectionId | null;
+  required_filter_field_id?: FieldId | null;
+  required_filter_default?: TableRequiredFilterDefault | null;
+  default_segment_id?: SegmentId | null;
 }
 
 export interface UpdateTableListRequest {
