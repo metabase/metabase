@@ -8,6 +8,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 export const DEFINITION_VARIANTS = [
   { value: "v8", label: "V8", iteration: 8 },
   { value: "v8-notebook-picker", label: "Notebook picker", iteration: 8 },
+  { value: "v8-beside-chart", label: "Beside chart", iteration: 8 },
   { value: "v7", label: "V7", iteration: 7 },
   { value: "v7-tab-rework", label: "V7 tab rework", iteration: 7 },
   {
@@ -54,6 +55,7 @@ const POPOVER_STYLES = {
   v7: "pill-expression",
   v8: "sidebar",
   "v8-notebook-picker": "sidebar",
+  "v8-beside-chart": "sidebar",
   "v7-one-page": "pill-expression",
   "v7-tabs": "pill-expression",
   "v7-step-title": "pill-expression",
@@ -94,12 +96,26 @@ export const isTabReworkVariant = (variant: string) =>
 
 /** V8: V7, plus Overview back, and New measure / segment in a side panel. */
 export const isV8Variant = (variant: string) =>
-  variant === "v8" || variant === "v8-notebook-picker";
+  variant === "v8" || isNotebookPickerVariant(variant);
+
+/** V8 notebook picker, and the variants that build on it. */
+export const isNotebookPickerVariant = (variant: string) =>
+  variant === "v8-notebook-picker" || isBesideChartVariant(variant);
+
+/** V8 beside chart: V8 notebook picker, but with no side panel for New measure / segment. */
+export const isBesideChartVariant = (variant: string) =>
+  variant === "v8-beside-chart";
 
 /** V8 notebook picker: New measure's table is picked as in a question's Data step. */
 export const NotebookPickerContext = createContext(false);
 
 export const useHasNotebookPicker = () => useContext(NotebookPickerContext);
+
+/** V8 beside chart: New measure / segment take About's place, right of the chart. */
+export const CreateBesideChartContext = createContext(false);
+
+export const useIsCreateBesideChart = () =>
+  useContext(CreateBesideChartContext);
 
 /** The variants that build on V5, V6 and V7. */
 export const isV7OrLater = (variant: string) =>

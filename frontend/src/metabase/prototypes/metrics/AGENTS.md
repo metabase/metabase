@@ -29,7 +29,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 
 | Choice | Hook | Default | Values |
 |---|---|---|---|
-| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v8`) | `v8` `v8-notebook-picker` `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
+| Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v8`) | `v8` `v8-notebook-picker` `v8-beside-chart` `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
 | New metric variant | `useNewMetricVariant` | `v7-step-title` | `v7-step-title` `v7-bottom-bar` `v7` `v7-one-page` `v7-tabs` `v6` `v5` `filters-in-pill` (V4) `current` |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
 | Main app (non-admin) | `useMainAppVariant` | `v8-non-admin` | `current` `v6-non-admin` `v7-non-admin` `v8-non-admin` `v8-sections` `v8-revised-about` `v8-no-sidebar` (grouped by iteration, `group`; `isOther` ones go in the bar's Others menu) |
@@ -51,6 +51,9 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   question's Data step (`NotebookPickerContext` → `pill_filters_v3/NotebookTablePicker.tsx`, the real
   `NotebookDataPicker`), limited to the Sample Database's tables. Its sections are named Data and Formula, in
   their blocks' colours, each with a question's play button and preview (`pill_filters_v3/NotebookSection.tsx`), then a Description.
+- V8 beside chart (`v8-beside-chart`, iteration 8) is V8 notebook picker, but New measure and New segment open in
+  About's place, right of the chart and as tall as it (`CreateBesideChartContext`, `CreatePanelContent` in
+  `MetricEditorPrototype.tsx`). View details still opens the side panel.
 - Popover steps (`popover-c`, iteration 7) is V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
   `measureCreateStyleOf`): `drill` in place of V7's `inline` New measure. Its last step names the measure, prefilled with the
   suggested name.

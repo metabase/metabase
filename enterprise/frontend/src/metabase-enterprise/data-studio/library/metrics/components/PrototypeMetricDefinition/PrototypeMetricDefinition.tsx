@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
 
 import {
+  CreateBesideChartContext,
   type DefinitionVariant,
   MeasureCreateStyleContext,
   NotebookPickerContext,
   V5Context,
   V6Context,
   V7Context,
+  isBesideChartVariant,
+  isNotebookPickerVariant,
   isTabReworkVariant,
   isV5OrLater,
   isV6OrLater,
@@ -76,28 +79,32 @@ export function PrototypeMetricDefinition({
                   value={measureCreateStyleOf(variant)}
                 >
                   <NotebookPickerContext.Provider
-                    value={variant === "v8-notebook-picker"}
+                    value={isNotebookPickerVariant(variant)}
                   >
-                    <FiltersInPillDefinition
-                      card={card}
-                      exampleId={exampleId}
-                      sessionKey={sessionKey}
-                      tab={tab}
-                      renderHeader={renderHeader}
-                      sidebar={
-                        isTabReworkVariant(variant)
-                          ? (sourceTables) => (
-                              <DescriptionSection
-                                card={card}
-                                urls={dataStudioMetricUrls}
-                                sourceTables={sourceTables}
-                                isCompact
-                                withAboutTitle={isV8Variant(variant)}
-                              />
-                            )
-                          : undefined
-                      }
-                    />
+                    <CreateBesideChartContext.Provider
+                      value={isBesideChartVariant(variant)}
+                    >
+                      <FiltersInPillDefinition
+                        card={card}
+                        exampleId={exampleId}
+                        sessionKey={sessionKey}
+                        tab={tab}
+                        renderHeader={renderHeader}
+                        sidebar={
+                          isTabReworkVariant(variant)
+                            ? (sourceTables) => (
+                                <DescriptionSection
+                                  card={card}
+                                  urls={dataStudioMetricUrls}
+                                  sourceTables={sourceTables}
+                                  isCompact
+                                  withAboutTitle={isV8Variant(variant)}
+                                />
+                              )
+                            : undefined
+                        }
+                      />
+                    </CreateBesideChartContext.Provider>
                   </NotebookPickerContext.Provider>
                 </MeasureCreateStyleContext.Provider>
               </V7Context.Provider>

@@ -2,3 +2,13 @@
 .dropdown {
   max-width: 32.5rem;
 }
+
+.dropdownBesideChart {
+  max-width: 20rem;
+}
+
+/* The search field asks for 20rem inline, more than About's column has. */
+.cellBesideChart :global(.mb-mantine-TextInput-root) {
+  flex: 1;
+  min-width: 0 !important;
+}

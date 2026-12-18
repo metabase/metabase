@@ -30,6 +30,7 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import {
   ReadOnlyContext,
+  useIsCreateBesideChart,
   useIsReadOnly,
   useIsV7,
   useIsV8NoSidebar,
@@ -1289,6 +1290,13 @@ function MetricEditorPage({
               </Box>
             )}
           </Card>
+          <CreateBesideChart
+            height={chartHeightsOf(isSections, isMappingBelow).card}
+            sidePanel={sidePanel}
+            draft={draft}
+            onChange={setDraft}
+            onCreateSegment={onCreateSegment}
+          />
           {sidebarBeside && (
             <Stack flex="0 0 360px" mah={680} style={{ overflow: "auto" }}>
               {sidebarBeside(
@@ -1358,6 +1366,83 @@ function MetricEditorPage({
   );
 }
 
+type CreatePanelContentProps = {
+  sidePanel: ReturnType<typeof useSidePanel>;
+  draft: MetricDraft;
+  onChange: (draft: MetricDraft) => void;
+  onCreateSegment: (segment: Segment) => void;
+};
+
+/** V8 beside chart: New measure / segment in About's place, not in the side panel. */
+function CreateBesideChart({
+  height,
+  ...props
+}: CreatePanelContentProps & { height: number | string }) {
+  const isCreateBesideChart = useIsCreateBesideChart();
+  const kind = props.sidePanel.panel?.kind;
+  const isCreating = kind === "measure" || kind === "segment";
+  return isCreateBesideChart && isCreating ? (
+    <Box flex="0 0 360px" miw={0} h={height}>
+      <CreatePanelContent {...props} />
+    </Box>
+  ) : null;
+}
+
+/** V8: New measure or New segment, while one is asked for. */
+function CreatePanelContent({
+  sidePanel,
+  draft,
+  onChange: setDraft,
+  onCreateSegment,
+}: CreatePanelContentProps) {
+  const { panel } = sidePanel;
+  const closePanel = () => sidePanel.show(null);
+  const segmentTerm =
+    panel?.kind === "segment"
+      ? draft.formula.find(
+          (token) => token.kind === "term" && token.key === panel.termKey,
+        )
+      : undefined;
+  return (
+    <>
+      {panel?.kind === "measure" && (
+        <NewMeasureSidebar
+          key={sidePanel.key}
+          table={panel.table}
+          initialName={panel.name}
+          onDirtyChange={sidePanel.setDirty}
+          onClose={sidePanel.requestClose}
+          onCreated={(measureId) => {
+            panel.insert(measureId);
+            closePanel();
+          }}
+        />
+      )}
+      {panel?.kind === "segment" && segmentTerm?.kind === "term" && (
+        <NewSegmentSidebar
+          key={sidePanel.key}
+          initialName={panel.name}
+          table={panel.table}
+          onDirtyChange={sidePanel.setDirty}
+          onClose={sidePanel.requestClose}
+          onSave={(segment) => {
+            onCreateSegment(segment);
+            setDraft({
+              ...draft,
+              formula: draft.formula.map((token) =>
+                token.key === segmentTerm.key && token.kind === "term"
+                  ? { ...token, filters: [...token.filters, segment.id] }
+                  : token,
+              ),
+            });
+            closePanel();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 /** V7: the page, and its one side panel on the right. */
 function SidePanelLayout({
   page,
@@ -1379,12 +1464,7 @@ function SidePanelLayout({
   const openedId = panel?.kind === "entity" ? panel.id : null;
   const [openedType, openedRawId] = openedId?.split(":") ?? [];
   const closePanel = () => sidePanel.show(null);
-  const segmentTerm =
-    panel?.kind === "segment"
-      ? draft.formula.find(
-          (token) => token.kind === "term" && token.key === panel.termKey,
-        )
-      : undefined;
+  const isCreateBesideChart = useIsCreateBesideChart();
   return (
     <OpenEntityContext.Provider value={sidePanel.openEntity}>
       <CreatePanelContext.Provider value={sidePanel.request}>
@@ -1392,38 +1472,12 @@ function SidePanelLayout({
           <Box flex={1} miw={0} h="100%" style={{ overflow: "auto" }}>
             {page}
           </Box>
-          {panel?.kind === "measure" && (
-            <NewMeasureSidebar
-              key={sidePanel.key}
-              table={panel.table}
-              initialName={panel.name}
-              onDirtyChange={sidePanel.setDirty}
-              onClose={sidePanel.requestClose}
-              onCreated={(measureId) => {
-                panel.insert(measureId);
-                closePanel();
-              }}
-            />
-          )}
-          {panel?.kind === "segment" && segmentTerm?.kind === "term" && (
-            <NewSegmentSidebar
-              key={sidePanel.key}
-              initialName={panel.name}
-              table={panel.table}
-              onDirtyChange={sidePanel.setDirty}
-              onClose={sidePanel.requestClose}
-              onSave={(segment) => {
-                onCreateSegment(segment);
-                setDraft({
-                  ...draft,
-                  formula: draft.formula.map((token) =>
-                    token.key === segmentTerm.key && token.kind === "term"
-                      ? { ...token, filters: [...token.filters, segment.id] }
-                      : token,
-                  ),
-                });
-                closePanel();
-              }}
+          {!isCreateBesideChart && (
+            <CreatePanelContent
+              sidePanel={sidePanel}
+              draft={draft}
+              onChange={setDraft}
+              onCreateSegment={onCreateSegment}
             />
           )}
           {openedType === "measure" && (

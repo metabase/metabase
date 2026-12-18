@@ -1,0 +1,10 @@
+.sidePanel {
+  border-left: 1px solid var(--mb-color-border-neutral);
+}
+
+/* V8 beside chart: a card, like the chart's. */
+.besideChart {
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-xxs);
+  overflow: hidden;
+}

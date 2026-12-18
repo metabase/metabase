@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { useIsCreateBesideChart } from "metabase/common/metrics/definition-prototype";
 import { getPrimarySourceMetadata } from "metabase/querying/common/utils";
 import { NotebookProvider } from "metabase/querying/notebook/components/Notebook/context";
 import {
@@ -30,6 +31,7 @@ export function NotebookTablePicker({
   query: Lib.Query | null;
   onTablePicked: (tableId: TableId) => void;
 }) {
+  const isBesideChart = useIsCreateBesideChart();
   const table = query
     ? (getPrimarySourceMetadata(query) ?? undefined)
     : undefined;
@@ -46,7 +48,10 @@ export function NotebookTablePicker({
 
   return (
     <NotebookProvider modelsFilterList={["table"]}>
-      <NotebookCell color={COLOR}>
+      <NotebookCell
+        color={COLOR}
+        className={isBesideChart ? S.cellBesideChart : undefined}
+      >
         {isOpened || !query || !table ? (
           <NotebookDataPicker
             title="Pick a table"
@@ -67,7 +72,9 @@ export function NotebookTablePicker({
               }
             }}
             columnPicker={null}
-            miniPickerClassName={S.dropdown}
+            miniPickerClassName={
+              isBesideChart ? S.dropdownBesideChart : S.dropdown
+            }
           />
         ) : (
           <NotebookCellItem color={COLOR} containerStyle={{ padding: 0 }}>
