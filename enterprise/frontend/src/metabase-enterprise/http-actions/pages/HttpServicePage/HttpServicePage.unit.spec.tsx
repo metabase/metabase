@@ -78,6 +78,7 @@ describe("HttpServicePage", () => {
             error_message: "error.message",
             result: { id: "string" },
             failure_when: [{ path: "ok", equals: false }],
+            cache: { ttl_seconds: 60 },
           },
         }),
       ],
@@ -123,6 +124,7 @@ describe("HttpServicePage", () => {
     expect(
       within(getRegion("Failure when")).getByText("ok equals false"),
     ).toBeInTheDocument();
+    expect(within(getRegion("Cache")).getByText("1m")).toBeInTheDocument();
   });
 
   it("says what it doesn't set", async () => {
@@ -170,6 +172,9 @@ describe("HttpServicePage", () => {
       within(getRegion("Failure when")).getByText(
         "No conditions. Only the status decides.",
       ),
+    ).toBeInTheDocument();
+    expect(
+      within(getRegion("Cache")).getByText("Doesn't cache"),
     ).toBeInTheDocument();
   });
 

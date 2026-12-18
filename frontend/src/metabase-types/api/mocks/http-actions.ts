@@ -29,6 +29,7 @@ export const createMockHttpAction = ({
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
   can_write: false,
+  cache_invalidated_at: null,
   id: 1,
   name: "requestDiscount",
   http_action: {

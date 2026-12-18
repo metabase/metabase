@@ -86,12 +86,26 @@ export type HttpActionFailureCondition =
   | { path: string; equals: unknown }
   | { path: string; absent: true };
 
+/** How long the `result` of a success may be reused, from 1 to 3600 seconds. */
+export type HttpActionCache = {
+  ttl_seconds: number;
+};
+
 export type HttpActionResponse = {
   success_status?: number[];
   error_message?: string;
   /** With a `graphql` body, `[{path: "errors"}]` when absent; a list of the action's own, empty included, replaces it. */
   failure_when?: HttpActionFailureCondition[];
   result?: Record<string, HttpActionResultField>;
+  cache?: HttpActionCache;
+};
+
+/**
+ * How an HTTP action reads the response: each key replaces its service's, but `cache`, which only narrows the
+ * service's: `false` keeps no result, and a TTL lowers the service's.
+ */
+export type HttpActionOwnResponse = Omit<HttpActionResponse, "cache"> & {
+  cache?: false | HttpActionCache;
 };
 
 export type HttpActionDefinition = {
@@ -99,8 +113,7 @@ export type HttpActionDefinition = {
   service: BaseEntityId;
   parameters?: HttpActionParameter[];
   request: HttpActionRequest;
-  /** Each key replaces the service's. */
-  response?: HttpActionResponse;
+  response?: HttpActionOwnResponse;
 };
 
 export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
@@ -127,6 +140,8 @@ export type HttpAction = {
   updated_at: string;
   entity_id: BaseEntityId;
   can_write?: boolean;
+  /** When an admin last cleared its result cache: a result stored before it isn't served again. */
+  cache_invalidated_at?: string | null;
 };
 
 /** Any action `GET /api/action/:id` serves a superuser. */

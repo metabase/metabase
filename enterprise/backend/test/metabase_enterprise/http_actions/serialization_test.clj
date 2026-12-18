@@ -1,6 +1,7 @@
 (ns metabase-enterprise.http-actions.serialization-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -24,10 +25,11 @@
   (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
     (let [entity       (http-actions.tu/request-discount-entity)
           {:keys [id]} (import! entity)
-          _            (t2/update! :model/Action :id id {:creator_id (mt/user->id :crowberto)})
+          _            (t2/update! :model/Action :id id {:creator_id           (mt/user->id :crowberto)
+                                                         :cache_invalidated_at (t/offset-date-time)})
           exported     (export :model/Action :id id)]
       (testing "an HTTP action at the data actions root exports its name, description, entity id, type and definition,
-               and nothing else, not its creator"
+               and nothing else, not its creator or when its cache was cleared"
         (is (= #{:name :description :entity_id :type :http_action :serdes/meta} (set (keys exported))))
         (is (= (:http_action entity) (:http_action exported))))
       (testing "an HTTP action at the data actions root is stored in the data_actions folder"
@@ -47,6 +49,15 @@
           (is (= [[{:label "collections"} {:label "data_actions"} {:label "Discounts" :key folder-eid}
                    {:label (:name entity) :key (:entity_id entity)}]]
                  (serialization/batch-storage-paths [exported]))))))))
+
+(deftest cache-invalidated-at-not-serialized-test
+  (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
+    (let [{:keys [id]} (import! (http-actions.tu/request-discount-entity))
+          cleared      (t/offset-date-time "2026-12-01T10:00:00Z")]
+      (t2/update! :model/Action :id id {:cache_invalidated_at cleared})
+      (testing "an import leaves the time the action's cache was cleared as it was"
+        (import! (http-actions.tu/request-discount-entity))
+        (is (= (t/instant cleared) (t/instant (t2/select-one-fn :cache_invalidated_at :model/Action :id id))))))))
 
 (deftest creator-import-test
   ;; Read before the cleanup starts: test users created inside it would be deleted with it.

@@ -4550,6 +4550,7 @@
            analytics.interface
            api
            api-scope
+           api.eid-translation
            data-apps
            events
            global-system
