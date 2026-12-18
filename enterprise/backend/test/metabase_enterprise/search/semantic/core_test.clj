@@ -333,21 +333,6 @@
             (is (empty? (semantic.core/results search-context)))
             (is (not @fallback-called?))))))))
 
-(deftest test-semantic-search-fallback-empty-or-nil-search-string
-  (testing "fallback to backup search engine if :search-string is empty or nil"
-    (mt/with-premium-features #{:semantic-search}
-      (let [semantic-results {:results [] :raw-count 0}
-            fallback-results [(make-card-result 1 "fallback-card-1")]
-            search-ctx       search-context]
-        (with-search-engine-mocks! semantic-results fallback-results
-          (fn []
-            (testing ":search-string is nil"
-              (let [results (semantic.core/results (assoc search-ctx :search-string nil))]
-                (is (= fallback-results results))))
-            (testing ":search-string is empty"
-              (let [results (semantic.core/results (assoc search-ctx :search-string ""))]
-                (is (= fallback-results results))))))))))
-
 (deftest blank-search-skips-pgvector-test
   (testing "a blank semantic search makes no pgvector calls and returns what the fallback engine returns"
     (mt/with-premium-features #{:semantic-search}
@@ -356,9 +341,9 @@
         (with-search-engine-mocks! {:results [] :raw-count 0} fallback-results
           (fn []
             (mt/with-dynamic-fn-redefs
-              [semantic.pgvector-api/query      (fn [& _] (swap! pgvector-calls inc) {:results [] :raw-count 0})
+              [semantic.pgvector-api/query           (fn [& _] (swap! pgvector-calls inc) {:results [] :raw-count 0})
                semantic.env/get-pgvector-datasource! (fn [] (swap! pgvector-calls inc) nil)
-               semantic.env/get-index-metadata  (fn [] (swap! pgvector-calls inc) nil)]
+               semantic.env/get-index-metadata       (fn [] (swap! pgvector-calls inc) nil)]
               (doseq [search-string [nil "" "  "]]
                 (testing (pr-str search-string)
                   (is (= fallback-results
