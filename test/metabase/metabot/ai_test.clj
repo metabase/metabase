@@ -471,7 +471,16 @@
           (testing (if superuser? "admin" "other user")
             (binding [api/*is-superuser?* superuser?]
               (is (=? {:type :metabot/llm-not-configured, :status-code 503, :message message}
-                      (error-data #(metabot.ai/call-llm! :filters/ask-ai (opts :max-attempts 1))))))))))))
+                      (error-data #(metabot.ai/call-llm! :filters/ask-ai (opts :max-attempts 1)))))))))))
+  (testing "on the managed provider admins get the generic message too, since the setup is Metabase's"
+    (binding [api/*is-superuser?* true]
+      (is (=? {:type        :metabot/llm-not-configured
+               :status-code 503
+               :message     "AI isn't set up yet. Please contact your administrator."}
+              (error-data #(throw (#'metabot.ai/typed-call-error
+                                   :filters/ask-ai "metabase/anthropic/claude-sonnet-4-5"
+                                   (ex-info "AI proxy is not configured"
+                                            {:api-error true, :error-code :proxy-not-configured})))))))))
 
 (deftest interrupt-propagates-test
   (testing "an interrupt stays an interrupt"

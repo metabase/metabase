@@ -408,10 +408,11 @@
       (prompt-too-large-error {:feature-id feature-id} e)
 
       ;; The adapter's message names the setting to fix, such as a credential that no longer refreshes, which only an
-      ;; admin can act on.
+      ;; admin can act on. On the managed provider the setup is Metabase's, as in [[self/provider-error]].
       (= :not-configured call-failure)
       (error :metabot/llm-not-configured 503 :llm-not-configured
-             (or (when api/*is-superuser?* (not-empty (ex-message e)))
+             (or (when (and api/*is-superuser?* (not (llm.provider/managed-model-ref? model-ref)))
+                   (not-empty (ex-message e)))
                  (tru "AI isn''t set up yet. Please contact your administrator."))
              {:feature-id feature-id} e)
 
