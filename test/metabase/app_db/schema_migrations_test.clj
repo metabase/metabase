@@ -6515,4 +6515,9 @@
                  (t2/select-fn-set :index_name :search_index_metadata :version "rollback-test"))))
         (testing "the old key allows one active index per engine, version and locale again"
           (is (thrown? Exception
-                       (t2/insert! :search_index_metadata (index-row "search_index__second")))))))))
+                       (t2/insert! :search_index_metadata (index-row "search_index__second")))))
+        (testing "the old key covers each of engine, version, locale and status, so a change to any one is allowed"
+          (doseq [[column value] {:engine "semantic", :version "rollback-test-2", :lang_code "fr", :status "pending"}]
+            (is (some? (t2/insert! :search_index_metadata
+                                   (assoc (index-row (str "search_index__" (name column))) column value)))
+                (str "a row that differs only in " (name column)))))))))
