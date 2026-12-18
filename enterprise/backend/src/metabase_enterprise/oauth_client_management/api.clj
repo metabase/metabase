@@ -10,10 +10,23 @@
    [metabase.request.core :as request]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
+   [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
+
+(def ^:private max-ids 1000)
+
+(mr/def ::FilterParams
+  [:map {:closed true}
+   ;; `:and` decodes through its first child only, so the `QueryVectorOf` coercion has to come first
+   [:ids               {:optional true} [:and (ms/QueryVectorOf :string) [:vector {:max max-ids} :string]]]
+   [:user-id           {:optional true} ms/PositiveInt]
+   [:registered-before {:optional true} ms/TemporalString]
+   [:registered-after  {:optional true} ms/TemporalString]
+   [:last-used-before  {:optional true} ms/TemporalString]
+   [:last-used-after   {:optional true} ms/TemporalString]])
 
 (mr/def ::SortParams
   [:map {:closed true}
@@ -22,10 +35,13 @@
 
 (mr/def ::ListParams
   [:merge
+   ::FilterParams
    ::SortParams
    [:map {:closed true}
     [:status         {:default :active} ::ocm.schema/client-status]
-    [:query          {:optional true}   ms/NonBlankString]]])
+    [:query          {:optional true}   ms/NonBlankString]
+    [:revoked-before {:optional true}   ms/TemporalString]
+    [:revoked-after  {:optional true}   ms/TemporalString]]])
 
 (mr/def ::Actor
   [:map {:closed true}
@@ -60,9 +76,18 @@
    [:data   [:sequential ::Client]]])
 
 (defn- params->filters
-  [{:keys [status query]}]
+  [{:keys [status ids user-id query registered-before registered-after revoked-before revoked-after
+           last-used-before last-used-after]}]
   {:status            status
-   :query             query})
+   :ids               ids
+   :user-id           user-id
+   :query             query
+   :revoked-before    (some-> revoked-before u.date/parse)
+   :revoked-after     (some-> revoked-after u.date/parse)
+   :last-used-before  (some-> last-used-before u.date/parse)
+   :last-used-after   (some-> last-used-after u.date/parse)
+   :registered-before (some-> registered-before u.date/parse)
+   :registered-after  (some-> registered-after u.date/parse)})
 
 (defn- json-array [encoded]
   (or (some-> encoded json/decode) []))
@@ -109,17 +134,18 @@
   (api/check-superuser)
   (let [filters (params->filters params)
         limit   (request/limit)
-        offset  (request/offset)]
+        offset  (request/offset)
+        now-ms  (u/now-epoch-ms)]
     (api/checkp (or (nil? limit) (pos? limit)) "limit" (tru "value must be an integer greater than zero."))
     (api/checkp (or (nil? offset) (not (neg? offset))) "offset" (tru "value must be an integer zero or greater."))
-    {:total  (ocm.db/client-count filters)
+    {:total  (ocm.db/client-count filters now-ms)
      :limit  limit
      :offset offset
      :data   (mapv (partial ->response-item current-client-id)
                    (ocm.db/clients filters
                                    (or sort-column :created_at)
                                    (or sort-direction :desc)
-                                   (u/now-epoch-ms)
+                                   now-ms
                                    limit offset))}))
 
 (def ^{:arglists '([request respond raise])} routes
