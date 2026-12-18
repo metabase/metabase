@@ -168,3 +168,63 @@
     (testing "POST /api/email/test"
       (is (= "Unauthenticated"
              (mt/client :post 401 "email/test"))))))
+
+(deftest cloud-smtp-destination-test
+  (mt/with-temporary-setting-values [email-smtp-password nil]
+    (mt/with-temp-env-var-value! [MB_EMAIL_SMTP_HOST     "ses.example.test"
+                                  MB_EMAIL_SMTP_PORT     "587"
+                                  MB_EMAIL_SMTP_SECURITY "starttls"
+                                  MB_EMAIL_SMTP_USERNAME "cloud-user"
+                                  MB_EMAIL_SMTP_PASSWORD "cloud-password"]
+      (let [masked   (update (email-settings) :email-smtp-password setting/obfuscate-value)
+            attempts (atom [])]
+        (mt/with-dynamic-fn-redefs [email/test-smtp-settings (fn [{:keys [pass]}]
+                                                               (swap! attempts conj pass)
+                                                               {::email/error nil})]
+          (doseq [change [{:email-smtp-host "other.example.test"} {:email-smtp-port 465}
+                          {:email-smtp-security :none} {:email-smtp-username "other-user"}]]
+            (mt/user-http-request :crowberto :put 400 "email" (merge masked change)))
+          (mt/user-http-request :crowberto :put 400 "email" (dissoc masked :email-smtp-security))
+          (mt/user-http-request :crowberto :put 400 "setting" {:email-smtp-host     "other.example.test"
+                                                               :email-smtp-password "replacement"})
+          (is (empty? @attempts))
+          (is (= (:email-smtp-password masked)
+                 (:email-smtp-password (mt/user-http-request :crowberto :put 200 "email" masked))))
+          (is (= ["cloud-password"] @attempts)))))
+    (is (nil? (setting/get :email-smtp-password)))))
+
+(deftest stored-smtp-password-test
+  (mt/with-temporary-setting-values [email-smtp-host     "mail.example.test"
+                                     email-smtp-port     587
+                                     email-smtp-security :starttls
+                                     email-smtp-username nil
+                                     email-smtp-password "saved-password"]
+    (let [masked   (-> (email-settings)
+                       (assoc :email-smtp-username "")
+                       (update :email-smtp-password setting/obfuscate-value))
+          moved    (assoc masked :email-smtp-host "new.example.test")
+          attempts (atom [])]
+      (mt/with-dynamic-fn-redefs [email/test-smtp-settings (fn [{:keys [security]}]
+                                                             (swap! attempts conj security)
+                                                             {::email/error nil})]
+        (mt/user-http-request :crowberto :put 400 "email" moved)
+        (mt/user-http-request :crowberto :put 400 "email"
+                              (assoc masked :email-smtp-password (setting/obfuscate-value "old")))
+        (mt/user-http-request :crowberto :put 400 "setting/email-smtp-host" {:value "new.example.test"})
+        (mt/user-http-request :crowberto :put 400 "setting" {:email-smtp-host "new.example.test"})
+        (is (empty? @attempts))
+        (is (= "mail.example.test" (setting/get :email-smtp-host)))
+        (testing "An empty optional username is unchanged"
+          (mt/user-http-request :crowberto :put 200 "email" masked)
+          (is (= [:starttls] @attempts)))
+        (testing "A failed test never retries a stored password under a different security mode"
+          (let [modes (atom [])]
+            (mt/with-dynamic-fn-redefs [email/test-smtp-settings (fn [{:keys [security]}]
+                                                                   (swap! modes conj security)
+                                                                   {::email/error (ex-info "Failed" {})})]
+              (mt/user-http-request :crowberto :put 400 "email" masked)
+              (is (= [:starttls] @modes)))))
+        (testing "A replacement password permits the move"
+          (mt/user-http-request :crowberto :put 200 "email" (assoc moved :email-smtp-password "new-password"))
+          (is (= "new.example.test" (setting/get :email-smtp-host)))
+          (is (= "new-password" (setting/get :email-smtp-password))))))))
