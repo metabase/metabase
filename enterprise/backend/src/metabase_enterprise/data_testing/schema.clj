@@ -947,12 +947,67 @@
   "The outcome of one test an ad hoc run was asked for: a test file of the archive, or an entity id it lacks."
   [:or ::adhoc-run.test-result ::adhoc-run.unknown-test])
 
+(mr/def ::adhoc-run.health-subject
+  "The transform a health entry is of: its entity id, and whether the run read it from the archive or this instance."
+  [:map {:closed true}
+   [:entity_id :string]
+   [:from      [:enum :archive :instance]]])
+
+(mr/def ::adhoc-run.mutant-verdict
+  "Whether a mutant's tests caught it. `:killed`: a test failed; `:caught_by` names each test that failed and its
+  expectations that did not pass. `:survived`: every test passed. `:invalid`: no test failed, and a run was refused or
+  failed, as `:error` says; it leaves the catch rate."
+  [:map {:closed true}
+   [:verdict   [:enum :killed :survived :invalid]]
+   [:caught_by {:optional true} [:sequential [:map {:closed true}
+                                              [:test_entity_id :string]
+                                              [:name           :string]
+                                              [:expectations   [:sequential :string]]]]]
+   [:error     {:optional true} [:map {:closed true} [:message [:maybe :string]]]]])
+
+(mr/def ::adhoc-run.mutant
+  "One mutant of a health entry: its id, `<operator>@<n>`, its operator, a unified diff of the transform's SQL against
+  it, and its verdict."
+  [:merge
+   ::adhoc-run.mutant-verdict
+   [:map {:closed true}
+    [:id       :string]
+    [:operator :string]
+    [:diff     :string]]])
+
+(mr/def ::adhoc-run.health
+  "How many one-edit bugs planted in a transform its tests caught. `:measured`: the mutants run, how many of them
+  `:enumerated` before the cap, each verdict's count, and `:catch_rate`, killed over killed and survived, nil when
+  that is 0. `:not_measured`: why there is no catch rate."
+  [:multi {:dispatch :status}
+   [:measured
+    [:map {:closed true}
+     [:subject    ::adhoc-run.health-subject]
+     [:tests      [:sequential :string]]
+     [:status     [:= :measured]]
+     [:enumerated nat-int?]
+     [:mutants    nat-int?]
+     [:killed     nat-int?]
+     [:survived   nat-int?]
+     [:invalid    nat-int?]
+     [:catch_rate [:maybe number?]]
+     [:results    [:sequential ::adhoc-run.mutant]]]]
+   [:not_measured
+    [:map {:closed true}
+     [:subject ::adhoc-run.health-subject]
+     [:tests   [:sequential :string]]
+     [:status  [:= :not_measured]]
+     [:reason  [:map {:closed true}
+                [:code    [:enum "baseline-not-green" "not-native-sql" "unparseable" "control-not-green"]]
+                [:message :string]]]]]])
+
 (mr/def ::adhoc-run
   "The outcome of an ad hoc run: `:passed` when every test passed, and each test's result: the test files by file,
-  then the entity ids the archive lacks."
+  then the entity ids the archive lacks. With health asked for, the health of each transform the tests ran against."
   [:map {:closed true}
    [:status  [:enum :passed :failed]]
-   [:results [:sequential ::adhoc-run.result]]])
+   [:results [:sequential ::adhoc-run.result]]
+   [:health  {:optional true} [:sequential ::adhoc-run.health]]])
 
 (mr/def ::test-suite-runs.response
   "A page of the runs of a suite, each with the user who started it."

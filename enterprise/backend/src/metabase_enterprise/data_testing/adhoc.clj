@@ -6,6 +6,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.health :as data-testing.health]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -76,37 +77,35 @@
           {:status :error
            :error  {:message (ex-message e)}})))))
 
+(defn- subject
+  "The transform with entity id `eid` that its tests run against: `{:from :archive :transform t}` when `archived`, the
+  archive's Transform entities by entity id, has it, or `{:from :archive :error message}` when that one does not
+  import; else `{:from :instance :transform t}` when this instance has it; else `{:from nil}`."
+  [eid archived]
+  (if-let [entity (get archived eid)]
+    (try
+      {:from :archive :transform (transform-definition entity)}
+      (catch Exception e
+        {:from :archive :error (ex-message e)}))
+    (if-let [transform (data-testing.db/transform-by-entity-id eid)]
+      {:from :instance :transform transform}
+      {:from nil})))
+
 (defn- test-result
-  "The [[::data-testing.schema/adhoc-run.result]] of the archive TransformTest `entity`. Its transform is the one in
-  `archived`, by entity id, or else the one on this instance."
-  [entity archived fixtures privilege-verdicts]
-  (let [subject-eid (:transform_id entity)
-        archive     (get archived subject-eid)
-        instance    (when-not archive
-                      (data-testing.db/transform-by-entity-id subject-eid))
-        outcome     {:test_type :transform
-                     :entity_id (:entity_id entity)
-                     :name      (:name entity)
-                     :file      (::file entity)
-                     :subject   {:entity_id subject-eid
-                                 :from      (cond archive :archive instance :instance)}}]
+  "The [[::data-testing.schema/adhoc-run.result]] of the archive TransformTest `entity`, run against its `subject`."
+  [entity {:keys [from transform error]} fixtures privilege-verdicts]
+  (let [outcome {:test_type :transform
+                 :entity_id (:entity_id entity)
+                 :name      (:name entity)
+                 :file      (::file entity)
+                 :subject   {:entity_id (:transform_id entity) :from from}}]
     (cond
-      archive
-      (merge outcome
-             (try
-               (run-result entity (transform-definition archive) fixtures privilege-verdicts)
-               (catch Exception e
-                 {:status :error
-                  :error  {:message (ex-message e)}})))
-
-      instance
-      (merge outcome (run-result entity instance fixtures privilege-verdicts))
-
-      :else
-      (assoc outcome
-             :status :missing
-             :error  {:message (tru "Neither the archive nor this instance has a transform with entity id {0}."
-                                    subject-eid)}))))
+      transform (merge outcome (run-result entity transform fixtures privilege-verdicts))
+      error     (assoc outcome :status :error :error {:message error})
+      :else     (assoc outcome
+                       :status :missing
+                       :error  {:message (tru "Neither the archive nor this instance has a transform with entity id {0}."
+                                              (:transform_id entity))}))))
 
 (defn- unsupported-result
   "The [[::data-testing.schema/adhoc-run.result]] of the archive saved test `entity`, of a type that ad hoc runs do not
@@ -148,32 +147,60 @@
    :status    :missing
    :error     {:message (tru "The archive has no test with entity id {0}." eid)}})
 
+(defn- health
+  "The health of each transform that `tests`, archive TransformTests sorted by file, ran against, in the order of their
+  files, given each test's run `results` in the same order, their `subjects` by entity id, and the `fixtures` their
+  inputs name."
+  [tests results subjects fixtures privilege-verdicts]
+  (let [pairs (map vector tests results)]
+    (into []
+          (keep (fn [eid]
+                  (let [{:keys [from transform]} (subjects eid)]
+                    (when transform
+                      (data-testing.health/subject-health
+                       {:entity_id eid :from from}
+                       transform
+                       (for [[entity result] pairs
+                             :when (= eid (:transform_id entity))
+                             :let  [passed? (= :passed (:status result))]]
+                         {:entity_id  (:entity_id entity)
+                          :name       (:name entity)
+                          :passed?    passed?
+                          :definition (when passed? (test-definition entity fixtures))})
+                       privilege-verdicts)))))
+          (distinct (map :transform_id tests)))))
+
 (mu/defn run-archive! :- ::data-testing.schema/adhoc-run
-  "Run the TransformTests in `ingestion`, the ingested serialization archive, that `selection` names: `:all`, or a list
-  of entity ids. Return each test's result, by file, then a `missing` result for each entity id of `selection` that no
-  test of the archive has. Each saved test of another type is refused. Records nothing. The subjects and fixtures of
-  the tests resolve against the whole archive.
+  "Run the TransformTests in `ingestion`, the ingested serialization archive, that `:selection` names: `:all`, or a
+  list of entity ids. Return each test's result, by file, then a `missing` result for each entity id of `:selection`
+  that no test of the archive has. Each saved test of another type is refused. With `:health?`, also return the
+  [[data-testing.health/subject-health]] of each transform the tests ran against. Records nothing. The subjects and
+  fixtures of the tests resolve against the whole archive.
 
   Assumes a valid archive, as serialization lint reports one: an entity that a run reads and that does not match its
   model's schema throws."
-  [ingestion :- [:fn {:error/message "an ingested serialization archive"}
-                 #(satisfies? ee.serialization/Ingestable %)]
-   selection :- ::data-testing.schema/adhoc-run.selection]
+  [ingestion                  :- [:fn {:error/message "an ingested serialization archive"}
+                                  #(satisfies? ee.serialization/Ingestable %)]
+   {:keys [selection health?]} :- [:map {:closed true}
+                                   [:selection ::data-testing.schema/adhoc-run.selection]
+                                   [:health?   :boolean]]]
   (let [selected (if (= :all selection) (constantly true) (set selection))
         wanted?  (fn [[_model eid :as k]] (and (saved-test-key? k) (selected eid)))
-        tests    (entities ingestion (fn [[model :as k]] (and (= :model/TransformTest model) (wanted? k))))
+        tests    (sort-by ::file (entities ingestion (fn [[model :as k]] (and (= :model/TransformTest model) (wanted? k)))))
         others   (entities ingestion (fn [[model :as k]] (and (not= :model/TransformTest model) (wanted? k))))
         held     (into #{} (comp (filter saved-test-key?) (map second)) (ee.serialization/ingest-list ingestion))
         unknown  (if (= :all selection) [] (into [] (comp (remove held) (distinct)) selection))
         archived (into {}
                        (map (juxt :entity_id identity))
                        (entities ingestion (of-model :model/Transform (into #{} (map :transform_id) tests))))
+        subjects (into {} (map (fn [eid] [eid (subject eid archived)])) (distinct (map :transform_id tests)))
         fixtures (fixtures-by-entity-id ingestion tests)
         verdicts (atom {})
-        results  (-> (->> (concat (mapv #(test-result % archived fixtures verdicts) tests)
-                                  (map unsupported-result others))
+        ran      (mapv #(test-result % (subjects (:transform_id %)) fixtures verdicts) tests)
+        results  (-> (->> (concat ran (map unsupported-result others))
                           (sort-by :file)
                           vec)
                      (into (map unknown-test-result) unknown))]
-    {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
-     :results results}))
+    (cond-> {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
+             :results results}
+      health? (assoc :health (health tests ran subjects fixtures verdicts)))))

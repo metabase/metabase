@@ -165,20 +165,26 @@
   - `tests`: a JSON array of the entity ids of the tests to run, such as `[\"abc\",\"def\"]` (optional). Without it,
     every test of the archive runs. With it, only those tests run, and an entity id that no test of the archive has
     is `missing`. Their subjects and fixtures still resolve against the whole archive. An empty array, or a value that
-    is not a JSON array of strings, is a 400."
+    is not a JSON array of strings, is a 400.
+  - `health`: `true` to also plant bugs (optional). For each transform the tests ran against, up to 30 one-edit
+    mutants of its SQL each run against those tests, in memory, and `health` reports which the tests caught, with a
+    diff per mutant and the catch rate. A transform whose tests did not all pass, or whose query is not SQL, gets the
+    reason instead."
   {:multipart true}
   [_route-params
    _query-params
-   {:keys [file tests]} :- [:map {:closed true}
-                            [:file  (mu/with ms/File {:description ".tgz with serialization data"})]
-                            [:tests {:optional true} [:vector {:min           1
-                                                               :decode/string json-array-or-value
-                                                               :description   "JSON array of the entity ids of the tests to run"}
-                                                      ms/NonBlankString]]]]
+   {:keys [file tests health]} :- [:map {:closed true}
+                                   [:file   (mu/with ms/File {:description ".tgz with serialization data"})]
+                                   [:health {:optional true} (mu/with :boolean {:description "plant bugs and report the catch rate"})]
+                                   [:tests {:optional true} [:vector {:min           1
+                                                                      :decode/string json-array-or-value
+                                                                      :description   "JSON array of the entity ids of the tests to run"}
+                                                             ms/NonBlankString]]]]
   (api/check-superuser)
   (try
     (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
-                                                                              (or tests :all)))
+                                                                              {:selection (or tests :all)
+                                                                               :health?   (boolean health)}))
     (catch Exception e
       (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
                (ex-info (ex-message e) {:status-code 422} e)

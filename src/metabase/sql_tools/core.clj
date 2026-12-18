@@ -306,6 +306,22 @@
    sql    :- :string]
   (sql-parsing/ambiguous-comment (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
 
+(mu/defn mutants :- [:map {:closed true}
+                     [:original :string]
+                     [:total    :int]
+                     [:mutants  [:sequential [:map {:closed true}
+                                              [:id       :string]
+                                              [:operator :string]
+                                              [:sql      :string]
+                                              [:diff     :string]]]]]
+  "The one-edit mutants of `sql`, one statement in `driver`'s dialect, at most `max-mutants` of them. See
+  [[metabase.sql-parsing.core/mutants]] for the edits, the ids and the diffs. Throws a parse error when `sql` does not
+  parse."
+  [driver      :- :keyword
+   sql         :- :string
+   max-mutants :- pos-int?]
+  (sql-parsing/mutants (sqlglot/driver->dialect driver) sql max-mutants))
+
 (mu/defn unparsed-commands :- [:sequential :string]
   "The command word of each statement, or part of one, in `sql` that the SQL parser keeps as text and lists no table
   for, in order; empty when `sql` holds none. See [[metabase.sql-parsing.core/unparsed-commands]]."

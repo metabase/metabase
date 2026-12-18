@@ -2,6 +2,7 @@
   "Tests for `POST /api/ee/data-test-run/adhoc`: the transform tests of a serialization archive, run with nothing
   saved."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.analytics.snowplow-test :as snowplow-test]
@@ -201,6 +202,119 @@
           (is (=? {:status  "passed"
                    :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
                   passing)))
+        (testing "without `health`, no health"
+          (is (not (contains? response :health))))
+        (testing "saves nothing and sends no event"
+          (is (= before (row-counts)))
+          (is (empty? events)))))))
+
+(defn- health-transform-entity
+  "A Transform as an export writes it, keeping the people with an id over 1 and a name."
+  []
+  (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
+        db-name               (:name (mt/db))]
+    (assoc (transform-entity)
+           :name      "Named people after the first"
+           :entity_id "adhocHealthPeople0001"
+           :source    {:type  "query"
+                       :query {:lib/type "mbql/query"
+                               :database db-name
+                               :stages   [{:lib/type "mbql.stage/native"
+                                           :native   (str "SELECT id, name FROM "
+                                                          (data-testing.test-util/qualified schema name)
+                                                          " WHERE id > 1 AND name IS NOT NULL")}]}}
+           :target    {:type "table" :database db-name :schema schema :name "named_people"})))
+
+(defn- mbql-transform-entity
+  "A Transform as an export writes it, whose query is MBQL: every person."
+  []
+  (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
+        db-name               (:name (mt/db))]
+    (assoc (transform-entity)
+           :name      "Everyone"
+           :entity_id "adhocMbqlPeople000001"
+           :source    {:type  "query"
+                       :query {:lib/type "mbql/query"
+                               :database db-name
+                               :stages   [{:lib/type "mbql.stage/mbql" :source-table [db-name schema name]}]}}
+           :target    {:type "table" :database db-name :schema schema :name "everyone"})))
+
+(defn- only-bob
+  "An expectation that the output is Bob's row alone."
+  []
+  {:type    "equals"
+   :name    "only Bob"
+   :format  "rows"
+   :columns (data-testing.test-util/id+name)
+   :rows    [{"id" 2 "name" "Bob"}]})
+
+(defn- mutant-result
+  "The mutant with `id` in the health entry `health`."
+  [health id]
+  (some #(when (= id (:id %)) %) (:results health)))
+
+(deftest adhoc-run-health-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (let [dir     "collections/transforms/"
+            ;; Built before the counts, since building it can load the test data.
+            archive {(str dir "a_named_people.yaml")
+                     (health-transform-entity)
+                     (str dir "a_named_people/keeps_bob.yaml")
+                     (test-entity "adhocHealthTest000001" "adhocHealthPeople0001"
+                                  [(people-input [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}])] [(only-bob)])
+                     (str dir "b_people_summary.yaml")
+                     (transform-entity)
+                     (str dir "b_people_summary/fails.yaml")
+                     (test-entity "adhocTestFails0000001" transform-eid
+                                  [(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" "Bob"}])] [(only-ann)])
+                     (str dir "c_everyone.yaml")
+                     (mbql-transform-entity)
+                     (str dir "c_everyone/anything.yaml")
+                     (test-entity "adhocTestMbql00000001" "adhocMbqlPeople000001" [] [(no-null-names)])}
+            before  (row-counts)
+            [response events]
+            (snowplow-test/with-fake-snowplow-collector
+              [(post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]])
+               (snowplow-test/pop-event-data-and-user-id!)])
+            [measured baseline mbql] (:health response)]
+        (testing "a SQL transform whose tests pass gets each mutant's verdict and its catch rate"
+          (is (=? {:subject    {:entity_id "adhocHealthPeople0001" :from "archive"}
+                   :tests      ["adhocHealthTest000001"]
+                   :status     "measured"
+                   :enumerated 7
+                   :mutants    7
+                   :killed     5
+                   :survived   2
+                   :invalid    0
+                   :catch_rate (/ 5.0 7)}
+                  measured))
+          (testing "no input row has id 1, so the edits at that boundary survive"
+            (is (= {"drop-where@9"           "killed"
+                    "and-to-or@10"           "killed"
+                    "drop-conjunct@10.0"     "killed"
+                    "comparison-boundary@11" "survived"
+                    "shift-number@14"        "killed"
+                    "is-null-flip@15"        "killed"
+                    "drop-conjunct@10.1"     "survived"}
+                   (into {} (map (juxt :id :verdict)) (:results measured)))))
+          (testing "a killed mutant names the test and the expectation that caught it"
+            (is (=? {:operator  "is-null-flip"
+                     :caught_by [{:test_entity_id "adhocHealthTest000001" :expectations ["only Bob"]}]}
+                    (mutant-result measured "is-null-flip@15"))))
+          (testing "a survivor's diff shows the one edit"
+            (is (str/includes? (:diff (mutant-result measured "comparison-boundary@11"))
+                               "+  id >= 1 AND name IS NOT NULL"))))
+        (testing "a transform whose tests do not all pass gets no catch rate"
+          (is (=? {:subject {:entity_id transform-eid}
+                   :status  "not_measured"
+                   :reason  {:code "baseline-not-green"}}
+                  baseline)))
+        (testing "an MBQL transform gets no catch rate yet"
+          (is (=? {:subject {:entity_id "adhocMbqlPeople000001"}
+                   :status  "not_measured"
+                   :reason  {:code "not-native-sql"}}
+                  mbql)))
         (testing "saves nothing and sends no event"
           (is (= before (row-counts)))
           (is (empty? events)))))))

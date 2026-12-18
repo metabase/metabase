@@ -558,6 +558,27 @@
   [parser dialect sql]
   (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
 
+(defn mutants
+  "The one-edit mutants of `sql`, one statement in `dialect`, for measuring how many planted bugs a test catches, as a
+  map of `:original`, `sql` rendered from its parsed tree; `:total`, the number of mutants; and `:mutants`, at most
+  `max-mutants` of them, each with `:id`, `:operator`, `:sql` and `:diff`.
+
+  A mutant edits one node of the parsed tree: it flips a comparison or its boundary, swaps `AND` and `OR`, drops a
+  `NOT`, a conjunct of a `WHERE` or `HAVING`, or the whole `WHERE`, flips `IS NULL`, drops a `COALESCE`, adds 1 to a
+  number, flips a join between `LEFT` and inner, drops a conjunct of a join's `ON`, swaps an aggregate, drops a
+  `DISTINCT`, drops a `GROUP BY` key (its column then reads `MIN` of itself), swaps `+` and `-` or `*` and `/`, or
+  flips `UNION` and `UNION ALL`. Its `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the
+  tree, with `.<k>` when one operator edits one node in more than one way, so the same SQL gives the same ids in the
+  same order. Over `max-mutants`, mutants are taken round-robin across operators. `:diff` is a unified diff of
+  `:original` against the mutant's `:sql`, both rendered by one pretty printer, so it shows only the edit; a mutant
+  that renders as `:original` is left out.
+
+  Always made by the Java port of sqlglot, whatever the parser backend. Throws a parse error when `sql` does not
+  parse."
+  [dialect sql max-mutants]
+  ;; Loaded on first use, as the parser backends are in [[base-parser]].
+  ((requiring-resolve 'metabase.sql-parsing.sqlglot-java/mutants) dialect sql max-mutants))
+
 (defn unparsed-commands
   "The command word of each unparsed command in `sql`, in order, as a vector of strings; empty when `sql` holds none.
   An unparsed command is a statement, or a part of one, that sqlglot keeps as text and does not read: it lists no
