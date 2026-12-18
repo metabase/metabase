@@ -14,10 +14,7 @@ import {
   useListDatabasesQuery,
   useListTablesQuery,
 } from "metabase/api";
-import {
-  useHasNotebookPicker,
-  useIsCreateBesideChart,
-} from "metabase/common/metrics/definition-prototype";
+import { useHasNotebookPicker } from "metabase/common/metrics/definition-prototype";
 import { useMetadataProvider } from "metabase/metadata-store";
 import { MeasureAggregationPicker } from "metabase/querying/measures";
 import { ClauseStep } from "metabase/querying/notebook/components/ClauseStep";
@@ -48,8 +45,7 @@ import { newKey } from "../explorer_v3/formula";
 import { rememberFilter } from "../explorer_v3/realFilters";
 import type { Segment } from "../explorer_v3/segments";
 
-import S from "./CreateSidebars.module.css";
-import { SIDEBAR_WIDTH, SidebarSection } from "./EntitySidebar";
+import { PanelFrame, SidebarSection } from "./EntitySidebar";
 import { NotebookSection, PLAY_BUTTON_SPACE } from "./NotebookSection";
 import { NotebookTablePicker } from "./NotebookTablePicker";
 
@@ -266,20 +262,8 @@ function CreateSidebar({
   children: ReactNode;
   footer: ReactNode;
 }) {
-  const isBesideChart = useIsCreateBesideChart();
   return (
-    <Stack
-      {...(isBesideChart
-        ? { w: "100%", className: S.besideChart }
-        : {
-            flex: `0 0 ${SIDEBAR_WIDTH}px`,
-            w: SIDEBAR_WIDTH,
-            className: S.sidePanel,
-          })}
-      h="100%"
-      gap={0}
-      bg="background_page-primary"
-    >
+    <PanelFrame>
       <Group
         px="lg"
         py="md"
@@ -331,7 +315,7 @@ function CreateSidebar({
       >
         {footer}
       </Group>
-    </Stack>
+    </PanelFrame>
   );
 }
 

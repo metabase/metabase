@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState } from "react";
 
-import { useIsCreateBesideChart } from "metabase/common/metrics/definition-prototype";
+import { useIsPanelBesideChart } from "metabase/common/metrics/definition-prototype";
 import { getPrimarySourceMetadata } from "metabase/querying/common/utils";
 import { NotebookProvider } from "metabase/querying/notebook/components/Notebook/context";
 import {
@@ -37,7 +37,7 @@ export function NotebookTablePicker({
   query: Lib.Query | null;
   onTablePicked: (tableId: TableId) => void;
 }) {
-  const isBesideChart = useIsCreateBesideChart();
+  const isBesideChart = useIsPanelBesideChart();
   const isResizing = useContext(PanelResizingContext);
   const table = query
     ? (getPrimarySourceMetadata(query) ?? undefined)

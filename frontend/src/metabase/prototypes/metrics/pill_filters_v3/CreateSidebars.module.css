@@ -9,7 +9,7 @@
   overflow: hidden;
 }
 
-/* Right of the chart: About's width, wider while New measure / segment is there. */
+/* Right of the chart: About's width, wider while a panel is there. */
 .besideChartColumn {
   flex: 0 0 360px;
   min-width: 0;

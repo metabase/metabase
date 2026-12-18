@@ -102,7 +102,7 @@ export const isV8Variant = (variant: string) =>
 export const isNotebookPickerVariant = (variant: string) =>
   variant === "v8-notebook-picker" || isBesideChartVariant(variant);
 
-/** V8 beside chart: V8 notebook picker, but with no side panel for New measure / segment. */
+/** V8 beside chart: V8 notebook picker, but its side panels open beside the chart. */
 export const isBesideChartVariant = (variant: string) =>
   variant === "v8-beside-chart";
 
@@ -111,11 +111,10 @@ export const NotebookPickerContext = createContext(false);
 
 export const useHasNotebookPicker = () => useContext(NotebookPickerContext);
 
-/** V8 beside chart: New measure / segment take About's place, right of the chart. */
-export const CreateBesideChartContext = createContext(false);
+/** V8 beside chart: every side panel takes About's place, right of the chart. */
+export const PanelBesideChartContext = createContext(false);
 
-export const useIsCreateBesideChart = () =>
-  useContext(CreateBesideChartContext);
+export const useIsPanelBesideChart = () => useContext(PanelBesideChartContext);
 
 /** The variants that build on V5, V6 and V7. */
 export const isV7OrLater = (variant: string) =>

@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 
 import {
-  CreateBesideChartContext,
   type DefinitionVariant,
   MeasureCreateStyleContext,
   NotebookPickerContext,
+  PanelBesideChartContext,
   V5Context,
   V6Context,
   V7Context,
@@ -81,7 +81,7 @@ export function PrototypeMetricDefinition({
                   <NotebookPickerContext.Provider
                     value={isNotebookPickerVariant(variant)}
                   >
-                    <CreateBesideChartContext.Provider
+                    <PanelBesideChartContext.Provider
                       value={isBesideChartVariant(variant)}
                     >
                       <FiltersInPillDefinition
@@ -104,7 +104,7 @@ export function PrototypeMetricDefinition({
                             : undefined
                         }
                       />
-                    </CreateBesideChartContext.Provider>
+                    </PanelBesideChartContext.Provider>
                   </NotebookPickerContext.Provider>
                 </MeasureCreateStyleContext.Provider>
               </V7Context.Provider>

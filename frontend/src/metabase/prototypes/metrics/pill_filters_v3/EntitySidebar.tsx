@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { useGetMeasureQuery } from "metabase/api";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
+import { useIsPanelBesideChart } from "metabase/common/metrics/definition-prototype";
 import { useMeasureQuery } from "metabase/data-studio/measures/hooks/use-measure-query";
 import { MeasureAggregationPicker } from "metabase/querying/measures";
 import {
@@ -19,9 +20,32 @@ import type { ColorName } from "metabase/ui/colors/types";
 import type { Measure } from "metabase-types/api";
 import type { IconName } from "metabase-types/api/icon";
 
-export const SIDEBAR_WIDTH = 560;
+import S from "./CreateSidebars.module.css";
 
-/** The side panel's frame: icon, name, open in a new tab and close. Read only. */
+const SIDEBAR_WIDTH = 560;
+
+/** The side panel's box: right of the page, or in V8 beside chart a card that fills its column. */
+export function PanelFrame({ children }: { children: ReactNode }) {
+  const isBesideChart = useIsPanelBesideChart();
+  return (
+    <Stack
+      {...(isBesideChart
+        ? { w: "100%", className: S.besideChart }
+        : {
+            flex: `0 0 ${SIDEBAR_WIDTH}px`,
+            w: SIDEBAR_WIDTH,
+            className: S.sidePanel,
+          })}
+      h="100%"
+      gap={0}
+      bg="background_page-primary"
+    >
+      {children}
+    </Stack>
+  );
+}
+
+/** An opened measure's or metric's panel: icon, name, open in a new tab and close. Read only. */
 export function EntitySidebar({
   icon,
   name,
@@ -36,14 +60,7 @@ export function EntitySidebar({
   children: ReactNode;
 }) {
   return (
-    <Stack
-      flex={`0 0 ${SIDEBAR_WIDTH}px`}
-      w={SIDEBAR_WIDTH}
-      h="100%"
-      gap={0}
-      bg="background_page-primary"
-      style={{ borderLeft: "1px solid var(--mb-color-border-neutral)" }}
-    >
+    <PanelFrame>
       <Group
         px="lg"
         py="md"
@@ -82,7 +99,7 @@ export function EntitySidebar({
       <Box flex={1} miw={0} mih={0} style={{ overflow: "auto" }}>
         {children}
       </Box>
-    </Stack>
+    </PanelFrame>
   );
 }
 

@@ -32,7 +32,7 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import {
   ReadOnlyContext,
-  useIsCreateBesideChart,
+  useIsPanelBesideChart,
   useIsReadOnly,
   useIsV7,
   useIsV8NoSidebar,
@@ -574,6 +574,9 @@ const DRAFTS = new SessionStore<MetricDraft>();
 
 /** The Definition tab's chart card, and the side panel's metric. */
 const DEFINITION_CHART_HEIGHT = 680;
+
+/** The side panel's metric beside the chart: what's left of the card under the definition. */
+const PREVIEW_HEIGHT_BESIDE_CHART = 470;
 
 /** Adds a segment, or replaces the one with its id, like after a rename. */
 const upsertSegment = (segments: Segment[], segment: Segment) =>
@@ -1299,6 +1302,7 @@ function MetricEditorPage({
             sidePanel={sidePanel}
             draft={draft}
             onChange={setDraft}
+            segments={segments}
             onCreateSegment={onCreateSegment}
             about={
               sidebarBeside &&
@@ -1369,66 +1373,65 @@ function MetricEditorPage({
   );
 }
 
-type CreatePanelContentProps = {
+type SidePanelContentProps = {
   sidePanel: ReturnType<typeof useSidePanel>;
   draft: MetricDraft;
   onChange: (draft: MetricDraft) => void;
+  segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
 };
 
 /**
- * Right of the chart: About's panel, or in V8 beside chart, New measure /
- * segment in its place and wider.
+ * Right of the chart: About's panel, or in V8 beside chart, the open side
+ * panel in its place and wider.
  */
 function BesideChartColumn({
   height,
   about,
   ...props
-}: CreatePanelContentProps & {
+}: SidePanelContentProps & {
   height: number | string;
   /** About's panel, when it's shown. */
   about: ReactNode;
 }) {
-  const isCreateBesideChart = useIsCreateBesideChart();
-  const kind = props.sidePanel.panel?.kind;
-  const isCreating =
-    isCreateBesideChart && (kind === "measure" || kind === "segment");
+  const isPanelBesideChart = useIsPanelBesideChart();
+  const isWide = isPanelBesideChart && props.sidePanel.panel != null;
   // Whether the column has finished widening (true) or narrowing (false).
-  const [settledIsCreating, setSettledIsCreating] = useState(isCreating);
-  const isResizing = !useReducedMotion() && isCreating !== settledIsCreating;
+  const [settledIsWide, setSettledIsWide] = useState(isWide);
+  const isResizing = !useReducedMotion() && isWide !== settledIsWide;
   useEffect(() => {
     if (!isResizing) {
       return;
     }
     // In case the transition never ends, like in a hidden tab.
     const timeout = setTimeout(
-      () => setSettledIsCreating(isCreating),
+      () => setSettledIsWide(isWide),
       RESIZE_FALLBACK_MS,
     );
     return () => clearTimeout(timeout);
-  }, [isResizing, isCreating]);
-  if (!isCreating && !about) {
+  }, [isResizing, isWide]);
+  if (!isWide && !about) {
     return null;
   }
   return (
     // One column for both, so its width can animate between them.
     <Box
       className={cx(CreateS.besideChartColumn, {
-        [CreateS.wide]: isCreating,
+        [CreateS.wide]: isWide,
       })}
       onTransitionEnd={(event) => {
         if (
           event.target === event.currentTarget &&
           event.propertyName === "flex-basis"
         ) {
-          setSettledIsCreating(isCreating);
+          setSettledIsWide(isWide);
         }
       }}
     >
-      {isCreating ? (
-        <Box key="create" className={CreateS.fadeIn} h={height}>
+      {isWide ? (
+        <Box key="panel" className={CreateS.fadeIn} h={height}>
           <PanelResizingContext.Provider value={isResizing}>
-            <CreatePanelContent {...props} />
+            <SidePanelContent {...props} />
           </PanelResizingContext.Provider>
         </Box>
       ) : (
@@ -1445,14 +1448,17 @@ function BesideChartColumn({
   );
 }
 
-/** V8: New measure or New segment, while one is asked for. */
-function CreatePanelContent({
+/** The open side panel: a measure's or metric's details, or V8's New measure / segment. */
+function SidePanelContent({
   sidePanel,
   draft,
   onChange: setDraft,
+  segments,
   onCreateSegment,
-}: CreatePanelContentProps) {
+}: SidePanelContentProps) {
   const { panel } = sidePanel;
+  const openedId = panel?.kind === "entity" ? panel.id : null;
+  const [openedType, openedRawId] = openedId?.split(":") ?? [];
   const closePanel = () => sidePanel.show(null);
   const segmentTerm =
     panel?.kind === "segment"
@@ -1497,32 +1503,34 @@ function CreatePanelContent({
           }}
         />
       )}
+      {openedType === "measure" && (
+        <MeasureSidebar
+          key={openedId}
+          measureId={Number(openedRawId)}
+          onClose={closePanel}
+        />
+      )}
+      {openedType === "metric" && (
+        <MetricSidebar
+          key={openedId}
+          cardId={Number(openedRawId)}
+          segments={segments}
+          onCreateSegment={onCreateSegment}
+          onClose={closePanel}
+        />
+      )}
     </>
   );
 }
 
-/** V7: the page, and its one side panel on the right. */
+/** V7: the page, and its one side panel on the right, unless it's beside the chart. */
 function SidePanelLayout({
   page,
-  sidePanel,
-  draft,
-  onChange: setDraft,
-  segments,
-  onCreateSegment,
-}: {
-  page: ReactNode;
-  sidePanel: ReturnType<typeof useSidePanel>;
-  draft: MetricDraft;
-  onChange: (draft: MetricDraft) => void;
-  segments: Segment[];
-  onCreateSegment: (segment: Segment) => void;
-}) {
-  const { panel } = sidePanel;
+  ...props
+}: SidePanelContentProps & { page: ReactNode }) {
+  const { sidePanel } = props;
   const { pathname } = useLocation();
-  const openedId = panel?.kind === "entity" ? panel.id : null;
-  const [openedType, openedRawId] = openedId?.split(":") ?? [];
-  const closePanel = () => sidePanel.show(null);
-  const isCreateBesideChart = useIsCreateBesideChart();
+  const isPanelBesideChart = useIsPanelBesideChart();
   return (
     <OpenEntityContext.Provider value={sidePanel.openEntity}>
       <CreatePanelContext.Provider value={sidePanel.request}>
@@ -1530,30 +1538,7 @@ function SidePanelLayout({
           <Box flex={1} miw={0} h="100%" style={{ overflow: "auto" }}>
             {page}
           </Box>
-          {!isCreateBesideChart && (
-            <CreatePanelContent
-              sidePanel={sidePanel}
-              draft={draft}
-              onChange={setDraft}
-              onCreateSegment={onCreateSegment}
-            />
-          )}
-          {openedType === "measure" && (
-            <MeasureSidebar
-              key={openedId}
-              measureId={Number(openedRawId)}
-              onClose={closePanel}
-            />
-          )}
-          {openedType === "metric" && (
-            <MetricSidebar
-              key={openedId}
-              cardId={Number(openedRawId)}
-              segments={segments}
-              onCreateSegment={onCreateSegment}
-              onClose={closePanel}
-            />
-          )}
+          {!isPanelBesideChart && <SidePanelContent {...props} />}
         </Flex>
         {sidePanel.isDiscardAsked && (
           <DiscardPanelModal
@@ -1616,6 +1601,7 @@ function MetricSidebarBody({
   onCreateSegment: (segment: Segment) => void;
   onClose: () => void;
 }) {
+  const isBesideChart = useIsPanelBesideChart();
   const metricFilters = useMetricFilters(card);
   const example = exampleOfCard(card.name);
   const base = baseMetricOf(card.name);
@@ -1668,7 +1654,13 @@ function MetricSidebarBody({
         <SidebarSection label="Preview">
           <DetachedViewerContext.Provider value>
             <ReadOnlyContext.Provider value>
-              <Box h={DEFINITION_CHART_HEIGHT}>
+              <Box
+                h={
+                  isBesideChart
+                    ? PREVIEW_HEIGHT_BESIDE_CHART
+                    : DEFINITION_CHART_HEIGHT
+                }
+              >
                 <EmbeddedExplorer
                   draft={draft}
                   items={sources.items}
