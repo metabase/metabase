@@ -341,6 +341,16 @@
                                         (with-transform {"z_copy.yaml" (assoc (failing-test)
                                                                               :entity_id "adhocTestPasses000001")})))))))))
 
+(deftest adhoc-run-two-export-directories-test
+  (testing "an archive with two export directories is a 400 that names both, so neither's tests are left out"
+    (mt/with-premium-features #{:transforms-testing}
+      (let [archive (merge (update-keys (with-transform {}) #(str "one/" %))
+                           (update-keys {(str dir "z_fails.yaml") (failing-test)} #(str "two/" %)))]
+        (is (re-find #"one, two"
+                     (str (mt/user-http-request :crowberto :post 400 "ee/data-test-run/adhoc"
+                                                {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                                                [[:file (tgz archive)]]))))))))
+
 (deftest adhoc-run-takes-lint-accepted-archive-test
   (testing "an archive that lint reports no errors for, with a key that no spec reads, runs"
     (mt/test-driver :postgres

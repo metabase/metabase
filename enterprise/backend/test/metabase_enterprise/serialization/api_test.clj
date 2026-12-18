@@ -231,6 +231,14 @@
           (ts/post-bytes :crowberto 422 endpoint (.getBytes "text" "UTF-8")))
         (testing "an archive without a directory of an export"
           (ts/post-archive 400 endpoint {"other/first.yaml" (collection-file {})}))
+        (testing "an archive with two directories of an export, which names both"
+          (let [body (ts/post-bytes :crowberto 400 endpoint
+                                    (u.compress/tgz-bytes
+                                     (update-vals {(str "one/" collection-path) (collection-file {})
+                                                   (str "two/" collection-path) (collection-file {})}
+                                                  #(.getBytes ^String % "UTF-8"))))]
+            ;; An import answers with its log.
+            (is (str/includes? (if (string? body) body (slurp (io/input-stream body))) "one, two"))))
         (testing "an archive over the limits"
           (with-redefs [archive/unpack-limits {:max-entries 0}]
             (ts/post-archive 422 endpoint {collection-path (collection-file {})})))))))

@@ -2,8 +2,8 @@
   "Uploaded serialization archives: unpacked to a temporary directory, read, and deleted."
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [metabase.serialization.core :as serialization]
-   [metabase.util :as u]
    [metabase.util.compress :as u.compress]
    [metabase.util.log :as log]
    [metabase.util.random :as u.random])
@@ -18,17 +18,16 @@
     (.deleteOnExit f)
     (.getPath f)))
 
-(defn- find-serialization-dir
-  "Find an actual top-level dir with serialization data inside, instead of picking up various .DS_Store and similar
-  things."
-  ^File [^File parent]
+(defn- serialization-dirs
+  "The directories of serialization data in `parent`: `parent` itself when it holds serialization data, else each
+  directory in it that does, by name, leaving out various .DS_Store and similar things."
+  [^File parent]
   (let [check-dir (fn [^File f]
                     (and (.isDirectory f)
                          (some serialization/legal-top-level-paths (.list f))))]
     (if (check-dir parent)
-      parent
-      (->> (.listFiles parent)
-           (u/seek check-dir)))))
+      [parent]
+      (sort-by #(.getName ^File %) (filter check-dir (.listFiles parent))))))
 
 (defn delete-dir!
   "Deletes the directory `dir` and everything in it, when it exists."
@@ -50,13 +49,19 @@
                     (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
                                     {:status-code 422}
                                     e))))
-        path (find-serialization-dir dst)]
+        [path & more :as dirs] (serialization-dirs dst)]
     (when-not path
       (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
                       {:status-code 400
                        :dst         (.getPath dst)
                        :count       cnt
                        :files       (.listFiles dst)})))
+    ;; Reading one would leave the files of the others out without a word.
+    (when more
+      (throw (ex-info (str "The archive holds more than one directory of serialization data: "
+                           (str/join ", " (map #(.getName ^File %) dirs))
+                           ". Archive one export directory.")
+                      {:status-code 400})))
     (log/infof "In total %s entries unpacked, source dir detected" cnt)
     path))
 
