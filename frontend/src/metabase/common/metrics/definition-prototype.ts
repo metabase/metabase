@@ -241,13 +241,13 @@ export const MAIN_APP_VARIANTS = [
   { value: "v7-non-admin", label: "V7", group: "Iteration 7 as non-admin" },
   { value: "v8-non-admin", label: "V8", group: "Iteration 8 as non-admin" },
   {
-    value: "v8-sections",
-    label: "One pager",
+    value: "v8-revised-about",
+    label: "Revised about",
     group: "Iteration 8 as non-admin",
   },
   {
-    value: "v8-revised-about",
-    label: "Revised about",
+    value: "v8-sections",
+    label: "One pager",
     group: "Iteration 8 as non-admin",
   },
   {

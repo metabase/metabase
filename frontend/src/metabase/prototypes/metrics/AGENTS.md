@@ -32,7 +32,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v8`) | `v8` `v8-notebook-picker` `v8-beside-chart` `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
 | New metric variant | `useNewMetricVariant` | `v7-step-title` | `v7-step-title` `v7-bottom-bar` `v7` `v7-one-page` `v7-tabs` `v6` `v5` `filters-in-pill` (V4) `current` |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
-| Main app (non-admin) | `useMainAppVariant` | `v8-non-admin` | `current` `v6-non-admin` `v7-non-admin` `v8-non-admin` `v8-sections` `v8-revised-about` `v8-no-sidebar` (grouped by iteration, `group`; `isOther` ones go in the bar's Others menu) |
+| Main app (non-admin) | `useMainAppVariant` | `v8-non-admin` | `current` `v6-non-admin` `v7-non-admin` `v8-non-admin` `v8-revised-about` `v8-sections` `v8-no-sidebar` (grouped by iteration, `group`; `isOther` ones go in the bar's Others menu) |
 | Metric tree iteration | `useTreeIteration` (`P/definition_variants/TreeIterationBar.tsx`) | latest | 5, 6, 7 |
 
 - V5, V6 and V7 are not separate editors. They are the V4 editor (`P/pill_filters_v3/`) with nested
