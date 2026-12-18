@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { screen, waitFor } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import type { Collection, CollectionItem } from "metabase-types/api";
 
 import {
@@ -33,6 +33,14 @@ describe("CollectionInfoSidebar (OSS)", () => {
     expect(
       await screen.findByText("Description of a normal collection"),
     ).toBeInTheDocument();
+    const descriptionSection = screen
+      .getAllByTestId("sidebar-section")
+      .find((section) =>
+        within(section).queryByRole("heading", { name: "Description" }),
+      );
+    expect(descriptionSection).toHaveStyle({
+      "--stack-gap": "var(--mantine-spacing-lg)",
+    });
 
     // Official collections are hidden without the official_collections feature
     expect(screen.queryByText("Official collection")).not.toBeInTheDocument();
