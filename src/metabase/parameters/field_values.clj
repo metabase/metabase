@@ -211,7 +211,10 @@
         ;; It's possible another process has already recalculated this, but spurious recalculations are OK.
         (field-values/delete-field-values! [(:id fv)])
         (recur field constraints hash-input extra parameters.db/advanced-field-values))
-      fv)))
+      (do
+        ;; the routine scan reads the full list of a Field whose lists were used since its last scan
+        (some-> fv field-values/record-use!)
+        fv))))
 
 (defn- get-or-create-field-values-with-hash-input!
   ([field constraints hash-input]
