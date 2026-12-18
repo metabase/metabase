@@ -121,13 +121,15 @@
 
 (mu/defn scored-search-rows
   "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the
-  row is curated when, of the official signals, only those in `counted` count.
+  row is curated when, of the official signals, only those in `counted` count. Kept to the rows `restriction`, a WHERE
+  clause over `search_index`, admits when given.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]
-   counted       :- ::collections.schema/official-signals]
+   counted       :- ::collections.schema/official-signals
+   restriction   :- [:maybe vector?]]
   ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
   ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
   ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
@@ -139,14 +141,18 @@
                                                              #(keyword (str "search_index." (name %)))
                                                              counted)
                                                             :is_curated]]))
+                 restriction                                            (sql.helpers/where restriction)
                  (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
                :max-rows search.config/*db-max-results*)))
 
 (mu/defn distinct-model-rows
-  "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
+  "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`,
+  among the rows `restriction`, a WHERE clause over `search_index`, admits when given."
   [index-table :- [:or :keyword :string]
-   search-ctx  :- search.config/SearchContext]
-  (t2/query (appdb.query/model-set-query index-table search-ctx)))
+   search-ctx  :- search.config/SearchContext
+   restriction :- [:maybe vector?]]
+  (t2/query (cond-> (appdb.query/model-set-query index-table search-ctx)
+              restriction (sql.helpers/where restriction))))
 
 (mu/defn search-index-probe-row
   "A probe row when the `model`/`id` row of the search index `index-table` survives the first `layer-count`

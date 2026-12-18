@@ -8,14 +8,18 @@
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
+   [metabase.search.worktree :as search.worktree]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
@@ -108,6 +112,20 @@
                     (catch clojure.lang.ExceptionInfo e
                       (ex-data e))))))
         (is (= mdb/default-worktree-scope (deref init-scope 10000 ::timed-out)))))))
+
+(deftest ^:synchronized worktree-index-not-found-reports-whether-a-build-started-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "index-not-found-test-branch"}]
+      (with-redefs [config/is-prod? true]
+        (mdb/with-worktree-scope worktree-id
+          (doseq [[description started?] {"started" true, "refused, as while one runs" false}]
+            (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! (constantly (when started? (future nil)))]
+              (testing (str "a worktree's missing index reports whether a build started, when it was " description)
+                (is (=? {:forced-init? started?}
+                        (try
+                          (#'search.index/index-not-found! nil nil)
+                          (catch clojure.lang.ExceptionInfo e
+                            (ex-data e)))))))))))))
 
 (deftest ^:synchronized index-metadata-writes-stay-in-their-worktree-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -511,6 +529,15 @@
                                          parse-long))
                          (messages))))))))))
 
+(deftest shared-documents-clause-binds-no-table-ids-test
+  (testing "a worktree's owned Tables, however many, add no bind parameters to the search of main's index"
+    (mt/with-dynamic-fn-redefs [search.db/own-table-ids (fn [_worktree-id] (set (range 1 70001)))]
+      (mdb/with-worktree-scope Integer/MAX_VALUE
+        (let [[_sql & params] (mdb/compile {:select [:model_id]
+                                            :from   [:search_index]
+                                            :where  (#'metabase.search.appdb.core/shared-documents-clause)})]
+          (is (= ["database" "table"] params)))))))
+
 (deftest shared-search-models-test
   (testing "the search models every worktree shares are those whose model is not scoped to a worktree"
     (is (= (into #{}
@@ -663,3 +690,232 @@
                            (mdb/with-worktree-scope worktree-id
                              ((#'search.ingestion/worktree-tagger) ["card" [:= :this.id 2]]))])))
             (is (= [worktree-id] @applied))))))))
+
+(deftest ^:synchronized search-in-a-worktree-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Card  {main-card :id}    {:name "Zqwk main card"}
+                     :model/Table {plain-table :id}  {:db_id (mt/id) :name "zqwk_plain"}
+                     :model/Table {set-table :id}    {:db_id (mt/id) :name "zqwk_set"}
+                     :model/Table {hidden-table :id} {:db_id (mt/id) :name "zqwk_hidden"}]
+        (written! :model/Card main-card)
+        (written! :model/Table plain-table)
+        (written! :model/Table set-table)
+        (written! :model/Table hidden-table)
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id     set-table
+                                                                      :display_name "Zqwk worktree display"}
+                          :model/TableUserSettings {hidden-id :id}   {:table_id hidden-table :data_layer :hidden}
+                          :model/Card              {wt-card :id}     {:name "Zqwk worktree card"}]
+             (written! :model/TableUserSettings settings-id)
+             (written! :model/TableUserSettings hidden-id)
+             (written! :model/Card wt-card)
+             (let [results (search.tu/search-results "zqwk" {:search-engine "appdb"})
+                   hits    (frequencies (map (juxt :model :id) results))]
+               (testing "a worktree with an index is searched through the appdb engine"
+                 (is (= :search.engine/appdb (#'search.impl/parse-engine "appdb"))))
+               (testing "a search finds the worktree's content and main's shared tables once each, not main's own content or hidden tables"
+                 (is (=? {:hits       {["card" wt-card]       1
+                                       ["table" plain-table]  1
+                                       ["table" set-table]    1}
+                          :main-card? false
+                          :hidden?    false
+                          :set-name   "Zqwk worktree display"}
+                         {:hits       hits
+                          :main-card? (contains? hits ["card" main-card])
+                          :hidden?    (contains? hits ["table" hidden-table])
+                          :set-name (some #(when (= ["table" set-table] ((juxt :model :id) %))
+                                             (:display_name %))
+                                          results)})))))))))))
+
+(deftest ^:synchronized available-models-in-a-worktree-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Database  {database :id}    {:name "Zqwm database"}
+                     :model/Table     {plain-table :id} {:db_id (mt/id) :name "zqwm_plain"}
+                     :model/Dashboard {dashboard :id}   {:name "Zqwm main dashboard"}]
+        (written! :model/Database database)
+        (written! :model/Table plain-table)
+        (written! :model/Dashboard dashboard)
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (mt/with-temp [:model/Card {wt-card :id} {:name "Zqwm worktree card"}]
+             (written! :model/Card wt-card)
+             (mt/with-current-user (mt/user->id :crowberto)
+               (testing "the available models are the worktree's own and main's shared ones, not main's own content"
+                 (is (= #{"card" "table" "database"}
+                        (set (:available_models
+                              (search.impl/search
+                               (search.impl/search-context
+                                {:search-string               "zqwm"
+                                 :search-engine               "appdb"
+                                 :archived?                   false
+                                 :models                      search.config/all-models
+                                 :calculate-available-models? true
+                                 :current-user-id             (mt/user->id :crowberto)
+                                 :is-superuser?               true
+                                 :is-impersonated-user?       false
+                                 :is-sandboxed-user?          false
+                                 :is-routed-user?             false})))))))))))))))
+
+(deftest ^:synchronized worktree-search-before-main-table-tracked-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {plain-table :id} {:db_id (mt/id) :name "zqwv_plain"}]
+        (written! :model/Table plain-table)
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (let [handle (search.index/indexes-handle)]
+             ;; as on a node that last synced before another node built main's index, and is not due to sync again
+             (mc/swap! handle assoc mdb/default-worktree-id {:next-sync-at Long/MAX_VALUE})
+             (try
+               (testing "a worktree search finds main's shared tables when this node tracks no index table of main's"
+                 (is (= #{["table" plain-table]}
+                        (set (map (juxt :model :id) (search.tu/search-results "zqwv" {:search-engine "appdb"}))))))
+               (finally
+                 ;; so main's tracking syncs on its next read
+                 (mc/swap! handle dissoc mdb/default-worktree-id))))))))))
+
+(deftest ^:synchronized worktree-search-after-main-table-dropped-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    ;; outside a transaction, which a query of a missing table would abort on Postgres
+    (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "zqwr_shared"}]
+      (search.tu/with-sync-search-indexing
+        (written! :model/Table table-id))
+      (do-with-worktree-index!
+       (fn [_worktree-id]
+         (let [handle (search.index/indexes-handle)
+               gone   :search_index__dropped_elsewhere]
+           (mc/swap! handle assoc-in [mdb/default-worktree-id :active] gone)
+           (testing "a worktree search re-syncs main's index table when another node has dropped the tracked one, and reads it"
+             (is (=? {:hit? true, :main-active #(not= gone %)}
+                     {:hit?        (contains? (set (map (juxt :model :id)
+                                                        (search.tu/search-results "zqwr" {:search-engine "appdb"})))
+                                              ["table" table-id])
+                      :main-active (get-in @handle [mdb/default-worktree-id :active])})))))))))
+
+(deftest ^:synchronized worktree-search-without-main-index-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    ;; the search runs as a test user, whom a worktree cannot create
+    (mt/user->id :rasta)
+    (do-with-worktree-index!
+     (fn [worktree-id]
+       (let [handle           (search.index/indexes-handle)
+             database-indexes (mt/original-fn #'search.index/database-indexes)
+             main-state       (get @handle mdb/default-worktree-id)]
+         (try
+           ;; as when main's index is not built yet
+           (mc/swap! handle dissoc mdb/default-worktree-id)
+           (mt/with-dynamic-fn-redefs [search.index/database-indexes (fn []
+                                                                       (if (= worktree-id (mdb/worktree-id))
+                                                                         (database-indexes)
+                                                                         {}))]
+             (testing "a worktree search fails as main's does when main has no index, rather than leave out shared documents"
+               (is (=? {:search/index-not-found? true}
+                       (try
+                         (search.tu/search-results "orders" {:search-engine "appdb"})
+                         nil
+                         (catch Exception e
+                           (u/all-ex-data e)))))))
+           (finally
+             (mc/swap! handle assoc mdb/default-worktree-id main-state))))))))
+
+(deftest ^:synchronized worktree-search-scores-on-one-scale-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (mt/user->id :rasta)
+    (let [main-table  (search.index/active-table)
+          calls       (atom [])
+          query-index (mt/original-fn #'metabase.search.appdb.core/query-index)]
+      (mt/with-dynamic-fn-redefs [metabase.search.appdb.core/query-index
+                                  (fn [table search-ctx & [_restriction percentiles-table :as more]]
+                                    (swap! calls conj [(or percentiles-table table) (:scored-at search-ctx)])
+                                    (apply query-index table search-ctx more))]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (search.tu/search-results "orders" {:search-engine "appdb"})
+           (testing "both indexes of a worktree search score view counts against main's percentiles, and recency from one time"
+             (let [[[_ scored-at]] @calls]
+               (is (some? scored-at))
+               (is (= [[main-table scored-at] [main-table scored-at]] @calls))))))))))
+
+(deftest ^:synchronized worktree-diagnosis-reads-shared-documents-from-main-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "zqwd_shared"}]
+        (written! :model/Table table-id)
+        (mt/with-test-user :crowberto
+          (do-with-worktree-index!
+           (fn [_worktree-id]
+             (testing "a worktree diagnoses a Table it shares with main against main's index, where its search finds it"
+               (is (=? {:type :candidate}
+                       (#'metabase.search.appdb.core/appdb-diagnose
+                        (search/search-context {:current-user-id       (mt/user->id :crowberto)
+                                                :is-superuser?         true
+                                                :is-impersonated-user? false
+                                                :is-sandboxed-user?    false
+                                                :is-routed-user?       false
+                                                :archived?             false
+                                                :search-string         nil
+                                                :search-engine         "appdb"
+                                                :models                #{"table"}})
+                        "table" table-id)))))))))))
+
+(deftest ^:synchronized failed-builds-wait-before-another-request-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "failed-build-test-branch"}]
+      (let [handle @#'search.worktree/builds-component]
+        (doseq [[failure e] {"finds the lock held" (ex-info "Failed to obtain cluster lock: test" {:lock-names ["test"]})
+                             "throws"              (ex-info "Index build failed: test" {})}]
+          ;; the build's future inherits the binding, so no state outlives the test
+          (mc/with-bindings {handle {:building #{}, :retry-at {}}}
+            (let [builds (atom 0)]
+              (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index! (fn [] (swap! builds inc) (throw e))]
+                (mdb/with-worktree-scope worktree-id
+                  (some-> (search.worktree/request-index-build!) deref)
+                  (let [again (search.worktree/request-index-build!)]
+                    (mc/swap! handle update :retry-at dissoc worktree-id)
+                    (some-> (search.worktree/request-index-build!) deref)
+                    (testing (str "a build that " failure " is not requested again until its delay has passed")
+                      (is (= {:again nil, :builds 2}
+                             {:again again, :builds @builds})))))))))))))
+
+(deftest ^:synchronized unserving-builds-wait-before-another-request-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "unserving-build-test-branch"}]
+      (let [builds (atom 0)]
+        ;; the build's future inherits the binding, so no state outlives the test
+        (mc/with-bindings {@#'search.worktree/builds-component {:building #{}, :retry-at {}}}
+          ;; as when no active engine indexes worktrees
+          (mt/with-dynamic-fn-redefs [search.worktree/build-worktree-index! (fn [] (swap! builds inc) nil)
+                                      search.worktree/served?               (constantly false)]
+            (mdb/with-worktree-scope worktree-id
+              (some-> (search.worktree/request-index-build!) deref)
+              (testing "a build that leaves the worktree unserved is not requested again until its delay has passed"
+                (is (= {:again nil, :builds 1}
+                       {:again  (search.worktree/request-index-build!)
+                        :builds @builds}))))))))))
+
+(deftest ^:synchronized requested-builds-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str "search-test-" (random-uuid))})]
+      (try
+        (mdb/with-worktree-scope worktree-id
+          (let [build (search.worktree/request-index-build!)
+                again (search.worktree/request-index-build!)]
+            (testing "a worktree's index is built on another thread, once however often it is requested meanwhile"
+              (is (= {:first-build? true, :second-build? false, :served? true}
+                     {:first-build?  (future? build)
+                      :second-build? (future? again)
+                      :served?       (do @build (search.worktree/served?))})))))
+        (finally
+          (t2/delete! :model/RemoteSyncWorktree :id worktree-id)
+          (search.index/delete-obsolete-tables!))))))

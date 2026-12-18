@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -15,6 +16,7 @@
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.permissions :as search.permissions]
+   [metabase.search.worktree :as search.worktree]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -158,13 +160,26 @@
     (not (zero? v))
     v))
 
-(defn- parse-engine
-  "The engine that serves a search asking for `value`: in-place in a worktree, whose rows no index holds, else `value`
-  when it names a supported engine, else the default one."
+(defn- worktree-engine
+  "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
+  when asked for, else one that serves the worktree from an index of it, else in-place while the index is built.
+  When it falls back to in-place, it requests the build of the worktree's index, see
+  [[search.worktree/request-index-build!]], except in tests, where the build would outlive the test's worktree."
+  [engine]
+  (cond
+    (= :search.engine/in-place engine)
+    engine
+
+    :else
+    (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
+        (do (when-not config/is-test?
+              (search.worktree/request-index-build!))
+            :search.engine/in-place))))
+
+(defn- requested-engine
+  "The engine a search asks for with `value`: `value` when it names a supported engine, else the default one."
   [value]
-  (or (when (mdb/non-default-worktree?)
-        :search.engine/in-place)
-      (when-not (str/blank? value)
+  (or (when-not (str/blank? value)
         (let [engine (search.engine/canonical-engine value)]
           (cond
             (not (search.engine/known-engine? engine))
@@ -176,6 +191,13 @@
             :else
             engine)))
       (search.engine/default-engine)))
+
+(defn- parse-engine
+  "The engine that serves a search asking for `value`: the [[requested-engine]], or in a remote sync worktree other than
+  the default one, its [[worktree-engine]]."
+  [value]
+  (cond-> (requested-engine value)
+    (mdb/non-default-worktree?) worktree-engine))
 
 ;; This forwarding is here for tests, we should clean those up.
 
