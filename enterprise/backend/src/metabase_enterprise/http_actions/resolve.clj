@@ -5,7 +5,7 @@
    [metabase-enterprise.http-actions.definition :as definition]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.actions.core :refer [errors-summary]]
+   [metabase.actions.core :as actions :refer [errors-summary]]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -140,3 +140,71 @@
   :feature :none
   [definition]
   (http-request/without-undeclared-keys ::http-actions.schema/http-action definition))
+
+(defenterprise export-dependencies
+  "The `[model id]` of the service of this worktree that each of the Actions `actions` names, a set for each."
+  ;; whatever the token: an export holds the HTTP actions an import stored without the feature too
+  :feature :none
+  [actions]
+  (let [services (services-of actions)]
+    (mapv #(if-let [{:keys [id]} (get services (get-in % [:http_action :service]))]
+             #{[:model/HttpService id]}
+             #{})
+          actions)))
+
+(defenterprise import-dependencies
+  "The `[model ref]` of the service that each of the Action `entities` names, a set for each, so that an import loads
+  the service first and checks the action on it."
+  :feature :none
+  [entities]
+  (mapv #(let [service (get-in % [:http_action :service])]
+           (if (string? service) #{[:model/HttpService service]} #{}))
+        entities))
+
+;;; --------------------------------------------------- Usages -----------------------------------------------------
+
+(defn- try-resolve
+  "[[resolved]] of `action` given `services`, or `{:broken message}` when it refuses the action's definition or its
+  service is missing. Any other error propagates."
+  [action services]
+  (try
+    (resolved action services)
+    (catch ExceptionInfo e
+      (if (:definition-errors (ex-data e))
+        {:broken (ex-message e)}
+        (throw e)))))
+
+(defn- definitions
+  "The definition each of the HTTP `actions` runs, merged with its service among `services`, the services by entity id,
+  by id; none for an action whose definition or service is wrong."
+  [actions services]
+  (into {} (keep #(some->> (:definition (try-resolve % services)) (vector (:id %)))) actions))
+
+(defmethod http-request/usages :actions
+  [excluded-ids]
+  (let [actions        (into [] (remove (comp excluded-ids :id)) (actions/http-actions {:archived? false}))
+        id->definition (definitions actions (services-of actions))]
+    (reduce (fn [usages {:keys [id http_action] action-name :name}]
+              (let [{:keys [service] :as definition} (id->definition id)
+                    named                            (:service http_action)]
+                (reduce (fn [usages [kind used-name]]
+                          (update-in usages [service kind used-name] (fnil conj []) {:id id :name action-name}))
+                        (cond-> usages
+                          (string? named) (update-in [named :action-count] (fnil inc 0)))
+                        (for [kind [:secrets :variables], used-name (get definition kind)]
+                          [kind used-name]))))
+            {}
+            actions)))
+
+(defenterprise dependencies-by-id
+  "The dependencies of each of the HTTP `actions`, by its id, as `{entity-type #{entity-id}}`: its service, which
+  depends on the secrets and variables stored under it, read for all of them at once."
+  :feature :data-apps
+  [actions]
+  (let [services (services-of actions)]
+    (into {}
+          (map (fn [{:keys [id] :as action}]
+                 [id {:http-action-service (if-let [stored (services (get-in action [:http_action :service]))]
+                                             #{(:id stored)}
+                                             #{})}]))
+          actions)))

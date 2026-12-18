@@ -171,6 +171,29 @@ summary: Breaking changes to the Metabase API, listed by release.
     feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
     `GET /api/collection/:id/items` for a `data-actions` collection or its root. A data app never reads them:
     `GET /api/action/:id` answers `403`.
+  - The new `/api/ee/http-service` endpoints read, for superusers only, the services that HTTP actions call: `GET`
+    lists them and `GET /:id` reads one. Nobody writes a service through the API: a remote-sync import writes them. A
+    service has `name`, `description`, `request` (`url`, and maybe `headers`, `timeout_ms` and `sign_identity`),
+    `response`, and the details of its secrets and variables as `secrets` and `variables`. Responses add `action_count`,
+    `status` (`ok`, or `needs-setup` while a secret or variable that the service or its actions use has no value and
+    no default) and `can_write`, which is always `false`.
+  - The new `/api/ee/http-service/:id/secret` and `/api/ee/http-service/:id/variable` endpoints manage, for
+    superusers only, the secrets and variables of a service: `GET` lists them, `GET /:secret-id` (`/:variable-id`)
+    reads one, `POST` creates one, `PUT` changes one and `DELETE` deletes one. Each has the `service_entity_id` of
+    its service, and its name is unique within it, ignoring case. A secret's `value` is never returned. Its
+    `allowed_hosts`, origins such as `https://api.example.com`, are where it may be sent, and a `PUT` that changes
+    them needs the `value` again. The instance keeps an item without a value for each name that the service lists or
+    uses, or its actions use, and deletes it once nothing uses it. Each item has `set`, false for one without a value,
+    whose `value` is `null`, and `actions`, the `{id, name}` of each unarchived action that uses its name. A `POST`
+    of the name of an item without a value sets it, keeping its id, a `PUT` of a variable with a `null` `value`
+    unsets it, and deleting an item whose name is used leaves one without a value. A list ends with
+    `{name, set: false}` for each used name that differs only in case from an item's. A read-only remote sync doesn't
+    stop these writes. Services, secrets and variables are nodes of the dependency graph: the `/api/ee/dependencies`
+    endpoints take and return the entity types `http-action-service`, `http-action-secret` and
+    `http-action-variable`, for superusers only. An HTTP action depends on its service only, and a service depends on
+    each secret and variable stored under it, used or not. For a node of one of these types,
+    `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` bring the dependencies of the
+    HTTP actions and services up to date first, so they count a write of a service, secret or variable at once.
 
 - `PUT /api/collection/graph` with the `data-actions` namespace accepts `read` for tenant groups, on a data actions
   collection or on the namespace's root, so that a data app runs the actions there that it lists for tenant users.

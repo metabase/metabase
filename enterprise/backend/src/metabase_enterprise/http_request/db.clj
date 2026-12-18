@@ -3,6 +3,8 @@
   (:require
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.app-db.core :as mdb]
+   [metabase.users.schema]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -19,6 +21,13 @@
   [model      :- Model
    entity-ids :- [:sequential ms/NanoIdString]]
   (mdb/select-batched #(t2/select model :service_entity_id [:in %] {:order-by [[:name :asc]]}) entity-ids))
+
+(mu/defn stored-row :- [:maybe StoredRow]
+  "The row of `model` with `id` of the service with `entity-id`, a secret without its value, or nil."
+  [model     :- Model
+   entity-id :- ms/NanoIdString
+   id        :- ms/PositiveInt]
+  (t2/select-one model :id id :service_entity_id entity-id))
 
 (mu/defn value-ids-by-service :- [:map-of ms/NanoIdString [:set ms/PositiveInt]]
   "The ids of the rows of `model` of each of the services with `entity-ids`, by its entity id, with no entry for a
@@ -38,6 +47,11 @@
   "The services with `ids`, as remote sync lists them."
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/HttpService :id :name] :id [:in %]) ids))
+
+(mu/defn service :- [:maybe ::http-request.schema/service]
+  "The service with `id` of the worktree this thread works in, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/HttpService :id id))
 
 (mu/defn named-ignoring-case :- [:sequential [:map {:closed true} [:id ms/PositiveInt] [:name :string]]]
   "The id and name of each service of the worktree this thread works in whose lower-cased name is one of
@@ -88,6 +102,22 @@
   [model :- Model
    ids   :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select model :id [:in %]) ids))
+
+(mu/defn dependency-items :- [:maybe :map]
+  "The query of the rows of `model` the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`: all
+  of them for a superuser, none for anyone else."
+  [model                   :- [:enum :model/HttpRequestSecret :model/HttpRequestVariable :model/HttpService]
+   {:keys [is-superuser?]} :- :metabase.dependencies.items/items-opts]
+  (when is-superuser?
+    (let [column #(u/qualified-key (t2/table-name model) %)]
+      {:select [[(column :id) :entity_id] [(column :name) :name] [nil :location]]
+       :from   [(t2/table-name model)]})))
+
+(mu/defn hydrate-creators :- [:sequential [:map [:creator {:optional true} [:maybe :metabase.users.schema/user]]]]
+  "`rows`, HttpRequestSecrets or HttpRequestVariables, each with the User who created it as `:creator`, read for all of them
+  at once."
+  [rows :- [:sequential [:or ::http-request.schema/secret ::http-request.schema/variable]]]
+  (t2/hydrate rows :creator))
 
 (mu/defn services-with-entity-ids :- [:sequential ::http-request.schema/service]
   "The services of the worktree this thread works in whose entity id is one of `entity-ids`."
