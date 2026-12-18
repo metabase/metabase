@@ -220,8 +220,8 @@
                     (let [s (-> subject str/trim (str/replace #"\r\n|\r|\n" " "))]
                       (not-empty (str/trim (subs s 0 (min 255 (count s)))))))]
       (when-not (= subject cleaned)
-        (log/infof "Pulse %d: the subject of its channel %d was changed from %s to %s"
-                   pulse-id pc-id (pr-str subject) (pr-str cleaned)))
+        (log/infof "Pulse %d: the subject of its channel %d was cleaned, from %s to %d characters"
+                   pulse-id pc-id (if (string? subject) (count subject) "a value that is not text,") (count cleaned)))
       cleaned)))
 
 (def ^:private parameter-types

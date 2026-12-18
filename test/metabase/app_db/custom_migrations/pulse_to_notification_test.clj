@@ -697,7 +697,13 @@
                (subject-of "  a\nb\r\nc  ")))
         (is (= {:subject (apply str (repeat 255 "x")) :attachment_only false :include_pdf false}
                (subject-of (apply str (repeat 300 "x")))))
-        (is (= {:attachment_only false :include_pdf false} (subject-of "  \n ")))))))
+        (is (= {:attachment_only false :include_pdf false} (subject-of "  \n ")))
+        (testing "a cleaned subject is logged by its length, without its text"
+          (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :info]]
+            (subject-of "  Secret\nrevenue  ")
+            (let [logged (filter #(str/includes? % "subject") (map :message (messages)))]
+              (is (some #(str/includes? % "from 18 to 14 characters") logged))
+              (is (not-any? #(str/includes? % "Secret") logged)))))))))
 
 (deftest migrate-subscription-handler-details-test
   (testing "attachment_only and include_pdf are copied, and false when absent"
