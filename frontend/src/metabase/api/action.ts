@@ -11,6 +11,7 @@ import type {
   ParametersForActionExecution,
   PrefetchActionValuesRequest,
   PrefetchDashcardValuesRequest,
+  RunHttpActionDefinitionRequest,
   UpdateActionRequest,
   WritebackAction,
   WritebackActionId,
@@ -26,6 +27,8 @@ import {
   provideActionTags,
 } from "./tags";
 import { handleLoadedByEntityId } from "./utils/lifecycle";
+
+const RUN_HTTP_ACTION_DEFINITION_URL = "/api/ee/http-action/run";
 
 export const actionApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -157,10 +160,25 @@ export const actionApi = Api.injectEndpoints({
       ActionExecutionResult,
       ExecuteActionRequest
     >({
-      query: ({ id, parameters }) => ({
+      query: ({ id, parameters, requestId }) => ({
         method: "POST",
         url: `/api/action/${id}/execute`,
         body: { parameters },
+        headers:
+          requestId === undefined
+            ? undefined
+            : // eslint-disable-next-line metabase/no-literal-metabase-strings -- HTTP header name
+              { "X-Metabase-Request-Id": requestId },
+      }),
+    }),
+    runHttpActionDefinition: builder.mutation<
+      ActionExecutionResult,
+      RunHttpActionDefinitionRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: RUN_HTTP_ACTION_DEFINITION_URL,
+        body,
       }),
     }),
     executeUnsavedAction: builder.mutation<
@@ -228,6 +246,7 @@ export const {
     deleteActionPublicLink,
     createActionPublicLink,
     executeAction,
+    runHttpActionDefinition,
     executeUnsavedAction,
     prefetchActionValues,
     executeDashcardAction,
