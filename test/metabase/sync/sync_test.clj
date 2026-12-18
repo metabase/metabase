@@ -6,7 +6,6 @@
   the specific part of sync you're testing."
   (:require
    [clojure.test :refer :all]
-   [java-time.api :as t]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -328,9 +327,6 @@
                  :fv {:values ["a" "b" "c"] :has_more_values true}}
                 (query-field-and-values))))
       (testing "New values come in after sync"
-        ;; the scheduled scan reads a list that was too large at its last scan once a week
-        (t2/update! (t2/table-name :model/FieldValues) {:field_id (u/the-id field) :type "full"}
-                    {:last_scanned_at (t/minus (t/offset-date-time) (t/days 8))})
         (binding [*execute-response* (fn [_query respond] (respond {:cols [{:name "field"}]}
                                                                    (partition-all 1 ["d" "e" "f"])))]
           (sync/sync-database! (:id (t2/select-one :model/Database :id (u/the-id db)))))

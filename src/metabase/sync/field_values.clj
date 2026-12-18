@@ -274,7 +274,7 @@
     true))
 
 (def ^:private too-large-scan-period
-  "How long the scheduled scan waits to read again a list that was too large at its last scan. Which values the
+  "How long the routine scan waits to read again a list that was too large at its last scan. Which values the
   warehouse returns for such a list is arbitrary, and the scan does not store them again while it stays too large, so a
   daily scan only finds out sooner that a list fell under the limit."
   (t/days 7))
@@ -330,7 +330,7 @@
           due?              (fn [field]
                               (let [fv (get fvs-map (u/the-id field))]
                                 (and (syncable? last-used-at field fv)
-                                     (or (:rescan? opts) (not (too-large-scanned-recently? fv))))))
+                                     (not (and (sync-util/routine? opts) (too-large-scanned-recently? fv))))))
           table-id->to-sync (group-by :table_id (filter due? to-sync))]
       (merge-with + clear-counts
                   (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts)))))
