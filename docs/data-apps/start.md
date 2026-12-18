@@ -13,9 +13,13 @@ Data apps are custom apps that you build on your Metabase data with an AI coding
 
 ## When to use a data app
 
-Use a [dashboard](../dashboards/introduction.md) when charts and filters on a grid give people what they need. You build a dashboard without an AI coding agent, and people can [subscribe](../dashboards/subscriptions.md) to it.
+Start with a [dashboard](../dashboards/introduction.md). Dashboards have more features than data apps, like [subscriptions](../dashboards/subscriptions.md), [public links](../embedding/public-links.md), [guest embeds](../embedding/guest-embedding.md), and SQL questions. You can build a dashboard yourself, or have an AI agent build it with [Metabot](../ai/metabot.md#create-and-edit-dashboards-with-metabot), the [MCP server](../ai/mcp.md), or the [Metabase CLI](../installation-and-operation/metabase-cli.md).
 
-Use a data app when people need an interface that a dashboard can't give them, like a review queue, a portal with its own pages, or a form that adds or edits rows. Metabase hosts the app, and runs it with each person's permissions, so you don't stand up a separate app, backend, or login.
+Use a data app when you need a layout or an interface that a dashboard can't give you, like a portal with its own pages, a review queue, or a form that adds or edits rows. In exchange, data apps have fewer features than dashboards:
+
+- Only admins can build data apps, with an AI coding agent, and each app is code that someone has to maintain.
+- An app's questions can't use SQL, explicit joins, or custom columns. See [What a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
+- Data apps don't have subscriptions, alerts, public links, or guest embeds. See [What data apps don't have](#what-data-apps-dont-have).
 
 You can also build an app outside Metabase on Metabase's [MCP server](../ai/mcp.md) or [API](../api.html). Then you host the app, and you decide how it signs people in and which data it can reach. With a data app, Metabase does both, and you can see what each app reads, writes, and runs in [Data Studio](./manage.md) and [Monitor](../monitor/data-app-analytics.md).
 
