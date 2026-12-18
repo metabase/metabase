@@ -78,7 +78,7 @@ const hydrateUserRecipients = (
     handler.channel_type === "channel/email"
       ? {
           ...handler,
-          recipients: handler.recipients.map((recipient) => {
+          recipients: (handler.recipients ?? []).map((recipient) => {
             const recipientUser =
               recipient.type === "notification-recipient/user"
                 ? users.find(({ id }) => id === recipient.user_id)

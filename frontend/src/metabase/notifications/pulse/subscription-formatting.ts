@@ -126,7 +126,7 @@ export function formatSubscriptionDelivery(
   const when = formatScheduleInSentence(schedule);
   const slackChannel =
     handler.channel_type === "channel/slack"
-      ? handler.recipients[0]?.details.value
+      ? handler.recipients?.[0]?.details.value
       : undefined;
   return match(handler.channel_type)
     .with(

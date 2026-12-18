@@ -163,7 +163,7 @@ export function getShownHandlers<T extends DashboardNotificationHandler>(
   const shownHandlers = handlers.filter(
     (handler) =>
       handler.channel_type !== "channel/email" ||
-      handler.recipients.some(isShownRecipient),
+      (handler.recipients ?? []).some(isShownRecipient),
   );
   return shownHandlers.length > 0 ? shownHandlers : handlers;
 }
@@ -208,7 +208,7 @@ export function getShownRecipients(
   handler: NotificationDashboardHandlerEmail,
   users: User[],
 ): RecipientPickerValue[] {
-  return handler.recipients
+  return (handler.recipients ?? [])
     .map((recipient): RecipientPickerValue | null => {
       if (recipient.type === "notification-recipient/raw-value") {
         return { email: recipient.details.value, entityId: recipient.id };
@@ -256,7 +256,9 @@ export function withPickedRecipients(
     ...handler,
     recipients: [
       ...values.map(getPickedRecipient),
-      ...handler.recipients.filter((recipient) => !isShownRecipient(recipient)),
+      ...(handler.recipients ?? []).filter(
+        (recipient) => !isShownRecipient(recipient),
+      ),
     ],
   };
 }
@@ -285,8 +287,8 @@ export function withSavedSlackRecipientIds(
   }
   return {
     ...handler,
-    recipients: handler.recipients.map((recipient) => {
-      const id = savedHandler.recipients.find((saved) =>
+    recipients: (handler.recipients ?? []).map((recipient) => {
+      const id = savedHandler.recipients?.find((saved) =>
         isSameRawRecipient(saved, recipient),
       )?.id;
       return id != null ? { ...recipient, id } : recipient;
@@ -314,9 +316,9 @@ export function isHandlerTargetValid(
     return false;
   }
   if (handler.channel_type === "channel/slack") {
-    return Boolean(handler.recipients[0]?.details.value);
+    return Boolean(handler.recipients?.[0]?.details.value);
   }
-  const shownRecipients = handler.recipients.filter(isShownRecipient);
+  const shownRecipients = (handler.recipients ?? []).filter(isShownRecipient);
   return (
     shownRecipients.length > 0 &&
     shownRecipients.every(
@@ -515,7 +517,7 @@ function getRequestHandler(
     return {
       ...common,
       channel_type: handler.channel_type,
-      recipients: handler.recipients
+      recipients: (handler.recipients ?? [])
         .filter(keepRecipient)
         .map((recipient) => getRequestRawRecipient(recipient, withIds)),
     };
@@ -523,7 +525,7 @@ function getRequestHandler(
   return {
     ...common,
     channel_type: handler.channel_type,
-    recipients: handler.recipients
+    recipients: (handler.recipients ?? [])
       .filter(keepRecipient)
       .map((recipient) => getRequestRecipient(recipient, withIds)),
   };

@@ -25,7 +25,7 @@ function getConfirmItems({
         {jt`This dashboard will no longer be emailed to ${(
           <strong key="msg">
             {((n) => ngettext(msgid`${n} address`, `${n} addresses`, n))(
-              handler.recipients.filter(isShownRecipient).length,
+              (handler.recipients ?? []).filter(isShownRecipient).length,
             )}
           </strong>
         )} ${<strong key="type">{scheduleTypeLabel}</strong>}`}
@@ -34,7 +34,7 @@ function getConfirmItems({
     ) : (
       <span key={index}>
         {jt`Slack channel ${(
-          <strong key="msg">{handler.recipients[0]?.details.value}</strong>
+          <strong key="msg">{handler.recipients?.[0]?.details.value}</strong>
         )} will no longer get this dashboard ${(
           <strong key="type">{scheduleTypeLabel}</strong>
         )}`}

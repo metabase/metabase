@@ -76,12 +76,11 @@ export function serializeNotificationConfig(
   };
   const emailRecipients: NotificationRecipient[] = [
     ...(config.email.sendToAllAdmins ? [adminGroupRecipient] : []),
-    ...config.email.handler.recipients,
+    ...(config.email.handler.recipients ?? []),
   ];
-  const slackChannel: string | null =
-    config.slack.enabled && config.slack.handler.recipients.length > 0
-      ? config.slack.handler.recipients[0].details.value
-      : null;
+  const slackChannel: string | null = config.slack.enabled
+    ? (config.slack.handler.recipients?.[0]?.details.value ?? null)
+    : null;
   return { emailRecipients, slackChannel };
 }
 

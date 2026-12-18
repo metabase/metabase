@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import _ from "underscore";
 
 import { renderWithProviders, screen } from "__support__/ui";
 import type { DashboardNotificationListItem } from "metabase/notifications/types";
@@ -126,6 +127,16 @@ describe("DashboardNotificationCard", () => {
     expect(
       screen.getByText("Slack’d daily at 8:00 AM to #sales, #ops"),
     ).toBeInTheDocument();
+  });
+
+  it("shows a Slack channel whose recipients the server stripped", () => {
+    setup({
+      listItem: getListItem({
+        handlers: [_.omit(createMockNotificationHandlerSlack(), "recipients")],
+      }),
+    });
+
+    expect(screen.getByText("Slack’d daily at 8:00 AM")).toBeInTheDocument();
   });
 
   it.each([

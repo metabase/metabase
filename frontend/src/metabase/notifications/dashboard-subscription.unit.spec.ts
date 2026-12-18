@@ -316,7 +316,7 @@ describe("recipients", () => {
         user_id: 4,
         user: newUser,
       }),
-      handler.recipients[2],
+      handler.recipients?.[2],
     ]);
   });
 });
@@ -347,7 +347,7 @@ describe("withSavedSlackRecipientIds", () => {
     expect(
       withSavedSlackRecipientIds(withChannel("#general", "C001"), savedHandler)
         .recipients,
-    ).toEqual([savedHandler.recipients[0]]);
+    ).toEqual([savedHandler.recipients?.[0]]);
   });
 
   it("gives no id to a recipient of another channel", () => {
