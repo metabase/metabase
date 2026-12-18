@@ -53,7 +53,11 @@ export const UnsubscribeAlertModal = ({
 
     sendToast({ message: t`Successfully unsubscribed.` });
 
-    if (isCreator(alert, user) && !alert.has_other_recipients) {
+    const canOfferArchive =
+      isCreator(alert, user) &&
+      alert.can_write === true &&
+      !alert.has_other_recipients;
+    if (canOfferArchive) {
       onClose();
       navigate(getArchiveUrl(alert, "question-notification", true));
     } else {

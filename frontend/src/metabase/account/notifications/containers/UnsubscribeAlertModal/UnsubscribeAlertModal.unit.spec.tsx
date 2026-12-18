@@ -118,6 +118,21 @@ describe("UnsubscribeAlertModal", () => {
     expect(isUnsubscribeCalled(notification)).toBe(true);
   });
 
+  it("does not offer the creator to delete a subscription they cannot write", async () => {
+    const notification = createSubscription(CURRENT_USER.id, {
+      can_write: false,
+    });
+    const { onClose, router } = setup({ notification });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Unsubscribe" }),
+    );
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(isUnsubscribeCalled(notification)).toBe(true);
+    expect(router?.location.pathname).toBe("/");
+  });
+
   it("does not offer the creator to delete a subscription that others still receive", async () => {
     const notification = createSubscription(CURRENT_USER.id, {
       caller_is_recipient: true,
