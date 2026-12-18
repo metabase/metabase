@@ -35,6 +35,8 @@ import { Notebook } from "../Notebook";
 registerVisualizations();
 
 const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
+const UNSAVED_CHANGES_MESSAGE =
+  /The unsaved changes to the formula you're editing will be lost/;
 
 function createOrdersQuery({ withExpressions = false } = {}) {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
@@ -67,6 +69,31 @@ function createOrdersQuery({ withExpressions = false } = {}) {
               },
             ]
           : [],
+      },
+    ],
+  });
+}
+
+function createOrdersQueryWithDependentColumn() {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: [
+          { name: "Double tax", value: doubled("TAX") },
+          { name: "Doubled", value: doubled("SUBTOTAL") },
+          {
+            name: "Dependent",
+            value: {
+              type: "operator",
+              operator: "+",
+              args: [
+                { type: "column", name: "Doubled" },
+                { type: "literal", value: 1 },
+              ],
+            },
+          },
+        ],
       },
     ],
   });
@@ -534,6 +561,88 @@ describe("Notebook > custom column editor", () => {
     expect(queryEditor()).not.toBeInTheDocument();
   });
 
+  it("should remove an unrelated column at once, and ask before removing a source of the changed column", async () => {
+    const { onUpdateQuestion, getExpressionNames } = setup({
+      query: createOrdersQueryWithDependentColumn(),
+    });
+
+    const input = await openColumn("Dependent");
+    await typeFormula(input, "[Doubled] + 1 + 2");
+    await userEvent.click(getRemoveIcon("Double tax"));
+
+    await waitFor(() =>
+      expect(getExpressionNames()).toEqual(["Doubled", "Dependent"]),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await getInput()).toBe(input);
+    expect(input).toHaveValue("[Doubled] + 1 + 2");
+
+    await userEvent.click(getRemoveIcon("Doubled"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Doubled?",
+    });
+    expect(
+      within(dialog).getByText(UNSAVED_CHANGES_MESSAGE),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    expect(getExpressionNames()).toEqual(["Doubled", "Dependent"]);
+    expect(await getInput()).toBe(input);
+    expect(input).toHaveValue("[Doubled] + 1 + 2");
+
+    await userEvent.click(getRemoveIcon("Doubled"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove" }),
+    );
+
+    await waitFor(() => expect(getExpressionNames()).toEqual([]));
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(2);
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("should ask before removing a column that a filter uses, and remove both on Remove", async () => {
+    const { onUpdateQuestion, getExpressionNames } = setup({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            expressions: [{ name: "Doubled", value: doubled("SUBTOTAL") }],
+            filters: [
+              {
+                type: "operator",
+                operator: ">",
+                args: [
+                  { type: "column", name: "Doubled" },
+                  { type: "literal", value: 100 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    await userEvent.click(getRemoveIcon("Doubled"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Doubled?",
+    });
+    expect(
+      within(dialog).queryByText(UNSAVED_CHANGES_MESSAGE),
+    ).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Remove" }),
+    );
+
+    await waitFor(() => expect(getExpressionNames()).toEqual([]));
+    const [question] = checkNotNull(onUpdateQuestion.mock.lastCall);
+    expect(Lib.filters(question.query(), 0)).toHaveLength(0);
+  });
+
   it("should put the preview back on the saved query after Cancel", async () => {
     setup({ query: createOrdersQuery({ withExpressions: true }) });
 
@@ -627,6 +736,28 @@ describe("Notebook > custom column editor > rename across stages", () => {
     ).not.toBeInTheDocument();
     expect(input).toHaveValue("[Foo] * 3");
     expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+});
+
+describe("Notebook > custom column editor > removal across stages", () => {
+  it("should ask before removing a column that a later stage uses, and close the changed editor of that stage on Remove", async () => {
+    const { onUpdateQuestion } = setupTwoStages();
+
+    const laterStep = screen.getByTestId("step-expression-1-0");
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    await typeFormula(await getInput(), "[Foo] * 3");
+    await userEvent.click(getRemoveIcon("Foo"));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Foo?" });
+    expect(
+      within(dialog).getByText(UNSAVED_CHANGES_MESSAGE),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Remove" }),
+    );
+
+    await waitFor(() => expect(onUpdateQuestion).toHaveBeenCalledTimes(1));
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
   });
 });
 

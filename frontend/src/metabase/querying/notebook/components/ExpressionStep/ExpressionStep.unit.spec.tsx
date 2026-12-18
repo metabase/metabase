@@ -26,12 +26,14 @@ import { ExpressionStep } from "./ExpressionStep";
 
 type SetupOpts = {
   query?: Lib.Query;
+  stageIndex?: number;
   isLastOpened?: boolean;
   readOnly?: boolean;
 };
 
 function setup({
   query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+  stageIndex = 0,
   isLastOpened = false,
   readOnly = false,
 }: SetupOpts = {}) {
@@ -44,6 +46,7 @@ function setup({
     const step = createMockNotebookStep({
       type: "expression",
       query: currentQuery,
+      stageIndex,
     });
 
     const handleUpdateQuery = async (nextQuery: Lib.Query) => {
@@ -277,6 +280,54 @@ describe("Notebook Editor > Expression Step", () => {
     );
 
     expect(Lib.expressions(getRecentQuery(), 0)).toHaveLength(0);
+  });
+
+  it("should ask before a removal that merges the empty first stage into the step of a changed column", async () => {
+    const query = Lib.appendStage(
+      Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+    );
+    const onePlusOne = () => Lib.expressionClause("+", [1, 1]);
+    const withFirst = Lib.expression(query, 1, "first", onePlusOne());
+    const { onQueryChange } = setup({
+      query: Lib.expression(withFirst, 1, "second", onePlusOne()),
+      stageIndex: 1,
+    });
+
+    await userEvent.click(screen.getByText("second"));
+    const editor = await screen.findByTestId("custom-expression-query-editor");
+    await userEvent.type(editor, " + 2");
+    await userEvent.click(screen.getByRole("button", { name: "Remove first" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(onQueryChange).not.toHaveBeenCalled();
+    expect(editor).toBeInTheDocument();
+    expect(editor).toHaveValue("1 + 1 + 2");
+  });
+
+  it("should ask before a removal that merges the empty first stage into the step of a changed new column", async () => {
+    const query = Lib.appendStage(
+      Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+    );
+    const onePlusOne = () => Lib.expressionClause("+", [1, 1]);
+    const withFirst = Lib.expression(query, 1, "first", onePlusOne());
+    const { onQueryChange } = setup({
+      query: Lib.expression(withFirst, 1, "second", onePlusOne()),
+      stageIndex: 1,
+    });
+
+    await userEvent.click(getAddButton());
+    const editor = await screen.findByTestId("custom-expression-query-editor");
+    await userEvent.type(editor, "3 + 4");
+    await userEvent.click(screen.getByRole("button", { name: "Remove first" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(onQueryChange).not.toHaveBeenCalled();
+    expect(editor).toBeInTheDocument();
+    expect(editor).toHaveValue("3 + 4");
   });
 
   it("should handle expressions named as existing columns (metabase#39508)", async () => {
@@ -670,6 +721,32 @@ describe("Notebook Editor > Expression Step", () => {
       expect(
         screen.getByRole("textbox", { name: "Rename old name" }),
       ).toHaveFocus();
+    });
+
+    it("should remove the source and its dependents on Remove when a click on another column is pending", async () => {
+      const { onQueryChange, getRecentExpressionNames } = setup({
+        query: createProductsQueryWithCompoundReferences(),
+      });
+      const user = setupUser();
+
+      await user.click(screen.getByText("Quu"));
+      act(() => jest.advanceTimersByTime(200));
+      await user.type(
+        await screen.findByTestId("custom-expression-query-editor"),
+        " + 2",
+      );
+      await user.click(screen.getByText("Bar"));
+      await user.click(screen.getByRole("button", { name: "Remove Foo" }));
+      const removeButton = await screen.findByRole("button", {
+        name: "Remove",
+      });
+      act(() => jest.advanceTimersByTime(200));
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      await user.click(removeButton);
+
+      expect(onQueryChange).toHaveBeenCalledTimes(1);
+      expect(getRecentExpressionNames()).toEqual([]);
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument();
     });
 
     it("should not open the formula when F2 follows a click", async () => {
