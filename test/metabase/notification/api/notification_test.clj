@@ -2681,6 +2681,21 @@
                  (mt/user-http-request :crowberto :put 200 url (get!))
                  (is (= expected (recipients (get!)))))))))))))
 
+(deftest update-dashboard-notification-with-null-options-test
+  (testing "PUT with a null skip_if_empty or parameters stores them as POST does"
+    (mt/with-model-cleanup [:model/Notification]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (let [created (mt/user-http-request :crowberto :post 200 "notification"
+                                             (-> (dashboard-body dashboard-id dashcards)
+                                                 (assoc-in [:payload :skip_if_empty] true)))
+               url     (format "notification/%d" (:id created))]
+           (mt/user-http-request :crowberto :put 200 url (assoc-in created [:payload :skip_if_empty] nil))
+           (is (false? (-> (mt/user-http-request :crowberto :get 200 url) :payload :skip_if_empty)))
+           (mt/user-http-request :crowberto :put 200 url (assoc-in created [:payload :parameters] nil))
+           (is (= [] (-> (mt/user-http-request :crowberto :get 200 url) :payload :parameters)))))))))
+
 (deftest card-notification-system-event-subscription-test
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp [:model/Card {card-id :id} {}]

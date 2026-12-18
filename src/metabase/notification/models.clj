@@ -1366,7 +1366,10 @@
   the ordered cards differ. Does nothing when either has no payload row, as `:payload_id` of a Notification cannot change."
   [existing new]
   (when (and existing new)
-    (let [columns  (select-keys new dashboard-update-columns)
+    (let [columns  (-> (select-keys new dashboard-update-columns)
+                       ;; nil as on create, by [[dashboard-row]]
+                       (m/update-existing :skip_if_empty boolean)
+                       (m/update-existing :parameters #(or % [])))
           dashcards (:dashboard_subscription_dashcards new)]
       (when (not= columns (select-keys existing (keys columns)))
         (notification.db/update-part-rows! :model/NotificationDashboard [(assoc columns :id (:id existing))]))
