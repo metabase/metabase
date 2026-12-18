@@ -75,9 +75,9 @@
   (testing "a superuser's unrestricted scope set gets the doctor's tools"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
       (is (= #{"instance_status" "database_overview" "database_status" "check_database_connection" "question_status"
-               "read_logs" "notification_channels" "notification_task_history" "task_history"
-               "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource" "search"
-               "search_docs" "read_doc" "load_skill"}
+               "permission_status" "read_logs" "notification_channels" "notification_task_history"
+               "task_history" "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource"
+               "search" "search_docs" "read_doc" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
   (testing "no Metabot permission grants the doctor scope, so only the shared `read_resource` and `search` stay"
     (binding [scope/*current-user-scope* (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
@@ -123,11 +123,11 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-cant-see-data"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
-    (testing "the doctor's catalog has the database, notification and sign-in troubleshooting skills"
+    (testing "the doctor's catalog has the read-resource skill and its own troubleshooting skills"
       (is (= (conj doctor-skill-ids "read-resource")
              (catalog-ids :doctor))))
     (testing "other profiles do not get them"
@@ -138,7 +138,7 @@
       (is (not-any? (set (map keyword doctor-skill-ids))
                     (map :id (skills/skills-for-profile {:name :internal}
                                                         ["database_status" "notification_channels"
-                                                         "notification_task_history"])))))))
+                                                         "notification_task_history" "permission_status"])))))))
 
 (deftest ^:parallel doctor-skill-docs-pages-test
   (testing "each docs page that a doctor skill lists is a page of the docs, and each `#anchor` is a section of it"
@@ -154,6 +154,12 @@
             (str id ": " page " is not a metabase.com/docs/latest URL"))
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
+
+(deftest doctor-cant-see-data-safety-lines-test
+  (testing "the lines of the skill that keep the doctor from a wrong cause, and from asking for what its tool reads"
+    (doseq [line ["has no Metabase user, so groups, permissions and row and column security don't apply"
+                  "call `permission_status` for them"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-cant-see-data)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}

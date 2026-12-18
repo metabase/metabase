@@ -27,7 +27,7 @@ When the error says that a table or relation does not exist:
 - If the table is not active in Metabase, a sync ran and did not find it. Look for its new name in the tables of the database with read_resource (`metabase://database/{id}/tables`), and tell the admin to change the question to use it.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
-1. Is it missing for everyone, or only for some people? If only some people, it's more likely permissions.
+1. Is it missing for everyone, or only for some people? If only some people, it's more likely permissions. Check one of them with `permission_status`.
 2. Is it one table or column, or a whole database or schema?
 3. Is it new in the database, or was it in Metabase before? Was it renamed in the database?
 

@@ -24,7 +24,7 @@
   (when api/*current-user-id*
     (sandbox.api.util/sandboxed-user-for-db? (u/id database-or-id))))
 
-(defn- enforce-impersonations?
+(defn enforce-impersonations?
   "Given a list of Connection Impersonation policies and a list of permission group IDs that the current user is in,
   returns a Boolean indicating whether the policies should be enforced. They are not enforced if any of the *other*
   groups the user is in provide unrestricted data access to the DB."

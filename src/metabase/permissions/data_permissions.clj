@@ -499,6 +499,24 @@
                             (chunked #(permissions.db/database-most-restrictive-rank-pairs user-id perm-type %)
                                      db-ids)))))
 
+(mu/defn every-table-in-database-permissions-for-groups :- [:map-of ::lib.schema.id/database
+                                                            ::permissions.schema/data-permission-value]
+  "[[every-table-in-database-permissions-for-user]] for a user in exactly the groups with `group-ids`, who is neither an
+  admin nor a data analyst."
+  [group-ids :- [:set ms/PositiveInt]
+   perm-type :- ::permissions.schema/data-permission-type
+   db-ids    :- [:sequential ::lib.schema.id/database]]
+  (check-table-level perm-type)
+  (let [db-ids (vec (distinct db-ids))
+        least  (least-permissive-value perm-type)
+        ranks  (if (or (empty? group-ids) (empty? db-ids))
+                 {}
+                 (into {}
+                       (map (fn [{:keys [db_id mn mx]}] [db_id (coalesce-ranks perm-type mn mx)]))
+                       (chunked #(permissions.db/groups-database-most-restrictive-rank-pairs group-ids perm-type %)
+                                db-ids)))]
+    (into {} (map (fn [db-id] [db-id (or (get ranks db-id) least)])) db-ids)))
+
 (mu/defn some-table-in-database-permissions-for-user :- [:map-of ::lib.schema.id/database
                                                          ::permissions.schema/data-permission-value]
   "The most permissive `perm-type` value that the user of `user-info` has on some Table of each of the Databases with
@@ -558,6 +576,13 @@
   instances."
   metabase-enterprise.sandbox.api.util
   [_user-id]
+  #{})
+
+(defenterprise enforced-sandboxes-for-groups
+  "Those of `sandboxes`, Sandboxes of the groups with `group-ids` on the Tables of `table->db`, that are enforced for a
+  user in exactly those groups. Empty on OSS instances."
+  metabase-enterprise.sandbox.api.util
+  [_sandboxes _group-ids _table->db]
   #{})
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
