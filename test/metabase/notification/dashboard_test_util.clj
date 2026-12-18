@@ -7,6 +7,7 @@
    [hickory.core :as hik]
    [hickory.select :as hik.s]
    [metabase.channel.core :as channel]
+   [metabase.lib.core :as lib]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -160,6 +161,28 @@
   `(do-with-dashboard-fixture-for-dashboard
     ~dashboard
     (fn [~binding] ~@body)))
+
+(defn do-with-native-parameter-dashboard
+  "Call `(f dashboard-id dashcards)` with a Dashboard whose parameter `__P__`, default `\"default-val\"`, feeds the
+  required template tag of a native Card returning the row `row-<value>`. `dashcards` is the
+  `:dashboard_subscription_dashcards` that sends the Card."
+  [f]
+  (let [mp    (mt/metadata-provider)
+        query (lib/native-query mp "SELECT CONCAT('row-', {{p}}) AS val, 1 AS n")
+        p-tag (first (lib/template-tags query))
+        query (lib/with-template-tags query {"p" (assoc p-tag :required true)})]
+    (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query query :display "table"}
+                   :model/Dashboard     {dashboard-id :id} {:parameters [{:name    "P"
+                                                                          :slug    "p"
+                                                                          :id      "__P__"
+                                                                          :type    "category"
+                                                                          :default "default-val"}]}
+                   :model/DashboardCard {dashcard-id :id}  {:card_id            card-id
+                                                            :dashboard_id       dashboard-id
+                                                            :parameter_mappings [{:parameter_id "__P__"
+                                                                                  :card_id      card-id
+                                                                                  :target       [:variable [:template-tag "p"]]}]}]
+      (f dashboard-id [{:card_id card-id :dashboard_card_id dashcard-id}]))))
 
 ;;; ------------------------------------------------ Expected messages ------------------------------------------------
 

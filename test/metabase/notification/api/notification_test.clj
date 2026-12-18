@@ -15,6 +15,7 @@
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
    [metabase.notification.core :as notification]
+   [metabase.notification.dashboard-test-util :as dashboard.tu]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.send :as notification.send]
@@ -677,6 +678,28 @@
                                                                  :cron_schedule "0 0 8 * * ? *"}]}))]
           (is (= #{"rasta@metabase.com" "outsider@example.com"}
                  (into #{} (mapcat :recipients) (:channel/email messages)))))))))
+
+(deftest send-unsaved-dashboard-notification-native-parameter-test
+  (mt/when-ee-evailable
+   (testing "POST /api/notification/send runs a native card with the request's parameter value, not the dashboard default (#18669)"
+     (mt/with-premium-features #{:dashboard-subscription-filters}
+       (notification.tu/with-channel-fixtures [:channel/email]
+         (dashboard.tu/do-with-native-parameter-dashboard
+          (fn [dashboard-id dashcards]
+            (let [body (-> (notification.tu/with-captured-channel-send!
+                             (mt/user-http-request :crowberto :post 200 "notification/send"
+                                                   {:payload_type  :notification/dashboard
+                                                    :payload       {:dashboard_id                     dashboard-id
+                                                                    :dashboard_subscription_dashcards dashcards
+                                                                    :parameters                       [{:id "__P__" :value "override-val"}]}
+                                                    :handlers      [{:channel_type :channel/email
+                                                                     :recipients   [{:type    :notification-recipient/user
+                                                                                     :user_id (mt/user->id :rasta)}]}]
+                                                    :subscriptions [{:type          :notification-subscription/cron
+                                                                     :cron_schedule "0 0 8 * * ? *"}]}))
+                           :channel/email first :message first :content)]
+              (is (str/includes? body "row-override-val"))
+              (is (not (str/includes? body "row-default-val")))))))))))
 
 (deftest send-unsaved-notification-ignores-body-ids-test
   (testing "POST /api/notification/send leaves a saved notification named by the body's id/payload_id untouched"

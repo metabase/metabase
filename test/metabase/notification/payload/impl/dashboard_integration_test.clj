@@ -10,6 +10,7 @@
    [hickory.select :as hik.s]
    [metabase.channel.core :as channel]
    [metabase.channel.settings :as channel.settings]
+   [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.dashboard-test-util :as dashboard.tu]
@@ -17,6 +18,7 @@
    [metabase.notification.test-util :as notification.tu]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
+   [metabase.test.data.interface :as tx]
    [metabase.util :as u]
    [metabase.util.humanization :as u.humanization]
    [toucan2.core :as t2]))
@@ -765,6 +767,29 @@
         (mt/with-temp [:model/Dashboard {dash-id :id} {:name "Completely empty dashboard"}]
           (with-email-notification [notification dash-id []]
             (is (string? (-> (send-and-return-rasta-email-body! notification) first :content)))))))))
+
+;; Array values come back as JDBC Arrays, which the :sql-jdbc ARRAY column reader turns into vectors (#53151).
+(deftest ^:mb/driver-tests array-query-can-be-emailed-test
+  (mt/test-drivers (conj (mt/normal-drivers-with-feature :test/arrays) :h2)
+    (testing "a dashboard whose card returns an array value still emails"
+      (let [;; H2 and Postgres get distinctive elements, since single letters match anywhere in the email
+            distinctive? (#{:h2 :postgres} driver/*driver*)
+            query        (if distinctive?
+                           "select array['alpha', 'beta', 'gamma'] as arr"
+                           (tx/native-array-query driver/*driver*))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/native-query {:query query})}
+                       :model/Dashboard {dash-id :id} {:name "Array dashboard"}
+                       :model/DashboardCard {dashcard-id :id} {:card_id      card-id
+                                                               :dashboard_id dash-id}]
+          (with-email-notification [notification dash-id [{:card_id card-id :dashboard_card_id dashcard-id}]]
+            (let [emails (:channel/email (send-and-capture! notification))
+                  body   (-> emails first :message first :content)]
+              (is (=? [{:subject "Array dashboard"}] emails))
+              (is (str/includes? body "Array dashboard"))
+              (when distinctive?
+                (testing "each element of the array is in the email"
+                  (doseq [element ["alpha" "beta" "gamma"]]
+                    (is (str/includes? body element) element)))))))))))
 
 (deftest simple-pivot-table-is-pivoted-test
   (testing "a Table card with the \"Pivot table\" toggle on arrives pivoted, as in the browser (#76931)"
