@@ -12,10 +12,10 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
-   ;; the in-place engine's model filter, until the engine is removed in 0.68.0
+   ;; the in-place engine's model filter, until the engine is removed (BOT-2874)
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.filter :as search.in-place.filter]
-   ;; `top-results` ranks every engine's results; it moves out of here when in-place is removed in 0.68.0
+   ;; `top-results` ranks every engine's results; it moves out of here when in-place is removed (BOT-2874)
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.instrumentation :as search.instrumentation]

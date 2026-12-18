@@ -351,7 +351,7 @@
     metabase.driver/current-db-time                              {:namespaces ["metabase.*"]}
     metabase.driver/supports?                                    {:namespaces ["metabase.*"]}
     metabase.query-processor.util/normalize-token                {:namespaces ["metabase.*"]}
-    ;; The test helpers that run searches on the deprecated in-place engine, which will be removed in 0.68.0,
+    ;; The test helpers that run searches on the deprecated in-place engine, which BOT-2874 removes,
     ;; allowed only in the namespaces that used them when it was deprecated.
     metabase.search.test-util/with-legacy-search
     {:namespaces [metabase-enterprise.data-apps.search-test

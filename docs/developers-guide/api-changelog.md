@@ -75,12 +75,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
-- The in-place search engine is deprecated and will be removed in Metabase 0.68.0. `GET /api/search` still accepts
-  `search_engine=in-place` and logs a warning; from 0.68.0 it will serve such a request with the default engine.
-  `MB_SEARCH_ENGINE=in-place` logs a warning at startup. In a remote sync worktree, `GET /api/search` no longer falls
-  back to in-place. Unless in-place is selected, by `search_engine=in-place`, the engine override cookie that parameter
-  sets, or `MB_SEARCH_ENGINE=in-place`, it uses the worktree's index, and returns `503 Service Unavailable` while that
-  index is still being built.
+- The in-place search engine is deprecated and will be removed in a future release. `GET /api/search` still accepts
+  `search_engine=in-place` and logs a warning; once the engine is removed, it will serve such a request with the default
+  engine. `MB_SEARCH_ENGINE=in-place` logs a warning at startup. In a remote sync worktree, `GET /api/search` no longer
+  falls back to in-place. Unless in-place is selected, by `search_engine=in-place`, the engine override cookie that
+  parameter sets, or `MB_SEARCH_ENGINE=in-place`, it uses the worktree's index, and returns `503 Service Unavailable`
+  while that index is still being built.
 
 - Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
   To get a collection's ancestors, use `GET /api/collection/:id`.

@@ -14,7 +14,7 @@
    [metabase.search.appdb.core :as appdb]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
-   ;; fallback results scored by the in-place engine, until it is removed in 0.68.0
+   ;; fallback results scored by the in-place engine, until it is removed (BOT-2874)
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as in-place.scoring]
    [metabase.search.settings :as search.settings]

@@ -231,7 +231,7 @@
   (testing "configuring the in-place engine warns at startup that it is deprecated"
     (with-engines {:supported all-engines :configured :in-place}
       (is (=? [{:level   :warn
-                :message (str "The in-place search engine is deprecated and will be removed in Metabase 0.68.0. "
+                :message (str "The in-place search engine is deprecated and will be removed in a future release. "
                               "Unset MB_SEARCH_ENGINE to use the default engine.")}]
               (mt/with-log-messages-for-level [messages :warn]
                 (search.engine/warn-in-place-configured!)

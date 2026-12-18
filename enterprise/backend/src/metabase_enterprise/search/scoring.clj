@@ -4,7 +4,7 @@
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.search.appdb.scoring :as appdb.scoring]
    [metabase.search.config :as search.config]
-   ;; the in-place engine's enterprise scoring, until the engine is removed in 0.68.0
+   ;; the in-place engine's enterprise scoring, until the engine is removed (BOT-2874)
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.scoring :as search.scoring]))
