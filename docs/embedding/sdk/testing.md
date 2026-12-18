@@ -61,8 +61,6 @@ it("shows the sales question to the signed-in person", async () => {
 });
 ```
 
-`MetabaseTestProvider` takes the place of `MetabaseProvider`, so the component that you test must not render `MetabaseProvider` itself (otherwise the component will fail with `No mock for useInitData`). Keep `MetabaseProvider` in a parent component, like your app's root, and test the components below it.
-
 To run this test, tell Vitest to use [jsdom](https://github.com/jsdom/jsdom) and a setup file. In `vitest.config.ts`:
 
 ```ts
@@ -86,7 +84,9 @@ import { afterEach } from "vitest";
 afterEach(cleanup);
 ```
 
-You must call `cleanup` after each because you can only render one `MetabaseTestProvider` at a time. If a test fails with `An SDK bundle is already installed`, either the test renders two providers, or the provider from an earlier test is still there because the setup file doesn't call `cleanup`.
+You must call `cleanup` after each test because you can only render one `MetabaseTestProvider` at a time. If a test fails with `An SDK bundle is already installed`, either the test renders two providers, or the provider from an earlier test is still there because the setup file doesn't call `cleanup`.
+
+`MetabaseTestProvider` takes the place of `MetabaseProvider`, so the component that you test must not render `MetabaseProvider` itself (otherwise the component will fail with `No mock for useInitData`). Keep `MetabaseProvider` in a parent component, like your app's root, and test the components below it.
 
 ## MetabaseTestProvider props
 
