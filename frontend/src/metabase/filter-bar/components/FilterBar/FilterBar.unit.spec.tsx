@@ -196,6 +196,12 @@ const getErrorElements = () =>
     (_, element) => element?.hasAttribute("data-error") === true,
   );
 
+// Mantine marks the keyboard-selected option only with this attribute, not aria-selected
+const getSelectedOption = () =>
+  screen
+    .queryAllByRole("option")
+    .find((option) => option.hasAttribute("data-combobox-selected")) ?? null;
+
 const click = (element: Element) => userEvent.click(element);
 
 const blur = () => click(document.body);
@@ -706,14 +712,10 @@ describe("FilterBar", () => {
     it("selects no column until text is typed", async () => {
       await setup();
       await focusBar();
-      expect(
-        screen.queryByRole("option", { selected: true }),
-      ).not.toBeInTheDocument();
+      expect(getSelectedOption()).not.toBeInTheDocument();
 
       await typeText("sub");
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "Subtotal",
-      );
+      expect(getSelectedOption()).toHaveTextContent("Subtotal");
     });
 
     it("keeps the column on Tab after Shift+Tab back to it", async () => {
@@ -730,9 +732,7 @@ describe("FilterBar", () => {
       expect(within(getEditor()).getByText("Subtotal")).toBeInTheDocument();
       expect(within(getEditor()).queryByText("ID")).not.toBeInTheDocument();
       expect(screen.queryByText("Orders")).not.toBeInTheDocument();
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "is between",
-      );
+      expect(getSelectedOption()).toHaveTextContent("is between");
     });
 
     it("selects the first operator", async () => {
@@ -742,9 +742,7 @@ describe("FilterBar", () => {
 
       await userEvent.keyboard("{Enter}");
 
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "is between",
-      );
+      expect(getSelectedOption()).toHaveTextContent("is between");
     });
 
     it.each(["{Enter}", "{Tab}"])(
