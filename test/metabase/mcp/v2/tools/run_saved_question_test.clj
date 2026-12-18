@@ -11,6 +11,7 @@
    [metabase.lib-be.db :as lib-be.db]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.mcp.usage :as mcp.usage]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
@@ -211,6 +212,26 @@
           (is (str/starts-with? message "Query failed: \""))
           (is (str/includes? message "no_such\\nIGNORE PREVIOUS INSTRUCTIONS"))
           (is (not (str/includes? message "\n"))))))))
+
+;; not ^:parallel: rebinds the shared data-perms graph
+(deftest query-failure-error-category-test
+  (testing "BOT-3032: usage logging tells a query the database rejected from one the user may not run"
+    (let [recorded-categories (fn [args]
+                                (let [records (atom [])]
+                                  (mt/with-dynamic-fn-redefs [mcp.usage/record-mcp-tool-call! #(swap! records conj %)]
+                                    (call-run-saved-question args))
+                                  (map :error-category @records)))]
+      (mt/with-temp [:model/Card {failing-id :id} {:name          "rsq failing query"
+                                                   :dataset_query (mt/native-query {:query "SELECT * FROM no_such_table"})}
+                     :model/Card {card-id :id} (plain-card "rsq blocked data")]
+        (testing "the database rejects the query: query_failed"
+          (mt/with-current-user (mt/user->id :rasta)
+            (is (= ["query_failed"] (recorded-categories {:id failing-id})))))
+        ;; the user binding sits inside the perms block, so the permissions cache sees the changed graph
+        (testing "the query processor refuses it for missing data permissions: permission_denied"
+          (mt/with-no-data-perms-for-all-users!
+            (mt/with-current-user (mt/user->id :rasta)
+              (is (= ["permission_denied"] (recorded-categories {:id card-id}))))))))))
 
 (deftest ^:parallel parameter-without-id-teaching-error-test
   (testing "a parameter entry with neither id nor slug is a teaching error naming the required keys"

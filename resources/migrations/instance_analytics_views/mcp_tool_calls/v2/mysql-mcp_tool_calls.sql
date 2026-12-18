@@ -16,22 +16,9 @@ SELECT
         WHEN -32000 THEN 'Server error'
         ELSE NULL
     END                                                        AS error_type,
-    -- NOTE: keep these CASE branches in sync with `error-categories` in
-    -- src/metabase/mcp/v2/common.clj. Rows written before error_category existed have NULL here.
-    CASE t.error_category
-        WHEN 'invalid_arguments'   THEN 'Invalid arguments'
-        WHEN 'invalid_usage'       THEN 'Invalid usage'
-        WHEN 'invalid_query'       THEN 'Invalid query'
-        WHEN 'query_failed'        THEN 'Query failed'
-        WHEN 'not_found'           THEN 'Not found'
-        WHEN 'permission_denied'   THEN 'Permission denied'
-        WHEN 'insufficient_scope'  THEN 'Insufficient scope'
-        WHEN 'feature_unavailable' THEN 'Feature unavailable'
-        WHEN 'unsupported_client'  THEN 'Unsupported client'
-        WHEN 'unknown_tool'        THEN 'Unknown tool'
-        WHEN 'internal_error'      THEN 'Internal error'
-        ELSE t.error_category
-    END                                                        AS error_category,
+    -- The raw value, one of `error-categories` in src/metabase/mcp/v2/common.clj with `_` for `-`; the analytics
+    -- frontend labels it. Rows written before error_category existed, and successes, have NULL here.
+    t.error_category                                       AS error_category,
     t.error_message                                            AS error_message,
     t.duration_ms,
     t.user_id,

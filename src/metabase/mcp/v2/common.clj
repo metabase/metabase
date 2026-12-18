@@ -38,7 +38,7 @@
   "What went wrong in a failed tool call, recorded as `mcp_tool_call_log.error_category` beside the JSON-RPC
    `error_code`. The code says only how the protocol answered, and almost every caller mistake answers -32602, so the
    category is what tells a schema miss from a query the warehouse rejected. Stored values are the names with `_` for
-   `-`; keep them stable, and keep the CASE in the `v_mcp_tool_calls` view in sync.
+   `-`; keep them stable: `v_mcp_tool_calls` exposes them as stored, and the analytics frontend labels them.
 
    - `:invalid-arguments`   the arguments fail the tool's schema or could not be decoded
    - `:invalid-usage`       the arguments are well formed but the tool refuses them (conflicting or inapplicable
@@ -320,24 +320,24 @@
 
 (defn- status-code->error-category
   [status-code]
-  (case status-code
-    (401 403) :permission-denied
-    402       :feature-unavailable
-    404       :not-found
+  (condp contains? status-code
+    #{401 403} :permission-denied
+    #{402}     :feature-unavailable
+    #{404}     :not-found
     :invalid-usage))
 
 (defn- caller-facing-error-category
   "The category of caller-facing exception `e`: an explicit `::error-category` in its `ex-data`, else what its data
-   says: a scope refusal, a query the agent-lib pipeline rejected or the database failed, or its `:status-code`."
+   says: a scope refusal, a query the agent-lib pipeline rejected, or its `:status-code`. A query the database
+   failed is tagged `:query-failed` where the tool turns the failure into a teaching error."
   [e]
-  (let [{::keys [error-category required-scope error-code] :keys [agent-error? error status-code]} (ex-data e)]
+  (let [{::keys [error-category required-scope error-code] :keys [agent-error? status-code]} (ex-data e)]
     (cond
-      error-category          error-category
-      required-scope          :insufficient-scope
-      (= error :query-failed) :query-failed
-      agent-error?            :invalid-query
-      status-code             (status-code->error-category status-code)
-      :else                   (error-code->category error-code))))
+      error-category error-category
+      required-scope :insufficient-scope
+      agent-error?   :invalid-query
+      status-code    (status-code->error-category status-code)
+      :else          (error-code->category error-code))))
 
 (defn- status-code->error-code
   [status-code]
