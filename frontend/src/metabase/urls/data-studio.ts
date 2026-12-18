@@ -129,13 +129,35 @@ export function dataStudioServices() {
 }
 
 /** The tabs of a service's page besides its definition, by their URL segment. */
-type DataStudioServiceTab = "secrets" | "variables";
+export type DataStudioServiceTab = "secrets" | "variables" | "dependencies";
 
 export function dataStudioService(
   serviceId: HttpServiceId,
   tab?: DataStudioServiceTab,
 ) {
   return withTab(`${dataStudioServices()}/${serviceId}`, tab);
+}
+
+/** The tabs of a service's page that list its secrets and its variables. */
+type DataStudioServiceValueList = "secrets" | "variables";
+
+export function dataStudioServiceValue(
+  serviceId: HttpServiceId,
+  list: DataStudioServiceValueList,
+  id: number,
+) {
+  return `${dataStudioService(serviceId, list)}/${id}`;
+}
+
+/** The page that creates a secret or a variable, with `name` filled in when given. */
+export function newDataStudioServiceValue(
+  serviceId: HttpServiceId,
+  list: DataStudioServiceValueList,
+  name?: string,
+) {
+  const query =
+    name === undefined ? "" : `?${new URLSearchParams({ name }).toString()}`;
+  return `${dataStudioService(serviceId, list)}/new${query}`;
 }
 
 /** The tabs of an HTTP action's page besides its definition, by their URL segment. */

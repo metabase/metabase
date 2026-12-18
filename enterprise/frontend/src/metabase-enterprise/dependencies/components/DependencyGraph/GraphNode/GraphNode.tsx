@@ -148,7 +148,7 @@ function DependencyGroupButton({
       fw="normal"
       onClick={handleClick}
     >
-      {getDependentGroupLabel(group)}
+      {getDependentGroupLabel(group, node.type)}
     </Pill>
   );
 }

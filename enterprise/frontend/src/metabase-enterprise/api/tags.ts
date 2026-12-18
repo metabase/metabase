@@ -303,6 +303,10 @@ export function provideDependencyNodeTags(
       return provideSavedTestDependencyNodeTags(node);
     case "test-fixture":
       return provideTestFixtureDependencyNodeTags(node);
+    case "http-action-secret":
+    case "http-action-variable":
+    case "http-action-service":
+      return [idTag(node.type, node.id)];
   }
 }
 

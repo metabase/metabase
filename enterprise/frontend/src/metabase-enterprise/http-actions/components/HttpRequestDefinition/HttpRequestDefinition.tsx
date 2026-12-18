@@ -41,7 +41,7 @@ import { HttpRequestBody } from "./HttpRequestBody";
 import { HttpRequestEntryList } from "./HttpRequestEntryList";
 import { HttpTimeoutRow } from "./HttpTimeoutRow";
 
-const HEADER_ICON_NAME = "label" satisfies IconName;
+export const HEADER_ICON_NAME = "label" satisfies IconName;
 
 type HttpRequestDefinitionProps = {
   /** The action's part of the request. */

@@ -10,6 +10,7 @@
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.schema]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
@@ -67,8 +68,8 @@
    :measure-test   [:name :description :created_at :creator :creator_id :last_run :measure_id :measure]
    :action-test    [:name :description :created_at :creator :creator_id :last_run :action_id :action]
    :test-fixture   [:name :created_at :creator :creator_id]
-   :http-action-secret   [:name :created_at]
-   :http-action-variable [:name :created_at]
+   :http-action-secret   [:name :created_at :service_id]
+   :http-action-variable [:name :created_at :service_id]
    :http-action-service  [:name :created_at]})
 
 (mr/def ::data-value
@@ -296,8 +297,8 @@
    :metabase.data-apps.schema/data-app
    ::data-testing.schema/saved-test.graph-node
    ::data-testing.schema/test-fixture.graph-node
-   :metabase-enterprise.http-request.schema/secret
-   :metabase-enterprise.http-request.schema/variable])
+   [:merge :metabase-enterprise.http-request.schema/secret [:map [:service_id {:optional true} [:maybe ms/PositiveInt]]]]
+   [:merge :metabase-enterprise.http-request.schema/variable [:map [:service_id {:optional true} [:maybe ms/PositiveInt]]]]])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -344,8 +345,8 @@
    :action-test    [:id :name :description :created_at :creator_id :action_id]
    :test-fixture   [:id :name :created_at :creator_id]
    ;; never a secret's value
-   :http-action-secret   [:id :name :created_at]
-   :http-action-variable [:id :name :created_at]
+   :http-action-secret   [:id :name :created_at :service_entity_id]
+   :http-action-variable [:id :name :created_at :service_entity_id]
    :http-action-service  [:id :name :created_at]})
 
 (mr/def ::include-archived-items
@@ -536,7 +537,11 @@
     :data-app (cond->> entities
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
     :test-fixture (t2/hydrate entities :creator)
-    (:http-action-secret :http-action-variable :http-action-service) entities))
+    ;; with the id of its service, whose page shows it
+    (:http-action-secret :http-action-variable)
+    (let [services (http-request/services-by-entity-id (into #{} (map :service_entity_id) entities))]
+      (map #(assoc % :service_id (:id (services (:service_entity_id %)))) entities))
+    :http-action-service entities))
 
 (mu/defn- hydrate-entities :- [:sequential Entity]
   "`entities` of the entity type `entity-type`, hydrated with what the dependency graph responses show."
