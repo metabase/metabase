@@ -8,6 +8,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.channel.email.messages :as messages]
+   [metabase.channel.form-input :as channel.form-input]
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.settings :as channel.settings]
    [metabase.embedding.util :as embed.util]
@@ -193,6 +194,39 @@
         (throw (ex-info (tru "A {0} handler has a recipient of the wrong kind." (name channel-type))
                         {:status-code 400}))))))
 
+(defn- slack-handler? [handler] (= :channel/slack (handler-type handler)))
+
+(defn- slack-recipient-keys [recipients]
+  (into #{} (map (juxt recipient-type :user_id :permissions_group_id (comp not-empty :details))) recipients))
+
+(defn- kept-slack-handler?
+  "Whether the Slack `handler` of an update is the stored handler with its id as it is: the same channel, recipients and
+  active flag, or the same but turned off. A key the handler leaves out keeps its stored value."
+  [stored-by-id {:keys [id] :as handler}]
+  (when-let [stored (and id (stored-by-id id))]
+    (and (slack-handler? stored)
+         (= (:channel_id stored) (get handler :channel_id (:channel_id stored)))
+         (or (not (contains? handler :recipients))
+             (= (slack-recipient-keys (:recipients stored)) (slack-recipient-keys (:recipients handler))))
+         (not (and (:active handler) (false? (:active stored)))))))
+
+(defn- check-slack-allowed!
+  "Throw a 403 if a sandboxed, impersonated or tenant user would send to Slack through a Slack handler of `handlers`
+  that `allowed?` does not accept."
+  [handlers allowed?]
+  (when (and (some #(and (slack-handler? %) (not (allowed? %))) handlers)
+             (channel.form-input/slack-restricted-user?))
+    (throw (ex-info (tru "You cannot send to Slack.") {:status-code 403}))))
+
+(defn- check-slack-unarchive-allowed!
+  "Throw a 403 if a sandboxed, impersonated or tenant user turns the `existing` notification back on by the update
+  `body` while it keeps an active Slack handler."
+  [body existing]
+  (when (and (true? (:active body)) (false? (:active existing)))
+    (let [stored-by-id (u/index-by :id (:handlers existing))]
+      (check-slack-allowed! (if (contains? body :handlers) (:handlers body) (:handlers existing))
+                            #(false? (get % :active (:active (stored-by-id (:id %)))))))))
+
 (defn- check-no-system-event-subscriptions!
   "Throw a 400 if the card or dashboard notification `body` has a system-event subscription."
   [{:keys [subscriptions] :as body}]
@@ -375,6 +409,7 @@
   (check-dashboard-notification! notification-info)
   (check-notification-shape! notification-info)
   (api/create-check :model/Notification notification-info)
+  (check-slack-allowed! (:handlers notification-info) (constantly false))
   (let [notification (models.notification/hydrate-notification
                       (first (models.notification/create-notifications! [notification-info])))]
     (when (card-notification? notification)
@@ -456,6 +491,8 @@
     (api/update-check existing-notification body)
     (check-handler-templates! (:handlers body) (:handlers existing-notification))
     (check-handler-channels! (:handlers body))
+    (check-slack-allowed! (:handlers body) (partial kept-slack-handler? (u/index-by :id (:handlers existing-notification))))
+    (check-slack-unarchive-allowed! body existing-notification)
     (check-dashboard-notification! (assoc body :payload_type (:payload_type existing-notification)))
     (check-notification-shape! (assoc body :payload_type (:payload_type existing-notification)))
     (check-dashboard-id-unchanged! body existing-notification)
@@ -495,6 +532,7 @@
                        (update :handlers (fn [handlers] (filter (comp (set handler_ids) :id) handlers))))]
     ;; sending runs the notification's payload as its creator, so gate on write access rather than read access
     (api/write-check notification)
+    (check-slack-allowed! (:handlers notification) (comp false? :active))
     (notification/send-notification! notification :notification/sync? true)))
 
 (defn- promote-to-t2-instance
@@ -517,6 +555,7 @@
   (check-dashboard-notification! body)
   (check-notification-shape! body)
   (api/create-check :model/Notification body)
+  (check-slack-allowed! (:handlers body) (comp false? :active))
   (models.notification/validate-email-handlers! (:handlers body))
   (let [notification (-> body
                          (assoc :creator_id api/*current-user-id*)

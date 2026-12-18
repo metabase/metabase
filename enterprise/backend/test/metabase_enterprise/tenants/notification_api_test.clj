@@ -167,3 +167,40 @@
         (is (= #{dave-id jane-id} (stored-user-ids notification-id))))
       (testing "the unsubscribe email is built from the notification with every recipient"
         (is (= #{dave-id jane-id} (recipient-user-ids @emailed)))))))
+
+(deftest tenant-users-cannot-send-to-slack-test
+  (testing "a tenant user may not add a Slack handler or send to Slack, but keeps the one an admin gave them"
+    (with-tenant-notification! [{:keys [alice-id jane-id tenant-a-coll-id]}]
+      (let [slack {:channel_type :channel/slack
+                   :recipients   [{:type :notification-recipient/raw-value :details {:value "#general" :channel_id "C1"}}]}
+            email {:channel_type :channel/email
+                   :recipients   [{:type :notification-recipient/user :user_id alice-id}]}]
+        (notification.tu/with-notification-cleanup!
+          (mt/with-temp [:model/Card {card-id :id} {:collection_id tenant-a-coll-id}
+                         :model/Card {internal-card-id :id} {}]
+            (let [body (fn [card-id handlers]
+                         {:payload_type  :notification/card
+                          :payload       {:card_id card-id :send_condition :has_result :send_once false}
+                          :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 0 * * ?"}]
+                          :handlers      handlers})]
+              (testing "POST /api/notification"
+                (is (= "You cannot send to Slack."
+                       (mt/user-http-request alice-id :post 403 "notification" (body card-id [slack]))))
+                (testing "control: an internal user creates it"
+                  (mt/user-http-request jane-id :post 200 "notification" (body internal-card-id [slack]))))
+              (testing "POST /api/notification/send"
+                (is (= "You cannot send to Slack."
+                       (mt/user-http-request alice-id :post 403 "notification/send" (body card-id [slack])))))
+              (notification.tu/with-card-notification
+                [{id :id} {:card         {:collection_id tenant-a-coll-id}
+                           :notification {:creator_id alice-id}
+                           :handlers     [email slack]}]
+                (let [url     (str "notification/" id)
+                      fetched (mt/user-http-request alice-id :get 200 url)]
+                  (testing "PUT /api/notification/:id keeps the Slack handler sent back unchanged"
+                    (mt/user-http-request alice-id :put 200 url fetched))
+                  (testing "PUT /api/notification/:id refuses a new Slack handler"
+                    (is (= "You cannot send to Slack."
+                           (mt/user-http-request alice-id :put 403 url (update fetched :handlers conj slack)))))
+                  (testing "POST /api/notification/:id/send refuses a stored Slack handler"
+                    (mt/user-http-request alice-id :post 403 (str url "/send") {})))))))))))
