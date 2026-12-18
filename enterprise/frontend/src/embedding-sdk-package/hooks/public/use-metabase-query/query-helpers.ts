@@ -15,11 +15,10 @@ import type {
   FilterForOperator,
   FilterLiteralValue,
   FilterOperator,
-  MeasureReference,
   MetabaseOrderByDirection,
-  MetricReference,
   NamedBreakout,
   NamedSavedAggregation,
+  SavedAggregation,
   TimeIntervalFilterOperatorForDimension,
   UnaryFilterOperatorForDimension,
   ValueFilterOperatorForDimension,
@@ -155,8 +154,7 @@ export function orderBy<
     | CountAggregation
     | FieldAggregation
     | NamedSavedAggregation
-    | MeasureReference
-    | MetricReference,
+    | SavedAggregation,
 >(
   aggregation: TAggregation,
   direction?: MetabaseOrderByDirection,

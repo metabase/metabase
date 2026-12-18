@@ -7,6 +7,8 @@
    [clojure.java.io :as io]
    [clojure.test :refer :all]
    [metabase-enterprise.test :as met]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
@@ -16,7 +18,8 @@
    [metabase.pulse.send :as pulse.send]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (use-fixtures :each (fn [thunk]
                       (notification.tu/with-send-notification-sync
@@ -39,6 +42,11 @@
     (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
       (let [pulse (models.pulse/retrieve-pulse pulse)]
         (-> (notification.payload.execute/execute-card (:creator_id pulse) (-> pulse :cards first :id)) :result)))))
+
+(defn- latest-run-id
+  [dashboard-id]
+  (or (t2/select-one-pk :model/TaskRun :entity_type "dashboard" :entity_id dashboard-id {:order-by [[:id :desc]]})
+      (throw (ex-info "No task run found" {:dashboard-id dashboard-id}))))
 
 (deftest dashboard-subscription-send-event-test
   (testing "When we send a pulse, we also log the event:"
@@ -66,8 +74,154 @@
                     :model    "Pulse"
                     :model_id (:id pulse)
                     :details  {:recipients [(select-keys (mt/fetch-user :rasta) [:id :email :first_name :last_name])]
-                               :filters    []}}
+                               :filters    []
+                               :status     "delivered"
+                               :run_id     (latest-run-id (:id dashboard))}}
                    (mt/latest-audit-log-entry :subscription-send (:id pulse))))))))))
+
+(deftest dashboard-subscription-send-event-failed-test
+  (testing "When no message of a dashboard subscription went out, the subscription-send event has status failed"
+    (mt/with-premium-features #{:audit-app}
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 1))]
+        (mt/with-temp
+          [:model/Card                  pulse-card {:dataset_query query}
+           :model/Dashboard             dashboard {:name "Egret Dashboard"}
+           :model/Pulse                 pulse {:creator_id (mt/user->id :crowberto)
+                                               :name "Egret Pulse"
+                                               :alert_condition "rows"
+                                               :dashboard_id (:id dashboard)}
+           :model/PulseCard             _ {:pulse_id (:id pulse)
+                                           :card_id (:id pulse-card)}
+           :model/PulseChannel          pc {:channel_type :email
+                                            :pulse_id     (:id pulse)
+                                            :enabled      true}
+           :model/PulseChannelRecipient _ {:pulse_channel_id (:id pc)
+                                           :user_id          (mt/user->id :rasta)}]
+          (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
+            (mt/with-fake-inbox
+              (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [_ _ _ _]
+                                                                                     {:message "SMTP is down"})]
+                (mt/with-test-user :lucky
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                        (pulse.send/send-pulse! pulse)))))
+              (let [entry (mt/latest-audit-log-entry :subscription-send (:id pulse))]
+                (is (=? {:topic   :subscription-send
+                         :details {:status "failed"
+                                   :run_id (latest-run-id (:id dashboard))}}
+                        entry))
+                (testing "the delivery errors stay out of the event"
+                  (is (= #{:recipients :filters :status :run_id}
+                         (set (keys (:details entry))))))))))))))
+
+(deftest dashboard-subscription-send-event-per-channel-test
+  (testing "When one channel of a dashboard subscription fails and another delivers, each channel logs its own status"
+    (mt/with-premium-features #{:audit-app}
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 1))]
+        (mt/with-temp
+          [:model/Card                  pulse-card {:dataset_query query}
+           :model/Dashboard             dashboard {:name "Heron Dashboard"}
+           :model/Pulse                 pulse {:creator_id   (mt/user->id :crowberto)
+                                               :name         "Heron Pulse"
+                                               :dashboard_id (:id dashboard)}
+           :model/PulseCard             _ {:pulse_id (:id pulse) :card_id (:id pulse-card)}
+           :model/PulseChannel          rasta-pc {:channel_type :email :pulse_id (:id pulse) :enabled true}
+           :model/PulseChannelRecipient _ {:pulse_channel_id (:id rasta-pc) :user_id (mt/user->id :rasta)}
+           :model/PulseChannel          lucky-pc {:channel_type :email :pulse_id (:id pulse) :enabled true}
+           :model/PulseChannelRecipient _ {:pulse_channel_id (:id lucky-pc) :user_id (mt/user->id :lucky)}]
+          (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
+            (let [rasta?   (fn [handler]
+                             (some #(= (mt/user->id :rasta) (get-in % [:user :id] (:user_id %))) (:recipients handler)))
+                  refusal  (fn [_ _ handler _] (when (rasta? handler) {:message "SMTP is down"}))]
+              (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! refusal]
+                (mt/with-test-user :lucky
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                        (pulse.send/send-pulse! pulse))))))
+            (let [rows      (t2/select-fn-vec :details :model/AuditLog
+                                              :topic "subscription-send" :model_id (:id pulse) {:order-by [[:id :asc]]})
+                  user->row (into {} (map (juxt (comp :id first :recipients) identity)) rows)
+                  run-id    (latest-run-id (:id dashboard))]
+              (testing "premise: each channel logged one event"
+                (is (= 2 (count rows))))
+              (is (=? {(mt/user->id :rasta) {:status "failed"    :run_id run-id}
+                       (mt/user->id :lucky) {:status "delivered" :run_id run-id}}
+                      user->row)))))))))
+
+(deftest dashboard-subscription-send-event-partial-test
+  (testing "A subscription channel with one failed and one delivered message logs status partial"
+    (mt/with-premium-features #{:audit-app}
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 1))]
+        (mt/with-temp
+          [:model/Card                  pulse-card {:dataset_query query}
+           :model/Dashboard             dashboard {:name "Ibis Dashboard"}
+           :model/Pulse                 pulse {:creator_id   (mt/user->id :crowberto)
+                                               :name         "Ibis Pulse"
+                                               :dashboard_id (:id dashboard)}
+           :model/PulseCard             _ {:pulse_id (:id pulse) :card_id (:id pulse-card)}
+           :model/PulseChannel          pc {:channel_type :email
+                                            :pulse_id     (:id pulse)
+                                            :enabled      true
+                                            :details      {:emails ["outsider@metabase.com"]}}
+           :model/PulseChannelRecipient _ {:pulse_channel_id (:id pc) :user_id (mt/user->id :rasta)}]
+          (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
+            ;; the email channel builds one message for the users and one for each raw address
+            (let [messages (atom [])
+                  refusal  (fn [_ _ _ message]
+                             (swap! messages conj (:recipients message))
+                             (when (some #{"outsider@metabase.com"} (:recipients message))
+                               {:message "SMTP is down"}))]
+              (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! refusal]
+                (mt/with-test-user :lucky
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                        (pulse.send/send-pulse! pulse)))))
+              (testing "premise: the channel built two messages"
+                (is (= #{["rasta@metabase.com"] ["outsider@metabase.com"]}
+                       (set @messages))))))
+          (let [rows (t2/select-fn-vec :details :model/AuditLog :topic "subscription-send" :model_id (:id pulse))]
+            (testing "premise: the channel logged one event"
+              (is (= 1 (count rows))))
+            (is (=? {:status "partial"
+                     :run_id (latest-run-id (:id dashboard))}
+                    (first rows)))
+            (testing "the event lists the recipients of both messages"
+              (is (= #{"outsider@metabase.com" (mt/user->id :rasta)}
+                     (set (map #(if (map? %) (:id %) %) (:recipients (first rows)))))))))))))
+
+(deftest dashboard-subscription-send-event-no-recipients-test
+  (testing "A subscription channel with no recipients logs no event, and a channel that delivers logs one"
+    (mt/with-premium-features #{:audit-app}
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 1))]
+        (mt/with-temp
+          [:model/Card                  pulse-card {:dataset_query query}
+           :model/Dashboard             dashboard {:name "Kite Dashboard"}
+           :model/Pulse                 pulse {:creator_id   (mt/user->id :crowberto)
+                                               :name         "Kite Pulse"
+                                               :dashboard_id (:id dashboard)}
+           :model/PulseCard             _ {:pulse_id (:id pulse) :card_id (:id pulse-card)}
+           :model/PulseChannel          _ {:channel_type :email :pulse_id (:id pulse) :enabled true}
+           :model/PulseChannel          lucky-pc {:channel_type :email :pulse_id (:id pulse) :enabled true}
+           :model/PulseChannelRecipient _ {:pulse_channel_id (:id lucky-pc) :user_id (mt/user->id :lucky)}]
+          (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
+            (let [sent (atom 0)]
+              (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [& _] (swap! sent inc) nil)]
+                (mt/with-test-user :lucky
+                  (pulse.send/send-pulse! pulse)))
+              (testing "premise: only the channel with a recipient sent a message"
+                (is (= 1 @sent)))))
+          (let [rows (t2/select-fn-vec :details :model/AuditLog :topic "subscription-send" :model_id (:id pulse))]
+            (testing "premise: one event for two channels"
+              (is (= 1 (count rows))))
+            (is (=? {:recipients [{:id (mt/user->id :lucky)}]
+                     :status     "delivered"
+                     :run_id     (latest-run-id (:id dashboard))}
+                    (first rows)))))))))
 
 (deftest e2e-sandboxed-pulse-test
   (testing "Sending Pulses w/ sandboxing, end-to-end"

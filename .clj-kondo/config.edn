@@ -76,6 +76,8 @@
   :metabase/namespace-name                                   {:level :warning}
   :metabase/no-jsqlparser-imports                            {:level :warning}
   :metabase/prefer-with-dynamic-fn-redefs                    {:level :warning}
+  :metabase/db-public-fn-uses-mu-defn                        {:level :warning}
+  :metabase/db-ns-instrument-args                            {:level :warning}
   :metabase/t2-query-namespace                               {:level :warning}
   :metabase/t2-implicit-pk                                   {:level :warning}
   :metabase/change-log-raw-write                             {:level :warning}
@@ -84,7 +86,9 @@
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
   :metabase/toucan-model-ns                                  {:level :warning}
+  :metabase/import-shape-checker                             {:level :warning}
   :metabase/require-shape-checker                            {:level :warning}
+  :metabase/single-import-clause                             {:level :warning}
   :metabase/tests-must-live-in-known-modules                 {:level :warning}
   :metabase/validate-defendpoint-route-uses-kebab-case       {:level :warning}
   :metabase/validate-defendpoint-query-params-use-kebab-case {:level :warning}
@@ -157,7 +161,8 @@
      metabase.test/with-temp-vals-in-db
      metabase.test/with-temporary-raw-setting-values
      metabase.test/with-temporary-setting-values
-     metabase.test/with-user-in-groups}
+     metabase.test/with-user-in-groups
+     metabase.util.encryption-test/with-secret-key}
 
    ;; these functions are allowed in `^:parallel` tests even tho they end in `!`
    :parallel/safe
@@ -235,6 +240,8 @@
      metabase.notification.models/create-notification!
      metabase.oauth-server.core/reset-provider!
      metabase.pulse.send/send-pulse!
+     ;; writes only the atom that the caller's fingerprint run binds for its own thread
+     metabase.sync.analyze.fingerprint-run/give-up!
      metabase-enterprise.transforms-python.python-runner-test/execute!
      ;; MCP usage tests isolate their rows by unique keys (session id / tool name / duration /
      ;; client version) and clean up only those, so these deletes are safe in parallel.
@@ -253,6 +260,11 @@
      ;; Safe in tests, where we typically use a private, temporary index per thread.
      metabase.search.core/reindex!
      metabase.util/reduce!
+     ;; mutate only the cache atom passed in, which every test creates for itself
+     metabase.util.timer-cache/clear!
+     metabase.util.timer-cache/mark!
+     metabase.util.timer-cache/prune!
+     metabase.util.timer-cache/record-if-due!
      metabase.util/run-count!
      next.jdbc/execute!
      ;; pure validator: parses a keyword and throws on a bad one, touches no state
@@ -501,8 +513,7 @@
     toucan2.core                              t2}}}
 
  :lint-as
- {cljs.cache/defcache                                                                   clojure.core/deftype
-  clojure.core.cache/defcache                                                           clojure.core/deftype
+ {clojure.core.cache/defcache                                                           clojure.core/deftype
   clojure.test.check.clojure-test/defspec                                               clojure.test/deftest
   clojure.test.check.properties/for-all                                                 clojure.core/let
   clojurewerkz.quartzite.jobs/defjob                                                    clojure.core/defn
@@ -514,7 +525,6 @@
   metabase-enterprise.mfa.login-flow-test/with-enrolled-rasta!                           clojure.core/fn
   metabase-enterprise.mfa.recovery-codes-test/with-confirmed-enrollment!                 clojure.core/fn
   metabase-enterprise.search.entity-retrieval.reconcile-test/with-isolated-index        clojure.core/fn
-  metabase-enterprise.serialization.metadata-file-import.wire-format-test/with-tiny-fixture! clojure.core/fn
   metabase-enterprise.serialization.test-util/with-dbs                                  clojure.core/fn
   metabase-enterprise.serialization.test-util/with-random-dump-dir                      clojure.core/let
   metabase-enterprise.tenants.pulse-api-test/with-tenant-pulse-fixture!                 clojure.core/fn
@@ -663,8 +673,6 @@
    metabase-enterprise.remote-sync.custom-viz-plugins-test/with-plugin-sync                                                  hooks.common/with-one-binding
    metabase-enterprise.remote-sync.test-util/with-repository                                                                 hooks.common/with-one-binding
    metabase-enterprise.search.semantic.db.connection/with-migrate-tx                                                         hooks.common/let-one-with-optional-value
-   metabase-enterprise.serialization.api-test/with-serialization-test-data!                                                  hooks.common/with-three-bindings
-   metabase-enterprise.serialization.test-util/with-temp-dpc                                                                 hooks.toucan2.tools.with-temp/with-temp
    metabase-enterprise.transforms-python.drivers-test/with-test-table                                                        hooks.common/with-two-bindings
    metabase.api.common.internal-test/with-jetty-server                                                                       hooks.common/with-one-binding
    metabase.api.macros/defendpoint                                                                                           hooks.metabase.api.macros/defendpoint
@@ -752,7 +760,7 @@
    metabase.mcp.v2.message/msg                                                                                               hooks.metabase.agent-message/lint-msg
    metabase.mcp.v2.tools.browse/paged-list-content                                                                           hooks.metabase.agent-message/lint-list-content
    metabase.mcp.v2.tools.parameters-test/with-fixtures                                                                       hooks.common/with-one-binding
-   metabase.metrics.api-dimension-test/with-seeded-metric                                                                    hooks.common/with-one-binding
+   metabase.metrics.api-dimension-test/with-blank-list-metric                                                                hooks.common/with-one-binding
    metabase.model-persistence.api-test/with-persistence-setup!                                                               hooks.common/with-one-top-level-binding
    metabase.model-persistence.api-test/with-setup!                                                                           hooks.common/with-one-top-level-binding
    metabase.model-persistence.test-util/with-persistence-enabled!                                                            hooks.metabase.model-persistence.test-util/with-persistence-enabled!
@@ -879,7 +887,6 @@
    metabase-enterprise.query-reference-validation.api-test/with-test-setup!                     macros.metabase-enterprise.query-reference-validation.api-test/with-test-setup!
    metabase-enterprise.sandbox.test-util/with-gtaps!                                            macros.metabase-enterprise.sandbox.test-util/with-gtaps!
    metabase-enterprise.sandbox.test-util/with-gtaps-for-user!                                   macros.metabase-enterprise.sandbox.test-util/with-gtaps!
-   metabase-enterprise.serialization.test-util/with-world                                       macros.metabase-enterprise.serialization.test-util/with-world
    metabase-enterprise.test/with-gtaps!                                                         macros.metabase-enterprise.sandbox.test-util/with-gtaps!
    metabase-enterprise.test/with-gtaps-for-user!                                                macros.metabase-enterprise.sandbox.test-util/with-gtaps!
    metabase.collections-rest.api-test/with-collection-hierarchy!                                macros.metabase.collections-rest.api-test/with-collection-hierarchy!

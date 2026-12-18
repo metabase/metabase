@@ -1,4 +1,4 @@
-(ns metabase.dashboards.db
+(ns ^{:instrument/args true} metabase.dashboards.db
   "Application database queries for the dashboards module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -14,7 +14,6 @@
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.queries.core :as queries]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.revisions.sql :as revisions.sql]
@@ -97,21 +96,10 @@
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
   (mdb/select-batched #(t2/select [:model/Dashboard :id :collection_id] :id [:in %]) dashboard-ids))
 
-(mu/defn dashboards
-  "The Dashboards with `dashboard-ids`."
-  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
-  (mdb/select-batched #(t2/select :model/Dashboard :id [:in %]) dashboard-ids))
-
 (mu/defn insert-dashboards!
   "Insert the Dashboard `rows` and return the inserted instances, in the order of the rows."
   [rows :- [:sequential ::dashboards.schema/dashboard.create]]
   (mdb/insert-returning-instances! :model/Dashboard rows))
-
-(mu/defn update-dashboards!
-  "Apply `changes` to the Dashboards with `dashboard-ids`, returning the number updated."
-  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]
-   changes       :- (mut/dissoc ::dashboards.schema/dashboard.update :id)]
-  (mdb/sum-batched mdb/update-partition-size #(t2/update! :model/Dashboard :id [:in %] changes) dashboard-ids))
 
 (mu/defn dashboards-by-ids
   "The Dashboards with `dashboard-ids`, by id."
@@ -224,11 +212,6 @@
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/Action :id [:in %]) ids))
 
-(mu/defn card-query-columns
-  "The query-relevant columns of the Card with `card-id`, or nil."
-  [card-id :- ::lib.schema.id/card]
-  (queries/card-query-info card-id))
-
 (mu/defn card-collection-ids :- [:map-of ::lib.schema.id/card [:maybe ::lib.schema.id/collection]]
   "A map of Card id to the id of its Collection, nil for the root, for the Cards with `card-ids`."
   [card-ids :- [:set ::lib.schema.id/card]]
@@ -239,14 +222,15 @@
   [card-ids :- [:set ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :dataset_query :model/Card :id [:in %]) card-ids))
 
-(defn dashboard-question-exists?
+(mu/defn dashboard-question-exists? :- :boolean
   "Does the Dashboard with `dashboard-id` hold an unarchived Card saved inside it?"
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/exists? :model/Card :dashboard_id dashboard-id :archived false))
 
-(defn card-internal-to-other-dashboard?
+(mu/defn card-internal-to-other-dashboard? :- :boolean
   "Is any Card among `card-ids` saved inside a dashboard other than the one with `dashboard-id`?"
-  [dashboard-id card-ids]
+  [dashboard-id :- ::lib.schema.id/dashboard
+   card-ids     :- [:set :int]]
   (boolean (some #(t2/exists? :model/Card
                               {:where [:and
                                        [:not= :dashboard_id dashboard-id]
@@ -269,8 +253,8 @@
   "The series Cards of the DashboardCards with `dashcard-ids`, each with its `:dashboardcard_id`, in series order."
   [dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
   (mdb/select-batched #(t2/select [:model/Card :id :name :description :display :dataset_query :type :database_id
-                                   :visualization_settings :collection_id :card_schema :entity_id :result_metadata
-                                   :dimensions :dimension_mappings :series.dashboardcard_id]
+                                   :visualization_settings :collection_id :entity_id
+                                   :series.dashboardcard_id]
                                   {:left-join [[(t2/table-name :model/DashboardCardSeries) :series] [:= (u/qualified-key (t2/table-name :model/Card) :id) :series.card_id]]
                                    :where     [:in :series.dashboardcard_id %]
                                    :order-by  [[:series.position :asc]]})
@@ -356,41 +340,42 @@
   [series-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/DashboardCardSeries :id [:in %]) series-ids))
 
-(defn parameter-card-card-ids
+(mu/defn parameter-card-card-ids
   "The Card ids referenced by the ParameterCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/ParameterCard
                     :parameterized_object_type "dashboard"
                     :parameterized_object_id   dashboard-id))
 
-(defn dashcard-card-ids
+(mu/defn dashcard-card-ids
   "The Card ids of the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-series-card-ids
+(mu/defn dashcard-series-card-ids
   "The Card ids of the DashboardCardSeries of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/DashboardCardSeries
                     {:where [:in :dashboardcard_id
                              ^:allow-subquery {:select [:id]
                                                :from   [(t2/table-name :model/DashboardCard)]
                                                :where  [:= :dashboard_id dashboard-id]}]}))
 
-(defn dashcard-action-ids
+(mu/defn dashcard-action-ids
   "The Action ids of the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :action_id :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-parameter-mappings
+(mu/defn dashcard-parameter-mappings
   "A map of DashboardCard id to parameter mappings for the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-pk->fn :parameter_mappings :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-card-ids-by-dashcard-id
+(mu/defn dashcard-card-ids-by-dashcard-id
   "A map of DashboardCard id to Card id for the DashboardCards with `dashcard-ids` on the Dashboard with
   `dashboard-id`."
-  [dashboard-id dashcard-ids]
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-ids :- [:set ::lib.schema.id/dashcard]]
   (mdb/select-batched-map #(t2/select-pk->fn :card_id :model/DashboardCard
                                              :dashboard_id dashboard-id
                                              :id           [:in %])

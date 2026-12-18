@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouse-schema-rest.api.table-test
+(ns metabase.warehouse-schema-rest.api.table-test
   "Tests for /api/table endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.warehouse-schema-rest.api.table-test]}}}}}}
   (:require
@@ -6,6 +6,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.api.response :as api.response]
    [metabase.audit-app.core :as audit]
    [metabase.collections.core :as collections]
@@ -17,6 +18,9 @@
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.logger.core :as logger]
+   [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -450,6 +454,36 @@
         (mt/with-premium-features #{:hosting}
           (is (nil? (:transform (mt/user-http-request :crowberto :get 200 (format "table/%d/query_metadata" table-id))))))))))
 
+(deftest get-table-transform-hydration-test
+  (testing "GET /api/table/:id and GET /api/table/by-name hydrate the :transform that writes the Table"
+    (mt/with-temp [:model/Table     {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "bird_sightings"}
+                   :model/Transform transform {:name            "Bird sightings"
+                                               :source          {:type  :query
+                                                                 :query (lib/native-query (mt/metadata-provider)
+                                                                                          "SELECT 'finch' AS bird")}
+                                               :target          {:type "table" :database (mt/id) :name "bird_sightings"}
+                                               :target_table_id table-id}]
+      (let [get-table (fn [user]
+                        {:by-id   (mt/user-http-request user :get 200 (format "table/%d" table-id))
+                         :by-name (mt/user-http-request user :get 200 "table/by-name"
+                                                        :db (:name (mt/db)) :schema "PUBLIC" :table "bird_sightings")})]
+        (testing "self-hosted without :transforms-basic"
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mt/with-premium-features #{}
+              (testing "a user who can read the Transform gets it"
+                (is (=? {:by-id   {:transform {:id (:id transform)}}
+                         :by-name {:transform {:id (:id transform)}}}
+                        (get-table :crowberto))))
+              (testing "a user who can read the Table but not the Transform gets nil"
+                (is (=? {:by-id   {:transform nil}
+                         :by-name {:transform nil}}
+                        (get-table :rasta)))))))
+        (testing "a hosted instance without :transforms-basic does not hydrate it"
+          (mt/with-premium-features #{:hosting}
+            (is (=? {:by-id   {:transform (symbol "nil #_\"key is not present.\"")}
+                     :by-name {:transform (symbol "nil #_\"key is not present.\"")}}
+                    (get-table :crowberto)))))))))
+
 (deftest fk-target-permissions-test
   (testing "GET /api/table/:id/query_metadata"
     (testing (str "Check that FK fields belonging to Tables we don't have permissions for don't come back as hydrated "
@@ -776,7 +810,11 @@
                                        :archived true
                                        :database_id (mt/id)
                                        :table_id (mt/id :categories)}]
-      (is (=? {:metrics [(assoc metric :type "metric" :display "table")]}
+      ;; The curated dimension list of a metric is not part of a Card as an API returns it.
+      (is (=? {:metrics [(assoc metric
+                                :type               "metric"
+                                :display            "table"
+                                :curated_dimensions (symbol "nil #_\"key is not present.\""))]}
               (mt/user-http-request :rasta :get 200 (format "table/%d/query_metadata" (mt/id :categories))))))))
 
 (deftest ^:parallel table-segment-query-metadata-test
@@ -971,7 +1009,7 @@
                     :table-id (:id table)
                     :file     file}))))
 
-(deftest append-csv-test
+(deftest ^:mb/driver-tests append-csv-test
   (mt/test-driver :h2
     (mt/with-empty-db
       (testing "Happy path"
@@ -983,7 +1021,7 @@
           (is (= {:status 422, :body {:message "Uploads are not enabled."}}
                  (update-csv-via-api! :metabase.upload/append))))))))
 
-(deftest append-csv-deletes-file-test
+(deftest ^:mb/driver-tests append-csv-deletes-file-test
   (testing "File gets deleted after appending"
     (mt/test-driver :h2
       (mt/with-current-user (mt/user->id :rasta)
@@ -1002,7 +1040,7 @@
 ;;; |                                          POST /api/table/:id/replace-csv                                        |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(deftest replace-csv-test
+(deftest ^:mb/driver-tests replace-csv-test
   (mt/test-driver :h2
     (mt/with-empty-db
       (testing "Happy path"
@@ -1014,7 +1052,7 @@
           (is (= {:status 422, :body {:message "Uploads are not enabled."}}
                  (update-csv-via-api! :metabase.upload/replace))))))))
 
-(deftest replace-csv-deletes-file-test
+(deftest ^:mb/driver-tests replace-csv-deletes-file-test
   (testing "File gets deleted after replacing"
     (mt/test-driver :h2
       (mt/with-current-user (mt/user->id :rasta)
@@ -1119,6 +1157,17 @@
         (is (true?
              (deref sync-called? timeout :sync-never-called)))))))
 
+(deftest sync-schema-connection-error-log-context-test
+  (testing "POST /api/table/:id/sync_schema logs a failed connection test with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "Toucans", :engine "h2", :details {:db "mem:toucans"}}
+                   :model/Table    {table-id :id} {:db_id db-id, :name (mt/random-name)}]
+      (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "connection refused")))]
+        (mt/user-http-request :crowberto :post 422 (format "table/%d/sync_schema" table-id)))
+      (is (= #{"metabase.driver.util" "metabase.warehouse-schema-rest.api.table"}
+             (into #{}
+                   (keep #(when (= (str db-id) (get-in % [:context "db-id"])) (:fqns %)))
+                   (logger/messages)))))))
+
 (deftest sync-schema-with-manage-table-metadata-permission-test
   (testing "POST /api/table/:id/sync_schema"
     (testing "User with manage-table-metadata permission can sync table"
@@ -1144,6 +1193,21 @@
                            (deref sync-called? timeout :sync-never-called)))))))))
           (finally
             (.shutdownNow pool)))))))
+
+(deftest rescan-values-runs-a-rescan-test
+  (testing "POST /api/table/:id/rescan_values runs a rescan of the Table"
+    (let [rescanned (promise)
+          ;; Isolated pool, for the same reasons as in `sync-schema-with-manage-table-metadata-permission-test`.
+          pool      (Executors/newSingleThreadExecutor)]
+      (try
+        (mt/with-temp [:model/Database {db-id :id} {:engine "h2", :details (:details (mt/db))}
+                       :model/Table    table       {:db_id db-id :schema "PUBLIC"}]
+          (with-redefs [quick-task/executor (delay pool)]
+            (mt/with-dynamic-fn-redefs [sync/rescan-field-values-for-table! (fn [t] (deliver rescanned (:id t)))]
+              (mt/user-http-request :crowberto :post 200 (format "table/%d/rescan_values" (:id table)))
+              (is (= (:id table) (deref rescanned (* 60 1000) :never-rescanned))))))
+        (finally
+          (.shutdownNow pool))))))
 
 (deftest sync-schema-mirror-database-test
   (testing "POST /api/table/:id/sync_schema"
@@ -1577,10 +1641,11 @@
   "Calls `thunk` with [[lib-metric.dimension.jvm/compute-dimension-pairs]] counted, returning
   `[result call-count]`.
 
-  That function is the expensive primitive behind the `card_schema` 24 dimension backfill: it runs
-  `lib/visible-columns` over the metric's table *plus* every FK-reachable table and fetches every one of those
-  Fields. Running it once per metric is what made `query_metadata` for a wide table take minutes and exhaust the
-  heap in #83937, so these tests assert it never runs at all on that path."
+  That function is the primitive behind the default dimensions of a metric that stores none: it runs
+  `lib/visible-columns` over the metric's table and fetches its Fields. The read of a metric created before v64 used
+  to run it over every FK-reachable table as well, and running that once per metric is what made `query_metadata`
+  for a wide table take minutes and exhaust the heap in #83937, so these tests assert it never runs at all on that
+  path."
   [thunk]
   (let [calls (atom 0)
         orig  (mt/original-fn #'lib-metric.dimension.jvm/compute-dimension-pairs)]
@@ -1591,15 +1656,13 @@
       [(thunk) @calls])))
 
 (defn- make-pre-curation-metric!
-  "Put `card-id` back into the pre-64 shape: `card_schema` 23 with no stored dimensions, so reading it is what
-  triggers the backfill. Needs a raw UPDATE because before-insert forces `:card_schema` to current."
+  "Put `card-id` back into the pre-64 shape: no stored dimensions, and `card_schema` 23 in the column kept for a
+  downgrade."
   [card-id]
-  (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                 :where  [:= :id card-id]}))
+  (metrics.tu/make-old-metric! card-id))
 
-(deftest query-metadata-does-not-backfill-metric-dimensions-test
-  (testing "query_metadata must not run the pre-64 dimension backfill for a table's metrics (#83937)"
+(deftest query-metadata-does-not-compute-metric-dimensions-test
+  (testing "query_metadata must not compute the default dimensions of a table's metrics (#83937)"
     (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
                                                 :database_id   (mt/id)
                                                 :table_id      (mt/id :venues)
@@ -1610,32 +1673,70 @@
                    :model/Dashboard {dash-id :id} {}
                    :model/DashboardCard _ {:dashboard_id dash-id, :card_id question-id}]
       (make-pre-curation-metric! metric-id)
-      ;; Without this the whole test could pass vacuously: if the fixture ever stopped being a genuine
-      ;; pre-curation metric, nothing would backfill and the zero-call assertions below would be meaningless.
-      (testing "the fixture really is a metric whose dimensions get backfilled on an ordinary read"
+      ;; Without this the whole test could pass vacuously: if the fixture ever stopped being a metric that stores
+      ;; no dimensions, nothing would be computed and the zero-call assertions below would be meaningless.
+      (testing "the fixture really is a metric whose dimensions are computed for a reader that asks for them"
         (is (pos? (second (counting-dimension-pairs
-                           #(t2/select-one :model/Card :id metric-id))))))
+                           #(metrics/with-dimensions [(t2/select-one :model/Card :id metric-id)]))))))
+      (testing "an ordinary read of the metric computes none"
+        (is (zero? (second (counting-dimension-pairs
+                            #(t2/select-one :model/Card :id metric-id))))))
       (testing "GET /api/table/:id/query_metadata"
         (let [[response calls] (counting-dimension-pairs
                                 #(mt/user-http-request :crowberto :get 200
                                                        (format "table/%d/query_metadata" (mt/id :venues))))
               metrics          (:metrics response)]
           (is (zero? calls)
-              "the dimension backfill ran while hydrating a table's metrics")
+              "dimensions were computed while hydrating a table's metrics")
           (is (some #(= metric-id (:id %)) metrics)
-              "the metric should still be hydrated, just without its backfilled dimensions")
+              "the metric should still be hydrated, just without any dimensions")
           (is (every? (comp nil? :dimensions) metrics)
-              "no metric should come back carrying a backfilled dimension set")))
+              "no metric should come back carrying a computed dimension set")))
       (testing "GET /api/dashboard/:id/query_metadata"
         (let [[_response calls] (counting-dimension-pairs
                                  #(mt/user-http-request :crowberto :get 200
                                                         (format "dashboard/%d/query_metadata" dash-id)))]
           (is (zero? calls)
-              "the dimension backfill ran while loading dashboard query metadata")))
-      (testing "the stored row is untouched — still schema 23, so a later write still upgrades it"
-        (is (= 23 (:card_schema (t2/query-one {:select [:card_schema]
-                                               :from   [(t2/table-name :model/Card)]
-                                               :where  [:= :id metric-id]}))))))))
+              "dimensions were computed while loading dashboard query metadata")))
+      (testing "the stored row is untouched — still schema 23 for a downgrade"
+        (is (= 23 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id metric-id)))))))
+
+(deftest query-metadata-does-not-resolve-curated-metric-dimensions-test
+  (testing "query_metadata must not resolve the curated dimensions of a table's metrics"
+    (mt/with-temp [:model/Card {metric-id :id} {:type               :metric
+                                                :database_id        (mt/id)
+                                                :table_id           (mt/id :venues)
+                                                :dataset_query      (let [mp (mt/metadata-provider)]
+                                                                      (-> (lib/query mp (lib.metadata/table
+                                                                                         mp (mt/id :venues)))
+                                                                          (lib/aggregate (lib/count))))
+                                                :curated_dimensions [{:id     (str (random-uuid))
+                                                                      :name   "PRICE"
+                                                                      :column "PRICE"}
+                                                                     {:id     (str (random-uuid))
+                                                                      :name   "NAME"
+                                                                      :column "NAME"
+                                                                      :fk     "CATEGORY_ID"}]}]
+      (testing "the fixture really is a metric whose dimensions are resolved for a reader that asks for them"
+        (let [[[metric] calls] (counting-dimension-pairs
+                                #(metrics/with-dimensions [(t2/select-one :model/Card :id metric-id)]))]
+          (is (pos? calls))
+          (is (= ["PRICE" "NAME"] (mapv :name (:dimensions metric))))))
+      (testing "an ordinary read of the metric resolves none"
+        (is (zero? (second (counting-dimension-pairs
+                            #(t2/select-one :model/Card :id metric-id))))))
+      (testing "GET /api/table/:id/query_metadata"
+        (let [[response calls] (counting-dimension-pairs
+                                #(mt/user-http-request :crowberto :get 200
+                                                       (format "table/%d/query_metadata" (mt/id :venues))))
+              metric           (m/find-first #(= metric-id (:id %)) (:metrics response))]
+          (is (zero? calls)
+              "dimensions were resolved while hydrating a table's metrics")
+          (is (=? {:id                 metric-id
+                   :dimensions         (symbol "nil #_\"key is not present.\"")
+                   :curated_dimensions (symbol "nil #_\"key is not present.\"")}
+                  metric)
+              "the metric is hydrated without its dimensions, and without the list it stores"))))))
 
 (deftest table-by-name-test
   (testing "GET /api/table/by-name returns the same Table as GET /api/table/:id"
@@ -1898,7 +1999,7 @@
           (dotimes [_ 4] (insert-fk-star! 0 group-id))
           (is (= small (request-statement-count :get 200 "table"))))))))
 
-(deftest update-table-in-worktree-test
+(deftest ^:mb/driver-tests update-table-in-worktree-test
   (when config/ee-available?
     (mt/test-driver :h2
       (worktree.tu/with-worktree [worktree-id]

@@ -1,4 +1,4 @@
-(ns metabase.cache.db
+(ns ^{:instrument/args true} metabase.cache.db
   "Application database queries for the cache module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -26,16 +26,6 @@
   [ids :- [:sequential ms/PositiveInt]]
   (some #(t2/select-one :model/Card :id [:in %]) (app-db/select-partitions ids)))
 
-(mu/defn dashboard-collection-id
-  "The `:collection_id` of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one [:model/Dashboard :collection_id] :id dashboard-id))
-
-(mu/defn card-collection-id
-  "The `:collection_id` of the Card with `card-id`, or nil."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select-one [:model/Card :collection_id] :id card-id))
-
 (mu/defn dashboard-collection-ids :- [:map-of ::lib.schema.id/dashboard [:maybe ::lib.schema.id/collection]]
   "The `:collection_id` of each of the Dashboards with `dashboard-ids`, by id."
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
@@ -62,11 +52,6 @@
   "The Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (app-db/select-batched #(t2/select :model/Card :id [:in %]) card-ids))
-
-(mu/defn cache-config
-  "The CacheConfig with primary key `pk`, or nil."
-  [pk :- ms/PositiveInt]
-  (t2/select-one :model/CacheConfig :id pk))
 
 (mu/defn root-ttl-cache-config
   "The root TTL CacheConfig, or nil."

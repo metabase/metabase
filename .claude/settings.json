@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "metareview": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/metabase/metareview.git"
+      },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": {
+    "metareview@metareview": true
+  }
+}

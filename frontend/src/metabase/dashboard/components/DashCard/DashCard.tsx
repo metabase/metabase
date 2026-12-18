@@ -35,6 +35,7 @@ import {
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Box } from "metabase/ui";
 import {
   isQuestionCard,
@@ -328,13 +329,17 @@ function DashCardInner({
     );
   }, [isEditing, isAction, mainCard]);
 
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
+
   const headerIcon = useMemo(() => {
-    const isOfficialQuestion = isOfficialCollection({
-      authority_level: dashcard.collection_authority_level,
-    });
-    const isOfficialDashboard = isOfficialCollection({
-      authority_level: dashboard?.collection_authority_level,
-    });
+    const isOfficialQuestion = isOfficialCollection(
+      { authority_level: dashcard.collection_authority_level },
+      { isSyncedContentOfficial },
+    );
+    const isOfficialDashboard = isOfficialCollection(
+      { authority_level: dashboard?.collection_authority_level },
+      { isSyncedContentOfficial },
+    );
     if (isOfficialQuestion && !isOfficialDashboard) {
       const iconSize = 16;
       return {
@@ -347,7 +352,11 @@ function DashCardInner({
         targetOffsetX: dashcard.col === 0 ? iconSize : 0,
       };
     }
-  }, [dashcard, dashboard?.collection_authority_level]);
+  }, [
+    dashcard,
+    dashboard?.collection_authority_level,
+    isSyncedContentOfficial,
+  ]);
 
   const { supportPreviewing } = getVisualizationRaw(series) ?? {};
   const isEditingCardContent = supportPreviewing && !isPreviewingCard;

@@ -326,7 +326,7 @@
    [:id        ms/Int]
    [:name      ::dashboards.schema/dashboard-tab.name]
    [:position  {:optional true} ::dashboards.schema/dashboard-tab.position]
-   [:entity_id {:optional true} [:maybe :string]]])
+   [:entity_id {:optional true} [:maybe ms/NanoIdString]]])
 
 (def ^:private DashcardPart
   [:merge

@@ -55,6 +55,8 @@
    :mb-jetty-join                   "true"
    ;; other application settings
    :mb-password-complexity          "normal"
+   ;; What a failed argument check in an `:instrument/args` namespace does in prod: "warn" or "throw"
+   :mb-arg-check-failures           "warn"
    :mb-version-info-url             "https://static.metabase.com/version-info.json"
    :mb-version-info-ee-url          "https://static.metabase.com/version-info-ee.json"
    :mb-ns-trace                     ""                      ; comma-separated namespaces to trace
@@ -93,7 +95,6 @@
 ;; TODO - These names are bad. They should be something like `int`, `boolean`, and `keyword`, respectively. See
 ;; "Function Naming" in .claude/skills/_shared/clojure-style-guide.md
 (defn config-int  "Fetch a configuration key and parse it as an integer." ^Integer [k] (some-> k config-str Integer/parseInt))
-(defn config-long "Fetch a configuration key and parse it as a Long."     ^Long    [k] (some-> k config-str Long/parseLong))
 (defn config-bool "Fetch a configuration key and parse it as a boolean."  ^Boolean [k] (some-> k config-str Boolean/parseBoolean))
 (defn config-kw   "Fetch a configuration key and parse it as a keyword."  ^Keyword [k] (some-> k config-str keyword))
 
@@ -192,6 +193,10 @@
   "The user-id of the internal metabase user.
    This is needed in the OSS edition to filter out users for setup/has-user-setup."
   13371338)
+
+(def ^:const internal-mb-user-email
+  "The email of the internal metabase user."
+  "internal@metabase.com")
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *disable-setting-cache*

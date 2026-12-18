@@ -273,6 +273,17 @@
   [_driver _feature _db]
   true)
 
+;; DuckDB has the standard `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY x)`, so the SQL the Postgres driver compiles for
+;; a discrete percentile runs as it is. Declared here so that the support does not depend on what the parent declares.
+(defmethod driver/database-supports? [:motherduck :percentile-aggregations/discrete]
+  [_driver _feature _db]
+  true)
+
+;; The Postgres method of this feature answers false for its children, as Redshift gives no estimates.
+(defmethod driver/database-supports? [:motherduck :metadata/table-row-count-estimates]
+  [_driver _feature _db]
+  true)
+
 ;; `:atomic-renames` and `:rename` are inherited from Postgres. SQL transforms don't need them, since they check
 ;; `:create-or-replace-table` first, but Python transforms do: they load into a new table and swap it in with
 ;; [[driver/rename-tables!*]]. Without renames they drop the target and recreate it, so readers find it missing and
@@ -732,7 +743,8 @@
 
 ;; Not the Postgres method, which turns on pgjdbc's autosave so that a failed statement doesn't abort the rest of a
 ;; transform test. Autosave sets a savepoint before each statement, and the endpoint has no savepoints. As on Redshift,
-;; a failed statement in a transform test therefore aborts the transaction for every statement after it.
+;; a failed statement in a transform test therefore aborts the transaction for every statement after it. That includes
+;; a Binder Error, such as a reference to a missing column, since the endpoint moved to DuckDB 2.0.
 (defmethod driver/do-with-test-connection :motherduck
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc) driver database f))

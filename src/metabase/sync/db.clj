@@ -1,4 +1,4 @@
-(ns metabase.sync.db
+(ns ^{:instrument/args true} metabase.sync.db
   "Application database queries for the sync module, which reads the user settings of Tables and Fields to leave the
   values users set alone."
   (:require
@@ -85,11 +85,6 @@
                                 [:in :cache_field_values_schedule cache-field-values-crons]]}))
 
 ;;; ------------------------------------------------- Table -------------------------------------------------
-
-(mu/defn table
-  "The Table with `table-id`, or nil."
-  [table-id :- [:maybe ::lib.schema.id/table]]
-  (t2/select-one :model/Table :id table-id))
 
 (mu/defn table-in-database
   "The Table with `table-id` in the Database with `database-id`, or nil."

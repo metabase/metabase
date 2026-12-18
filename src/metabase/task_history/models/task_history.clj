@@ -9,6 +9,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.logger.core :as logger]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -22,8 +23,7 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2])
   (:import (clojure.lang PersistentQueue)
-           (java.time Clock)
-           (org.apache.commons.lang3.exception ExceptionUtils)))
+           (java.time Clock)))
 
 (set! *warn-on-reflection* true)
 
@@ -107,6 +107,18 @@
                        :newest_failed_at   newest_failed_at}]))
         (task-history.db/database-sync-summaries db-ids sync-task failed-since)))
 
+(mu/defn matching-rows :- [:map [:total nat-int?] [:rows [:sequential :map]]]
+  "The count of the TaskHistory rows that match `filters`, and the rows of
+  [[task-history.db/task-histories-matching]], each with the `entity_name` of its TaskRun and `entity_type` as a
+  keyword. It does not check the current user: the caller makes sure that the user may read task history."
+  [filters :- ::task-history.schema/task-history.filters
+   limit   :- ms/PositiveInt]
+  ;; `mu/defn` does not check its arguments in prod, and a `:notification-id` with no `:run-types` mixes alert and
+  ;; subscription sends
+  (mu/validate-throw ::task-history.schema/task-history.filters filters)
+  {:total (task-history.db/task-history-matching-count filters)
+   :rows  (task-run/with-entity-names (task-history.db/task-histories-matching filters limit))})
+
 (defn unique-tasks
   "Return _vector_ of all unique tasks' names in alphabetical order."
   []
@@ -158,13 +170,6 @@
   (atom {:queue PersistentQueue/EMPTY
          :trunc {:start-timestamp nil, :last-timestamp nil :levels {}}}))
 
-(defn- elide-string
-  "Elides the string to the specified length, adding '...' if it exceeds that length."
-  [s max-length]
-  (if (> (count s) max-length)
-    (str (subs s 0 (- max-length 3)) "...")
-    s))
-
 (defn- format-timestamp
   "Format a timestamp from the clock as an ISO instant string."
   [^Clock clock]
@@ -185,11 +190,9 @@
    {:level     level
     :timestamp (format-timestamp *log-capture-clock*)
     :fqns      (str fqns)
-    :msg       (elide-string (str msg) 4000)
+    :msg       (logger/message-text msg)
     :process_uuid config/local-process-uuid}
-    e (assoc :exception
-             (take 20 (map #(elide-string (str %) 500)
-                           (seq (ExceptionUtils/getStackFrames e)))))))
+    e (assoc :exception (logger/exception-lines e))))
 
 (defn- add-log-capture-entry [{:keys [queue, trunc]} entry]
   (if (< (count queue) log-capture-truncation-threshold)

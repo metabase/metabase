@@ -8,6 +8,7 @@
    [metabase.driver.settings :as driver.settings]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.logger.core :as logger]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.resources :as read-resource]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
@@ -58,7 +59,12 @@
                  (mt/user-http-request :crowberto :post 400 "ee/database-routing/destination-database?check_connection_details=true"
                                        {:router_database_id (mt/id)
                                         :destinations [{:name db-name
-                                                        :details {:db "meow"}}]}))))))))
+                                                        :details {:db "meow"}}]})))
+          (testing "and the log names the destination database, which has no id yet"
+            (is (= [{"db-name" db-name}]
+                   (distinct (keep #(when (= db-name (get-in % [:context "db-name"]))
+                                      (select-keys (:context %) ["db-id" "db-name"]))
+                                   (logger/messages)))))))))))
 
 (deftest we-can-mark-an-existing-database-as-being-a-router-database
   (mt/with-temp [:model/Database {db-id :id} {}]
@@ -175,6 +181,11 @@
                  :model/DatabaseRouter _ {:database_id db-id :user_attribute "foo"}]
     (mt/user-http-request :crowberto :delete 204 (str "database/" db-id))
     (is (not (t2/exists? :model/Database :id dest-db-id)))
+    (is (not (t2/exists? :model/Database :id db-id)))))
+
+(deftest can-delete-databases-without-routers
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (mt/user-http-request :crowberto :delete 204 (str "database/" db-id))
     (is (not (t2/exists? :model/Database :id db-id)))))
 
 (deftest destination-databases-are-hidden-from-regular-database-api

@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.advanced-permissions.common-test
+(ns metabase-enterprise.advanced-permissions.common-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.advanced-permissions.common :as advanced-permissions.common]
@@ -15,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
    [metabase.test.fixtures :as fixtures]
+   [metabase.transforms.core :as transforms]
    [metabase.upload.impl-test :as upload-test]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
@@ -63,42 +64,39 @@
           (mt/with-all-users-data-perms-graph! {(mt/id) {:details :yes}}
             (is (partial= {:can_access_db_details true}
                           (user-permissions :rasta)))))
-        (testing "can_access_transforms requires the transforms permission, not just view-data"
+        (testing "can_create_transforms is true for a data analyst only with the transforms permission on a database"
           (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
-            (testing "false when the user has view-data but no transforms permission on any database"
+            (testing "without the transforms permission on any database"
               (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
                                                              :create-queries :query-builder-and-native
                                                              :transforms     :no}}
-                (is (partial= {:can_access_transforms false}
+                (is (partial= {:can_create_transforms false}
                               (user-permissions :rasta)))))
-            (testing "true when the user has the transforms permission on a database"
+            (testing "with the transforms permission on a database"
               (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
                                                              :create-queries :query-builder-and-native
                                                              :transforms     :yes}}
-                (is (partial= {:can_access_transforms true}
+                (is (partial= {:can_create_transforms true}
                               (user-permissions :rasta)))))))
-        (testing "can_access_transforms is true for superusers regardless of the transforms permission"
-          (is (partial= {:can_access_transforms true}
+        (testing "can_create_transforms is true for superusers regardless of the transforms permission"
+          (is (partial= {:can_create_transforms true}
                         (user-permissions :crowberto))))))))
 
-(deftest can-access-transforms-follows-the-advanced-permissions-feature-test
-  (testing "can_access_transforms pauses for a data analyst once advanced-permissions is gone"
+(deftest can-create-transforms-follows-advanced-permissions-feature-test
+  (testing "current-user-can-create-transforms? pauses for a data analyst once advanced-permissions is gone"
     (perms.test-util/with-data-analyst-role! (mt/user->id :rasta)
       (mt/with-restored-data-perms!
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
         (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/transforms :yes)
         (mt/with-current-user (mt/user->id :rasta)
           (mt/with-premium-features #{:advanced-permissions}
-            (is (true? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                               [:permissions :can_access_transforms]))))
+            (is (true? (transforms/current-user-can-create-transforms?))))
           (mt/with-premium-features #{}
-            (is (false? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                                [:permissions :can_access_transforms])))))))
+            (is (false? (transforms/current-user-can-create-transforms?)))))))
     (testing "a superuser is unaffected"
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-premium-features #{}
-          (is (true? (get-in (advanced-permissions.common/with-advanced-permissions {})
-                             [:permissions :can_access_transforms]))))))))
+          (is (true? (transforms/current-user-can-create-transforms?))))))))
 
 (deftest current-user-query-permissions-published-table-test
   (testing "GET /api/user/current can_create_queries respects published tables"
@@ -1052,7 +1050,7 @@
                   (mt/user-http-request :crowberto :put 204 "setting/" {:uploads-settings {:db_id db-id :schema_name nil :table_prefix nil}})
                   (mt/user-http-request :crowberto :put 204 "setting/" {:uploads-settings {}}))))))))))
 
-(deftest upload-csv-test
+(deftest ^:mb/driver-tests upload-csv-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (testing "Uploads should be blocked without data access"
@@ -1084,7 +1082,7 @@
                                                            :create-queries :query-builder-and-native}}
                 (is (some? (upload-csv!)))))))))))
 
-(deftest upload-csv-keeps-permissions-on-granted-schema-test
+(deftest ^:mb/driver-tests upload-csv-keeps-permissions-on-granted-schema-test
   (testing "Upload to fully `:unrestricted` schema doesn't get `:blocked`, so uploads keep working (UXW-3217)"
     (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
       (mt/with-additional-premium-features #{:advanced-permissions}
@@ -1127,7 +1125,7 @@
                        (is (= :unrestricted
                               (data-perms/every-table-in-schema-permission-for-user (data-perms/user-info (mt/user->id :rasta)) :perms/view-data db-id uploaded-schema)))))))))))))))
 
-(deftest update-csv-data-perms-test
+(deftest ^:mb/driver-tests update-csv-data-perms-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (doseq [action [:metabase.upload/append :metabase.upload/replace]]
@@ -1157,7 +1155,7 @@
                                #"You don't have permissions to do that\."
                                (append-csv!))))))))))))))))
 
-(deftest update-csv-block-perms-test
+(deftest ^:mb/driver-tests update-csv-block-perms-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (doseq [action [:metabase.upload/append :metabase.upload/replace]]
@@ -1178,7 +1176,7 @@
                        #"You don't have permissions to do that\."
                        (append-csv!))))))))))))
 
-(deftest get-database-can-upload-test
+(deftest ^:mb/driver-tests get-database-can-upload-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads :schemas)
     (mt/dataset (mt/dataset-definition "advanced_permissions" [])
       (testing "GET /api/database and GET /api/database/:id responses should include can_upload depending on unrestricted data access to the upload schema"

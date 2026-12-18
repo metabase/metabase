@@ -16,7 +16,8 @@
                                     mb-remote-sync-auto-import         "true"
                                     mb-remote-sync-auto-import-rate    "7"
                                     mb-remote-sync-task-time-limit-ms  "1000"
-                                    mb-remote-sync-git-timeout-seconds "9"]
+                                    mb-remote-sync-git-timeout-seconds "9"
+                                    mb-remote-sync-transforms          "true"]
         (let [expected {:git-sync-enabled            true
                         :git-sync-url                "https://example.com/repo.git"
                         :git-sync-token              "github_pat_example"
@@ -26,7 +27,8 @@
                         :git-sync-auto-import        true
                         :git-sync-auto-import-rate   7
                         :git-sync-task-time-limit-ms 1000
-                        :git-sync-timeout-seconds    9}]
+                        :git-sync-timeout-seconds    9
+                        :git-sync-transforms         true}]
           (is (= expected (into {} (map (juxt identity setting/get)) (keys expected)))))))))
 
 (deftest setting-api-accepts-remote-sync-names-test
@@ -40,3 +42,24 @@
       (testing "PUT /api/setting with both names keeps the git-sync-* value"
         (mt/user-http-request :crowberto :put 204 "setting" {:git-sync-branch "current" :remote-sync-branch "old"})
         (is (= "current" (setting/get :git-sync-branch)))))))
+
+(deftest git-sync-mark-official-not-exported-test
+  (testing "git-sync-mark-official is left out of a SerDes export of the settings"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temporary-setting-values [git-sync-mark-official false
+                                           site-name              "Test Site"]
+          (let [exported (set (map :key (setting/exportable-settings)))]
+            (testing "premise: the export holds a setting that is exported"
+              (is (contains? exported :site-name)))
+            (is (not (contains? exported :git-sync-mark-official)))))))))
+
+(deftest git-sync-mark-official-requires-remote-sync-feature-test
+  (testing "git-sync-mark-official can be set only with the remote-sync feature"
+    (mt/with-temporary-setting-values [git-sync-mark-official nil]
+      (mt/with-premium-features #{:remote-sync}
+        (setting/set! :git-sync-mark-official false)
+        (is (false? (setting/get :git-sync-mark-official))))
+      (mt/with-premium-features #{}
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"feature :remote-sync is not available"
+                              (setting/set! :git-sync-mark-official true)))))))
