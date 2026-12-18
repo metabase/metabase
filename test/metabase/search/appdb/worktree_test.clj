@@ -37,6 +37,10 @@
                            (let [worktree-table (mdb/with-worktree-scope worktree-id
                                                   (search.index/reset-index!)
                                                   (search.index/active-table))]
+                             (testing "each worktree's tracked state names its own index, before any sync"
+                               (is (= {:main main-table, :worktree worktree-table}
+                                      {:main     (search.index/active-table)
+                                       :worktree (mdb/with-worktree-scope worktree-id (search.index/active-table))})))
                              (testing "a worktree builds and activates its own index, and main keeps its own"
                                (is (=? {:main-active     main-table
                                         :worktree-active (every-pred some? #(not= main-table %))
