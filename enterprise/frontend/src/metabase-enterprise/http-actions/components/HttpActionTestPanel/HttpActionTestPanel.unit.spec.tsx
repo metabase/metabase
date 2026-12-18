@@ -34,6 +34,16 @@ const EVERY_PARAMETER_TYPE: HttpActionParameter[] = [
   },
 ];
 
+const LIST_PARAMETERS: HttpActionParameter[] = [
+  { slug: "deal_ids", name: "Deals", type: "list", items: { type: "integer" } },
+  {
+    slug: "tiers",
+    name: "Tiers",
+    type: "list",
+    items: { type: "enum", values: ["gold", "silver"] },
+  },
+];
+
 const RUN = createMockActionTestResult();
 
 type SetupOpts = {
@@ -141,6 +151,35 @@ describe("HttpActionTestPanel", () => {
         urgent: false,
         notify: true,
         due: "2026-01-31",
+      }),
+    );
+  });
+
+  it("sends a list, an item that isn't a number as typed for the server to refuse, and leaves out an empty one", async () => {
+    setup({ parameters: LIST_PARAMETERS });
+
+    await userEvent.type(
+      within(getForm()).getByLabelText("Deals"),
+      "1{enter}2{enter}",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({ deal_ids: [1, 2] }),
+    );
+
+    await userEvent.type(within(getForm()).getByLabelText("Deals"), "x{enter}");
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({ deal_ids: [1, 2, "x"] }),
+    );
+
+    await userEvent.click(within(getForm()).getByLabelText("Tiers"));
+    await userEvent.click(await screen.findByRole("option", { name: "gold" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({
+        deal_ids: [1, 2, "x"],
+        tiers: ["gold"],
       }),
     );
   });

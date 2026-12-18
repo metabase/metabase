@@ -38,6 +38,7 @@
     {:result {:status :string :first {:path "items[0]" :type :string}}} (response 200 {:status "ok" :items ["a"]}) []
     {:result {:status "ok" :first "a"}}]
    ["a missing field is left out"      {:result {:a :string}} (response 200 {:b 1})   [] {:result {}}]
+   ["a null field is left out"         {:result {:a :string}} (response 200 {:a nil}) [] {:result {}}]
    ["no result gives {}"               {}                     (response 204 "")       [] {:result {}}]
    ["result values are masked"         {:result {:a :string}} (response 200 {:a "s3cr3t"}) ["s3cr3t"]
     {:result {:a "***"}}]
