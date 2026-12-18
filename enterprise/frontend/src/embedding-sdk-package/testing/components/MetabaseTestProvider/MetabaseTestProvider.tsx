@@ -22,7 +22,10 @@ import type {
   LoginStatus,
   MetabaseUser,
 } from "embedding-sdk-bundle/types/user";
-import type { MetabaseActionMock } from "embedding-sdk-package/testing/lib/private/actions";
+import {
+  type MetabaseActionMock,
+  getRunnableActionIds,
+} from "embedding-sdk-package/testing/lib/private/actions";
 import { createMockSdkBundle } from "embedding-sdk-package/testing/lib/private/bundle";
 import { installMockSdk } from "embedding-sdk-package/testing/lib/private/install";
 import type { MetabaseQueryMock } from "embedding-sdk-package/testing/lib/private/queries";
@@ -56,14 +59,17 @@ export function MetabaseTestProvider({
   ...options
 }: MetabaseTestProviderProps) {
   const [bundle] = useState(() => createMockSdkBundle(options));
+  const [runnableActions] = useState(() =>
+    getRunnableActionIds(options.dataAppActions ?? []),
+  );
   const [isInstalled, setIsInstalled] = useState(false);
 
   useLayoutEffect(() => {
-    const uninstall = installMockSdk(bundle);
+    const uninstall = installMockSdk(bundle, runnableActions);
     setIsInstalled(true);
 
     return uninstall;
-  }, [bundle]);
+  }, [bundle, runnableActions]);
 
   return isInstalled ? children : null;
 }

@@ -64,3 +64,37 @@ describe("actionApi cache updates", () => {
     expect(getCachedAction()?.name).toBe("Old name");
   });
 });
+
+describe("queryHttpAction in a dev preview", () => {
+  afterEach(() => {
+    activeStore?.dispatch(Api.util.resetApiState());
+    activeStore = undefined;
+  });
+
+  it("answers the dev server's refusal of the action's file as the read's error, as it answers Metabase's refusal of the read", async () => {
+    const refusal = Object.assign(
+      new Error("The app neither holds nor lists sharedAction000000001."),
+      {
+        status: 403,
+        data: {
+          message: "The app neither holds nor lists sharedAction000000001.",
+          "error-code": "not-allowed",
+        },
+      },
+    );
+    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+      Api.middleware,
+    ]);
+    activeStore = store;
+
+    const read = await store.dispatch(
+      actionApi.endpoints.queryHttpAction.initiate({
+        id: 1,
+        parameters: {},
+        preview: { type: "run", loadAction: () => Promise.reject(refusal) },
+      }),
+    );
+
+    expect(read.error).toBe(refusal);
+  });
+});
