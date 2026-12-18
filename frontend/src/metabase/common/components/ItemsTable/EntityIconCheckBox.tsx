@@ -5,7 +5,7 @@ import { IconButtonWrapper } from "metabase/common/components/IconButtonWrapper"
 import { Swapper } from "metabase/common/components/Swapper";
 import type { IconData } from "metabase/common/utils/icon";
 import CS from "metabase/css/core/index.css";
-import { Center, Checkbox, type IconProps, Skeleton } from "metabase/ui";
+import { Checkbox, type IconProps } from "metabase/ui";
 
 import S from "./EntityIconCheckBox.module.css";
 
@@ -73,9 +73,3 @@ export const EntityIconCheckBox = ({
     </IconButtonWrapper>
   );
 };
-
-export const EntityIconCheckBoxSkeleton = () => (
-  <Center className={S.iconSlot}>
-    <Skeleton h={LIST_ICON_SIZE} w={LIST_ICON_SIZE} />
-  </Center>
-);

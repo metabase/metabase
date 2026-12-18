@@ -1,0 +1,6 @@
+/* Shrinks to the room its container has, as the list of results does */
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}

@@ -5,6 +5,11 @@ import { useSearchQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
+import { SAMPLE_SEARCH_RESULTS } from "metabase/common/components/SearchResult/sample-search-results";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { NoObjectError } from "metabase/common/components/errors/NoObjectError";
 import {
   getFiltersFromLocation,
@@ -22,6 +27,7 @@ import {
   getSearchAppQuery,
 } from "metabase/search/search-app-query";
 import { Box, Flex, Group, Paper, Stack, Text } from "metabase/ui";
+import type { SearchResult } from "metabase-types/api";
 
 import S from "./SearchApp.module.css";
 
@@ -70,8 +76,16 @@ export function SearchApp() {
     });
   };
 
-  const { data, error, isFetching, requestId } = useSearchQuery(query);
+  // `currentData` is only for the current query, so a new search or page
+  // doesn't show the previous one's results while it loads.
+  const {
+    currentData: data,
+    error,
+    isFetching,
+    requestId,
+  } = useSearchQuery(query);
   const list = useMemo(() => data?.data ?? [], [data?.data]);
+  const isLoading = isFetching && !data;
 
   return (
     <Flex className={S.main} data-testid="search-app">
@@ -83,11 +97,9 @@ export function SearchApp() {
           <SearchSidebar value={searchFilters} onChange={onFilterChange} />
         </Stack>
         <Box flex={1}>
-          {(error || isFetching) && (
-            <LoadingAndErrorWrapper error={error} loading={isFetching} />
-          )}
+          {!!error && <LoadingAndErrorWrapper error={error} />}
 
-          {!error && !isFetching && list.length === 0 && (
+          {!error && !isLoading && list.length === 0 && (
             <Paper shadow="lg" p="2rem">
               <EmptyState
                 title={t`Didn't find anything`}
@@ -97,33 +109,84 @@ export function SearchApp() {
             </Paper>
           )}
 
-          {!error && !isFetching && list.length > 0 && (
-            <Box>
-              <SearchResultSection
-                totalResults={data?.total ?? 0}
-                isTotalCapped={data?.total_capped ?? false}
+          {!error && (isLoading || list.length > 0) && (
+            <SkeletonSwap
+              loading={isLoading}
+              skeleton={
+                <MeasuredSkeleton>
+                  <SearchResultsPage
+                    results={SAMPLE_SEARCH_RESULTS}
+                    total={SAMPLE_SEARCH_RESULTS.length}
+                    isTotalCapped={false}
+                    page={0}
+                  />
+                </MeasuredSkeleton>
+              }
+            >
+              <SearchResultsPage
                 results={list}
+                isTotalCapped={data?.total_capped ?? false}
+                total={data?.total ?? 0}
                 searchEngine={data?.engine}
                 searchRequestId={requestId}
                 searchTerm={searchText}
                 page={page}
-                pageSize={PAGE_SIZE}
+                onNextPage={() => advancePage(1)}
+                onPreviousPage={() => advancePage(-1)}
               />
-              <Group justify="flex-end" align="center" my="1rem">
-                <PaginationControls
-                  showTotal={!data?.total_capped}
-                  pageSize={PAGE_SIZE}
-                  page={page}
-                  itemsLength={list.length}
-                  total={data?.total ?? 0}
-                  onNextPage={() => advancePage(1)}
-                  onPreviousPage={() => advancePage(-1)}
-                />
-              </Group>
-            </Box>
+            </SkeletonSwap>
           )}
         </Box>
       </Flex>
     </Flex>
   );
 }
+
+type SearchResultsPageProps = {
+  results: SearchResult[];
+  total: number;
+  isTotalCapped: boolean;
+  searchEngine?: string;
+  searchRequestId?: string;
+  searchTerm?: string;
+  page: number;
+  onNextPage?: () => void;
+  onPreviousPage?: () => void;
+};
+
+/** A page of results and the controls to page through them. */
+const SearchResultsPage = ({
+  results,
+  total,
+  isTotalCapped,
+  searchEngine,
+  searchRequestId,
+  searchTerm,
+  page,
+  onNextPage,
+  onPreviousPage,
+}: SearchResultsPageProps) => (
+  <Box>
+    <SearchResultSection
+      totalResults={total}
+      isTotalCapped={isTotalCapped}
+      results={results}
+      searchEngine={searchEngine}
+      searchRequestId={searchRequestId}
+      searchTerm={searchTerm}
+      page={page}
+      pageSize={PAGE_SIZE}
+    />
+    <Group justify="flex-end" align="center" my="1rem">
+      <PaginationControls
+        showTotal={!isTotalCapped}
+        pageSize={PAGE_SIZE}
+        page={page}
+        itemsLength={results.length}
+        total={total}
+        onNextPage={onNextPage}
+        onPreviousPage={onPreviousPage}
+      />
+    </Group>
+  </Box>
+);

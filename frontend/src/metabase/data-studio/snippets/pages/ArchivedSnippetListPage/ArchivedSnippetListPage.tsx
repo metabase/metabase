@@ -5,6 +5,7 @@ import { useUpdateSnippetMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { Link } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { useMetadataToasts } from "metabase/common/hooks";
@@ -16,7 +17,6 @@ import {
   Stack,
   TextInput,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -63,10 +63,10 @@ export function ArchivedSnippetListPage() {
     defaultExpanded: true,
   });
 
-  if (isLoading || error) {
+  if (error) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+        <LoadingAndErrorWrapper error={error} />
       </Center>
     );
   }
@@ -99,9 +99,11 @@ export function ArchivedSnippetListPage() {
         />
 
         <Card withBorder p={0}>
-          {isLoading ? (
-            <TreeTableSkeleton columnWidths={[0.6, 0.2, 0.05]} />
-          ) : (
+          <TreeTableSkeletonSwap
+            loading={isLoading}
+            rowCount={treeTableInstance.rows.length}
+            columnWidths={[0.6, 0.2, 0.05]}
+          >
             <TreeTable
               instance={treeTableInstance}
               emptyState={t`No archived snippets`}
@@ -130,7 +132,7 @@ export function ArchivedSnippetListPage() {
                 return props.children;
               }}
             />
-          )}
+          </TreeTableSkeletonSwap>
         </Card>
       </Stack>
     </SectionLayout>

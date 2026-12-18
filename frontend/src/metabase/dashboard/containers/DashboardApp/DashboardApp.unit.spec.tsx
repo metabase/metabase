@@ -638,13 +638,15 @@ describe("DashboardApp", () => {
       renderDashboardApp();
 
       // The real dashboard page renders right away, with skeletons for its
-      // header and grid, and a loading spinner is never shown.
+      // header and grid, and a loading spinner is never shown: the only
+      // loading indicators are the ones those skeletons announce.
       expect(screen.getByTestId("dashboard")).toBeInTheDocument();
-      expect(
-        screen.getByTestId("dashboard-header-skeleton"),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId("dashboard-grid-skeleton")).toBeInTheDocument();
-      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+      const headerSkeleton = screen.getByTestId("dashboard-header-skeleton");
+      const gridSkeleton = screen.getByTestId("dashboard-grid-skeleton");
+      const loadingIndicators = screen.getAllByTestId("loading-indicator");
+      expect(loadingIndicators).toHaveLength(2);
+      expect(loadingIndicators[0]).toContainElement(headerSkeleton);
+      expect(gridSkeleton).toContainElement(loadingIndicators[1]);
 
       // Once the dashboard arrives, its real header and grid replace them.
       await waitForDashboardToLoad();
