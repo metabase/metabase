@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT CAST(\"public\".\"orders\".\"created_at\" AS date) AS \"created_at\", SUM(\"public\".\"orders\".\"total\") AS \"sum\" FROM \"public\".\"orders\" WHERE (\"public\".\"orders\".\"created_at\" >= CAST(CAST((NOW() + INTERVAL '-30 day') AS date) AS timestamptz)) AND (\"public\".\"orders\".\"created_at\" < CAST(CAST(NOW() AS date) AS timestamptz)) AND (\"public\".\"orders\".\"ship_date\" >= DATE_TRUNC('quarter', NOW())) AND (\"public\".\"orders\".\"ship_date\" < DATE_TRUNC('quarter', (NOW() + INTERVAL '3 month'))) GROUP BY CAST(\"public\".\"orders\".\"created_at\" AS date) ORDER BY CAST(\"public\".\"orders\".\"created_at\" AS date) ASC",
+  "params": []
+}

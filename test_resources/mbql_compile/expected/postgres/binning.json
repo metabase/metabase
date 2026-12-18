@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT (FLOOR((\"public\".\"orders\".\"total\" - 20.0) / 20.0) * 20.0) + 20.0 AS \"total\", FLOOR(\"public\".\"orders\".\"quantity\" / 5) * 5 AS \"quantity\", FLOOR(\"public\".\"orders\".\"discount\" / 10.0) * 10.0 AS \"discount\", COUNT(*) AS \"count\" FROM \"public\".\"orders\" WHERE \"public\".\"orders\".\"total\" BETWEEN 20 AND 180 GROUP BY (FLOOR((\"public\".\"orders\".\"total\" - 20.0) / 20.0) * 20.0) + 20.0, FLOOR(\"public\".\"orders\".\"quantity\" / 5) * 5, FLOOR(\"public\".\"orders\".\"discount\" / 10.0) * 10.0 ORDER BY (FLOOR((\"public\".\"orders\".\"total\" - 20.0) / 20.0) * 20.0) + 20.0 ASC, FLOOR(\"public\".\"orders\".\"quantity\" / 5) * 5 ASC, FLOOR(\"public\".\"orders\".\"discount\" / 10.0) * 10.0 ASC",
+  "params": []
+}

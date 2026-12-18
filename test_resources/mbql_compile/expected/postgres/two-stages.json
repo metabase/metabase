@@ -1,0 +1,4 @@
+{
+  "sql": "WITH \"__mb_stage_0\" AS (SELECT \"public\".\"orders\".\"product_id\" AS \"product_id\", SUM(\"public\".\"orders\".\"total\") AS \"revenue\" FROM \"public\".\"orders\" GROUP BY \"public\".\"orders\".\"product_id\" ORDER BY \"public\".\"orders\".\"product_id\" ASC) SELECT \"__mb_source\".\"product_id\" AS \"product_id\", \"__mb_source\".\"revenue\" AS \"revenue\" FROM \"__mb_stage_0\" AS \"__mb_source\" WHERE \"__mb_source\".\"revenue\" > 1000",
+  "params": []
+}

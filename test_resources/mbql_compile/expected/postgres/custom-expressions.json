@@ -1,0 +1,15 @@
+{
+  "sql": "WITH \"__mb_stage_0\" AS (SELECT \"public\".\"people\".\"id\" AS \"id\", CONCAT(\"public\".\"people\".\"first_name\", ?, \"public\".\"people\".\"last_name\") AS \"full_name\", substring(\"public\".\"people\".\"zip\" FROM ?) AS \"zip5\", CASE WHEN 1 < ? THEN ? ELSE SPLIT_PART(\"public\".\"people\".\"email\", ?, 1) END AS \"email_user\", CAST(\"public\".\"people\".\"id\" AS TEXT) AS \"id_text\", CAST(\"public\".\"people\".\"zip\" AS BIGINT) AS \"zip_number\", CAST(\"public\".\"people\".\"zip\" AS DOUBLE PRECISION) AS \"zip_float\", CASE WHEN \"public\".\"people\".\"spend\" >= 1000 THEN ? WHEN \"public\".\"people\".\"spend\" >= 100 THEN ? ELSE ? END AS \"tier\", COALESCE(\"public\".\"people\".\"nickname\", \"public\".\"people\".\"first_name\") AS \"nickname_or_name\", ROUND(CAST(\"public\".\"people\".\"spend\" AS DOUBLE PRECISION) / NULLIF(CAST(\"public\".\"people\".\"orders\" AS DOUBLE PRECISION), 0.0)) AS \"spend_per_order\", POWER(\"public\".\"people\".\"spend\", 2) AS \"spend_squared\", UPPER(\"public\".\"people\".\"state\") AS \"state_upper\", LENGTH(\"public\".\"people\".\"last_name\") AS \"name_length\" FROM \"public\".\"people\" WHERE CONCAT(\"public\".\"people\".\"first_name\", ?, \"public\".\"people\".\"last_name\") LIKE ?) SELECT \"__mb_source\".\"id\" AS \"id\", \"__mb_source\".\"full_name\" AS \"full_name\", \"__mb_source\".\"zip5\" AS \"zip5\", \"__mb_source\".\"email_user\" AS \"email_user\", \"__mb_source\".\"id_text\" AS \"id_text\", \"__mb_source\".\"zip_number\" AS \"zip_number\", \"__mb_source\".\"zip_float\" AS \"zip_float\", \"__mb_source\".\"tier\" AS \"tier\", \"__mb_source\".\"nickname_or_name\" AS \"nickname_or_name\", \"__mb_source\".\"spend_per_order\" AS \"spend_per_order\", \"__mb_source\".\"spend_squared\" AS \"spend_squared\", \"__mb_source\".\"state_upper\" AS \"state_upper\", \"__mb_source\".\"name_length\" AS \"name_length\" FROM \"__mb_stage_0\" AS \"__mb_source\" ORDER BY \"__mb_source\".\"full_name\" ASC LIMIT 50",
+  "params": [
+    " ",
+    "^[0-9]{5}",
+    1,
+    "",
+    "@",
+    "gold",
+    "silver",
+    "standard",
+    " ",
+    "A%"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["cum-sum", {"name": "running_total"}, ["field", {"base-type": "type/Float"}, "total"]],
+        ["cum-count", {"name": "running_count"}],
+        ["count", {}]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Text"}, "status"],
+        ["field", {"base-type": "type/Integer"}, "quantity"]
+      ]
+    }
+  ]
+}

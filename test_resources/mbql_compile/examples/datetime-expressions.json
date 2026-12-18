@@ -1,0 +1,37 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "expressions": [
+        ["datetime-diff", {"lib/expression-name": "days_to_ship"},
+         ["field", {"base-type": "type/DateTime"}, "created_at"],
+         ["field", {"base-type": "type/Date"}, "ship_date"],
+         "day"],
+        ["datetime-diff", {"lib/expression-name": "months_old"},
+         ["field", {"base-type": "type/DateTime"}, "created_at"],
+         ["now", {}],
+         "month"],
+        ["datetime-add", {"lib/expression-name": "due_at"},
+         ["field", {"base-type": "type/DateTime"}, "created_at"], 2, "week"],
+        ["get-hour", {"lib/expression-name": "hour_paid"},
+         ["field", {"base-type": "type/DateTimeWithLocalTZ"}, "paid_at"]],
+        ["convert-timezone", {"lib/expression-name": "paid_at_in_seoul"},
+         ["field", {"base-type": "type/DateTimeWithLocalTZ"}, "paid_at"], "Asia/Seoul"],
+        ["month-name", {"lib/expression-name": "month"},
+         ["get-month", {}, ["field", {"base-type": "type/Date"}, "ship_date"]]]
+      ],
+      "fields": [
+        ["field", {"base-type": "type/Integer"}, "id"],
+        ["expression", {"base-type": "type/Integer"}, "days_to_ship"],
+        ["expression", {"base-type": "type/Integer"}, "months_old"],
+        ["expression", {"base-type": "type/DateTime"}, "due_at"],
+        ["expression", {"base-type": "type/Integer"}, "hour_paid"],
+        ["expression", {"base-type": "type/DateTime"}, "paid_at_in_seoul"],
+        ["expression", {"base-type": "type/Text"}, "month"]
+      ],
+      "filters": [
+        ["relative-time-interval", {}, ["field", {"base-type": "type/DateTime"}, "created_at"], -1, "month", -1, "year"]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "people"],
+      "expressions": [
+        ["host", {"lib/expression-name": "site_host"}, ["field", {"base-type": "type/Text"}, "website"]],
+        ["domain", {"lib/expression-name": "site_domain"}, ["field", {"base-type": "type/Text"}, "website"]],
+        ["subdomain", {"lib/expression-name": "site_subdomain"}, ["field", {"base-type": "type/Text"}, "website"]],
+        ["path", {"lib/expression-name": "site_path"}, ["field", {"base-type": "type/Text"}, "website"]]
+      ],
+      "aggregation": [
+        ["count", {}]
+      ],
+      "breakout": [
+        ["expression", {"base-type": "type/Text"}, "site_host"],
+        ["expression", {"base-type": "type/Text"}, "site_domain"],
+        ["expression", {"base-type": "type/Text"}, "site_subdomain"],
+        ["expression", {"base-type": "type/Text"}, "site_path"]
+      ],
+      "filters": [
+        ["=", {}, ["domain", {}, ["field", {"base-type": "type/Text"}, "email"]], "metabase"]
+      ]
+    }
+  ]
+}

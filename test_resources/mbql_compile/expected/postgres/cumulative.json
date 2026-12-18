@@ -1,0 +1,4 @@
+{
+  "sql": "WITH \"__mb_stage_0\" AS (SELECT \"public\".\"orders\".\"status\" AS \"status\", \"public\".\"orders\".\"quantity\" AS \"quantity\", \"public\".\"orders\".\"total\" AS \"total\" FROM \"public\".\"orders\") SELECT \"__mb_source\".\"status\" AS \"status\", \"__mb_source\".\"quantity\" AS \"quantity\", SUM(SUM(\"__mb_source\".\"total\")) OVER (PARTITION BY \"__mb_source\".\"status\" ORDER BY \"__mb_source\".\"status\" ASC, \"__mb_source\".\"quantity\" ASC ROWS UNBOUNDED PRECEDING) AS \"running_total\", SUM(COUNT(*)) OVER (PARTITION BY \"__mb_source\".\"status\" ORDER BY \"__mb_source\".\"status\" ASC, \"__mb_source\".\"quantity\" ASC ROWS UNBOUNDED PRECEDING) AS \"running_count\", COUNT(*) AS \"count\" FROM \"__mb_stage_0\" AS \"__mb_source\" GROUP BY \"__mb_source\".\"status\", \"__mb_source\".\"quantity\" ORDER BY \"__mb_source\".\"status\" ASC, \"__mb_source\".\"quantity\" ASC",
+  "params": []
+}

@@ -1,0 +1,14 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["count", {}]
+      ],
+      "filters": [
+        ["time-interval", {}, ["field", {"base-type": "type/DateTimeWithLocalTZ"}, "paid_at"], -7, "day"],
+        ["<", {}, ["field", {"base-type": "type/DateTimeWithLocalTZ"}, "refunded_at"], ["now", {}]]
+      ]
+    }
+  ]
+}

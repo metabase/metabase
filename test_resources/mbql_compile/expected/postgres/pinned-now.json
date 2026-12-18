@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT COUNT(*) AS \"count\" FROM \"public\".\"orders\" WHERE (\"public\".\"orders\".\"paid_at\" >= CAST(CAST((timestamp with time zone '2024-06-17 17:30:00.000 +05:30' + INTERVAL '-7 day') AS date) AS timestamptz)) AND (\"public\".\"orders\".\"paid_at\" < CAST(CAST(timestamp with time zone '2024-06-17 17:30:00.000 +05:30' AS date) AS timestamptz)) AND (\"public\".\"orders\".\"refunded_at\" < timestamp with time zone '2024-06-17 17:30:00.000 +05:30')",
+  "params": []
+}

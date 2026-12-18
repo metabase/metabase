@@ -1,0 +1,54 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "people"],
+      "expressions": [
+        ["concat", {"lib/expression-name": "full_name"},
+         ["field", {"base-type": "type/Text"}, "first_name"],
+         " ",
+         ["field", {"base-type": "type/Text"}, "last_name"]],
+        ["regex-match-first", {"lib/expression-name": "zip5"}, ["field", {"base-type": "type/Text"}, "zip"], "^[0-9]{5}"],
+        ["split-part", {"lib/expression-name": "email_user"}, ["field", {"base-type": "type/Text"}, "email"], "@", 1],
+        ["text", {"lib/expression-name": "id_text"}, ["field", {"base-type": "type/Integer"}, "id"]],
+        ["integer", {"lib/expression-name": "zip_number"}, ["field", {"base-type": "type/Text"}, "zip"]],
+        ["float", {"lib/expression-name": "zip_float"}, ["field", {"base-type": "type/Text"}, "zip"]],
+        ["case", {"lib/expression-name": "tier"},
+         [[[">=", {}, ["field", {"base-type": "type/Float"}, "spend"], 1000], "gold"],
+          [[">=", {}, ["field", {"base-type": "type/Float"}, "spend"], 100], "silver"]],
+         "standard"],
+        ["coalesce", {"lib/expression-name": "nickname_or_name"},
+         ["field", {"base-type": "type/Text"}, "nickname"],
+         ["field", {"base-type": "type/Text"}, "first_name"]],
+        ["round", {"lib/expression-name": "spend_per_order"},
+         ["/", {},
+          ["field", {"base-type": "type/Float"}, "spend"],
+          ["field", {"base-type": "type/Integer"}, "orders"]]],
+        ["power", {"lib/expression-name": "spend_squared"}, ["field", {"base-type": "type/Float"}, "spend"], 2],
+        ["upper", {"lib/expression-name": "state_upper"}, ["field", {"base-type": "type/Text"}, "state"]],
+        ["length", {"lib/expression-name": "name_length"}, ["field", {"base-type": "type/Text"}, "last_name"]]
+      ],
+      "fields": [
+        ["field", {"base-type": "type/Integer"}, "id"],
+        ["expression", {"base-type": "type/Text"}, "full_name"],
+        ["expression", {"base-type": "type/Text"}, "zip5"],
+        ["expression", {"base-type": "type/Text"}, "email_user"],
+        ["expression", {"base-type": "type/Text"}, "id_text"],
+        ["expression", {"base-type": "type/Integer"}, "zip_number"],
+        ["expression", {"base-type": "type/Float"}, "zip_float"],
+        ["expression", {"base-type": "type/Text"}, "tier"],
+        ["expression", {"base-type": "type/Text"}, "nickname_or_name"],
+        ["expression", {"base-type": "type/Float"}, "spend_per_order"],
+        ["expression", {"base-type": "type/Float"}, "spend_squared"],
+        ["expression", {"base-type": "type/Text"}, "state_upper"],
+        ["expression", {"base-type": "type/Integer"}, "name_length"]
+      ],
+      "filters": [
+        ["starts-with", {}, ["expression", {"base-type": "type/Text"}, "full_name"], "A"]
+      ],
+      "order-by": [
+        ["asc", {}, ["expression", {"base-type": "type/Text"}, "full_name"]]
+      ],
+      "limit": 50
+    }
+  ]
+}

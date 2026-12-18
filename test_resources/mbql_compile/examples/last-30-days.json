@@ -1,0 +1,17 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["sum", {}, ["field", {"base-type": "type/Float"}, "total"]]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/DateTime", "temporal-unit": "day"}, "created_at"]
+      ],
+      "filters": [
+        ["time-interval", {}, ["field", {"base-type": "type/DateTime"}, "created_at"], -30, "day"],
+        ["time-interval", {}, ["field", {"base-type": "type/Date"}, "ship_date"], "current", "quarter"]
+      ]
+    }
+  ]
+}

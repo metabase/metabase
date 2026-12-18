@@ -1,0 +1,8 @@
+{
+  "sql": "SELECT \"public\".\"products\".\"id\" AS \"id\", \"public\".\"products\".\"title\" AS \"title\" FROM \"public\".\"products\" WHERE (LOWER(\"public\".\"products\".\"title\") LIKE ?) AND ((\"public\".\"products\".\"category\" = ?) OR (\"public\".\"products\".\"category\" = ?)) AND (\"public\".\"products\".\"rating\" IS NOT NULL) ORDER BY \"public\".\"products\".\"title\" ASC LIMIT 20",
+  "params": [
+    "%widget%",
+    "Gadget",
+    "Gizmo"
+  ]
+}

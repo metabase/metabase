@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT \"public\".\"orders\".\"id\" AS \"id\", \"public\".\"orders\".\"total\" * 1.2 AS \"total_with_tax\" FROM \"public\".\"orders\" LIMIT 1048575",
+  "params": []
+}

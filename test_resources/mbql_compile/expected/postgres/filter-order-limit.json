@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT * FROM \"public\".\"orders\" WHERE \"public\".\"orders\".\"total\" > 100 ORDER BY \"public\".\"orders\".\"created_at\" DESC LIMIT 10",
+  "params": []
+}

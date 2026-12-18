@@ -1,0 +1,11 @@
+{
+  "sql": "WITH \"__mb_stage_0\" AS (SELECT substring(\"public\".\"people\".\"website\" FROM ?) AS \"site_host\", substring(\"public\".\"people\".\"website\" FROM ?) AS \"site_domain\", substring(\"public\".\"people\".\"website\" FROM ?) AS \"site_subdomain\", substring(\"public\".\"people\".\"website\" FROM ?) AS \"site_path\" FROM \"public\".\"people\" WHERE substring(\"public\".\"people\".\"email\" FROM ?) = ?) SELECT \"__mb_source\".\"site_host\" AS \"site_host\", \"__mb_source\".\"site_domain\" AS \"site_domain\", \"__mb_source\".\"site_subdomain\" AS \"site_subdomain\", \"__mb_source\".\"site_path\" AS \"site_path\", COUNT(*) AS \"count\" FROM \"__mb_stage_0\" AS \"__mb_source\" GROUP BY \"__mb_source\".\"site_host\", \"__mb_source\".\"site_domain\", \"__mb_source\".\"site_subdomain\", \"__mb_source\".\"site_path\" ORDER BY \"__mb_source\".\"site_host\" ASC, \"__mb_source\".\"site_domain\" ASC, \"__mb_source\".\"site_subdomain\" ASC, \"__mb_source\".\"site_path\" ASC",
+  "params": [
+    "(?<=@|//|\\.|^)(?!www\\.)[^@\\.:/?#]+\\.(?:[^@\\.:/?#]{1,3}\\.)?[^@\\.:/?#]+(?=[:/?#].*$|$)",
+    "(?<=@|//|\\.|^)(?!www\\.)[^@\\.:/?#]+(?=\\.[^@\\.:/?#]{1,3}\\.[^@\\.:/?#]+(?:[:/?#].*)?$|\\.[^@\\.:/?#]+(?:[:/?#].*)?$)",
+    "(?<=@|//|\\.|^)(?!www\\.)(?![^\\.:/?#]+\\.(?:[^\\.:/?#]{1,3}\\.)?[^\\.:/?#]+(?:[:/?#].*)?$)[^\\.:/?#]+(?=\\.)",
+    "(?<=\\.[^/]{1,10})/[^#?]*",
+    "(?<=@|//|\\.|^)(?!www\\.)[^@\\.:/?#]+(?=\\.[^@\\.:/?#]{1,3}\\.[^@\\.:/?#]+(?:[:/?#].*)?$|\\.[^@\\.:/?#]+(?:[:/?#].*)?$)",
+    "metabase"
+  ]
+}

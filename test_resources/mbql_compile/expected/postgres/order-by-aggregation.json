@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT \"public\".\"orders\".\"status\" AS \"status\", COUNT(*) AS \"count\" FROM \"public\".\"orders\" GROUP BY \"public\".\"orders\".\"status\" ORDER BY \"count\" DESC, \"public\".\"orders\".\"status\" ASC LIMIT 5",
+  "params": []
+}

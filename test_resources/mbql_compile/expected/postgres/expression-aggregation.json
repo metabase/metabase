@@ -1,0 +1,4 @@
+{
+  "sql": "WITH \"__mb_stage_0\" AS (SELECT \"public\".\"orders\".\"total\" - \"public\".\"orders\".\"discount\" AS \"net\", \"public\".\"orders\".\"discount\" AS \"discount\", \"public\".\"orders\".\"total\" AS \"total\", \"public\".\"orders\".\"user_id\" AS \"user_id\" FROM \"public\".\"orders\") SELECT \"__mb_source\".\"user_id\" AS \"user_id\", AVG(\"__mb_source\".\"net\") AS \"avg_net\", CAST(SUM(\"__mb_source\".\"discount\") AS DOUBLE PRECISION) / NULLIF(CAST(SUM(\"__mb_source\".\"total\") AS DOUBLE PRECISION), 0.0) AS \"discount_share\", SUM(CASE WHEN \"__mb_source\".\"total\" > 100 THEN 1 ELSE 0.0 END) AS \"big_orders\" FROM \"__mb_stage_0\" AS \"__mb_source\" GROUP BY \"__mb_source\".\"user_id\" ORDER BY \"__mb_source\".\"user_id\" ASC",
+  "params": []
+}

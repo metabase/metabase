@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT \"p\".\"category\" AS \"p__category\", COUNT(*) AS \"count\", SUM(\"public\".\"orders\".\"total\") AS \"sum\" FROM \"public\".\"orders\" LEFT JOIN (SELECT * FROM \"public\".\"products\") AS \"p\" ON \"public\".\"orders\".\"product_id\" = \"p\".\"id\" WHERE \"public\".\"orders\".\"total\" > 100 GROUP BY \"p\".\"category\" ORDER BY \"p\".\"category\" ASC",
+  "params": []
+}

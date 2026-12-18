@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT \"public\".\"orders\".\"status\" AS \"status\", PERCENTILE_CONT(0.5) within group (order by \"public\".\"orders\".\"total\") AS \"median_total\", PERCENTILE_CONT(0.9) within group (order by \"public\".\"orders\".\"total\") AS \"p90_total\", STDDEV_POP(\"public\".\"orders\".\"total\") AS \"stddev_total\", VAR_POP(\"public\".\"orders\".\"total\") AS \"var_total\", count(distinct \"public\".\"orders\".\"user_id\") AS \"customers\", SUM(CASE WHEN \"public\".\"orders\".\"total\" > 100 THEN 1 ELSE 0.0 END) / COUNT(*) AS \"share_big\", SUM(CASE WHEN \"public\".\"orders\".\"total\" > 100 THEN \"public\".\"orders\".\"total\" ELSE 0.0 END) AS \"big_total\" FROM \"public\".\"orders\" GROUP BY \"public\".\"orders\".\"status\" ORDER BY \"public\".\"orders\".\"status\" ASC",
+  "params": []
+}

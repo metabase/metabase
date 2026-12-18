@@ -1,0 +1,7 @@
+{
+  "sql": "SELECT DATE_TRUNC('week', \"public\".\"orders\".\"created_at\") AS \"created_at\", ((((CAST(extract(dow from \"public\".\"orders\".\"created_at\") AS integer) + 1) + 5) % 7) + 1) AS \"created_at_2\", COUNT(*) AS \"count\" FROM \"public\".\"orders\" WHERE (\"public\".\"orders\".\"ship_date\" >= ?) AND (\"public\".\"orders\".\"ship_date\" < ?) GROUP BY DATE_TRUNC('week', \"public\".\"orders\".\"created_at\"), ((((CAST(extract(dow from \"public\".\"orders\".\"created_at\") AS integer) + 1) + 5) % 7) + 1) ORDER BY DATE_TRUNC('week', \"public\".\"orders\".\"created_at\") ASC, ((((CAST(extract(dow from \"public\".\"orders\".\"created_at\") AS integer) + 1) + 5) % 7) + 1) ASC",
+  "params": [
+    "2024-03-11",
+    "2024-03-18"
+  ]
+}

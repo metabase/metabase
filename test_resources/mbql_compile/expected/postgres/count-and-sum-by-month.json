@@ -1,0 +1,4 @@
+{
+  "sql": "SELECT DATE_TRUNC('month', \"public\".\"orders\".\"created_at\") AS \"created_at\", COUNT(*) AS \"count\", SUM(\"public\".\"orders\".\"total\") AS \"sum\" FROM \"public\".\"orders\" WHERE (\"public\".\"orders\".\"created_at\" >= DATE_TRUNC('month', (NOW() + INTERVAL '-12 month'))) AND (\"public\".\"orders\".\"created_at\" < DATE_TRUNC('month', NOW())) GROUP BY DATE_TRUNC('month', \"public\".\"orders\".\"created_at\") ORDER BY DATE_TRUNC('month', \"public\".\"orders\".\"created_at\") ASC",
+  "params": []
+}

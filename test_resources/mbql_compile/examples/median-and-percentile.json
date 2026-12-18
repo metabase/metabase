@@ -1,0 +1,21 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["median", {"name": "median_total"}, ["field", {"base-type": "type/Float"}, "total"]],
+        ["percentile", {"name": "p90_total"}, ["field", {"base-type": "type/Float"}, "total"], 0.9],
+        ["stddev", {"name": "stddev_total"}, ["field", {"base-type": "type/Float"}, "total"]],
+        ["var", {"name": "var_total"}, ["field", {"base-type": "type/Float"}, "total"]],
+        ["distinct", {"name": "customers"}, ["field", {"base-type": "type/Integer"}, "user_id"]],
+        ["share", {"name": "share_big"}, [">", {}, ["field", {"base-type": "type/Float"}, "total"], 100]],
+        ["sum-where", {"name": "big_total"},
+         ["field", {"base-type": "type/Float"}, "total"],
+         [">", {}, ["field", {"base-type": "type/Float"}, "total"], 100]]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Text"}, "status"]
+      ]
+    }
+  ]
+}

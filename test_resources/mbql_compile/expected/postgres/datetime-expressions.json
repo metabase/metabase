@@ -1,0 +1,18 @@
+{
+  "sql": "SELECT \"public\".\"orders\".\"id\" AS \"id\", (CAST(\"public\".\"orders\".\"ship_date\" AS DATE) - CAST(\"public\".\"orders\".\"created_at\" AS DATE)) AS \"days_to_ship\", CAST(extract(month from AGE(DATE_TRUNC('day', NOW()), DATE_TRUNC('day', \"public\".\"orders\".\"created_at\"))) + (extract(year from AGE(DATE_TRUNC('day', NOW()), DATE_TRUNC('day', \"public\".\"orders\".\"created_at\"))) * 12) AS integer) AS \"months_old\", (\"public\".\"orders\".\"created_at\" + INTERVAL '2 week') AS \"due_at\", CAST(extract(hour from \"public\".\"orders\".\"paid_at\") AS integer) AS \"hour_paid\", TIMEZONE(?, \"public\".\"orders\".\"paid_at\") AS \"paid_at_in_seoul\", CASE WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 1 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 2 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 3 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 4 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 5 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 6 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 7 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 8 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 9 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 10 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 11 THEN ? WHEN CAST(extract(month from \"public\".\"orders\".\"ship_date\") AS integer) = 12 THEN ? END AS \"month\" FROM \"public\".\"orders\" WHERE (\"public\".\"orders\".\"created_at\" >= (DATE_TRUNC('month', (NOW() + INTERVAL '-1 month')) + INTERVAL '-1 year')) AND (\"public\".\"orders\".\"created_at\" < (DATE_TRUNC('month', NOW()) + INTERVAL '-1 year')) LIMIT 1048575",
+  "params": [
+    "Asia/Seoul",
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec"
+  ]
+}

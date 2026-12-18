@@ -1,0 +1,4 @@
+{
+  "sql": "WITH \"__mb_stage_0\" AS (SELECT \"u\".\"state\" AS \"u__state\", SUM(\"public\".\"orders\".\"total\") AS \"revenue\" FROM \"public\".\"orders\" INNER JOIN (SELECT * FROM \"public\".\"users\") AS \"u\" ON \"public\".\"orders\".\"user_id\" = \"u\".\"id\" GROUP BY \"u\".\"state\" ORDER BY \"u\".\"state\" ASC) SELECT \"__mb_source\".\"u__state\" AS \"u__state\", \"__mb_source\".\"revenue\" AS \"revenue\" FROM \"__mb_stage_0\" AS \"__mb_source\" WHERE \"__mb_source\".\"revenue\" > 10000 ORDER BY \"__mb_source\".\"revenue\" DESC LIMIT 3",
+  "params": []
+}

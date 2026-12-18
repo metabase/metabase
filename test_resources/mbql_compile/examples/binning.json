@@ -1,0 +1,18 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["count", {}]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Float", "binning": {"strategy": "num-bins", "num-bins": 10}}, "total"],
+        ["field", {"base-type": "type/Integer", "binning": {"strategy": "bin-width", "bin-width": 5}}, "quantity"],
+        ["field", {"base-type": "type/Float", "binning": {"strategy": "default"}}, "discount"]
+      ],
+      "filters": [
+        ["between", {}, ["field", {"base-type": "type/Float"}, "total"], 20, 180]
+      ]
+    }
+  ]
+}

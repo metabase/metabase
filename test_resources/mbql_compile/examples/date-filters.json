@@ -1,0 +1,16 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["count", {}]
+      ],
+      "filters": [
+        ["=", {}, ["field", {"base-type": "type/Date"}, "ship_date"], "2024-03-10"],
+        ["between", {}, ["field", {"base-type": "type/DateTime"}, "created_at"], "2024-01-01", "2024-03-31"],
+        [">=", {}, ["field", {"base-type": "type/DateTimeWithLocalTZ"}, "paid_at"], "2024-03-10T14:30:00"],
+        ["=", {}, ["field", {"base-type": "type/DateTimeWithLocalTZ", "temporal-unit": "month"}, "refunded_at"], "2024-02-15"]
+      ]
+    }
+  ]
+}

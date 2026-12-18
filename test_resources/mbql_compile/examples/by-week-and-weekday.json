@@ -1,0 +1,16 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["count", {}]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/DateTime", "temporal-unit": "week"}, "created_at"],
+        ["field", {"base-type": "type/DateTime", "temporal-unit": "day-of-week"}, "created_at"],
+        ["field", {"base-type": "type/Date", "temporal-unit": "quarter"}, "ship_date"],
+        ["field", {"base-type": "type/DateTimeWithLocalTZ", "temporal-unit": "hour-of-day"}, "paid_at"]
+      ]
+    }
+  ]
+}

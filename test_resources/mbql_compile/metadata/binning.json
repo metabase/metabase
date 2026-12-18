@@ -1,0 +1,14 @@
+{
+  "tables": [
+    {"name": "orders", "schema": "public"}
+  ],
+  "fields": [
+    {"table": "orders", "name": "id", "base-type": "type/Integer"},
+    {"table": "orders", "name": "total", "base-type": "type/Float",
+     "fingerprint": {"type": {"type/Number": {"min": 12.5, "max": 187.25}}}},
+    {"table": "orders", "name": "quantity", "base-type": "type/Integer",
+     "fingerprint": {"type": {"type/Number": {"min": 1, "max": 97}}}},
+    {"table": "orders", "name": "discount", "base-type": "type/Float",
+     "fingerprint": {"type": {"type/Number": {"min": 0.17, "max": 61.7}}}}
+  ]
+}
