@@ -1,9 +1,11 @@
 (ns metabase.search.worktree
   "The search indexes of remote sync worktrees other than the default one.
-  A worktree's index is built when the worktree is created, and after the default worktree's index is initialized or
-  rebuilt, as after an upgrade or a change of the site locale.
-  A search that finds no index of its worktree also requests the build.
-  Once built, the writes made in the worktree keep its index current."
+  A worktree's index is built when the worktree is created, and after the default worktree's index is initialized, as
+  after an upgrade. A search that finds no index of its worktree also requests the build.
+  Once built, the writes made in the worktree keep its index current. Each rebuild of the default worktree's index,
+  hourly and on request, and each change of the site locale rebuilds the worktrees' indexes too: as the default
+  worktree's does, the rebuild repairs what incremental updates miss, such as a failed batch, and refreshes view
+  counts, which are written without an event."
   (:require
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
@@ -33,11 +35,24 @@
                           #(Executors/newSingleThreadExecutor (u/thread-factory "search-index-build-%d"))
                           #(.shutdownNow ^ExecutorService %)))
 
+;; Rebuilds of every worktree's index queue on another, so that the first build of a worktree with no index does not
+;; wait behind them. The cluster lock still lets the nodes build one index at a time.
+(def ^:private rebuild-executor-component
+  (system/mutable-component-handle ::rebuild-executor (constantly nil)))
+
+(defn- rebuild-executor
+  ^ExecutorService []
+  (system/ensure-started! rebuild-executor-component
+                          #(Executors/newSingleThreadExecutor (u/thread-factory "search-index-rebuild-%d"))
+                          #(.shutdownNow ^ExecutorService %)))
+
 ;; The ids of the worktrees whose indexes this node is building, under `:building`, and under `:retry-at` the time, as
 ;; of `System/nanoTime`, before which it requests no build of each worktree whose last build failed or found the lock
 ;; held. Without the delay, every search in such a worktree would request the build again.
+;; Under `:rebuild-queued`, the ids of the worktrees whose rebuild this node has queued and not yet started. Another
+;; request then adds nothing, so the queue holds at most one rebuild of each worktree, however long a round takes.
 (def ^:private builds-component
-  (system/mutable-component-handle ::builds (constantly {:building #{}, :retry-at {}})))
+  (system/mutable-component-handle ::builds (constantly {:building #{}, :retry-at {}, :rebuild-queued #{}})))
 
 (def ^:private build-retry-delay-ns (long (* 30 #_seconds 1e9)))
 
@@ -103,6 +118,18 @@
                                      (update :retry-at dissoc worktree-id))))]
     (claimable? old worktree-id now-ns)))
 
+(defn- queue-rebuild!
+  "Mark a rebuild of the worktree with `worktree-id` queued, and return whether none was queued already."
+  [worktree-id]
+  (let [[old] (mc/swap-vals! builds-component update :rebuild-queued (fnil conj #{}) worktree-id)]
+    (not (contains? (:rebuild-queued old) worktree-id))))
+
+(defn- unqueue-rebuild!
+  "Mark the rebuild of the worktree with `worktree-id` no longer queued, as when it starts, so a request made while it
+  runs queues another."
+  [worktree-id]
+  (mc/swap! builds-component update :rebuild-queued disj worktree-id))
+
 (defn- release-build!
   "Release the claim on the build of the worktree with `worktree-id`, delaying the next one when this one `failed?`."
   [worktree-id failed?]
@@ -114,20 +141,23 @@
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
   another thread, unless this node is building them already, or the delay after a build that failed, or left the
   worktree unserved, has not passed.
-  With `:rebuild? true`, queue a fresh build even if another is running or an active index exists. A build already
-  running may have started before the change that prompted the rebuild, or under a different site locale.
+  With `:rebuild? true`, queue a fresh build on the rebuild executor even if another is running or an active index
+  exists, unless one is queued already. A build already running may have started before the change that prompted the
+  rebuild, or under a different site locale.
   Returns the `Future` of the build, or nil, as after logging that its executor rejected it."
   [& {:keys [rebuild?]}]
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
-      (when (or rebuild? (claim-build! worktree-id))
+      (when (if rebuild? (queue-rebuild! worktree-id) (claim-build! worktree-id))
         (try
           ;; a quick task runs outside any transaction of the caller, on a connection of its own
           ;; A build takes as long as the worktree's rows take to index. Cut short, it would fail and start again.
           (quick-task/submit-task-on!
-           (build-executor)
+           (if rebuild? (rebuild-executor) (build-executor))
            {:timeout-ms Long/MAX_VALUE}
            (fn []
+             (when rebuild?
+               (unqueue-rebuild! worktree-id))
              (let [failed? (volatile! true)]
                (try
                  (do-with-build-lock rebuild?
@@ -152,7 +182,8 @@
           (catch Exception e
             ;; The task never ran, so its `finally` cannot release the claim. A failed submission, as when the executor
             ;; has shut down, says nothing of the build, so the next request may claim it at once.
-            (when-not rebuild?
+            (if rebuild?
+              (unqueue-rebuild! worktree-id)
               (release-build! worktree-id false))
             ;; Callers request a build on the way to other work, such as a search or the creation of the worktree, which
             ;; must not fail with it.
@@ -179,7 +210,7 @@
 (defn index-not-found-exception
   "The exception a search throws in a remote sync worktree whose index is still being built."
   []
-  (ex-info (tru "Search is unavailable in this worktree while its search index is being built. Try again in a moment.")
+  (ex-info (tru "Search is unavailable in this worktree until its search index is built. Try again shortly.")
            {:search/index-not-found? true
             :status-code             503
             :worktree-id             (mdb/worktree-id)}))

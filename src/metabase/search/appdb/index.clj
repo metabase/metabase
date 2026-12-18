@@ -431,11 +431,18 @@
 
 (defn discard-pending!
   "Drop the pending index of the worktree whose indexes this thread uses, and its metadata, so that the next
-  [[maybe-create-pending!]] creates an empty one."
+  [[maybe-create-pending!]] creates an empty one. Also drops the metadata of a pending index whose table is missing,
+  which would otherwise keep [[maybe-create-pending!]] from creating one until it expires."
   []
   (with-index-worktree-scope
     (mc/with-slot-lock indexes-component
-      (when-let [table-name (:pending (if *mocking-tables* (tracked) (sync-tracking-atoms!)))]
+      (let [state (if *mocking-tables* (tracked) (sync-tracking-atoms!))]
+        ;; as a crash between inserting a pending index's metadata and creating its table leaves it
+        (when-let [orphan (:pending/not-found state)]
+          (log/warnf "Discarding the metadata of pending index %s, whose table is missing" orphan)
+          (search-index-metadata/delete-non-active-index! :appdb (search.spec/index-version-hash) orphan)
+          (swap-tracked! #(dissoc % :pending/not-found))))
+      (when-let [table-name (:pending (tracked))]
         (log/infof "Discarding pending index %s" table-name)
         (when-not *mocking-tables*
           (search-index-metadata/delete-non-active-index! :appdb (search.spec/index-version-hash) table-name))

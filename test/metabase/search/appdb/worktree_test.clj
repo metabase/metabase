@@ -967,6 +967,58 @@
          (testing "a build indexes from an empty pending index, not one a failed build left"
            (is (not (contains? (indexed-ids (search.index/active-table) "card") (str card-id))))))))))
 
+(deftest ^:synchronized builds-recover-from-a-pending-index-with-no-table-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (do-with-worktree-index!
+     (fn [_worktree-id]
+       (let [active (search.index/active-table)]
+         ;; as a crash between inserting a pending index's metadata and creating its table leaves it
+         (t2/insert! :model/SearchIndexMetadata {:engine     :appdb
+                                                 :version    (search.spec/index-version-hash)
+                                                 :lang_code  (i18n/site-locale-string)
+                                                 :status     :pending
+                                                 :index_name (str "search_index__no_table_" (u/generate-nano-id))})
+         (search.index/sync-tracking-atoms!)
+         (testing "a build discards the metadata of a pending index whose table is missing, and builds"
+           (search/build-worktree-index!)
+           (is (not= active (search.index/active-table)))))))))
+
+(deftest ^:synchronized rebuilds-are-coalesced-test
+  (when config/ee-available?
+    (worktree.tu/with-committed-worktree [rebuilt-id]
+      (worktree.tu/with-committed-worktree [new-id]
+        (let [started (promise)
+              release (promise)
+              builds  (atom [])]
+          (mt/with-dynamic-fn-redefs [search.worktree/do-with-build-lock    (fn [_rebuild? thunk] (thunk))
+                                      search.worktree/served?               (constantly false)
+                                      search.worktree/build-worktree-index! (fn []
+                                                                              (swap! builds conj (mdb/worktree-id))
+                                                                              (when (= rebuilt-id (mdb/worktree-id))
+                                                                                (deliver started true)
+                                                                                @release)
+                                                                              nil)]
+            (let [rebuild! #(mdb/with-worktree-scope rebuilt-id
+                              (search.worktree/request-index-build! {:rebuild? true}))
+                  running  (rebuild!)
+                  _        (deref started 10000 ::timed-out)
+                  queued   (rebuild!)]
+              (try
+                (testing "a rebuild requested while one of the worktree is queued adds nothing"
+                  (is (some? queued))
+                  (is (nil? (rebuild!))))
+                (testing "a first build does not wait behind a running rebuild"
+                  (is (not= ::waited (deref (mdb/with-worktree-scope new-id
+                                              (search.worktree/request-index-build!))
+                                            10000 ::waited))))
+                (finally
+                  (deliver release true)))
+              @running
+              @queued
+              (testing "the running rebuild and the one queued behind it both build"
+                (is (= 2 (count (filter #{rebuilt-id} @builds))))))))))))
+
 (deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "build-executor-test-branch"}]
@@ -990,7 +1042,7 @@
       ;; no build starts, so the worktree has no index
       (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! (constantly nil)]
         (testing "app search in a worktree whose index is being built is unavailable, and says so"
-          (is (= "Search is unavailable in this worktree while its search index is being built. Try again in a moment."
+          (is (= "Search is unavailable in this worktree until its search index is built. Try again shortly."
                  (mt/user-http-request :crowberto :get 503 "search" (worktree.tu/worktree-request-options worktree-id)
                                        :q "orders"))))))))
 

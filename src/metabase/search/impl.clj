@@ -175,8 +175,8 @@
         ;; Don't serve the worktree from the default worktree's index until its own is built: that index holds the
         ;; default worktree's rows. A worktree's copy of an entity has an id of its own, so a hit there names a row this
         ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
-        ;; misses what only the worktree has. The gap is short, since a worktree's index is built when the worktree is
-        ;; created, and otherwise only after an upgrade or a change of the site locale.
+        ;; misses what only the worktree has. A worktree has no index only until its first build after its creation, an
+        ;; upgrade or a change to a new site locale. A rebuild keeps the old index serving until the new one is ready.
         (do (when-not config/is-test?
               (search.worktree/request-index-build!))
             (throw (search.worktree/index-not-found-exception))))))
