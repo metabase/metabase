@@ -1,4 +1,4 @@
-(ns metabase.analyze.db
+(ns ^{:instrument/args true} metabase.analyze.db
   "Application database queries for the analysis and field values steps of sync, each over a chunk of Tables."
   (:require
    [clojure.set :as set]
@@ -127,42 +127,29 @@
                                   (needs-fingerprint-update-clause refingerprint? version->base-types))
                          limit))
 
-(mu/defn grown-table-ids :- [:set ::lib.schema.id/table]
-  "The ids of the Tables among `table-ids` whose row count estimate is at least `factor` times the row count of their
-  newest fingerprints: the largest row count recorded in the fingerprint origins of the Fields that sync fingerprints.
-  A Field that sync no longer fingerprints, such as one that became a PK, does not count, since a new sample would not
-  update it. With `max-baseline`, only Tables whose newest fingerprints are from fewer rows than that count. A Table
-  with no estimate, or whose fingerprints recorded no row count, is not among them."
-  [table-ids    :- ::table-ids
-   factor       :- pos?
-   max-baseline :- [:maybe pos-int?]]
-  (let [estimates (into {}
-                        (map (juxt :id :estimated_row_count))
-                        (app-db/select-batched
-                         #(t2/select [:model/Table :id :estimated_row_count]
-                                     {:where [:and [:in :id [:auto/param %]] [:> :estimated_row_count 0]]})
-                         table-ids))
-        origins   (when (seq estimates)
-                    (app-db/select-batched
-                     #(t2/select [:model/Field :table_id :fingerprint_origin]
-                                 {:where [:and
-                                          [:in :table_id [:auto/param %]]
-                                          [:not= :fingerprint_origin nil]
-                                          fields-to-fingerprint-base-clause]})
-                     (vec (keys estimates))))
-        baselines (reduce (fn [acc {:keys [table_id fingerprint_origin]}]
-                            (if-let [row-count (:row-count fingerprint_origin)]
-                              (update acc table_id (fnil max 0) row-count)
-                              acc))
-                          {}
-                          origins)]
-    (into #{}
-          (keep (fn [[table-id then]]
-                  (when (and (pos? then)
-                             (>= (estimates table-id) (* factor then))
-                             (or (nil? max-baseline) (< then max-baseline)))
-                    table-id)))
-          baselines)))
+(mu/defn table-row-count-estimates :- [:map-of ::lib.schema.id/table pos-int?]
+  "The row count estimate of each of the Tables with `table-ids` that has one above 0, by Table id."
+  [table-ids :- ::table-ids]
+  (into {}
+        (map (juxt :id :estimated_row_count))
+        (app-db/select-batched
+         #(t2/select [:model/Table :id :estimated_row_count]
+                     {:where [:and [:in :id %] [:> :estimated_row_count 0]]})
+         table-ids)))
+
+(mu/defn fields-with-fingerprint-origins :- [:sequential [:map
+                                                          [:id ::lib.schema.id/field]
+                                                          [:table_id ::lib.schema.id/table]]]
+  "The id and Table id of each Field of the Tables with `table-ids` that sync fingerprints and that has a fingerprint
+  origin."
+  [table-ids :- ::table-ids]
+  (app-db/select-batched
+   #(t2/select [:model/Field :id :table_id]
+               {:where [:and
+                        [:in :table_id %]
+                        [:not= :fingerprint_origin nil]
+                        fields-to-fingerprint-base-clause]})
+   table-ids))
 
 (mu/defn incomplete-analysis-fields :- [:sequential (ms/InstanceOf :model/Field)]
   "Up to `limit` active, visible Fields of the Tables with `table-ids` fingerprinted at `fingerprint-version` but not

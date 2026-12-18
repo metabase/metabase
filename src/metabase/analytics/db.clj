@@ -1,4 +1,4 @@
-(ns metabase.analytics.db
+(ns ^{:instrument/args true} metabase.analytics.db
   "Application database queries for the analytics module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
@@ -239,12 +239,12 @@
   (t2/select-one [:model/QueryCache [[:avg [:length :results]] :length] [[:count :*] :count]]))
 
 (mu/defn user-count-joined-before
-  "The number (up to `limit`) of non-internal Users who joined at or before `joined-before`."
+  "The number (up to `limit`) of personal Users who joined at or before `joined-before`."
   [joined-before :- ms/TemporalInstant
    limit         :- ms/PositiveInt]
   (t2/count :model/User {:where [:and
                                  [:<= :date_joined joined-before]
-                                 (mi/non-internal-filter-clause :model/User (t2/table-name :model/User))]
+                                 [:= :type "personal"]]
                          :limit limit}))
 
 (mu/defn query-execution-ids-excluding-database

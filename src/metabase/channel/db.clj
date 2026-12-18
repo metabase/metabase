@@ -1,4 +1,4 @@
-(ns metabase.channel.db
+(ns ^{:instrument/args true} metabase.channel.db
   "Application database queries for the channel module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -9,7 +9,8 @@
    [toucan2.core :as t2]))
 
 (mu/defn channels
-  "Every Channel."
+  "Every Channel, also the inactive ones, with its decrypted `:details`. It does not check the current user: the caller
+  makes sure that the user may read Channels, and keeps the secrets of the details, such as `:auth-info`, to itself."
   []
   (t2/select :model/Channel))
 

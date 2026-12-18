@@ -6,9 +6,9 @@
    [metabase.util.files :as u.files])
   (:import
    (com.google.common.jimfs Configuration Jimfs)
-   (java.io FileOutputStream)
-   (java.net URI)
-   (java.nio.file ClosedFileSystemException FileSystem Files)
+   (java.io File FileOutputStream)
+   (java.net URI URL URLClassLoader)
+   (java.nio.file ClosedFileSystemException FileSystem Files Path)
    (java.util.zip ZipEntry ZipOutputStream)))
 
 (set! *warn-on-reflection* true)
@@ -27,10 +27,10 @@
     (is (not (u.files/regular-file? (u.files/get-path dir))))))
 
 (defn- write-test-zip!
-  "Write a minimal zip file at `path` containing a single `hello.txt` entry with content `hi`."
-  [^String path]
+  "Write a minimal zip file at `path` containing a single entry, `hello.txt` by default, with content `hi`."
+  [^String path & [entry-name]]
   (with-open [zos (ZipOutputStream. (FileOutputStream. path))]
-    (.putNextEntry zos (ZipEntry. "hello.txt"))
+    (.putNextEntry zos (ZipEntry. (str (or entry-name "hello.txt"))))
     (.write zos (.getBytes "hi"))
     (.closeEntry zos)))
 
@@ -55,6 +55,29 @@
       (with-open [fs (u.files/nio-fs zip-path)]
         (is (= "hi" (read-hello fs)))))))
 
+(deftest ^:parallel overlapping-readers-of-a-jar-resource-test
+  (testing "each reader of a jar resource gets its own filesystem, so the first to close does not close the other's"
+    (mt/with-temp-file [jar-path "files test resource.jar"]
+      (with-open [zos (ZipOutputStream. (FileOutputStream. ^String jar-path))]
+        ;; A class loader finds a folder of a jar only when the jar has an entry for the folder.
+        (.putNextEntry zos (ZipEntry. "files-test-resource/"))
+        (.closeEntry zos)
+        (.putNextEntry zos (ZipEntry. "files-test-resource/hello.txt"))
+        (.write zos (.getBytes "hi"))
+        (.closeEntry zos))
+      (let [before (.getContextClassLoader (Thread/currentThread))
+            loader (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar-path)))]) before)
+            read   (fn [^Path dir] (Files/readString (.resolve dir "hello.txt")))]
+        (try
+          (.setContextClassLoader (Thread/currentThread) loader)
+          (u.files/with-open-path-to-resource [outer "files-test-resource"]
+            (is (= "hi" (u.files/with-open-path-to-resource [inner "files-test-resource"]
+                          (read inner))))
+            (is (= "hi" (read outer))
+                "the inner reader closed only its own filesystem"))
+          (finally
+            (.setContextClassLoader (Thread/currentThread) before)))))))
+
 (deftest ^:parallel code-location->path-test
   (testing "%-escapes decode to native paths"
     (is (= "/tmp/jar location/x.jar"
@@ -64,3 +87,18 @@
       (let [uri (.toUri (.getPath fs "C:\\jar location\\x.jar" (u/varargs String)))]
         (is (= "C:\\jar location\\x.jar"
                (u.files/code-location->path uri)))))))
+
+(deftest get-jar-path-test
+  (testing "the jar's path is where the class loader reads the jar's resources from, not the code source of a class"
+    (mt/with-temp-dir [dir "jar location"]
+      (let [jar    (str (u.files/get-path dir "app.jar"))
+            thread (Thread/currentThread)
+            loader (.getContextClassLoader thread)]
+        (write-test-zip! jar ".keep-me")
+        ;; No parent, so `.keep-me` is found in the jar and not in the resources directory of the test run.
+        (with-open [jar-loader (URLClassLoader. (into-array URL [(.toURL (.toUri (u.files/get-path jar)))]) nil)]
+          (try
+            (.setContextClassLoader thread jar-loader)
+            (is (= jar (u.files/get-jar-path)))
+            (finally
+              (.setContextClassLoader thread loader))))))))

@@ -13,9 +13,11 @@
 
 (defn- synced?
   "Whether the row of `model` with `pk` is synced."
-  [model pk]
-  (let [pk-column (first (t2/primary-keys model))]
-    (t2/exists? model {:where [:and [:= pk-column pk] [:in pk-column (remote-sync/synced-ids-clause model nil)]]})))
+  ([model pk]
+   (synced? model pk {:library-synced? true :transforms-synced? true}))
+  ([model pk opts]
+   (let [pk-column (first (t2/primary-keys model))]
+     (t2/exists? model {:where [:and [:= pk-column pk] [:in pk-column (remote-sync/synced-ids-clause model opts)]]}))))
 
 (defn- table-segment-definition
   "A full query on `table-id` with an always-true filter."
@@ -60,25 +62,35 @@
 (deftest library-content-test
   (mt/with-temp [:model/NativeQuerySnippet snippet  {}
                  :model/NativeQuerySnippet archived {:archived true}
-                 :model/Glossary          term     {:term (mt/random-name) :definition "Definition"}]
-    (testing "snippets and glossary entries are always synced, but archived snippets"
-      (is (synced? :model/NativeQuerySnippet (:id snippet)))
-      (is (not (synced? :model/NativeQuerySnippet (:id archived))))
-      (is (synced? :model/Glossary (:id term))))))
+                 :model/Glossary           term     {:term (mt/random-name) :definition "Definition"}
+                 :model/Action             action   {:name "Library action" :type :query}
+                 :model/Collection         folder   {:name "Folder" :namespace "snippets" :location "/"}]
+    (doseq [library? [true false]
+            :let     [opts {:library-synced? library? :transforms-synced? (not library?)}]]
+      (testing (str "snippets, their folders, glossary entries and actions of no model sync with the Library: " library?)
+        (is (= library? (synced? :model/NativeQuerySnippet (:id snippet) opts)))
+        (is (= library? (synced? :model/Glossary (:id term) opts)))
+        (is (= library? (synced? :model/Action (:id action) opts)))
+        (is (= library? (synced? :model/Collection (:id folder) opts)))
+        (is (not (synced? :model/NativeQuerySnippet (:id archived) opts)))))))
 
 (deftest transforms-content-test
-  (mt/with-temp [:model/Collection folder    {:name "Folder" :namespace "transforms" :location "/"}
-                 :model/Transform  transform {:collection_id (:id folder)}]
-    (testing "transforms and their folders are always synced"
-      (is (synced? :model/Transform (:id transform)))
-      (is (synced? :model/Collection (:id folder))))))
+  (mt/with-temp [:model/Collection   folder    {:name "Folder" :namespace "transforms" :location "/"}
+                 :model/Transform    transform {:collection_id (:id folder)}
+                 :model/TransformTag tag       {:name "Birds"}]
+    (doseq [transforms? [true false]
+            :let        [opts {:library-synced? (not transforms?) :transforms-synced? transforms?}]]
+      (testing (str "transforms, their folders and tags sync while transforms do: " transforms?)
+        (is (= transforms? (synced? :model/Transform (:id transform) opts)))
+        (is (= transforms? (synced? :model/TransformTag (:id tag) opts)))
+        (is (= transforms? (synced? :model/Collection (:id folder) opts)))))))
 
 (deftest without-remote-sync-test
   (mt/with-premium-features #{}
     (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                    :model/Card       card   {:collection_id (:id synced)}]
       (testing "without remote sync, every row can be written"
-        (is (false? (remote-sync/read-only?)))
+        (is (false? (remote-sync/current-worktree-read-only?)))
         (is (true? (mt/with-test-user :crowberto (mi/can-write? (t2/hydrate card :can_write)))))))))
 
 (deftest synced-name-test

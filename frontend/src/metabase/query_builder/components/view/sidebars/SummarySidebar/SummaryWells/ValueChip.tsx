@@ -1,14 +1,18 @@
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
+import {
+  renameAggregationDependents,
+  renameFormula,
+} from "metabase/querying/components/FormulaEditor";
 import { Ellipsified, FixedSizeIcon } from "metabase/ui";
-import * as Lib from "metabase-lib";
+import type * as Lib from "metabase-lib";
 import type { IconName } from "metabase-types/api";
 
 import type { SummaryFormulaInput } from "../SummaryFormulaBar";
 import { trackSummaryItemRenamed } from "../analytics";
-import type { SummaryValueItem } from "../types";
+import type { SummaryQueryChangeOptions, SummaryValueItem } from "../types";
 import { isFormulaValue } from "../utils";
 
 import { ColumnValueMenu } from "./ColumnValueMenu";
-import { FormulaEditButton } from "./FormulaEditButton";
 import { FormulaLabel } from "./FormulaLabel";
 import { useWellFieldRef } from "./SummaryWell";
 import { WellChip } from "./WellChip";
@@ -30,7 +34,7 @@ type ValueChipProps = {
   isEditing: boolean;
   /** Absent when the database can't take formulas in this well. */
   formulaInput?: SummaryFormulaInput;
-  onChange: (nextQuery: Lib.Query) => void;
+  onChange: (nextQuery: Lib.Query, options?: SummaryQueryChangeOptions) => void;
   onRemove: () => void;
 };
 
@@ -44,19 +48,35 @@ export function ValueChip({
   onRemove,
 }: ValueChipProps) {
   const wellFieldRef = useWellFieldRef();
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const isFormula = isFormulaValue(item);
-  const handleRename = (name: string) => {
+  const handleRename = async (name: string) => {
+    const result = await renameFormula(query, stageIndex, item.clause, name);
+    if (!isCurrentQuery()) {
+      return;
+    }
     trackSummaryItemRenamed("values");
-    onChange(
-      Lib.replaceClause(
-        query,
-        stageIndex,
-        item.clause,
-        Lib.withExpressionName(item.clause, name),
-      ),
-    );
+    onChange(result.query, {
+      isInPlaceColumnChange: true,
+      renamedFormulas: result.renamedExpressions,
+    });
   };
-  const handleEdit =
+  const handleOperatorChange = async (nextQuery: Lib.Query) => {
+    const result = await renameAggregationDependents(
+      query,
+      nextQuery,
+      stageIndex,
+      item.clause,
+    );
+    if (!isCurrentQuery()) {
+      return;
+    }
+    onChange(result.query, {
+      isInPlaceColumnChange: true,
+      renamedFormulas: result.renamedExpressions,
+    });
+  };
+  const handleEditFormula =
     isFormula && formulaInput
       ? () =>
           formulaInput.edit(
@@ -65,10 +85,6 @@ export function ValueChip({
             "chip_edit",
           )
       : undefined;
-  const icon =
-    item.kind === "column" ? null : (
-      <FixedSizeIcon name={VALUE_ICONS[item.kind]} size={12} />
-    );
   const label =
     item.kind === "expression" ? (
       <FormulaLabel
@@ -85,36 +101,32 @@ export function ValueChip({
     <WellChip
       drag={{ kind: "value", item }}
       rename={
-        isFormula && !isEditing
-          ? { name: item.label, onRename: handleRename }
+        isFormula
+          ? {
+              name: item.label,
+              onStart: () => formulaInput?.closeUnchanged(item.clause) ?? true,
+              onRename: handleRename,
+            }
           : undefined
       }
       isSelected={isEditing}
+      onEditFormula={handleEditFormula}
       onRemove={onRemove}
     >
-      {handleEdit && (
-        <FormulaEditButton
-          label={item.label}
-          isEditing={isEditing}
-          onEdit={handleEdit}
-          onCancelEdit={() => formulaInput?.cancelEdit(item.clause)}
-        >
-          {icon}
-          {label}
-        </FormulaEditButton>
-      )}
-      {item.kind === "column" && (
-        <ColumnValueMenu
-          query={query}
-          stageIndex={stageIndex}
-          item={item}
-          hasLabel={!handleEdit}
-          onChange={onChange}
-        />
-      )}
-      {item.kind !== "column" && !handleEdit && (
+      {item.kind === "column" ? (
         <>
-          {icon}
+          {handleEditFormula && label}
+          <ColumnValueMenu
+            query={query}
+            stageIndex={stageIndex}
+            item={item}
+            hasLabel={!handleEditFormula}
+            onChange={handleOperatorChange}
+          />
+        </>
+      ) : (
+        <>
+          <FixedSizeIcon name={VALUE_ICONS[item.kind]} size={12} />
           {label}
         </>
       )}

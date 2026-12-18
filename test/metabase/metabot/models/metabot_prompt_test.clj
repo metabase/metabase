@@ -4,6 +4,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot-prompt :as metabot-prompt]
    [metabase.test :as mt]
@@ -79,7 +80,7 @@
         (create-prompt! metabot-id card-id)
         (t2/update! :model/Card :id card-id {:type :model})
         (is (=? [{:model_id card-id, :model :model}]
-                (metabot.db/prompts metabot-id nil nil false nil nil)))))))
+                (metabot.db/prompts metabot-id (metabot.curation/feature-gates) nil nil false nil nil)))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Card    {card-id :id}    {:type :metric}
@@ -125,7 +126,7 @@
   (when config/ee-available?
     (mt/with-temp [:model/Metabot             {metabot-id :id}  {:name "Test Metabot"}
                    :model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Card {card-id :id} {}]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"can only use an existing Card of the default worktree"
                                 (metabot-prompt/create-metabot-prompts! [{:metabot_id metabot-id

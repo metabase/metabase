@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.app-db.liquibase-test
+(ns ^:mb/app-db-migrations-test metabase.app-db.liquibase-test
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
@@ -6,6 +6,7 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.liquibase :as liquibase]
+   [metabase.app-db.liquibase.mysql :as liquibase.mysql]
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.test-util :as mdb.test-util]
@@ -17,8 +18,16 @@
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
+   (java.sql Connection)
+   (javax.sql DataSource)
    (liquibase Liquibase)
-   (liquibase.lockservice LockServiceFactory)))
+   (liquibase.database.core MySQLDatabase)
+   (liquibase.datatype DataTypeFactory)
+   (liquibase.lockservice LockServiceFactory)
+   (liquibase.sql Sql)
+   (liquibase.sqlgenerator SqlGenerator SqlGeneratorChain)
+   (liquibase.statement ColumnConstraint)
+   (liquibase.statement.core AddColumnStatement CreateTableStatement SetColumnRemarksStatement)))
 
 (set! *warn-on-reflection* true)
 
@@ -141,6 +150,21 @@
           (liquibase/with-liquibase [liquibase3 data-source]
             ;; This will fail if the com.github.blagerweij/liquibase-sessionlock dep is not present
             (is (lock liquibase3) "Can acquire session lock when conn closed without lock release")))))))
+
+(deftest unrun-migrations-closes-its-connections-test
+  (testing "Checking for unrun migrations closes every connection it opens, so none stays idle in a transaction (#42862)"
+    (let [opened      (atom [])
+          data-source (reify DataSource
+                        (getConnection [_]
+                          (let [conn (.getConnection ^DataSource (mdb/data-source))]
+                            (swap! opened conj conn)
+                            conn)))]
+      (try
+        (liquibase/unrun-migrations data-source)
+        (is (seq @opened))
+        (is (every? #(.isClosed ^Connection %) @opened))
+        (finally
+          (run! #(.close ^Connection %) @opened))))))
 
 (deftest decide-liquibase-file-version-less-ids-test
   (testing "decide-liquibase-file treats version-less (year-directory) ids as modern, not as a pre-4.2 install"
@@ -286,3 +310,29 @@
                            (jdbc/query {:connection conn}
                                        (mdb.test-util/format-sql {:select [:filename] :from [(keyword ct)] :where [:= :id "duplicate_versionless_id"] :order-by [:orderexecuted]}))))
                   "neither row is incorrectly assigned to the other changeset's file"))))))))
+
+(deftest mysql-generators-thread-safe-test
+  (testing "Custom MySQL SQL generators stay intact under concurrent calls"
+    (let [^SqlGenerator create-gen (#'liquibase.mysql/create-table-generator)
+          ^SqlGenerator add-gen    (#'liquibase.mysql/add-column-generator)
+          ^SqlGenerator remark-gen (#'liquibase.mysql/column-remarks-generator)
+          int-type                 (.fromDescription (DataTypeFactory/getInstance) "int" (MySQLDatabase.))
+          create-st                (doto (CreateTableStatement. nil nil "foo")
+                                     (.addColumn "id" int-type))
+          add-st                   (AddColumnStatement. nil nil "foo" "bar" "int" nil (into-array ColumnConstraint []))
+          remark-st                (SetColumnRemarksStatement. nil nil "foo" "bar" "rem")
+          futures                  (mapv (fn [_]
+                                           (future
+                                             (let [db    (MySQLDatabase.)
+                                                   chain (SqlGeneratorChain. nil)]
+                                               (dotimes [_ 250]
+                                                 (let [^"[Lliquibase.sql.Sql;" create-sqls (.generateSql create-gen create-st db chain)
+                                                       ^"[Lliquibase.sql.Sql;" add-sqls    (.generateSql add-gen add-st db chain)
+                                                       ^"[Lliquibase.sql.Sql;" remark-sqls (.generateSql remark-gen remark-st db chain)]
+                                                   (assert (= 1 (alength create-sqls)))
+                                                   (assert (str/includes? (.toSql ^Sql (aget create-sqls 0))
+                                                                          "ENGINE InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"))
+                                                   (assert (= 1 (alength add-sqls)))
+                                                   (assert (zero? (alength remark-sqls))))))))
+                                         (range 8))]
+      (is (every? nil? (mapv deref futures))))))

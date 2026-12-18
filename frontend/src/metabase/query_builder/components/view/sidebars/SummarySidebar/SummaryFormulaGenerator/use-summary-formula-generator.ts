@@ -3,6 +3,7 @@ import { useLatest } from "react-use";
 import { t } from "ttag";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
 import { useGenerateCustomExpressionMutation } from "metabase/metabot/api";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
@@ -30,6 +31,9 @@ import {
  * Drafts formulas for the summary wells with AI.
  * Callers should generate one formula at a time, checking `isGenerating`.
  * Requests still in flight when it unmounts are cancelled.
+ *
+ * A request that is aborted from outside, as on a browser Back or Forward, is cancelled
+ * too. It adds nothing and tracks no event.
  */
 export function useSummaryFormulaGenerator({
   query,
@@ -92,6 +96,9 @@ export function useSummaryFormulaGenerator({
       return { status: "cancelled" };
     }
     setIsGenerating(false);
+    if (isAbortError(error)) {
+      return { status: "cancelled" };
+    }
     const durationMs = Date.now() - startTime;
     if (data == null) {
       trackSummaryFormulaGenerated(wellId, "failure", durationMs);

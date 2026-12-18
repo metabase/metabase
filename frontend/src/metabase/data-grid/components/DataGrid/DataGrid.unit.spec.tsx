@@ -7,6 +7,7 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import {
@@ -232,6 +233,44 @@ describe("DataGrid", () => {
     const addButton = screen.getByRole("button", { name: /add/i });
     fireEvent.click(addButton);
     expect(onAddColumnClick).toHaveBeenCalledTimes(1);
+  });
+
+  describe("when the add column button moves", () => {
+    let gridWidth: jest.SpyInstance<number>;
+
+    beforeEach(() => {
+      jest.useRealTimers();
+      gridWidth = jest
+        .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+        .mockReturnValue(1000);
+    });
+
+    afterEach(() => {
+      gridWidth.mockRestore();
+    });
+
+    it("keeps the focus on the button when the table starts to overflow", async () => {
+      const onAddColumnClick = jest.fn();
+      const { rerender } = renderWithProviders(
+        <TestDataGrid onAddColumnClick={onAddColumnClick} />,
+      );
+      const header = screen.getByTestId("table-header");
+      act(() => {
+        within(header).getByRole("button", { name: "Add column" }).focus();
+      });
+
+      gridWidth.mockReturnValue(300);
+      rerender(<TestDataGrid onAddColumnClick={onAddColumnClick} />);
+
+      expect(
+        within(header).queryByRole("button", { name: "Add column" }),
+      ).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Add column" }),
+        ).toHaveFocus(),
+      );
+    });
   });
 
   it("renders row ID column when enabled", () => {

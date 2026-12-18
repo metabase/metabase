@@ -390,13 +390,13 @@
           x))
 
 (def ^:private display-info-map->js
-  (memoize/lru display-info-map->js* :lru/threshold 256))
+  (memoize/fast-bounded display-info-map->js* :bounded/threshold 1024))
 
 (defn- display-info-seq->js* [x]
   (to-array (map display-info->js x)))
 
 (def ^:private display-info-seq->js
-  (memoize/lru display-info-seq->js* :lru/threshold 256))
+  (memoize/fast-bounded display-info-seq->js* :bounded/threshold 1024))
 
 (defn- display-info->js
   "Converts CLJS [[lib.core/display-info]] results into JS objects for the FE to consume.
@@ -603,15 +603,15 @@
 
 (def ^:private aggregation-display-name-patterns-for-locale
   "Cached aggregation patterns, keyed by locale."
-  (memoize/lru (fn [_locale] (lib.aggregation/aggregation-display-name-patterns)) :lru/threshold 2))
+  (memoize/fast-bounded (fn [_locale] (lib.aggregation/aggregation-display-name-patterns)) :bounded/threshold 2))
 
 (def ^:private filter-display-name-patterns-for-locale
   "Cached filter patterns, keyed by locale."
-  (memoize/lru (fn [_locale] (lib.filter/filter-display-name-patterns)) :lru/threshold 2))
+  (memoize/fast-bounded (fn [_locale] (lib.filter/filter-display-name-patterns)) :bounded/threshold 2))
 
 (def ^:private compound-filter-conjunctions-for-locale
   "Cached compound filter conjunctions, keyed by locale."
-  (memoize/lru (fn [_locale] (lib.filter/compound-filter-conjunctions)) :lru/threshold 2))
+  (memoize/fast-bounded (fn [_locale] (lib.filter/compound-filter-conjunctions)) :bounded/threshold 2))
 
 (defn ^:export parse-column-display-name-parts
   "Parse a column display name into a flat list of parts for translation.
@@ -1135,7 +1135,8 @@
       (let [{:keys [operator options args]} &match]
         #js {:operator (name operator)
              :options (fix-namespaced-values
-                       (clj->js (select-keys options [:case-sensitive :include-current :base-type :mode]) :keyword-fn u/qualified-name))
+                       (clj->js (select-keys options [:case-sensitive :include-current :percentile-type :base-type :mode])
+                                :keyword-fn u/qualified-name))
              :args (to-array (map #(if (keyword? %) (u/qualified-name %) %) args))}))))
 
 (defn ^:export string-filter-clause
@@ -2118,6 +2119,12 @@
   [a-query]
   (clj->js (lib.core/native-extras a-query)))
 
+(defn ^:export native-collection-table
+  "Returns the metadata of the table named by the `:collection` native extra of `a-query`, or `nil` when none matches."
+  [a-query]
+  (when-let [collection (:collection (lib.core/native-extras a-query))]
+    (first (lib.metadata/metadatas a-query {:lib/type :metadata/table, :name #{collection}}))))
+
 (defn ^:export engine
   "Returns the database engine of the database targeted by `a-query`, which must have a native first stage.
 
@@ -2897,6 +2904,11 @@
   (-> js-query-spec
       (js->clj :keywordize-keys true)
       (->> (lib.query.test-spec/test-query metadata-providerable))))
+
+(defn ^:export append-test-stage
+  "Appends to `a-query` a stage with the clauses of a stage of a test query spec."
+  [a-query js-stage-spec]
+  (lib.query.test-spec/append-test-stage a-query (js->clj js-stage-spec :keywordize-keys true)))
 
 (defn ^:export test-native-query
   "Creates a native query from a test native query spec."

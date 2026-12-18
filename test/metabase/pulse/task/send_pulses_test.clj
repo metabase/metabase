@@ -164,9 +164,9 @@
 
 (defn- scheduled-send-run!
   "Send the scheduled subscription of a new Dashboard to an email and a Slack channel through the job's `send-pulse!`,
-  and return the task run and its `notification-send` statuses. `render!` replaces `channel/render-notification`. The
-  job queues each channel send for a worker; here each send runs on the job's thread instead, so the run sees the
-  sends end before the `send-pulse` row does."
+  and return the task run, whether its `notification_id` is the pulse id, and its `notification-send` statuses.
+  `render!` replaces `channel/render-notification`. The job queues each channel send for a worker; here each send runs
+  on the job's thread instead, so the run sees the sends end before the `send-pulse` row does."
   [render!]
   (notification.tu/with-notification-testing-setup!
     (mt/with-temp [:model/Dashboard    {dash-id :id}  {}
@@ -184,19 +184,20 @@
                     channel/send!                               (constantly nil)]
         (#'task.send-pulses/send-pulse! pulse-id #{email-id slack-id}))
       (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
-        {:run    (:status run)
-         :sends  (frequencies (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "notification-send"))
-         :ended? (some? (:ended_at run))}))))
+        {:run       (:status run)
+         :pulse-id? (= pulse-id (:notification_id run))
+         :sends     (frequencies (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "notification-send"))
+         :ended?    (some? (:ended_at run))}))))
 
 (deftest scheduled-send-run-status-test
   (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
     (testing "a scheduled send to two channels records the run as success when both deliver (GDGT-3331)"
-      (is (= {:run :success :sends {:success 2} :ended? true}
+      (is (= {:run :success :pulse-id? true :sends {:success 2} :ended? true}
              (scheduled-send-run! (fn [& _] [{:stub-message true}])))))
     (testing "a scheduled send to two channels records the run as failed when the second channel fails after the first delivered (GDGT-3331)"
       ;; the channels come in the pulse's channel order, which the test does not fix, so fail the second render
       (let [renders (atom 0)]
-        (is (= {:run :failed :sends {:success 1 :failed 1} :ended? true}
+        (is (= {:run :failed :pulse-id? true :sends {:success 1 :failed 1} :ended? true}
                (scheduled-send-run! (fn [& _]
                                       (if (= 1 (swap! renders inc))
                                         [{:stub-message true}]

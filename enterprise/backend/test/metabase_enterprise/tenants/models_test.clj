@@ -185,6 +185,26 @@
                    (map :name (collection/maybe-localize-tenant-collection-names [(t2/select-one :model/Collection :id tenant1-coll-id)
                                                                                   regular-coll]))))))))))
 
+(deftest effective-ancestors-localize-tenant-collection-names-test
+  (testing "a tenant collection among the ancestors has the name the current user sees"
+    (mt/with-premium-features #{:tenants}
+      (mt/with-temporary-setting-values [use-tenants true]
+        (mt/with-temp [:model/Tenant {tenant-id            :id
+                                      tenant-collection-id :tenant_collection_id} {:name "Tenant One" :slug "tenant1"}
+                       :model/User {tenant-user-id :id} {:tenant_id tenant-id}
+                       :model/Collection child {:name      "Finches"
+                                                :namespace :tenant-specific
+                                                :location  (format "/%d/" tenant-collection-id)}]
+          (let [ancestor-name (fn []
+                                (some #(when (= tenant-collection-id (:id %)) (:name %))
+                                      (:effective_ancestors (t2/hydrate child :effective_ancestors))))]
+            (testing "admin"
+              (mt/with-test-user :crowberto
+                (is (= "Tenant collection: Tenant One" (ancestor-name)))))
+            (testing "user of the tenant"
+              (mt/with-current-user tenant-user-id
+                (is (= "Our data" (ancestor-name)))))))))))
+
 (deftest maybe-localize-tenant-collection-name-single-test
   (testing "maybe-localize-tenant-collection-name works for single collection"
     (mt/with-premium-features #{:tenants}
@@ -403,6 +423,6 @@
   (mt/with-premium-features #{:tenants}
     (mt/with-temporary-setting-values [use-tenants true]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-        (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+        (mdb/with-worktree-scope worktree-id
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Tenants can only be created in the default worktree"
                                 (tenants.model/create-tenants! [{:name "Test Tenant" :slug "test-tenant"}]))))))))

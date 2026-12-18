@@ -5,7 +5,8 @@
   (:require
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.sync.interface :as i]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.sync-metadata.crufty :as crufty]
    [metabase.sync.sync-metadata.fields.common :as common]
    [metabase.sync.updates :as sync.updates]
@@ -13,7 +14,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]))
+   [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (defn- normalize-nfc-path
   "Normalize a `nfc-path` to a vector of strings so a driver emitting keywords doesn't churn against the
@@ -40,9 +42,9 @@
   "The changes to make to a Metabase Field if any of the info coming back from the DB has changed: base type, database
   type, semantic type, and comments/remarks. `:updates` are the columns to change, and `:unset` the columns whose user
   values to drop from the Field's settings. Nil when nothing changes. Writes nothing."
-  [database       :- i/DatabaseInstance
-   table          :- i/TableInstance
-   field-metadata :- i/TableMetadataField
+  [database       :- ::lib.schema.metadata/database
+   table          :- ::warehouse-schema.schema/table
+   field-metadata :- ::sync.schema/table-metadata-field
    metabase-field :- common/TableMetadataFieldWithID]
   (let [{old-database-type              :database-type
          old-base-type                  :base-type
@@ -117,7 +119,9 @@
         new-db-nullable?         (not= old-database-is-nullable new-database-is-nullable)
         new-db-partitioned?      (not= new-db-partitioned old-db-partitioned)
         new-db-required?           (not= old-db-required new-db-required)
-        new-visibility-type?       (not= old-visibility-type new-visibility-type)
+        ;; metadata with no visibility type, as for most columns, has no opinion on it
+        new-visibility-type?       (and (some? new-visibility-type)
+                                        (not= old-visibility-type new-visibility-type))
         new-nfc-path?              (not= (normalize-nfc-path old-nfc-path)
                                          (normalize-nfc-path new-nfc-path))
         ;; set preview_display=false for crufty fields (prevents FieldValues from being created)
@@ -260,9 +264,9 @@
 
 (mu/defn- nested-field-changes :- [:sequential :map]
   "The [[field-changes]] of all the nested Fields in a `metabase-field`, recursively."
-  [database       :- i/DatabaseInstance
-   table          :- i/TableInstance
-   field-metadata :- i/TableMetadataField
+  [database       :- ::lib.schema.metadata/database
+   table          :- ::warehouse-schema.schema/table
+   field-metadata :- ::sync.schema/table-metadata-field
    metabase-field :- common/TableMetadataFieldWithID]
   (let [nested-fields-metadata (:nested-fields field-metadata)
         metabase-nested-fields (:nested-fields metabase-field)]
@@ -273,9 +277,9 @@
 (mu/defn- collect-field-changes :- [:sequential :map]
   "The [[field-changes]] of every 'existing' Field in `our-metadata`, those present in the application database and
   still present in `db-metadata`, with those of their nested Fields."
-  [database     :- i/DatabaseInstance
-   table        :- i/TableInstance
-   db-metadata  :- [:set i/TableMetadataField]
+  [database     :- ::lib.schema.metadata/database
+   table        :- ::warehouse-schema.schema/table
+   db-metadata  :- [:set ::sync.schema/table-metadata-field]
    our-metadata :- [:set common/TableMetadataFieldWithID]]
   (into []
         (mapcat (fn [metabase-field]
@@ -301,19 +305,19 @@
   nested Fields. The changes of every Field of the Table are collected first, then written together: one bulk drop of
   the user values that no longer apply and one bulk update, whatever the number of Fields. Returns total number of
   Fields updated."
-  [database     :- i/DatabaseInstance
-   table        :- i/TableInstance
-   db-metadata  :- [:set i/TableMetadataField]
+  [database     :- ::lib.schema.metadata/database
+   table        :- ::warehouse-schema.schema/table
+   db-metadata  :- [:set ::sync.schema/table-metadata-field]
    our-metadata :- [:set common/TableMetadataFieldWithID]]
   (write-field-changes! (collect-field-changes database table db-metadata our-metadata)))
 
 (mu/defn update-metadata-of-tables! :- ms/IntGreaterThanOrEqualToZero
   "[[update-metadata!]] of each of `entries`, a Table with its `:db-metadata` and `:our-metadata`, writing the changes
   of all their Fields together and returning the number of Fields updated."
-  [database :- i/DatabaseInstance
+  [database :- ::lib.schema.metadata/database
    entries  :- [:sequential [:map {:closed true}
-                             [:table        i/TableInstance]
-                             [:db-metadata  [:set i/TableMetadataField]]
+                             [:table        ::warehouse-schema.schema/table]
+                             [:db-metadata  [:set ::sync.schema/table-metadata-field]]
                              [:our-metadata [:set common/TableMetadataFieldWithID]]]]]
   (write-field-changes! (into []
                               (mapcat (fn [{:keys [table db-metadata our-metadata]}]

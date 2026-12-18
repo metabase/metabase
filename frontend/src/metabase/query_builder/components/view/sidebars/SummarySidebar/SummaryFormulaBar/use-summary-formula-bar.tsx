@@ -3,10 +3,12 @@ import { createPortal } from "react-dom";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { hasFeature } from "metabase/databases";
+import { useIsCurrentQuery } from "metabase/querying/common/hooks/use-is-current-query";
 import {
   type NamedExpression,
   isDefaultFormulaName,
   trackFormulaBarOpened,
+  trackFormulaBarSubmitted,
 } from "metabase/querying/components/FormulaEditor";
 import { format } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
@@ -39,6 +41,7 @@ export function useSummaryFormulaBar({
   onEdit,
 }: SummaryFormulaBarOptions) {
   const slot = useFormulaBarSlot();
+  const isCurrentQuery = useIsCurrentQuery(query, stageIndex);
   const draftChipRef = useRef<DraftFormulaChipHandle>(null);
   const editorSource = useEditorSource();
   const { draft, isActive, open, close, isCurrent, updateEditOriginal } =
@@ -75,27 +78,42 @@ export function useSummaryFormulaBar({
   );
 
   const handleSubmit = (expression: NamedExpression) => {
+    if (!isCurrentQuery()) {
+      return;
+    }
     if (openDraft?.kind === "new") {
       onAdd(
         addSummaryFormula(query, stageIndex, openDraft.wellId, expression),
         openDraft.wellId,
+      );
+      trackFormulaBarSubmitted(
+        getFormulaBarLocation(openDraft.wellId),
+        "new",
+        "success",
       );
     } else if (
       openDraft?.kind === "edit" &&
       openDraft.original.status === "ready" &&
       openFormula
     ) {
+      const { original, wellId } = openDraft;
+      const location = getFormulaBarLocation(wellId);
       // Replacing an unchanged formula still rewrites the clauses that refer to it, so skip it.
-      const { original } = openDraft;
-      if (expression.source !== original.source) {
-        const result = editSummaryFormula(
+      if (expression.source === original.source) {
+        trackFormulaBarSubmitted(location, "edit", "success");
+      } else {
+        editSummaryFormula(
           query,
           stageIndex,
           openFormula,
           expression,
           original.hasCustomName,
-        );
-        onEdit(result.query, result.options);
+        ).then((result) => {
+          if (isCurrentQuery()) {
+            onEdit(result.query, result.options);
+            trackFormulaBarSubmitted(location, "edit", "success");
+          }
+        });
       }
     }
     close();
@@ -141,6 +159,24 @@ export function useSummaryFormulaBar({
     );
   };
 
+  const closeUnchanged = (clause: SummaryFormulaClause) => {
+    if (
+      openDraft?.kind !== "edit" ||
+      !openFormula ||
+      !Lib.isSameClause(openFormula.clause, clause)
+    ) {
+      return true;
+    }
+    const { original } = openDraft;
+    const originalSource = original.status === "ready" ? original.source : "";
+    const source = editorSource.getSource() ?? originalSource;
+    if (source !== originalSource) {
+      return false;
+    }
+    close();
+    return true;
+  };
+
   const getFormulaInput = (
     wellId: SummaryWellId,
   ): SummaryFormulaInput | undefined => {
@@ -159,11 +195,7 @@ export function useSummaryFormulaBar({
       update: (source) => editorSource.updateNew(wellId, source),
       edit: (clause, input, trigger) =>
         editFormula(wellId, clause, input, trigger),
-      cancelEdit: (clause) => {
-        if (openFormula && Lib.isSameClause(openFormula.clause, clause)) {
-          close();
-        }
-      },
+      closeUnchanged,
     };
   };
 

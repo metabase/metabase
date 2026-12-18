@@ -13,8 +13,9 @@
 (set! *warn-on-reflection* true)
 
 (defn check-testable
-  "Throws `::data-testing.errors/uncompilable-subject` when `card` has no query to test. Nil `card` passes."
-  [{query :dataset_query :as card}]
+  "Throws `::data-testing.errors/uncompilable-subject` when `card` has no query to test. Nil `card` passes. Takes the
+  `active-table?` of the other subjects' checks, which it does not need."
+  [{query :dataset_query :as card} & [_active-table?]]
   (when (and card (empty? query))
     (throw (data-testing.errors/ex
             ::data-testing.errors/uncompilable-subject
@@ -38,9 +39,10 @@
          sort)))
 
 (mu/defmethod data-testing.subject/subject-plan :card :- ::data-testing.subject/subject-plan
-  [_subject-type
+  [subject-type
    {query :dataset_query card-name :name} :- ::data-testing.subject/card
-   _inputs]
+   definition                             :- ::data-testing.subject/definition]
+  (data-testing.subject/ensure-no-parameters subject-type definition)
   ;; The database first: a database that cannot run tests is refused before the query compiles.
   (let [database (data-testing.subject/testable-database (lib/database-id query))]
     (data-testing.subject/query-output-plan

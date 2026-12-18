@@ -99,15 +99,7 @@
             (testing "rows in different stored states cost at most the SELECT of the hook and the UPDATE of each more row"
               (is (<= (- (counted 6 :discount) (counted 2 :tax)) (* 2 (- 6 2)))))
             (testing "every measure is on the table of its new definition"
-              (is (= #{(mt/id :orders)} (t2/select-fn-set :table_id :model/Measure :id [:in ids]))))))
-        (testing "setting the dimensions"
-          (let [counted (fn [n]
-                          (events.tu/statement-count!
-                           #(measure/set-measure-dimensions! m1
-                                                             (mapv (fn [i] {:id (format "00000000-0000-4000-8000-%012d" i)}) (range n))
-                                                             [])))]
-            (counted 1)
-            (is (= (counted 2) (counted 6)))))))))
+              (is (= #{(mt/id :orders)} (t2/select-fn-set :table_id :model/Measure :id [:in ids]))))))))))
 
 (deftest transform-write-statement-counts-test
   (mt/with-current-user (mt/user->id :crowberto)

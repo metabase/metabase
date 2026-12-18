@@ -16,10 +16,10 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.analyze :as analyze]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
-   [metabase.sync.analyze.sample :as sample]
+   [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.db :as sync.db]
    [metabase.sync.field-values :as sync.field-values]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
@@ -30,6 +30,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema.models.field :as field]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.core :as warehouses])
   (:import
    (java.time.temporal Temporal)))
@@ -86,8 +87,7 @@
    (sync-database! database-id nil))
 
   ([database-id                      :- ::lib.schema.id/database
-    {:keys [scan], :or {scan :full}} :- [:maybe [:map {:closed true}
-                                                 [:scan {:optional true} [:maybe [:enum :schema :full]]]]]]
+    {:keys [scan], :or {scan :full}} :- ::sync.schema/sync-database-options]
    (let [database (driver.u/lib-database database-id)]
      (tracing/with-span :sync "sync.database" {:db/id database-id}
        (sync-util/sync-operation :sync database (format "Sync %s" (sync-util/name-for-logging database))
@@ -98,14 +98,15 @@
 (mu/defn sync-table!
   "Perform all the different sync operations synchronously for a given `table`. Since often called on a sequence of
   tables, caller should check if can connect."
-  [table :- i/TableInstance]
+  [table :- ::warehouse-schema.schema/table]
   (database-routing/with-anonymous-router-access
     (let [database (driver.u/lib-database (:db_id table))]
-      (sync-metadata/sync-table-metadata! database table)
-      (analyze/analyze-table! table)
-      (sync.field-values/update-field-values-for-table! database table)
-      (sync.updates/set-initial-table-sync-complete! table)
-      table)))
+      (driver.u/with-database-log-context database
+        (sync-metadata/sync-table-metadata! database table)
+        (analyze/analyze-table! table)
+        (sync.field-values/update-field-values-for-table! database table)
+        (sync.updates/set-initial-table-sync-complete! table)
+        table))))
 
 (mu/defn start-initial-sync!
   "Start the first sync of `database`, which a user created through the API when `previous-database` is nil, or
@@ -120,12 +121,13 @@
     (mdb/do-after-commit
      #(quick-task/submit-task!
        (fn []
-         (try
-           (if (:is_full_sync database)
-             (sync-database! (u/the-id database))
-             (sync-metadata/sync-db-metadata! (u/the-id database)))
-           (catch Throwable e
-             (log/errorf "Error syncing Database %s: %s" (u/the-id database) (ex-message e)))))))))
+         (driver.u/with-database-log-context database
+           (try
+             (if (:is_full_sync database)
+               (sync-database! (u/the-id database))
+               (sync-metadata/sync-db-metadata! (u/the-id database)))
+             (catch Throwable e
+               (log/errorf "Error syncing Database %s: %s" (u/the-id database) (ex-message e))))))))))
 
 (defn sync-tables-in-background!
   "Syncs `tables` on a background thread, Database by Database, skipping the Databases it cannot connect to."
@@ -135,29 +137,33 @@
      (fn []
        (doseq [[db-id tables] (group-by :db_id tables)]
          (let [database (sync.db/database db-id)]
-           (if (binding [driver.settings/*allow-testing-h2-connections* true
-                         driver.settings/*allow-testing-sqlite-connections* true]
-                 (driver.u/can-connect-with-details? (:engine database) (:details database)))
-             (sample/do-with-better-sample-run
-              (fn []
-                (doseq [table tables]
-                  (log/info (u/format-color :green "Table '%s' is now visible. Resyncing." (:name table)))
-                  (sync-table! table))))
-             (log/warn (u/format-color :red "Cannot connect to database %s in order to sync unhidden tables"
-                                       (:id database))))))))))
+           (driver.u/with-database-log-context database
+             (if (and (not (driver.u/stub? database))
+                      (binding [driver.settings/*allow-testing-h2-connections* true
+                                driver.settings/*allow-testing-sqlite-connections* true]
+                        (driver.u/can-connect-with-details? (:engine database) (:details database))))
+               (fingerprint-run/do-with-run
+                (fn []
+                  (doseq [table tables]
+                    (log/info (u/format-color :green "Table '%s' is now visible. Resyncing." (:name table)))
+                    (sync-table! table))))
+               (log/warn (u/format-color :red "Cannot connect to database %s in order to sync unhidden tables"
+                                         (:id database)))))))))))
 
 (mu/defn refingerprint-field!
   "Refingerprint a field, usually after its type changes. Checks if can connect to database, returning
   `:sync/no-connection` if not."
-  [field :- i/FieldInstance]
+  [field :- ::warehouse-schema.schema/field]
   (let [database (driver.u/lib-database (:db_id (field/table field)))]
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
-    (if (binding [driver.settings/*allow-testing-h2-connections* true
-                  driver.settings/*allow-testing-sqlite-connections* true]
-          (driver.u/can-connect-with-details? (:engine database) (:details database)))
-      (sync-util/with-error-handling (format "Error refingerprinting field %s"
-                                             (sync-util/name-for-logging field))
-        (database-routing/with-anonymous-router-access
-          (sync.fingerprint/refingerprint-field! field)))
-      :sync/no-connection)))
+    (driver.u/with-database-log-context database
+      (if (and (not (driver.u/stub? database))
+               (binding [driver.settings/*allow-testing-h2-connections* true
+                         driver.settings/*allow-testing-sqlite-connections* true]
+                 (driver.u/can-connect-with-details? (:engine database) (:details database))))
+        (sync-util/with-error-handling (format "Error refingerprinting field %s"
+                                               (sync-util/name-for-logging field))
+          (database-routing/with-anonymous-router-access
+            (sync.fingerprint/refingerprint-field! field)))
+        :sync/no-connection))))

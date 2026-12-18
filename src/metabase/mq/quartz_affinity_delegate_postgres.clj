@@ -1,17 +1,25 @@
 (ns metabase.mq.quartz-affinity-delegate-postgres
-  "Affinity `DriverDelegate` for Postgres: a `PostgreSQLDelegate` subclass (Metabase uses
-  `PostgreSQLDelegate` on Postgres for BLOB handling) that overrides only `selectTriggerToAcquire`,
-  re-issuing the acquire query with this node's queue capability spliced into its `WHERE` clause.
+  "Affinity `DriverDelegate` for Postgres: a `PostgreSQLDelegate` subclass (Metabase uses `PostgreSQLDelegate` on
+  Postgres for BLOB handling) that overrides two methods.
+  Its `selectTriggerToAcquire` re-issues the acquire query with this node's queue capability spliced into its
+  `WHERE` clause, and its `getObjectFromBlob` reads job data through the allow-list; see
+  [[metabase.mq.quartz-affinity]] for why.
 
-  Identical to `metabase.mq.quartz-affinity-delegate-std` except for the base class — keep the two in
-  sync. See [[metabase.mq.quartz-affinity]]."
+  Keep in sync with [[metabase.mq.quartz-affinity-delegate-std]].
+  The two differ in their base class and in the BLOB reader each calls, which matches how its base class reads."
   (:gen-class :extends org.quartz.impl.jdbcjobstore.PostgreSQLDelegate
               :name metabase.mq.QueueAffinityPostgresDelegate
               :exposes-methods {rtp superRtp})
   (:require
-   [metabase.mq.quartz-affinity :as quartz-affinity]))
+   [metabase.mq.quartz-affinity :as quartz-affinity]
+   [metabase.task.secure-delegate.core :as secure-delegate]))
 
 (set! *warn-on-reflection* true)
+
+(defn -getObjectFromBlob
+  "gen-class override: read job data with [[metabase.task.secure-delegate.core/object-from-blob-postgres]]."
+  [_this rs col-name]
+  (secure-delegate/object-from-blob-postgres rs col-name))
 
 ;; `-selectTriggerToAcquire` makes one call that can only be reflective; see the comment inside it.
 (set! *warn-on-reflection* false)

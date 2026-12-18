@@ -5,26 +5,44 @@
   into file names. [[resource-paths]] names the files stored next to an entity's file."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
-   [metabase.serialization.spec :as serialization.spec]
-   [metabase.util.match :as match]))
+   [metabase.serialization.spec :as serialization.spec]))
 
 (set! *warn-on-reflection* true)
 
 (defn storable
   "`entity` as its file stores it, without the `:serdes/meta` of the entities nested in it."
   [entity]
-  (let [model (-> entity :serdes/meta last :model)]
-    (-> (match/replace-all entity {:serdes/meta _} (dissoc &match :serdes/meta))
-        (assoc :serdes/meta [{:model model}]))))
+  (letfn [(without-meta [model entity]
+            (reduce-kv (fn [entity k child-model]
+                         (m/update-existing entity k (partial mapv (partial without-meta child-model))))
+                       (dissoc entity :serdes/meta)
+                       (serialization.spec/children model)))]
+    (let [model-name (-> entity :serdes/meta last :model)]
+      (assoc (without-meta (keyword "model" model-name) entity) :serdes/meta [{:model model-name}]))))
 
 (defn resource-paths
   "Paths of the `:serdes/resources` stored next to an entity's YAML file, relative to its directory, by the
   `:resource-paths` of the spec of its model, none by default."
   [entity]
-  (when-let [f (some->> entity :serdes/meta last :model (keyword "model") serialization.spec/spec :resource-paths)]
-    (f entity)))
+  (when-let [model (some->> entity :serdes/meta last :model (keyword "model"))]
+    (serialization.spec/resource-paths model entity)))
+
+(defn resource-path-segments
+  "The directories and file name of the resource `path`, relative to its entity's directory, without `.` segments."
+  [path]
+  (into [] (remove #{"."}) (str/split path #"/" -1)))
+
+(defn resource-path?
+  "Whether the resource `path` is relative to its entity's directory and stays inside it."
+  [path]
+  (and (string? path)
+       (not (str/starts-with? path "/"))
+       (not (str/includes? path "\\"))
+       (let [segments (resource-path-segments path)]
+         (and (seq segments) (not-any? #{"" ".."} segments)))))
 
 (defn collection-namespace-folder
   "The folder under `collections/` that holds the collections of `collection-namespace`, `main` for the default one.
@@ -57,9 +75,8 @@
   slug safe to use as a file name as is; `:suffix` is appended to the file name after the label is slugified and
   truncated. The `:storage-paths` of the spec of `model` gives them, [[storage-default-collection-path]] by default."
   [model entities ctx]
-  (if-let [f (:storage-paths (serialization.spec/spec model))]
-    (f entities ctx)
-    (mapv #(storage-default-collection-path % ctx) entities)))
+  (serialization.spec/storage-paths model entities ctx
+                                    (fn [entities ctx] (mapv #(storage-default-collection-path % ctx) entities))))
 
 (defn- by-entity-ids
   "The `columns` of the `model` rows of the app DB with the entity ids `eids`."

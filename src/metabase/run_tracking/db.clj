@@ -1,4 +1,4 @@
-(ns metabase.run-tracking.db
+(ns ^{:instrument/args true} metabase.run-tracking.db
   "Application database queries for the run tracking module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
@@ -54,12 +54,12 @@
    :set    {heartbeat-column [:now]}
    :where  [:and (active-clause active) [:in :id ids]]})
 
-(mu/defn active-ids
-  "The ids among `ids` of the `model` rows matching `active`."
+(mu/defn inactive-ids
+  "The ids among `ids` of the `model` rows that no longer match `active`."
   [model  :- :keyword
    active :- ActivePredicate
    ids    :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched-set #(t2/select-fn-set :id model {:where [:and [:in :id %] (active-clause active)]}) ids))
+  (mdb/select-batched-set #(t2/select-fn-set :id model {:where [:and [:in :id %] [:not (active-clause active)]]}) ids))
 
 (mu/defn lock-active-stale-rows
   "The `model` rows matching `active` and any one of `stale`, locked for update."

@@ -34,30 +34,41 @@
 (def error-code-internal
   "JSON-RPC -32603: unexpected server-side failure." -32603)
 
+(defn- text-content
+  ([text]
+   (text-content {:content [{:type "text"}]} text))
+  ([content text]
+   ;; Retain the message so client formatting does not parse the rendered JSON.
+   (-> content
+       (assoc-in [:content 0 :text] (message/render text))
+       (vary-meta assoc ::message text))))
+
+(defn render-content
+  "Render a helper-built result's text with [[message/render]] `options`, preserving all other response fields.
+  Results built without [[success-content]] or [[error-content]] pass through unchanged."
+  [result options]
+  (if-let [text (::message (meta result))]
+    (assoc-in result [:content 0 :text] (message/render text options))
+    result))
+
 (defn error-content
-  "MCP error content whose text is `message`, [[message/render]]ed. The JSON-RPC `code` (default: internal error) is
-   carried under the namespaced `::error-code` key for usage logging and stripped from the response before it reaches
-   the client (see the registry's call-tool)."
+  "Return MCP error content with rendered `message` and an internal `::error-code` for usage logging.
+   The default code is [[error-code-internal]].
+   The registry removes the code before sending the response."
   ([message] (error-content message error-code-internal))
-  ([message code] {:content [{:type "text" :text (message/render message)}] :isError true ::error-code code}))
+  ([message code] (assoc (text-content message) :isError true ::error-code code)))
 
 (defn success-content
-  "Assemble the two MCP response channels deliberately. When `structuredContent` is present,
-   clients may hand the model that channel alone — the MCP spec defines the text block as the
-   backwards-compat serialization of `structuredContent`, so structured is the primary channel
-   whenever both exist, and a structured payload that is a subset of the text silently hides
-   the rest from the model. Tools therefore default to text-only (omit `structured`), with
-   `text` self-sufficient: everything the model needs to reason or make its next call. Pass
-   `structured` only when a concrete programmatic consumer reads it (e.g. an MCP Apps iframe),
-   and make it a faithful mirror of the text — never a subset, never the sole home of anything
-   the model needs. Keep untrusted instance content (names, descriptions, rows) out of `structured`: it reaches
-   the model with no data boundary and, once decoded, with invisible characters raw. A message or string `text`
-   is [[message/render]]ed; anything else renders as [[message/data]]."
+  "Return MCP content with self-contained `text` and optional `structured` data.
+   Render messages and strings with [[message/render]]; encode other values inside a [[message/data]] boundary.
+   Include `structured` only for a concrete programmatic consumer, such as an MCP Apps iframe.
+   It must faithfully mirror the text because clients may pass only that channel to the model.
+   Keep untrusted instance content in the text channel, where data boundaries and escaping protect it."
   ([text] (success-content text nil))
   ([text structured]
-   (cond-> {:content [{:type "text" :text (message/render (if (or (message/message? text) (string? text))
-                                                            text
-                                                            (message/data text)))}]}
+   (cond-> (text-content (if (or (message/message? text) (string? text))
+                           text
+                           (message/data text)))
      (some? structured) (assoc :structuredContent structured))))
 
 (def mcp-apps-meta-key
@@ -153,6 +164,13 @@
   "A message of `items`, one per line, each cleaned unless it is raw or a message."
   [items :- [:sequential ::message/value]]
   (joined-message #(message/msg ["%s" "%s"] %1 %2) items))
+
+(defn append-lines
+  "Append message `lines` to a result built by [[success-content]], preserving its other fields."
+  [content lines]
+  (if (seq lines)
+    (text-content content (lines-message (cons (::message (meta content)) lines)))
+    content))
 
 (defn- semicolon-list-message
   [items]

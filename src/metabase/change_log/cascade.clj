@@ -45,11 +45,11 @@
   of a tracked child, from `table->pk`."
   [fks table->pk]
   (loop [kept #{}]
-    (let [parents (into #{} (map :parent) kept)
-          more    (into #{}
-                        (filter #(or (table->pk (:child %))
-                                     (and (= :cascade (:rule %)) (parents (:child %)))))
-                        fks)]
+    (let [kept-parents (into #{} (map :parent) kept)
+          more         (into #{}
+                             (filter #(or (table->pk (:child %))
+                                          (and (= :cascade (:rule %)) (kept-parents (:child %)))))
+                             fks)]
       (if (= kept more)
         (group-by :parent (map #(assoc % :child-pk (table->pk (:child %))) kept))
         (recur more)))))

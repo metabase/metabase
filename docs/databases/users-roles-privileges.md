@@ -32,6 +32,8 @@ In order to view and query your tables in Metabase, you'll have to give Metabase
 
 Grant `SELECT` only on the tables that people need for analysis, not on your entire database. Metabase syncs the tables that its database user can query, so each extra table makes syncs and scans take longer, and adds clutter to the tables that people browse and search in Metabase.
 
+If you're using MariaDB, Metabase's user also needs `SHOW VIEW` to sync foreign keys. See [MariaDB privileges to sync foreign keys](./connections/mariadb.md#privileges-to-sync-foreign-keys).
+
 To organize these privileges (and make maintenance easier down the line):
 
 - Create a database role called `analytics`.

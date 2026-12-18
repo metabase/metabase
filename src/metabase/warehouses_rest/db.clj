@@ -1,4 +1,4 @@
-(ns metabase.warehouses-rest.db
+(ns ^{:instrument/args true} metabase.warehouses-rest.db
   "Application database queries for the warehouses REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -19,18 +19,20 @@
   (mdb/select-batched #(t2/select :model/Table
                                   :active          true
                                   :db_id           [:in %]
-                                  :visibility_type nil
+                                  :data_layer [:not= :hidden]
                                   {:order-by [[[:lower :schema] :asc]
                                               [[:lower :display_name] :asc]]})
                       database-ids))
 
 (mu/defn active-visible-schemas-for-databases
-  "The Database id and schema of each active, visible Table of the Databases with `database-ids`."
+  "The distinct Database id and schema pairs of the active, visible Tables of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (mdb/select-batched #(t2/select [:model/Table :db_id :schema]
-                                  :db_id           [:in %]
-                                  :active          true
-                                  :visibility_type nil)
+  (mdb/select-batched #(t2/query {:select-distinct [:db_id :schema]
+                                  :from            [(t2/table-name :model/Table)]
+                                  :where           [:and
+                                                    [:in :db_id %]
+                                                    [:= :active true]
+                                                    [:not= :data_layer "hidden"]]})
                       database-ids))
 
 (mu/defn databases-where
@@ -91,7 +93,7 @@
              {:where    [:and [:= :db_id database-id]
                          [:= :active true]
                          [:like [:lower :name] like-pattern]
-                         [:= :visibility_type nil]]
+                         [:not= :data_layer "hidden"]]
               :order-by [[[:lower :name] :asc]]
               :limit    limit}))
 
@@ -197,6 +199,12 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
 
+(mu/defn databases-named
+  "The Databases named `db-name`, as the app DB's collation compares names, that are not routing destinations, oldest
+  first."
+  [db-name :- :string]
+  (t2/select :model/Database :name db-name :router_database_id nil {:order-by [[:id :asc]]}))
+
 (mu/defn destination-database-ids :- [:sequential ::lib.schema.id/database]
   "The ids of the routing destination Databases of the Database with `router-database-id`."
   [router-database-id :- ::lib.schema.id/database]
@@ -208,13 +216,12 @@
   (t2/select :model/Table :db_id database-id :active true))
 
 (mu/defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. When
-  `include-hidden?` is false, restricted to Tables with no `visibility_type` (a non-nil value means the Table is
-  hidden -- see [[metabase.warehouse-schema.models.table/visibility-types]])."
+  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
+  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
   [database-id     :- ::lib.schema.id/database
    include-hidden? :- :boolean]
   (let [clauses (cond-> []
-                  (not include-hidden?) (conj [:= :visibility_type nil]))]
+                  (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
     (t2/select-fn-set :schema :model/Table :db_id database-id :active true
                       (merge {:order-by [[[:lower :schema] :asc]]}
                              (when clauses
@@ -238,7 +245,7 @@
              :db_id database-id
              :schema schema
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:order-by [[:display_name :asc]]}))
 
 (defn- card-usage-count-subquery

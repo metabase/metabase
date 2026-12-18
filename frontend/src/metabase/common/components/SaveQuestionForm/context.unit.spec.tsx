@@ -90,7 +90,7 @@ const setup = ({
   });
 
   setupEnterpriseOnlyPlugin("audit_app");
-  setupEnterpriseOnlyPlugin("collections");
+  setupEnterpriseOnlyPlugin("official_collections");
 
   renderWithProviders(
     <SaveQuestionProvider

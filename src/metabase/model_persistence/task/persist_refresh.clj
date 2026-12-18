@@ -240,16 +240,18 @@
     (prune-all-deletable! dispatching-refresher)))
 
 (task/defjob PersistenceRefresh
-  "Refresh persisted tables job"
-  {:saved-class "metabase.model_persistence.task.persist_refresh.PersistenceRefresh"
-   :concurrent? false}
+  "Refresh persisted tables job, in the default remote sync worktree, the only one that persists models."
+  {:saved-class    "metabase.model_persistence.task.persist_refresh.PersistenceRefresh"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (refresh-job-fn! job-context))
 
 (task/defjob PersistencePrune
-  "Remove deletable persisted tables"
-  {:saved-class "metabase.model_persistence.task.persist_refresh.PersistencePrune"
-   :concurrent? false}
+  "Remove deletable persisted tables, in the default remote sync worktree, the only one that persists models."
+  {:saved-class    "metabase.model_persistence.task.persist_refresh.PersistencePrune"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (prune-job-fn! job-context))
 

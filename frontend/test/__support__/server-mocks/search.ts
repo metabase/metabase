@@ -1,5 +1,6 @@
 import fetchMock from "fetch-mock";
 import { match } from "ts-pattern";
+import _ from "underscore";
 
 import type { EmbeddingDataPicker } from "metabase/redux/store/embedding-data-picker";
 import type { CollectionItem, SearchResult } from "metabase-types/api";
@@ -10,8 +11,10 @@ export function setupSearchEndpoints(
   {
     nativeQueryContents,
     filterByScope = false,
+    curatedIds,
   }: {
     nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
+    curatedIds?: ReadonlySet<SearchResult["id"]>;
     /**
      * Filter on the `collection` and `include_dashboard_questions` params:
      * a scoped search returns the scoped collection and the items in it or in
@@ -58,18 +61,32 @@ export function setupSearchEndpoints(
         );
       }
 
+      if (curatedIds && url.searchParams.get("curated") === "true") {
+        matchedItems = matchedItems.filter(({ id }) => curatedIds.has(id));
+      }
+
       const availableModels = [
         ...new Set(matchedItems.map(({ model }) => model)),
       ];
 
-      matchedItems = matchedItems.filter(
-        ({ model }) => !models.length || models.includes(model),
-      );
+      const isTypeFilter = url.searchParams.get("context") === "type-filter";
+      if (!isTypeFilter) {
+        matchedItems = matchedItems.filter(
+          ({ model }) => !models.length || models.includes(model),
+        );
+      }
+      const includeModelCounts =
+        isTypeFilter || url.searchParams.get("include_model_counts") === "true";
+      const modelCounts = _.countBy(matchedItems, "model");
       return {
-        data: matchedItems.slice(offset, offset + limit),
+        data: isTypeFilter ? [] : matchedItems.slice(offset, offset + limit),
         total: matchedItems.length,
         models,
-        available_models: availableModels,
+        ...((isTypeFilter ||
+          url.searchParams.get("calculate_available_models") === "true") && {
+          available_models: availableModels,
+        }),
+        ...(includeModelCounts && { model_counts: modelCounts }),
         limit,
         offset,
         table_db_id,
@@ -96,9 +113,11 @@ function isInCollection(
       : "";
   return (
     String(collection.id) === collectionId ||
-    (collection.effective_ancestors ?? []).some(
-      (ancestor) => String(ancestor.id) === collectionId,
-    ) ||
+    ("effective_ancestors" in collection &&
+      Array.isArray(collection.effective_ancestors) &&
+      collection.effective_ancestors.some(
+        (ancestor) => String(ancestor.id) === collectionId,
+      )) ||
     location.split("/").includes(collectionId)
   );
 }
