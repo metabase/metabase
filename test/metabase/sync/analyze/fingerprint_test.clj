@@ -826,13 +826,14 @@
   (mt/test-driver :h2
     (doseq [[description throwable] [["an Error" (AssertionError. "a bug in the driver")]
                                      ["an interrupt" (InterruptedException. "interrupted")]]]
-      (testing (str description " in the catalog call leaves the table's Fields for the next pass to fingerprint")
+      (testing (str description " in the catalog call stops the pass and leaves the table's Fields for the next pass to
+                    fingerprint")
         (mt/with-temp-copy-of-db
           (t2/update! :model/Database :id (mt/id) {:engine ::catalog})
           (t2/update! :model/Field {:table_id (mt/id :venues)}
                       {:fingerprint nil :fingerprint_version 0 :last_analyzed nil})
           (reset! catalog-answer (fn [_fields] (throw throwable)))
-          (fingerprint-pass!)
+          (is (thrown? Throwable (fingerprint-pass!)))
           (reset! catalog-answer (answer-for #{"NAME"} name-answer))
           (fingerprint-pass!)
           (is (= 9999 (get-in (t2/select-one-fn :fingerprint :model/Field :id (mt/id :venues :name))
