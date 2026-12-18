@@ -77,7 +77,20 @@ jobs:
     uses: ./.github/workflows/uberjar.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      # `uberjar-smoke-test` below runs the check, so the jobs that need the JAR don't wait for it.
+      smoke-test: false
     secrets: inherit
+
+  uberjar-smoke-test:
+    needs: uberjar
+    # `actions: write` lets the smoke test delete an uploaded JAR that turns out not to start.
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/uberjar-smoke-test.yml
+    with:
+      editions: ${{ needs.uberjar.outputs.build_editions }}
+      java-version: ${{ needs.uberjar.outputs.java_version }}
 
   containerize:
     needs: [uberjar, runners]
