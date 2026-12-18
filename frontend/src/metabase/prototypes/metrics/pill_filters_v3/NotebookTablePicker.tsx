@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 
 import { useIsCreateBesideChart } from "metabase/common/metrics/definition-prototype";
 import { getPrimarySourceMetadata } from "metabase/querying/common/utils";
@@ -14,6 +14,12 @@ import { STRUCTURED_QUERY_TEMPLATE } from "metabase-lib/v1/queries/templates";
 import type { DatabaseId, TableId } from "metabase-types/api";
 
 import S from "./NotebookTablePicker.module.css";
+
+/**
+ * V8 beside chart: on while the panel's column is still widening. The table
+ * list waits for it, since it opens where the field was and doesn't follow it.
+ */
+export const PanelResizingContext = createContext(false);
 
 const STAGE_INDEX = -1;
 const COLOR = "background_surface-brand-strong";
@@ -32,6 +38,7 @@ export function NotebookTablePicker({
   onTablePicked: (tableId: TableId) => void;
 }) {
   const isBesideChart = useIsCreateBesideChart();
+  const isResizing = useContext(PanelResizingContext);
   const table = query
     ? (getPrimarySourceMetadata(query) ?? undefined)
     : undefined;
@@ -54,6 +61,8 @@ export function NotebookTablePicker({
       >
         {isOpened || !query || !table ? (
           <NotebookDataPicker
+            // Mounted again once the column stops, so the field takes focus and the list opens then.
+            key={isResizing ? "resizing" : "ready"}
             title="Pick a table"
             searchPlaceholder="Select a table where the measure will be saved"
             query={query ?? emptyQuery}
@@ -62,7 +71,7 @@ export function NotebookTablePicker({
             canChangeDatabase={false}
             hasMetrics={false}
             isDisabled={false}
-            isOpened={isOpened}
+            isOpened={isOpened && !isResizing}
             setIsOpened={setIsOpened}
             onChange={(picked, pickedProvider) => {
               const tableId = Lib.primarySourceTableId(

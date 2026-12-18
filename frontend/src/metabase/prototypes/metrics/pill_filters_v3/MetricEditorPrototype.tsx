@@ -1,4 +1,5 @@
 /* eslint-disable boundaries/element-types -- throwaway prototype: embeds the real Metric Explorer's parts. */
+import { useReducedMotion } from "@mantine/hooks";
 import cx from "classnames";
 import {
   type CSSProperties,
@@ -199,6 +200,7 @@ import {
   isSteppedLayout,
   isTitledLayout,
 } from "./NewMetricSteps";
+import { PanelResizingContext } from "./NotebookTablePicker";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
 import { OpenEntityContext } from "./openEntity";
@@ -907,6 +909,9 @@ type RenderEditorHeader = (
   tabs?: ReactNode,
 ) => ReactNode;
 
+/** A little longer than the column's 200ms transition. */
+const RESIZE_FALLBACK_MS = 400;
+
 /** Lower than elsewhere, so the dimensions under it are seen without scrolling. */
 const CHART_HEIGHT_OVER_DIMENSIONS = 520;
 
@@ -1393,6 +1398,20 @@ function BesideChartColumn({
   const kind = props.sidePanel.panel?.kind;
   const isCreating =
     isCreateBesideChart && (kind === "measure" || kind === "segment");
+  // Whether the column has finished widening (true) or narrowing (false).
+  const [settledIsCreating, setSettledIsCreating] = useState(isCreating);
+  const isResizing = !useReducedMotion() && isCreating !== settledIsCreating;
+  useEffect(() => {
+    if (!isResizing) {
+      return;
+    }
+    // In case the transition never ends, like in a hidden tab.
+    const timeout = setTimeout(
+      () => setSettledIsCreating(isCreating),
+      RESIZE_FALLBACK_MS,
+    );
+    return () => clearTimeout(timeout);
+  }, [isResizing, isCreating]);
   if (!isCreating && !about) {
     return null;
   }
@@ -1402,10 +1421,20 @@ function BesideChartColumn({
       className={cx(CreateS.besideChartColumn, {
         [CreateS.wide]: isCreating,
       })}
+      onTransitionEnd={(event) => {
+        if (
+          event.target === event.currentTarget &&
+          event.propertyName === "flex-basis"
+        ) {
+          setSettledIsCreating(isCreating);
+        }
+      }}
     >
       {isCreating ? (
         <Box key="create" className={CreateS.fadeIn} h={height}>
-          <CreatePanelContent {...props} />
+          <PanelResizingContext.Provider value={isResizing}>
+            <CreatePanelContent {...props} />
+          </PanelResizingContext.Provider>
         </Box>
       ) : (
         <Stack
