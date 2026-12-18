@@ -67,8 +67,9 @@
           (when (seq terms)
             (t2/insert! :model/Glossary (for [t terms] {:term t, :definition "A definition"})))
           (let [result                 (call {:term term})
-                [_boundary json after] (v2.tu/data-parts (text-of result))]
-            (is (not (:isError result)))
+                text                   (text-of result)
+                [_boundary json after] (v2.tu/data-parts text)]
+            (is (not (:isError result)) text)
             (is (= {:data [], :returned 0}
                    (some-> json json/decode+kw)))
             (testing "the line claims only that nothing matched exactly, and points at the listing"
