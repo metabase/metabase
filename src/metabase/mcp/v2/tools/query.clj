@@ -142,7 +142,7 @@
     (catch clojure.lang.ExceptionInfo e
       (let [{:keys [error query-error caller-facing?]} (ex-data e)]
         (if (and (= :query-failed error) caller-facing?)
-          (common/throw-teaching-error (query-failure-message query-error))
+          (common/throw-teaching-error (query-failure-message query-error) {::common/error-category :query-failed})
           (throw e))))))
 
 (defn- last-stage
@@ -601,7 +601,7 @@ Example with illustrative IDs: {\"lib/type\":\"mbql/query\",\"stages\":[{\"lib/t
                                    (qp (update query :info merge info) nil)))))]
     (when-not (= (:status result) :completed)
       (if (query-execution/caller-facing-failure? result)
-        (common/throw-teaching-error (query-failure-message (:error result)))
+        (common/throw-teaching-error (query-failure-message (:error result)) {::common/error-category :query-failed})
         (throw (ex-info (str "Query failed: " (:error result)) {}))))
     result))
 

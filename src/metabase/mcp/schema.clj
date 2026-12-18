@@ -85,6 +85,7 @@
    :status               [:or :keyword :string]
    :duration_ms          :int
    :error_code           :int
+   :error_category       :string
    :error_message        :string
    :client_name          :string
    :client_version       :string
@@ -99,15 +100,15 @@
   (mu/map-of
    mcp-tool-call-log-properties
    {:required [:id]
-    :optional [:created_at :user_id :tool_name :status :duration_ms :error_code :error_message :client_name
-               :client_version :tenant_id :ip_address :user_agent :sanitized_user_agent]}))
+    :optional [:created_at :user_id :tool_name :status :duration_ms :error_code :error_category :error_message
+               :client_name :client_version :tenant_id :ip_address :user_agent :sanitized_user_agent]}))
 
 (mr/def ::mcp-tool-call-log.update
   "What an update (or insert) of a McpToolCallLog accepts: every column of `:mcp_tool_call_log` except `id`, all optional."
   (mu/map-of
    mcp-tool-call-log-properties
-   {:optional [:created_at :user_id :tool_name :status :duration_ms :error_code :error_message :client_name
-               :client_version :tenant_id :ip_address :user_agent :sanitized_user_agent]}))
+   {:optional [:created_at :user_id :tool_name :status :duration_ms :error_code :error_category :error_message
+               :client_name :client_version :tenant_id :ip_address :user_agent :sanitized_user_agent]}))
 
 (mr/def ::mcp-feedback.create
   "What recording MCP Apps visualization feedback takes: its author, rating and text, and the prompt and query it is
@@ -138,8 +139,8 @@
   (mu/map-of
    mcp-tool-call-log-properties
    {:required [:tool_name]
-    :optional [:user_id :status :duration_ms :error_code :error_message :client_name :client_version :tenant_id
-               :ip_address :user_agent :sanitized_user_agent]}))
+    :optional [:user_id :status :duration_ms :error_code :error_category :error_message :client_name :client_version
+               :tenant_id :ip_address :user_agent :sanitized_user_agent]}))
 
 (mr/def ::mcp-group-permission.create
   "What setting the MCP policy of a group takes: the group, whether its members may connect, and its tool access."
