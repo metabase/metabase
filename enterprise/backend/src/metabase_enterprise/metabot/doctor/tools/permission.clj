@@ -73,12 +73,12 @@
 
 (defn- find-subject
   "The person, API key or group that `text` names: `{:found row}`, or `{:candidates rows}` when more than one matches.
-  `by-id` and `named` read one by id and up to a limit by name. A text of only digits can be an id and a name, as a
+  `by-id` and `by-name` read one by id and up to a limit by name. A text of only digits can be an id and a name, as a
   group can be named \"42\", so it is looked up as both."
-  [kind text by-id named]
+  [kind text by-id by-name]
   (let [text (str/trim text)
         rows (->> (concat (some-> (positive-id text) by-id vector)
-                          (named text (inc doctor.common/max-candidates)))
+                          (by-name text (inc doctor.common/max-candidates)))
                   (m/distinct-by :id))]
     (case (count rows)
       0 (subject-not-found! {:kind kind})
