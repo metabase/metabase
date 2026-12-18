@@ -1526,18 +1526,13 @@
 
 (defn- chart-instructions
   "What to tell the model to do with the chart it just got."
-  [chart-id query-id]
-  (let [link (te/link "Chart" "metabase://chart/" chart-id)]
-    (te/lines
-     "Your query and chart have been created successfully."
-     ""
-     "Next steps to present the chart to the user:"
-     (str "- Always provide a direct link using: `" link "` where Chart is a meaningful link text")
-     "- If creating multiple charts, present all chart links"
-     instructions/not-saved-instruction
-     (when (shared/tool-offered? "run_query")
-       (str "- To state any of its values, call `run_query` with `query_id` `" query-id
-            "` first. Call it without telling the user you are doing so.")))))
+  [query-id]
+  ;; The chart ID is in the result, and the system prompt says how to link a chart.
+  (te/lines
+   instructions/not-saved-instruction
+   (when (shared/tool-offered? "run_query")
+     (str "- To state any of its values, call `run_query` with `query_id` `" query-id
+          "` first. Call it without telling the user you are doing so."))))
 
 (defn- hidden-chart-instructions
   "What to tell the model about a query it asked not to show the user. Its chart is still made, so the model can add
@@ -1579,7 +1574,7 @@
                                    :result-type :query
                                    :chart-id    (:chart-id chart)
                                    :chart-type  (:chart-type chart))}
-        (let [instruction-text (chart-instructions (:chart-id chart) (:query-id structured))]
+        (let [instruction-text (chart-instructions (:query-id structured))]
           {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
                                            instruction-text)
            :structured-output (assoc structured
