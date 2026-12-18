@@ -40,3 +40,8 @@ Causes to check, most common first:
 - The table is hidden in the table metadata.
 - The sync is failing. `database_status` lists the failed sync steps with their errors.
 - Self-hosted with a community database driver: the driver may be out of date.
+
+Docs pages for this problem:
+- https://www.metabase.com/docs/latest/troubleshooting-guide/sync-fingerprint-scan.html
+- https://www.metabase.com/docs/latest/databases/sync-scan.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/cant-see-tables.html

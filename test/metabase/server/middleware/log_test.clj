@@ -115,10 +115,10 @@
                              nil {:status 401, :body "Unauthenticated"})]
       (is (= ::not-called recorded)))))
 
-(deftest log-api-call-records-api-key-usage-on-embedding-and-agent-routes-test
+(deftest log-api-call-records-api-key-usage-on-embedding-and-metabot-routes-test
   (testing "an API-key-authenticated request still records usage when the route stamps a different
-           embedding/auth-method (agent-api, metabot, public, guest — #EMB-2154 feedback)"
-    (doseq [embedding-auth-method ["agent-api" "metabot" "public" "guest"]]
+           embedding/auth-method (metabot, public, guest — #EMB-2154 feedback)"
+    (doseq [embedding-auth-method ["metabot" "public" "guest"]]
       (let [{:keys [recorded]}
             (run-log-api-call! (assoc api-key-request :embedding/auth-method embedding-auth-method)
                                "/api/card/:id" {:status 200, :body "ok"})]

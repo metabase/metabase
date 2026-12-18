@@ -6,21 +6,19 @@ import type {
   EmbeddingParametersValues,
 } from "../types";
 
-import { getSignedToken } from "./auth/get-signed-token";
+import { getUnsignedPreviewToken } from "./auth/get-unsigned-preview-token";
 
-export async function getSignedPreviewUrlWithoutHash(
+export function getPreviewUrlWithoutHash(
   siteUrl: string,
   resourceType: EmbedResourceType,
   resourceId: EmbedResource["id"],
   params: EmbeddingParametersValues = {},
-  secretKey: string,
   previewEmbeddingParams: EmbeddingParametersValues,
 ) {
-  const token = await getSignedToken(
+  const token = getUnsignedPreviewToken(
     resourceType,
     resourceId,
     params,
-    secretKey,
     previewEmbeddingParams,
   );
   return `${siteUrl}/embed/${resourceType}/${token}`;

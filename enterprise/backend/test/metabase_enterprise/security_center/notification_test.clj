@@ -8,6 +8,7 @@
    [metabase.analytics.core :as analytics]
    [metabase.channel.core :as channel]
    [metabase.channel.settings :as channel.settings]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.notification.send :as notification.send]
@@ -192,6 +193,29 @@
             (mt/with-dynamic-fn-redefs [notification/notify-advisory! (fn [a] (swap! notified conj (:advisory_id a)))]
               (task.sync/send-repeat-notifications!)
               (is (empty? @notified)))))))))
+
+(deftest repeat-notification-reads-status-for-running-version-test
+  (with-clean-advisories
+    (fn []
+      (testing "a stored active or error status outside the running version's ranges sends nothing (GDGT-3584)"
+        (let [ranges [{:min "1.52.0" :fixed "1.58.42"} {:min "1.59.0" :fixed "1.64.8"} {:min "1.65.0" :fixed "1.65.6"}]
+              notified (atom [])]
+          (mt/with-temp [:model/SecurityAdvisory _ (advisory-fixture {:advisory_id       "SC-3584-ACTIVE"
+                                                                      :affected_versions ranges
+                                                                      :match_status      "active"})
+                         :model/SecurityAdvisory _ (advisory-fixture {:advisory_id       "SC-3584-ERROR"
+                                                                      :affected_versions ranges
+                                                                      :match_status      "error"})]
+            (mt/with-dynamic-fn-redefs [notification/notify-advisory!
+                                        (fn [a] (swap! notified conj [(:advisory_id a) (:match_status a)]))]
+              (with-redefs [config/mb-version-info {:tag "v1.65.8"}]
+                (task.sync/send-repeat-notifications!))
+              (is (empty? @notified))
+              (testing "in range, both are sent with their stored status"
+                (with-redefs [config/mb-version-info {:tag "v1.65.5"}]
+                  (task.sync/send-repeat-notifications!))
+                (is (= #{["SC-3584-ACTIVE" :active] ["SC-3584-ERROR" :error]}
+                       (set @notified)))))))))))
 
 (deftest repeat-notification-error-isolation-test
   (with-clean-advisories

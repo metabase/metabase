@@ -5,10 +5,13 @@
    [clojure.test :refer :all]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.transforms.test-dataset :as transforms-dataset]
    [metabase.transforms.test-util :as transforms.tu]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest test-run-test
   (mt/test-drivers #{:postgres}
@@ -81,7 +84,7 @@
           (mt/with-temp [:model/PermissionsGroupMembership _ {:group_id (:id lucky-group) :user_id (mt/user->id :lucky)}]
             (mt/with-db-perm-for-group! lucky-group (mt/id) :perms/transforms :yes
               (is (=? {:status 403} (test-run :user :rasta)))
-              (is (=? {:status 200} (test-run :user :lucky))))))))))
+              (is (=? {:status 200} (test-run :user :lucky :features #{:advanced-permissions :transforms :transforms-python}))))))))))
 
 (deftest test-run-input-limit-test
   (mt/test-drivers #{:postgres}

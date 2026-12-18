@@ -102,13 +102,13 @@
   (doseq [error-type (mc/children (mr/resolve-schema ::lib.schema.validate/validate-error-type))
           detail     [nil "DETAIL"]
           cause      [nil
-                      {:type :card, :id 1, :entity_id "entity-id", :name "Cause"}
+                      {:type :card, :id 1, :entity_id "cardcardcardcardcardc", :name "Cause"}
                       {:type :card, :id 1, :entity_id nil, :name nil}]]
     (testing (pr-str error-type detail cause)
       (is (string? (#'lint.api/message {:type error-type, :detail detail, :cause cause}))))))
 
 (def ^:private untested-transform
-  {:type :transform :id 1 :entity_id "untested-transform" :name "Untested" :kind "transform" :collection_id nil})
+  {:type :transform :id 1 :entity_id "untested-transform-id" :name "Untested" :kind "transform" :collection_id nil})
 
 (defn- status-and-summary
   "The status and summary of the report of `failed` and `untested` entities. The endpoint's cover the whole app DB,

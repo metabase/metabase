@@ -4,6 +4,7 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.driver.common :as driver.common]
@@ -501,11 +502,17 @@
      :name "table2",
      :schema "metabase_db_scan_test"}})
 
+(defn- without-estimates
+  "`tables`, as `describe-database` gives them, without their row count estimates."
+  [tables]
+  (into #{} (map #(dissoc % :estimated_row_count)) tables))
+
 (deftest ^:parallel clickhouse-describe-database-single
   (mt/test-driver :clickhouse
     (mt/dataset metabase_db_scan_test
       (is (= {:tables test-tables}
-             (driver/describe-database :clickhouse (lib.metadata/database (mt/metadata-provider))))))))
+             (update (driver/describe-database :clickhouse (lib.metadata/database (mt/metadata-provider)))
+                     :tables without-estimates))))))
 
 (deftest ^:parallel clickhouse-describe-database-all
   (mt/test-driver :clickhouse
@@ -518,7 +525,7 @@
                                               {:database-name "default"})
                                              {:db-filters-type "all"})}]
         (let [describe-result (driver/describe-database :clickhouse (driver.u/ensure-lib-database db))
-              tables          (into #{} (:tables describe-result))]
+              tables          (without-estimates (:tables describe-result))]
           ;; check the existence of at least some test tables here
           (doseq [table test-tables]
             (is (contains? tables table)))
@@ -539,8 +546,8 @@
                              :details (merge (mt/dbdef->connection-details :clickhouse :db nil)
                                              {:db-filters-type "inclusion"
                                               :db-filters-patterns "metabase_db_scan_test, information_schema"})}]
-        (let [{:keys [tables] :as _describe-result}
-              (driver/describe-database :clickhouse (driver.u/ensure-lib-database db))
+        (let [tables        (without-estimates
+                             (:tables (driver/describe-database :clickhouse (driver.u/ensure-lib-database db))))
               tables-table  {:name        "tables"
                              :description nil
                              :schema      "information_schema"}
@@ -653,6 +660,51 @@
             (metabase.test.data.clickhouse/exec-statements
              [(format "DROP DATABASE IF EXISTS `%s`" db-name)]
              details)))))))
+
+(deftest table-row-count-estimates-test
+  (mt/test-driver :clickhouse
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          venues   (t2/select-one :model/Table :id (mt/id :venues))
+          describe #(into [] (:tables (driver/describe-database :clickhouse database)))]
+      (testing "describe-database gives venues its row count, from system.tables"
+        (is (= 100 (:estimated_row_count (m/find-first (comp #{[(:schema venues) (:name venues)]} (juxt :schema :name))
+                                                       (describe))))))
+      (testing "when the estimates cannot be read, the tables come without the key"
+        (mt/with-dynamic-fn-redefs [clickhouse-introspection/query-row-count-estimates
+                                    (fn [& _] (throw (ex-info "no estimates" {})))]
+          (let [tables (describe)]
+            (is (seq tables))
+            (is (not-any? #(contains? % :estimated_row_count) tables))))))))
+
+(deftest row-count-estimates-of-named-databases-test
+  (mt/test-driver :clickhouse
+    (let [venues    (t2/select-one :model/Table :id (mt/id :venues))
+          estimates #(#'clickhouse-introspection/query-row-count-estimates :clickhouse (mt/id) %)]
+      (testing "Only the tables of the named databases get a count"
+        (let [result (estimates [(:schema venues)])]
+          (is (= 100 (get result [(:schema venues) (:name venues)])))
+          (is (= #{(:schema venues)} (into #{} (map first) (keys result))))))
+      (testing "More databases than fit in the maximum query size still get their counts"
+        (let [names (conj (mapv (partial format "no_such_database_%040d") (range 10000)) (:schema venues))]
+          (is (= 100 (get (estimates names) [(:schema venues) (:name venues)]))))))))
+
+(deftest row-count-estimates-in-all-databases-mode-test
+  (mt/test-driver :clickhouse
+    (let [venues (t2/select-one :model/Table :id (mt/id :venues))]
+      (t2.with-temp/with-temp
+        [:model/Database db {:engine  :clickhouse
+                             :details (merge (mt/dbdef->connection-details :clickhouse :db {:database-name "default"})
+                                             {:enable-multiple-db true :db-filters-type "all"})}]
+        (let [tables (:tables (driver/describe-database :clickhouse (driver.u/ensure-lib-database db)))
+              table  (m/find-first (comp #{[(:schema venues) (:name venues)]} (juxt :schema :name)) tables)]
+          (testing "premise: venues of the test database is listed in all-databases mode"
+            (is (some? table)))
+          (testing "In all-databases mode, a table gets its row count"
+            (is (= 100 (:estimated_row_count table)))))))))
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "ClickHouse declares row count estimates"
+    (is (true? (driver/database-supports? :clickhouse :metadata/table-row-count-estimates nil)))))
 
 (defn- describe-table-fields-by-table
   "The fields of each Table of the current test Database by [schema name], as [[driver/describe-table]] reads them
