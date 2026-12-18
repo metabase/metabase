@@ -213,7 +213,7 @@ jobs:
     # for historic reasons (I don't want to mess around with required jobs) the job name should be something like
     # "be-tests-mariadb-10-6-ee (0)"
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
-    # Shared by every app DB job below via `*app-db-test-steps`.
+    # Shared by be-tests-mariadb and be-tests-postgres below via `*app-db-test-steps`.
     steps: &app-db-test-steps
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Test ${{ matrix.version.name }}
@@ -235,17 +235,8 @@ jobs:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
         job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
 
-    services:
-      mysql:
-        image: ${{ matrix.version.image }}
-        # disposable CI database: a RAM-backed datadir makes the ~90k fsyncs of a full
-        # migration chain free (measured: setup-db! 59s -> 16s)
-        options: --tmpfs /var/lib/mysql:rw
-        ports:
-          - "3306:3306"
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: true
-          MYSQL_DATABASE: mb_test
+    # Started in a step rather than `services:` so we can pass disposable-DB engine flags and disable InnoDB redo
+    # logging (proven -8.4% across all MySQL 9 shards on Blacksmith 8vCPU in #89746).
     env:
       CI: 'true'
       # true only in the migrations shard, and only when an app_db_snapshot path changed
@@ -283,7 +274,53 @@ jobs:
     # for historic reasons (I don't want to mess around with required jobs) the job name should be something like
     # "be-tests-mariadb-10-6-ee (0)"
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
-    steps: *app-db-test-steps
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Start ${{ matrix.version.name }}
+        env:
+          MYSQL_IMAGE: ${{ matrix.version.image }}
+        run: |
+          set -euo pipefail
+          docker run -d --name mysql-ci \
+            --network=host \
+            --tmpfs /var/lib/mysql:rw \
+            -e MYSQL_ALLOW_EMPTY_PASSWORD=true \
+            -e MYSQL_DATABASE=mb_test \
+            "$MYSQL_IMAGE" \
+            --skip-log-bin \
+            --innodb-doublewrite=0 \
+            --innodb-flush-log-at-trx-commit=0 \
+            --sync-binlog=0 \
+            --performance-schema=OFF \
+            --innodb-stats-persistent=OFF \
+            --innodb-adaptive-hash-index=OFF \
+            --innodb-change-buffering=none \
+            --innodb-buffer-pool-size=128M \
+            --skip-name-resolve \
+            --loose-mysqlx=0
+          for _ in $(seq 1 60); do
+            if docker exec mysql-ci mysql -h 127.0.0.1 -u root -e "USE mb_test; SELECT 1;" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs mysql-ci
+          exit 1
+      - name: Test ${{ matrix.version.name }}
+        id: test-driver
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.job.build-static-viz }}
+          junit-name: ${{ matrix.version.junit-name }}
+          artifact-suffix: ${{ matrix.job.name }}
+          test-args: ${{ matrix.job.test-args }}
+      - name: Stop ${{ matrix.version.name }}
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "failure" ]; then
+            docker logs --tail 50 mysql-ci || true
+          fi
+          docker rm -f mysql-ci || true
 
   be-tests-postgres:
     needs: [app-db-matrix, runners]

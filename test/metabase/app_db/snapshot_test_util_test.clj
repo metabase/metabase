@@ -1,6 +1,7 @@
 (ns metabase.app-db.snapshot-test-util-test
   (:require
    [clojure.java.jdbc :as jdbc]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.snapshot-test-util :as snapshot]
@@ -176,3 +177,24 @@
     (mt/with-dynamic-fn-redefs [snapshot/snapshot-meta (constantly {:through-changeset-id "v67.2027-01-15T00:00:00"})]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"needs an :executed-at"
                             (snapshot/executed-at "v67"))))))
+
+(deftest ^:parallel coalesce-insert-statements-test
+  (testing "combines contiguous INSERTs with identical prefixes and preserves boundaries"
+    (is (= ["CREATE TABLE t (id INT);"
+            "INSERT INTO `t` VALUES (1,'a'),(2,'b');"
+            "INSERT INTO `u` VALUES (3);"
+            "INSERT INTO `t` VALUES (4,'c');"
+            "CREATE VIEW v AS SELECT 1;"]
+           (#'snapshot/coalesce-insert-statements
+            ["CREATE TABLE t (id INT);"
+             "INSERT INTO `t` VALUES (1,'a');"
+             "INSERT INTO `t` VALUES (2,'b');"
+             "INSERT INTO `u` VALUES (3);"
+             "INSERT INTO `t` VALUES (4,'c');"
+             "CREATE VIEW v AS SELECT 1;"]))))
+  (testing "splits batches at the 200-row cap"
+    (let [stmts (mapv #(format "INSERT INTO `t` VALUES (%d);" %) (range 205))
+          out   (#'snapshot/coalesce-insert-statements stmts)]
+      (is (= 2 (count out)))
+      (is (str/ends-with? (first out) "(199);"))
+      (is (str/starts-with? (second out) "INSERT INTO `t` VALUES (200),")))))

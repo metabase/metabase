@@ -31,11 +31,119 @@
    [metabase.util.log :as log]
    [toucan2.core :as t2])
   (:import
+   (java.lang AutoCloseable)
+   (java.lang.reflect InvocationHandler InvocationTargetException Method Proxy)
+   (java.sql Connection SQLException)
+   (java.util.concurrent ConcurrentLinkedDeque)
+   (java.util.concurrent.atomic AtomicBoolean)
+   (javax.sql DataSource)
    (liquibase LabelExpression)
    (liquibase.changelog ChangeSet)
    (liquibase.changelog.filter ChangeSetFilter ChangeSetFilterResult ShouldRunChangeSetFilter)))
 
 (set! *warn-on-reflection* true)
+
+(defn- reset-physical-connection!
+  "Reset session state on a pooled physical connection before reuse. Returns true when reusable."
+  [driver ^Connection phys]
+  (try
+    (when-not (.isClosed phys)
+      (when-not (.getAutoCommit phys)
+        (try (.rollback phys) (catch Throwable _))
+        (.setAutoCommit phys true))
+      (case driver
+        :mysql
+        (if (= "MariaDB" (.getDatabaseProductName (.getMetaData phys)))
+          (.reset ^org.mariadb.jdbc.MariaDbConnection phys)
+          (with-open [stmt (.createStatement phys)]
+            (.execute stmt "SELECT RELEASE_ALL_LOCKS()")))
+
+        :postgres
+        (with-open [stmt (.createStatement phys)]
+          (.execute stmt "DISCARD ALL"))
+
+        nil)
+      true)
+    (catch Throwable _
+      (try (.close phys) (catch Throwable _))
+      false)))
+
+(defn- wrap-pooled-connection!
+  ^Connection [driver ^Connection phys ^ConcurrentLinkedDeque idle ^AtomicBoolean pool-closed?]
+  (let [closed? (AtomicBoolean. false)]
+    (Proxy/newProxyInstance
+     (.getClassLoader Connection)
+     (into-array Class [Connection])
+     (reify InvocationHandler
+       (invoke [_ proxy method args]
+         (let [^Method m method
+               mname     (.getName m)]
+           (cond
+             (= mname "close")
+             (do
+               (when (.compareAndSet closed? false true)
+                 (if (or (.get pool-closed?)
+                         (not (reset-physical-connection! driver phys)))
+                   (try (.close phys) (catch Throwable _))
+                   (do
+                     (.offerFirst idle phys)
+                     (when (and (.get pool-closed?) (.remove idle phys))
+                       (try (.close phys) (catch Throwable _))))))
+               nil)
+
+             (= mname "isClosed")
+             (boolean (or (.get closed?) (.isClosed phys)))
+
+             (= mname "equals")
+             (identical? proxy (first args))
+
+             (= mname "hashCode")
+             (System/identityHashCode proxy)
+
+             (= mname "toString")
+             (str "PooledConnection(" driver ", closed=" (.get closed?) ")")
+
+             :else
+             (do
+               (when (.get closed?)
+                 (throw (SQLException. "Connection is closed")))
+               (try
+                 (.invoke m phys ^"[Ljava.lang.Object;" args)
+                 (catch InvocationTargetException e
+                   (throw (.getCause e))))))))))))
+
+(defn- temp-db-pooled-data-source!
+  "Lightweight per-test connection pool implementing DataSource and AutoCloseable so migration tests reuse TCP
+  connections instead of opening a fresh connection per Liquibase/Toucan operation."
+  ^AutoCloseable [driver jdbc-spec]
+  (let [spec         (cond-> jdbc-spec
+                       (= driver :mysql) (assoc :useResetConnection true))
+        ^DataSource raw-ds (mdb.test-util/->ClojureJDBCSpecDataSource spec)
+        idle         (ConcurrentLinkedDeque.)
+        pool-closed? (AtomicBoolean. false)]
+    (reify
+      DataSource
+      (getConnection [_]
+        (when (.get pool-closed?)
+          (throw (IllegalStateException. "Temp DB pool is closed")))
+        (let [^Connection phys (loop []
+                                 (if-let [^Connection c (.pollFirst idle)]
+                                   (if (try (not (.isClosed c)) (catch Throwable _ false))
+                                     c
+                                     (do (try (.close c) (catch Throwable _))
+                                         (recur)))
+                                   (.getConnection raw-ds)))]
+          (wrap-pooled-connection! driver phys idle pool-closed?)))
+      (getConnection [_ _user _password]
+        (throw (UnsupportedOperationException. "Use (.getConnection this) instead.")))
+
+      AutoCloseable
+      (close [_]
+        (.set pool-closed? true)
+        (loop []
+          (when-let [^Connection c (.pollFirst idle)]
+            (try (.close c) (catch Throwable _))
+            (recur)))))))
 
 (defmulti do-with-temp-empty-app-db*
   "Create a new completely empty app DB for `driver`, then call `(f jdbc-spec)` with a spec for that DB. Should clean up
@@ -59,8 +167,10 @@
     (try
       (tx/create-db! driver dbdef)
       (let [connection-details (tx/dbdef->connection-details driver :db dbdef)
-            jdbc-spec          (sql-jdbc.conn/connection-details->spec driver connection-details)]
-        (f (mdb.test-util/->ClojureJDBCSpecDataSource jdbc-spec)))
+            jdbc-spec          (cond-> (sql-jdbc.conn/connection-details->spec driver connection-details)
+                                 (= driver :mysql) (assoc :useCompression false))]
+        (with-open [ds (temp-db-pooled-data-source! driver jdbc-spec)]
+          (f ds)))
       (finally
         (log/debugf "Destroying empty %s app db..." driver)
         (tx/destroy-db! driver dbdef)))))
