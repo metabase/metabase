@@ -874,6 +874,9 @@ class Visualization extends PureComponent<
           titleMenuItems={titleMenuItems}
           width={width}
           getHref={getHref}
+          // The title shows while the card loads, but its question URL is
+          // built from what the card has loaded
+          isHrefPending={!!loading}
           onChangeCardAndRun={
             canSelectTitle ? this.handleOnChangeCardAndRun : null
           }

@@ -7,7 +7,8 @@ import { ArchiveModal } from "metabase/common/components/ArchiveModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { LoadingSkeleton } from "metabase/common/components/Skeletons";
 import { setArchivedDashboard } from "metabase/dashboard/actions";
-import { useDispatch } from "metabase/redux";
+import { getDashboardComplete } from "metabase/dashboard/selectors";
+import { useDispatch, useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
 import { Skeleton } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -22,7 +23,7 @@ type ArchiveDashboardModalProps = OwnProps & {
    * Until the dashboard loads, a skeleton stands in for the message and the
    * dashboard can't be moved to the trash yet.
    */
-  dashboard: Dashboard | undefined;
+  dashboard: DashboardToArchive | undefined;
   onArchive: () => Promise<unknown>;
 };
 
@@ -63,7 +64,9 @@ export const ArchiveDashboardModal = ({
   );
 };
 
-function getMessage(dashboard: Dashboard) {
+type DashboardToArchive = Pick<Dashboard, "id" | "dashcards">;
+
+function getMessage(dashboard: DashboardToArchive) {
   const hasDashboardQuestions = dashboard.dashcards
     .filter((dc) => dc.card) // card might be null for virtual cards
     .some((dc) => _.isNumber(dc.card.dashboard_id));
@@ -77,9 +80,13 @@ export const ArchiveDashboardModalConnectedInner = (props: OwnProps) => {
   const dispatch = useDispatch();
   const params = useParams();
   const id = Urls.extractCollectionId(params?.slug);
-  const { currentData: dashboard, error } = useGetDashboardQuery(
-    id != null ? { id } : skipToken,
+  // The modal opens over the dashboard, which has usually loaded already
+  const openDashboard = useSelector(getDashboardComplete);
+  const isOpenDashboard = id != null && openDashboard?.id === id;
+  const { currentData: fetchedDashboard, error } = useGetDashboardQuery(
+    id != null && !isOpenDashboard ? { id } : skipToken,
   );
+  const dashboard = isOpenDashboard ? openDashboard : fetchedDashboard;
 
   if (error) {
     return <LoadingAndErrorWrapper error={error} />;

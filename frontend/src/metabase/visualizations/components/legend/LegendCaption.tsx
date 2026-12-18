@@ -1,5 +1,5 @@
 import cx from "classnames";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { Markdown } from "metabase/common/components/Markdown";
@@ -31,6 +31,12 @@ interface LegendCaptionProps {
   title: string;
   description?: string;
   getHref?: () => string | undefined;
+  /**
+   * While true, the title keeps its placeholder href, since what `getHref`
+   * builds it from hasn't all loaded yet. It's built once this turns false if
+   * the title is hovered or focused by then.
+   */
+  isHrefPending?: boolean;
   icon?: IconProps | null;
   actionButtons?: React.ReactNode;
   hasInfoTooltip?: boolean;
@@ -44,6 +50,7 @@ export const LegendCaption = ({
   title,
   description,
   getHref,
+  isHrefPending = false,
   icon,
   actionButtons,
   hasInfoTooltip = true,
@@ -60,20 +67,42 @@ export const LegendCaption = ({
    * potentially affect the href).
    */
   const [href, setHref] = useState(getHref ? HREF_PLACEHOLDER : undefined);
+  const isHoveredRef = useRef(false);
+  const isFocusedRef = useRef(false);
 
   const tc = useTranslateContent();
 
-  const handleFocus = useCallback(() => {
-    if (getHref) {
+  const updateHref = useCallback(() => {
+    if (getHref && !isHrefPending) {
       setHref(getHref());
     }
-  }, [getHref]);
+  }, [getHref, isHrefPending]);
+
+  // A title entered while its href was pending doesn't get another
+  // mouseenter or focus event, so its href is built once it can be.
+  useEffect(() => {
+    if (isHoveredRef.current || isFocusedRef.current) {
+      updateHref();
+    }
+  }, [updateHref]);
+
+  const handleFocus = useCallback(() => {
+    isFocusedRef.current = true;
+    updateHref();
+  }, [updateHref]);
+
+  const handleBlur = useCallback(() => {
+    isFocusedRef.current = false;
+  }, []);
 
   const handleMouseEnter = useCallback(() => {
-    if (getHref) {
-      setHref(getHref());
-    }
-  }, [getHref]);
+    isHoveredRef.current = true;
+    updateHref();
+  }, [updateHref]);
+
+  const handleMouseLeave = useCallback(() => {
+    isHoveredRef.current = false;
+  }, []);
 
   const hasTitleMenuItems =
     titleMenuItems && React.Children.count(titleMenuItems) > 1;
@@ -92,7 +121,9 @@ export const LegendCaption = ({
       href={hasTitleMenuItems ? undefined : href}
       onClick={hasTitleMenuItems ? undefined : onSelectTitle}
       onFocus={handleFocus}
+      onBlur={handleBlur}
       onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
     >
       <Ellipsified
         data-testid="legend-caption-title"

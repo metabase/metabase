@@ -1,22 +1,35 @@
+import fetchMock from "fetch-mock";
+
 import {
   setupDashboardEndpoints,
   setupDashboardNotFoundEndpoint,
 } from "__support__/server-mocks";
+import { createMockDashboardState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
-import { createMockDashboard } from "metabase-types/api/mocks";
+import type { Dashboard } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockDashboard,
+  createMockDashboardCard,
+} from "metabase-types/api/mocks";
 
 import { ArchiveDashboardModalConnectedInner } from "./ArchiveDashboardModal";
 
 const TEST_DASHBOARD = createMockDashboard({ id: 1, name: "Sales overview" });
 
+type SetupOpts = {
+  slug?: string;
+  onClose?: () => void;
+  /** The dashboard already open under the modal, if any. */
+  openDashboard?: Dashboard;
+};
+
 const setup = ({
   slug = "1-sales-overview",
   onClose = jest.fn(),
-}: {
-  slug?: string;
-  onClose?: () => void;
-} = {}) => {
+  openDashboard,
+}: SetupOpts = {}) => {
   const modal = <ArchiveDashboardModalConnectedInner onClose={onClose} />;
   renderWithProviders(
     <>
@@ -26,6 +39,20 @@ const setup = ({
     {
       withRouter: true,
       initialRoute: slug ? `/dashboard/${slug}` : "/dashboard",
+      storeInitialState: openDashboard && {
+        dashboard: createMockDashboardState({
+          dashboardId: openDashboard.id,
+          dashboards: {
+            [openDashboard.id]: {
+              ...openDashboard,
+              dashcards: openDashboard.dashcards.map(({ id }) => id),
+            },
+          },
+          dashcards: Object.fromEntries(
+            openDashboard.dashcards.map((dashcard) => [dashcard.id, dashcard]),
+          ),
+        }),
+      },
     },
   );
 
@@ -33,6 +60,27 @@ const setup = ({
 };
 
 describe("ArchiveDashboardModalConnected", () => {
+  it("uses the dashboard open under it, so it can be used at once", () => {
+    const card = createMockCard({ dashboard_id: TEST_DASHBOARD.id });
+    setup({
+      openDashboard: {
+        ...TEST_DASHBOARD,
+        dashcards: [createMockDashboardCard({ card_id: card.id, card })],
+      },
+    });
+
+    const modal = screen.getByRole("dialog");
+    expect(
+      within(modal).getByText(
+        "This will trash the dashboard and the questions that are saved in it. Are you sure you want to do this?",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(modal).getByRole("button", { name: "Move to trash" }),
+    ).toBeEnabled();
+    expect(fetchMock.callHistory.called("path:/api/dashboard/1")).toBe(false);
+  });
+
   it("fetches the dashboard from the slug and renders the archive modal", async () => {
     setupDashboardEndpoints(TEST_DASHBOARD);
 

@@ -23,6 +23,8 @@ interface ChartCaptionProps {
   hasInfoTooltip?: boolean;
   width?: number;
   getHref?: () => string | undefined;
+  /** Whether the card is still loading, so its title can't link anywhere yet. */
+  isHrefPending?: boolean;
   titleMenuItems?: React.ReactNode;
   onChangeCardAndRun?: OnChangeCardAndRun | null;
   visualizerRawSeries?: RawSeries;
@@ -37,6 +39,7 @@ const ChartCaption = ({
   hasInfoTooltip,
   onChangeCardAndRun,
   getHref,
+  isHrefPending,
   width,
   titleMenuItems,
 }: ChartCaptionProps) => {
@@ -65,6 +68,7 @@ const ChartCaption = ({
       title={title}
       description={description}
       getHref={canSelectTitle ? getHref : undefined}
+      isHrefPending={isHrefPending}
       icon={icon}
       actionButtons={actionButtons}
       hasInfoTooltip={hasInfoTooltip}
