@@ -785,10 +785,15 @@
   [transform-id :- ::lib.schema.id/transform]
   (t2/select-one :model/Transform :id transform-id))
 
-(mu/defn transform-by-entity-id
-  "The Transform with `entity-id`, or nil."
-  [entity-id :- :string]
-  (t2/select-one :model/Transform :entity_id entity-id))
+(mu/defn transforms-by-entity-ids
+  "The Transforms with `entity-ids`."
+  [entity-ids :- [:sequential :string]]
+  (app-db/select-batched #(t2/select :model/Transform :entity_id [:in %]) entity-ids))
+
+(mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string]]]
+  "The id and name of each Database whose name is one of `db-names`."
+  [db-names :- [:sequential :string]]
+  (app-db/select-batched #(t2/select [:model/Database :id :name] :name [:in %]) db-names))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."

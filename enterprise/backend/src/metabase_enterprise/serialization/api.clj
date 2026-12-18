@@ -360,9 +360,7 @@
   (let [archive (try
                   (archive/do-with-unpacked file normalized-archive)
                   (catch Exception e
-                    (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
-                             (ex-info (ex-message e) {:status-code 422} e)
-                             e))))]
+                    (throw (archive/client-error e))))]
     (sr/streaming-response {:content-type "application/gzip"
                             :status       200
                             :headers      {"Content-Disposition" "attachment; filename=\"normalized.tar.gz\""}}

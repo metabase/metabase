@@ -60,6 +60,13 @@
     (log/infof "In total %s entries unpacked, source dir detected" cnt)
     path))
 
+(defn client-error
+  "`e` as a 422 when it is the read error or the schema error of an archive entity, else `e`."
+  [e]
+  (if (or (serialization/read-error? e) (serialization/schema-error? e))
+    (ex-info (ex-message e) {:status-code 422} e)
+    e))
+
 (defn do-with-unpacked
   "What `f` returns for the directory of serialization data in the uploaded archive `file`, which it unpacks to
   a temporary directory that it deletes afterwards with the upload."

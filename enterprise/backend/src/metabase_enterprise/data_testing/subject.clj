@@ -65,12 +65,11 @@
     [:definition ::lib.schema/query]]])
 
 (mr/def ::transform
-  "A transform a test can run: a saved Transform, or the definition of one that is not saved, which an ad hoc run reads
-  from a serialization archive."
+  "A transform a test can run: a saved Transform, or the definition of one that is not saved."
   [:or ::transforms.schema/transform ::transforms.schema/transform.definition])
 
 (mr/def ::subject
-  "An entity a test can run, of one of the [[::subject-type]]s."
+  "What a test can run, of one of the [[::subject-type]]s: a saved entity, or an unsaved transform definition."
   [:or ::transform ::card ::action ::segment ::measure])
 
 (mr/def ::subject-plan

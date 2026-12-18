@@ -2,28 +2,43 @@
   "Tests for `POST /api/ee/data-test-run/adhoc`: the transform tests of a serialization archive, run with nothing
   saved."
   (:require
+   [clojure.java.io :as io]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util.compress :as u.compress]
    [metabase.util.json :as json]
    [metabase.util.yaml :as yaml]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (set! *warn-on-reflection* true)
 
-;; The tests count app DB rows before their first request.
+;; Initialize the app DB here, so that the first request does not change the row counts the tests take before it.
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
-(defn- archive-bytes
-  "`entities`, a map from a path to an entity, as an archive of YAML files."
-  ^bytes [entities]
+(defn- tgz
+  "A `.tgz` of `files`, a map from a path in the archive to an entity, written as YAML, or to a string, written as
+  given."
+  ^bytes [files]
   (u.compress/tgz-bytes
-   (update-vals (update-keys entities #(str "export/" %))
-                #(.getBytes ^String (yaml/generate-string %) "UTF-8"))))
+   (update-vals files (fn [content]
+                        (.getBytes ^String (if (string? content) content (yaml/generate-string content)) "UTF-8")))))
+
+(defn- archive-bytes
+  "`entities`, a map from a path to an entity or to the text of its file, as an archive of the directory `export`."
+  ^bytes [entities]
+  (tgz (update-keys entities #(str "export/" %))))
 
 (defn- post-parts
   "The response of `user` sending `parts`, `[name value]` pairs, to the ad hoc run endpoint as a multipart request."
@@ -40,8 +55,20 @@
 
 (def ^:private transform-eid "adhocPeopleSummary001")
 
+(defn- run-below-endpoint!
+  "What [[data-testing.adhoc/run-archive!]] returns for the archive of `entities`, as the current user and without the
+  endpoint's superuser check."
+  [entities]
+  (let [file (java.io.File/createTempFile "adhoc-api-test" ".tgz")]
+    (io/copy (archive-bytes entities) file)
+    (ee.serialization/do-with-unpacked {:tempfile file}
+                                       #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
+                                                                         {:selection :all}))))
+
+;; The archive files in these tests name their database and tables, as an export writes them, which lib does not build.
 (defn- transform-entity
-  "A Transform as an export writes it, selecting the people with a name into `people_summary`, its database named."
+  "A Transform as an export writes it, selecting the people with a name into `people_summary`, its database given by
+  name."
   []
   (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
         db-name               (:name (mt/db))]
@@ -61,7 +88,8 @@
      :serdes/meta [{:model "Transform"}]}))
 
 (defn- people-input
-  "An input standing in for the people table with `rows`, or with the rows of the fixture `fixture-id`."
+  "An input standing in for the people table: with `rows-or-fixture-id` as its rows, or, when it is a string, with the
+  rows of the fixture of that entity id."
   [rows-or-fixture-id]
   (let [table (data-testing.test-util/table-ref :people)]
     (if (string? rows-or-fixture-id)
@@ -119,7 +147,7 @@
    :rows    [{"id" 1 "name" "Ann"}]})
 
 (defn- row-counts
-  "The number of rows of each model an ad hoc run must not write."
+  "The number of rows of each model to which an ad hoc run must not add a row or from which it must not remove one."
   []
   (into {}
         (map (fn [model] [model (t2/count model)]))
@@ -162,10 +190,10 @@
             [response selected passing events]
             (snowplow-test/with-fake-snowplow-collector
               [(post-archive :crowberto 200 archive)
-               (selecting ["adhocTestFails0000001" "adhocNoSuchTest000001"])
+               (selecting ["adhocTestFails0000001" "adhocNoSuchTest000001" "adhocTestFails0000001"])
                (selecting ["adhocTestPasses000001"])
                (snowplow-test/pop-event-data-and-user-id!)])]
-        (testing "each test of the archive runs against the archive's transform, in file order"
+        (testing "each test file of the archive has a result, in file order"
           (is (=? {:status  "failed"
                    :results [{:test_type "transform"
                               :entity_id "adhocTestPasses000001"
@@ -188,7 +216,7 @@
                               :status    "missing"}
                              card-test-result]}
                   response)))
-        (testing "with `tests`, only those tests run, against the whole archive's transforms and fixtures"
+        (testing "with `tests`, only those tests run, each once, against the whole archive's transforms and fixtures"
           (is (=? {:status  "failed"
                    :results [{:entity_id "adhocTestFails0000001"
                               :subject   {:entity_id transform-eid :from "archive"}
@@ -201,7 +229,7 @@
           (is (=? {:status  "passed"
                    :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
                   passing)))
-        (testing "saves nothing and sends no event"
+        (testing "adds or removes no row of the models it must not write, and sends no event"
           (is (= before (row-counts)))
           (is (empty? events)))))))
 
@@ -231,6 +259,7 @@
 (deftest adhoc-run-refusals-test
   (let [archive {"collections/transforms/people_summary/passes.yaml"
                  (test-entity "adhocTestPasses000001" transform-eid [] [(no-null-names)])}]
+    ;; Pins the route's feature gate, which answers before the endpoint runs.
     (testing "needs the transforms-testing feature"
       (mt/with-premium-features #{}
         (mt/assert-has-premium-feature-error "Transforms Testing" (post-archive :crowberto 402 archive))))
@@ -255,31 +284,326 @@
                            [:tests (json/encode ["adhocNoSuchTest000001"])]]))))))
 
 (deftest adhoc-run-other-test-types-test
-  (testing "an archive whose only tests are of a type ad hoc runs do not run yet fails, rather than passing empty"
+  (testing "an archive whose only tests are of a type ad hoc runs do not run gives the status `failed`, not `passed`"
     (mt/with-premium-features #{:transforms-testing}
       (is (=? {:status  "failed"
                :results [card-test-result]}
               (post-archive :crowberto 200 {"collections/cards/a_card/a_card_test.yaml" card-test-entity}))))))
 
-(deftest adhoc-run-creates-no-metadata-test
-  (testing "an archive transform naming a database, table and field this instance lacks creates none of them"
-    (mt/with-premium-features #{:transforms-testing}
-      (let [table   ["No such database" "PUBLIC" "NO_SUCH_TABLE"]
-            ;; Built before the counts, since building it can load the test data.
-            archive {"collections/transforms/people_summary.yaml"
-                     (assoc (transform-entity)
-                            :source {:type  "query"
-                                     :query {:lib/type "mbql/query"
-                                             :database (first table)
-                                             :stages   [{:lib/type     "mbql.stage/mbql"
-                                                         :source-table table
-                                                         :fields       [["field" {} (conj table "NO_SUCH_FIELD")]]}]}}
-                            :target {:type "table" :database (first table) :schema "PUBLIC" :name "out"})
-                     "collections/transforms/people_summary/a_test.yaml"
-                     (test-entity "adhocTestPasses000001" transform-eid [] [(no-null-names)])}
-            before  (row-counts)]
+;;; ------------------------------------------- How a run reads the archive -------------------------------------------
+
+(def ^:private dir "collections/transforms/people_summary/")
+
+(defn- passing-test
+  "A TransformTest of [[transform-entity]] that passes."
+  []
+  (test-entity "adhocTestPasses000001" transform-eid [(people-input [{"id" 1 "name" "Ann"}])] [(no-null-names)]))
+
+(defn- failing-test
+  "A TransformTest of [[transform-entity]] that fails."
+  []
+  (test-entity "adhocTestFails0000001" transform-eid [(people-input [{"id" 2 "name" "Bob"}])] [(only-ann)]))
+
+(defn- with-transform
+  "The archive of [[transform-entity]], the passing test in `a_good.yaml`, and `extra`, a map from a file name in the
+  transform's folder to its content."
+  [extra]
+  (into {"collections/transforms/people_summary.yaml" (transform-entity)
+         (str dir "a_good.yaml")                      (passing-test)}
+        (update-keys extra #(str dir %))))
+
+(deftest adhoc-run-unreadable-test-file-test
+  (testing "a file that ingestion cannot read is a 422, so the run cannot report `passed` without it"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [failing (yaml/generate-string (failing-test))]
+          (testing "control: readable, the failing test makes the run fail"
+            (is (=? {:status  "failed"
+                     :results [{:file (str dir "a_good.yaml") :status "passed"}
+                               {:file (str dir "z_fails.yaml") :status "failed"}]}
+                    (post-archive :crowberto 200 (with-transform {"z_fails.yaml" failing})))))
+          (doseq [[description content] {"unclosed YAML"      (str failing "\n  bad: [unclosed\n")
+                                         "no serdes/meta"     (dissoc (failing-test) :serdes/meta)
+                                         "a misspelled model" (assoc (failing-test) :serdes/meta [{:model "TransfromTest"}])}]
+            (testing description
+              (is (re-find #"z_fails.yaml"
+                           (str (post-archive :crowberto 422 (with-transform {"z_fails.yaml" content}))))))))))))
+
+(deftest adhoc-run-takes-lint-accepted-archive-test
+  (testing "an archive that lint reports no errors for, with a key that no spec reads, runs"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-additional-premium-features #{:serialization}
+          (let [archive {"collections/transforms/people_summary.yaml" (transform-entity)
+                         (str dir "a_good.yaml")                      (assoc (passing-test) :no_such_key 1)}]
+            (testing "lint reports no errors"
+              (is (=? {:status "passed" :summary {:errors 0}}
+                      (mt/user-http-request :crowberto :post 200 "ee/serialization/lint"
+                                            {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                                            {:file (archive-bytes archive)}))))
+            (is (=? {:status  "passed"
+                     :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-invalid-card-test-refused-test
+  (testing "a card test that does not match its model's schema is refused, and the transform tests still run"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (is (=? {:status  "failed"
-                 :results [{:subject {:entity_id transform-eid :from "archive"}
-                            :status  "error"}]}
-                (post-archive :crowberto 200 archive)))
-        (is (= before (row-counts)))))))
+                 :results [{:entity_id "adhocTestPasses000001" :status "passed"}
+                           {:entity_id "adhocCardTest00000001"
+                            :status    "refused"
+                            :error     {:error_code "card-test.unsupported-test-type"}}]}
+                (post-archive :crowberto 200
+                              (with-transform {"z_card.yaml" (dissoc card-test-entity :expectations)}))))))))
+
+;;; ------------------------------------------- Which transform and fixtures -------------------------------------------
+
+(defn- instance-transform
+  "A Transform on this instance with `entity-id`, selecting every person, null names included, into `people_summary`."
+  [entity-id]
+  (let [{:keys [schema] table-name :name} (data-testing.test-util/table-ref :people)]
+    {:entity_id entity-id
+     :name      "People summary"
+     :source    {:type  :query
+                 :query (lib/native-query (mt/metadata-provider)
+                                          (str "SELECT id, name FROM " (data-testing.test-util/qualified schema table-name)))}
+     :target    {:type "table" :schema schema :name "people_summary" :database (mt/id)}}))
+
+(deftest adhoc-run-archive-transform-wins-test
+  (testing "a test runs against the archive's transform when the instance has one with the same entity id"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        ;; The instance's transform keeps null names, so `no-null-names` would fail against it.
+        (mt/with-temp [:model/Transform _ (instance-transform transform-eid)]
+          (is (=? {:status  "passed"
+                   :results [{:subject {:entity_id transform-eid :from "archive"} :status "passed"}]}
+                  (post-archive :crowberto 200
+                                {"collections/transforms/people_summary.yaml" (transform-entity)
+                                 (str dir "a_passes.yaml")
+                                 (test-entity "adhocTestPasses000001" transform-eid
+                                              [(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+                                              [(no-null-names)])}))))))))
+
+(deftest adhoc-run-instance-fixture-test
+  (testing "an input naming a fixture that the archive lacks gets the rows of this instance's fixture"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-temp [:model/TestFixture {fixture-eid :entity_id} {:name         "people on the instance"
+                                                                    :columns      (data-testing.test-util/id+name)
+                                                                    :fixture_rows [{"id" 1 "name" "Ann"}
+                                                                                   {"id" 2 "name" "Bob"}]}]
+          (is (=? {:results [{:status "failed"
+                              :result {:expectations [{:name "only Ann" :extra-rows [{:id 2 :name "Bob"}]}]}}]}
+                  (post-archive :crowberto 200
+                                {"collections/transforms/people_summary.yaml" (transform-entity)
+                                 (str dir "b_fails.yaml")
+                                 (test-entity "adhocTestFails0000001" transform-eid
+                                              [(people-input fixture-eid)] [(only-ann)])}))))))))
+
+(deftest adhoc-run-statements-do-not-grow-with-tests-test
+  (testing "outside the runner, a run of three tests on instance transforms sends as many app-DB statements as one"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [eids    ["adhocInstanceXform001" "adhocInstanceXform002" "adhocInstanceXform003"]
+              archive (fn [n]
+                        (into {}
+                              (map (fn [i]
+                                     [(str "collections/transforms/t/test_" i ".yaml")
+                                      (test-entity (str "adhocStatementTest00" i) (eids i)
+                                                   [(people-input [{"id" 1 "name" "Ann"}])] [(no-null-names)])]))
+                              (range n)))
+              ;; Built before the counts, since building them reads metadata.
+              one     (archive 1)
+              three   (archive 3)]
+          (mt/with-temp [:model/Transform _ (instance-transform (eids 0))
+                         :model/Transform _ (instance-transform (eids 1))
+                         :model/Transform _ (instance-transform (eids 2))]
+            (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)
+                  run             (fn [archive]
+                                    ;; The runner's own checks are per test, as in a suite run; count the rest.
+                                    (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                                                (fn [& args]
+                                                                  (binding [t2.pipeline/*call-count-thunk* nil]
+                                                                    (apply run-adhoc-test! args)))]
+                                      (t2/with-call-count [call-count]
+                                        (let [response (post-archive :crowberto 200 archive)]
+                                          {:froms      (mapv (comp :from :subject) (:results response))
+                                           :statements (call-count)}))))]
+              (run one)
+              (let [one   (run one)
+                    three (run three)]
+                (testing "premise: each test runs against its transform on this instance"
+                  (is (= ["instance"] (:froms one)))
+                  (is (= ["instance" "instance" "instance"] (:froms three))))
+                (is (= (:statements one) (:statements three)))))))))))
+
+;;; ------------------------------------------------ What a run changes ------------------------------------------------
+
+(defn- metadata-rows
+  "Every row of the Database, Table and Field tables, with every column, so that an update shows as well as an insert."
+  []
+  (into {}
+        (map (fn [table] [table (set (map #(into {} %) (t2/query {:select [:*] :from [table]})))]))
+        [:metabase_database :metabase_table :metabase_field]))
+
+(deftest adhoc-run-updates-no-metadata-test
+  (testing "an ad hoc run leaves every column of every Database, Table and Field row as it was"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [archive (with-transform {})
+              before  (metadata-rows)]
+          (is (=? {:status "passed"} (post-archive :crowberto 200 archive)))
+          (is (= before (metadata-rows))))))))
+
+(defn- unresolvable-archive
+  "An archive whose transform reads the field `NO_SUCH_FIELD` of the table `table-name` of the database `db-name`."
+  [db-name table-name]
+  (let [table [db-name "PUBLIC" table-name]]
+    {"collections/transforms/people_summary.yaml"
+     (assoc (transform-entity)
+            :source {:type  "query"
+                     :query {:lib/type "mbql/query"
+                             :database db-name
+                             :stages   [{:lib/type     "mbql.stage/mbql"
+                                         :source-table table
+                                         :fields       [["field" {} (conj table "NO_SUCH_FIELD")]]}]}}
+            :target {:type "table" :database db-name :schema "PUBLIC" :name "out"})
+     (str dir "a_test.yaml")
+     (test-entity "adhocTestPasses000001" transform-eid [] [(no-null-names)])}))
+
+(deftest adhoc-run-creates-no-metadata-test
+  (mt/with-premium-features #{:transforms-testing}
+    ;; Built before the cleanup, since building them can load the test data, whose rows the cleanup would delete.
+    (let [missing-table    (unresolvable-archive (:name (mt/db)) "NO_SUCH_TABLE")
+          missing-database (unresolvable-archive "No such database" "NO_SUCH_TABLE")
+          before           (row-counts)]
+      ;; A regression that creates the rows must not leave them for later runs.
+      (mt/with-model-cleanup [:model/Database :model/Table :model/Field]
+        (testing "a transform naming a Table that an existing Database lacks fails on that Table, and creates nothing"
+          (is (=? {:status  "failed"
+                   :results [{:subject {:entity_id transform-eid :from "archive"}
+                              :status  "error"
+                              :error   {:message #"Table .*NO_SUCH_TABLE.* was not found"}}]}
+                  (post-archive :crowberto 200 missing-table)))
+          (is (= before (row-counts))))
+        (testing "a transform naming a Database this instance lacks fails on that Database, and creates nothing"
+          (is (=? {:results [{:status "error"
+                              :error  {:message #"Database \"No such database\" was not found"}}]}
+                  (post-archive :crowberto 200 missing-database)))
+          (is (= before (row-counts))))))))
+
+;;; ---------------------------------------------- How a test's run ends ----------------------------------------------
+
+(defn- mbql-transform
+  "A Transform on this instance selecting the id and name of the people with an MBQL query."
+  []
+  (let [mp (mt/metadata-provider)]
+    (assoc (instance-transform transform-eid)
+           :source {:type  :query
+                    :query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                               (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
+                                                 (lib.metadata/field mp (mt/id :people :name))]))})))
+
+(deftest adhoc-run-with-now-test
+  (testing "an archive test that sets `now` runs, as the same test without `now` does"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-temp [:model/Transform _ (mbql-transform)]
+          (let [entity (fn [eid] (test-entity eid transform-eid [(people-input [{"id" 1 "name" "Ann"}])]
+                                              [(no-null-names)]))]
+            (is (=? {:results [{:entity_id "adhocTestNoNow0000001" :status "passed"}
+                               {:entity_id "adhocTestWithNow00001" :status "passed"}]}
+                    (post-archive :crowberto 200
+                                  {(str dir "a_no_now.yaml")   (entity "adhocTestNoNow0000001")
+                                   (str dir "b_with_now.yaml") (assoc (entity "adhocTestWithNow00001")
+                                                                      :now "2026-10-13T00:00:00Z")})))))))))
+
+(deftest adhoc-run-forbidden-is-refused-test
+  (testing "a test that the runner refuses with a 403 is refused"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-dynamic-fn-redefs [data-testing.runner/runnable-database-ids (constantly #{})]
+          (is (=? {:results [{:status :refused :error {:message "You don't have permissions to do that."}}]}
+                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}))))))))))
+
+(deftest adhoc-run-untyped-error-test
+  (testing "a run that throws an exception that is not a refusal is `error`, with its message"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& _] (throw (ex-info "boom" {})))]
+          (is (=? {:results [{:status :error :error {:message "boom"}}]}
+                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}))))))))))
+
+(deftest adhoc-run-checks-fixture-readability-test
+  (testing "a test naming a fixture is refused for a user who may not read fixtures, as a saved run refuses it"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+        (let [fixture-eid "adhocResultFixture001"
+              archive     {(str dir "fixture.yaml")
+                           (test-entity "adhocTestFixture00001" transform-eid
+                                        [(people-input fixture-eid)] [(no-null-names)])}]
+          (mt/with-temp [:model/TestFixture _ {:entity_id    fixture-eid
+                                               :name         "people"
+                                               :columns      (data-testing.test-util/id+name)
+                                               :fixture_rows [{"id" 1 "name" "Ann"}]}
+                         :model/Transform   _ (instance-transform transform-eid)]
+            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                          :perms/create-queries :query-builder-and-native}
+              (testing "control: a user who may read fixtures runs it"
+                (is (=? {:results [{:status :passed}]}
+                        (mt/with-test-user :crowberto (run-below-endpoint! archive)))))
+              (is (=? {:results [{:status :refused :error {:error_code "transform-test.unreadable-fixture"}}]}
+                      (mt/with-test-user :rasta (run-below-endpoint! archive)))))))))))
+
+(deftest adhoc-run-ambiguous-database-name-test
+  (testing "an archive transform naming a Database by a name two Databases share is `error`, and runs on neither"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [archive (with-transform {})]
+          (mt/with-temp [:model/Database _ {:name (:name (mt/db)) :engine :h2 :details {}}]
+            (is (=? {:results [{:subject {:from "archive"}
+                                :status  "error"
+                                :error   {:message #"More than one database on this instance is named .*"}}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-stops-on-interrupt-test
+  (testing "an interrupt of the thread running the archive stops the run, and no later test starts"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)
+              started         (atom 0)
+              archive         (into {"collections/transforms/people_summary.yaml" (transform-entity)}
+                                    (for [i (range 3)]
+                                      [(format "%st%d.yaml" dir i)
+                                       (test-entity (format "adhocTestInterrupt%03d" i) transform-eid
+                                                    [(people-input [{"id" 1 "name" "Ann"}])] [(no-null-names)])]))]
+          (try
+            (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                        (fn [& args]
+                                          (when (= 1 (swap! started inc))
+                                            (throw (InterruptedException. "interrupted")))
+                                          (apply run-adhoc-test! args))]
+              (is (thrown? InterruptedException
+                           (mt/with-test-user :crowberto (run-below-endpoint! archive))))
+              (is (= 1 @started)))
+            (finally
+              (Thread/interrupted))))))))
+
+(deftest adhoc-run-uses-current-check-readable-test
+  (testing "a redefinition of the fixture readability check reaches an ad hoc run, as it reaches validation"
+    (mt/test-driver :postgres
+      (let [transform  {:name   "check readable"
+                        :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")}
+                        :target {:type "table" :schema "public" :name "check_readable_out"}}
+            definition {:inputs [] :expectations []}]
+        (mt/with-test-user :crowberto
+          (mt/with-dynamic-fn-redefs [data-testing.fixture/check-readable
+                                      (fn [_] (throw (ex-info "check-readable reached" {})))]
+            (testing "by validation"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"check-readable reached"
+                                    (data-testing.runner/validate-test :transform transform definition))))
+            (testing "by an ad hoc run"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"check-readable reached"
+                                    (data-testing.runner/run-adhoc-test! :transform transform definition
+                                                                         (atom {})))))))))))

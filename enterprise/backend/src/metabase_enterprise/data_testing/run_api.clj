@@ -13,7 +13,6 @@
    [metabase.permissions.core :as perms]
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.request.core :as request]
-   [metabase.serialization.core :as serialization]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -145,27 +144,30 @@
       x))
 
 (api.macros/defendpoint :post "/adhoc" :- ::data-testing.schema/adhoc-run
-  "Run every transform test in a serialization archive, as `POST /api/ee/transform-test/:id/run` runs a saved one, and
-  save nothing: no test, no run, no event. Superusers only.
+  "Run the transform tests of a serialization archive, all of them or those that `tests` names, and save nothing: no
+  test, no run, no event. Superusers only.
 
-  A test runs against the transform it names, read from the archive, or else from this instance by entity id. A
-  fixture that an input names is read the same way. The archive transform's Database, Tables and Fields resolve by
-  name on this instance, as an import resolves them, and are never created.
+  A test runs against the transform it names: the archive's, or else this instance's with that entity id. A fixture
+  that an input names is found the same way. Every other reference resolves on this instance only, and is never
+  created: the transform's Databases, Tables and Fields, by name, and the cards, metrics, segments, measures and
+  snippets its query uses, by entity id. A test whose transform names one that this instance lacks is `error`, even
+  when the archive holds it.
 
-  Each result's `status` is `passed` or `failed` when the run happened, `refused` with the `error_code` the saved
-  test's run endpoint gives, `missing` when no transform has the entity id, or `error`. A test of another type, such as
-  a card test, is `refused` with the `error_code` `<type>-test.unsupported-test-type`. `status` is `passed` when every
-  test passed.
+  The response has one result per test file, sorted by `file`, then one per entity id of `tests` that no test file
+  has. See `::adhoc-run.status` for what each result's `status` means. A result that is not `passed` or `failed` has
+  `error`, with a `message`, and for most refusals an `error_code`. The response's top-level `status` is `passed` iff
+  every result is `passed`, so an archive with no tests gives `passed`.
 
-  Takes an archive that `POST /api/ee/serialization/lint` accepts: a 422 when an entity that a run reads does not read
-  or does not match the schema of its model.
+  Takes an archive that `POST /api/ee/serialization/lint` reports no errors for. Responds 400 when the archive holds no
+  directory of serialization data, and 422 when it cannot be unpacked, when a file cannot be read, or when a
+  transform test, or a transform or fixture that one names, does not match the schema of its model.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required).
   - `tests`: a JSON array of the entity ids of the tests to run, such as `[\"abc\",\"def\"]` (optional). Without it,
-    every test of the archive runs. With it, only those tests run, and an entity id that no test of the archive has
-    is `missing`. Their subjects and fixtures still resolve against the whole archive. An empty array, or a value that
-    is not a JSON array of strings, is a 400."
+    every test of the archive runs. With it, only those tests run, each once, and an entity id that no test of the
+    archive has is `missing`. Their transforms and fixtures still resolve against the whole archive. An empty array,
+    or a value that is not a JSON array of strings, is a 400."
   {:multipart true}
   [_route-params
    _query-params
@@ -174,15 +176,14 @@
                             [:tests {:optional true} [:vector {:min           1
                                                                :decode/string json-array-or-value
                                                                :description   "JSON array of the entity ids of the tests to run"}
-                                                      ms/NonBlankString]]]]
+                                                      ms/NonBlankString]]]
+   _request]
   (api/check-superuser)
   (try
     (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
-                                                                              (or tests :all)))
+                                                                              {:selection (or tests :all)}))
     (catch Exception e
-      (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
-               (ex-info (ex-message e) {:status-code 422} e)
-               e)))))
+      (throw (ee.serialization/client-error e)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/data-test-run` routes."

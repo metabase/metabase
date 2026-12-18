@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-testing.runner
-  "Orchestrates a test run over the module's separated concerns. Callers hand the runner the subject, and the saved
-  test to run, the definition of a test to run ad hoc, or the definition of a test to validate; the runner owns the
-  connection lifecycle, hands ordinary arguments to each concern, and owns the HTTP decisions.
+  "Orchestrates a test run over the module's separated concerns. Callers hand the runner the subject and one of: the
+  saved test to run, the definition of a test to run ad hoc, or the definition of a test to validate. The runner owns
+  the connection lifecycle, hands ordinary arguments to each concern, and owns the HTTP decisions.
 
     subject      — app-db: the subject's database and its query compiled to SQL, one method per subject type
     compile      — pure: referenced tables (once), then rewrites to temp tables
@@ -652,9 +652,9 @@
         (throw e)))))
 
 (def ^:private run-checks
-  "The [[::checks]] of the current user that a run makes."
-  {:check-user     check-runnable
-   :check-fixtures data-testing.fixture/check-readable})
+  "The [[::checks]] of the current user that a run makes. Vars, so that each run calls the checks as they are now."
+  {:check-user     #'check-runnable
+   :check-fixtures #'data-testing.fixture/check-readable})
 
 (mu/defn- execute-plan! :- ::data-testing.schema/run-result
   "Run the subject of `plan` on one connection: create the input temp tables, run the subject into its output temp
@@ -683,8 +683,8 @@
 
 (mu/defn run-adhoc-test! :- ::data-testing.schema/run-result
   "Run a test with `definition` against `subject`, a `subject-type`, as [[run-test!]] runs a saved test, and return
-  each expectation's result. Records nothing and sends no event. `privilege-verdicts` is an atom shared by the runs of
-  one request, so that each Database's table privileges are read once.
+  each expectation's result. Records nothing and sends no event. `privilege-verdicts` caches each Database's
+  table-privilege verdict: pass one atom to all the runs of a batch, so that each Database's privileges are read once.
 
   Throws as [[run-test!]] does."
   [subject-type       :- ::data-testing.subject/subject-type
