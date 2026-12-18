@@ -4,14 +4,13 @@ import {
   type EditableRoleKey,
   getColumnRoleLabel,
 } from "metabase/product-analytics-core";
-import { getDateFilterClause } from "metabase/querying/filters/utils/dates";
 import * as Lib from "metabase-lib";
 import type { ProductAnalyticsKind } from "metabase-types/api";
 
 import { getAnalysisConfig } from "./analyses/config";
 import type { AnalysisSettingsByKind } from "./analyses/types";
 import { findColumnByUniqueKey } from "./columns";
-import { parseDateRange } from "./date-range";
+import { getDateRangeFilter } from "./date-range";
 
 type AnalysisStateOptions<K extends ProductAnalyticsKind> = {
   kind: K;
@@ -33,21 +32,6 @@ function getRoleColumn(
     );
   }
   return column;
-}
-
-// A stopgap until the planner can parse date strings in cljc: the server
-// builds the same filter when it compiles a saved analysis
-// (`date-range-filter` in `metabase.queries-rest.api.card`), so keep the
-// two in sync.
-function getDateRangeFilter(
-  column: Lib.ColumnMetadata,
-  dateRange: string,
-): Lib.ExpressionClause {
-  const value = parseDateRange(dateRange);
-  if (value === undefined) {
-    throw new Error(`Invalid date range ${dateRange}`);
-  }
-  return getDateFilterClause(column, value);
 }
 
 /**

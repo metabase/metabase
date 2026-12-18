@@ -1161,13 +1161,24 @@ describe("NewAnalysisPage", () => {
       });
     });
 
-    it("ends the table at the last event unless told to go on, and keeps the choice in the URL", async () => {
+    const SHOW_EMPTY_PERIODS = "Show periods after the last event";
+
+    const openDateRange = async () =>
+      userEvent.click(
+        await screen.findByRole("button", { name: /Previous 90 days/ }),
+      );
+
+    it("offers the periods after the last event with the date range, and applies them together", async () => {
       const { router } = setup({ initialRoute: COHORTS_ROUTE });
       const panel = await screen.findByRole("region", { name: "Setup" });
-      const showEmptyPeriods = within(panel).getByRole("switch", {
-        name: "Show periods after the last event",
-      });
+      expect(
+        within(panel).queryByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      ).not.toBeInTheDocument();
 
+      await openDateRange();
+      const showEmptyPeriods = await screen.findByRole("switch", {
+        name: SHOW_EMPTY_PERIODS,
+      });
       expect(showEmptyPeriods).not.toBeChecked();
       expect(showEmptyPeriods).toHaveAccessibleDescription(
         /Turn this on if the data really stops there/,
@@ -1176,9 +1187,55 @@ describe("NewAnalysisPage", () => {
       await userEvent.click(showEmptyPeriods);
 
       expect(showEmptyPeriods).toBeChecked();
+      expect(getStoredSettings(router)).toEqual({});
+
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
       expect(getStoredSettings(router)).toEqual({
         "cohorts.show_empty_periods": true,
       });
+    });
+
+    it("forgets a change to the periods after the last event that wasn't applied", async () => {
+      const { router } = setup({ initialRoute: COHORTS_ROUTE });
+
+      await openDateRange();
+      await userEvent.click(
+        await screen.findByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      );
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+        ).not.toBeInTheDocument(),
+      );
+      await openDateRange();
+
+      expect(
+        await screen.findByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      ).not.toBeChecked();
+      expect(getStoredSettings(router)).toEqual({});
+    });
+
+    it("doesn't offer the periods after the last event while a date range with no end is picked", async () => {
+      setup({ initialRoute: COHORTS_ROUTE });
+
+      await openDateRange();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Back" }),
+      );
+      await userEvent.click(await screen.findByText("Fixed date range…"));
+
+      expect(
+        await screen.findByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: "After" }));
+
+      expect(
+        screen.queryByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Apply" })).toBeInTheDocument();
     });
   });
 

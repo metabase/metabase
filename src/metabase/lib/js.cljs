@@ -2989,3 +2989,9 @@
   "The database features an analysis of `kind` needs, as an array of feature names."
   [kind]
   (to-array (map u/qualified-name (lib.analysis/required-features (keyword kind)))))
+
+(defn ^:export analysis-date-range-has-bounds
+  "Whether `date-range`, a condition on a temporal column of `a-query`, has a first and a last moment. False for a
+  range that is open on a side or isn't one span."
+  [a-query date-range]
+  (some? (lib.analysis/date-range-bounds a-query date-range)))

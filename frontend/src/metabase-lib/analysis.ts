@@ -91,3 +91,11 @@ export function productAnalyticsRequiredFeatures(
   // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
   return ML.analysis_required_features(kind) as DatabaseFeature[];
 }
+
+export function productAnalyticsDateRangeHasBounds(
+  query: Query,
+  dateRange: ExpressionClause,
+): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
+  return ML.analysis_date_range_has_bounds(query, dateRange) as boolean;
+}

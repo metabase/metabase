@@ -9,6 +9,7 @@ import type { DrillValue } from "../drills/drill";
 import { ORDERS_EVENT_TABLE, getColumnUniqueKey } from "../test-utils";
 
 import { COHORTS_CONFIG } from "./cohorts";
+import { DATE_RANGE_SECTION } from "./common-settings";
 import { getAnalysisSettingWidgets } from "./config";
 import type { CohortsSettings } from "./types";
 
@@ -90,19 +91,22 @@ describe("COHORTS_CONFIG return rule", () => {
 });
 
 describe("COHORTS_CONFIG periods after the last event", () => {
-  it("is the last setting, a switch that says when to turn it on", () => {
-    const onChangeSettings = jest.fn();
-    const widget = getAnalysisSettingWidgets(
+  const getWidget = (dateRange: string) => {
+    const settings = { ...SETTINGS, date_range: dateRange };
+    return getAnalysisSettingWidgets(
       "cohorts",
       CONTEXT,
-      SETTINGS,
-      SETTINGS,
-      onChangeSettings,
-    ).at(-1);
+      settings,
+      settings,
+      jest.fn(),
+    ).find((widget) => widget.id === "cohorts.show_empty_periods");
+  };
 
-    expect(widget).toMatchObject({
-      id: "cohorts.show_empty_periods",
+  it("is a switch for the date range's popover that says when to turn it on", () => {
+    expect(getWidget("past90days")).toMatchObject({
+      section: DATE_RANGE_SECTION,
       value: false,
+      hidden: false,
       props: {
         label: "Show periods after the last event",
         description:
@@ -110,6 +114,26 @@ describe("COHORTS_CONFIG periods after the last event", () => {
       },
     });
   });
+
+  it.each([
+    ["a relative range", "past90days"],
+    ["a relative range with the current period", "past3months~"],
+    ["a range between two dates", "2022-03-01~2022-12-31"],
+    ["one day", "2022-03-01"],
+  ])("is shown for %s", (_name, dateRange) => {
+    expect(getWidget(dateRange)).toMatchObject({ hidden: false });
+  });
+
+  it.each([
+    ["a range with no end", "2022-03-01~"],
+    ["a range with no start", "~2022-12-31"],
+    ["a range that leaves out some days", "exclude-days-Sat-Sun"],
+  ])(
+    "is hidden for %s, where the table always ends at the last event",
+    (_name, dateRange) => {
+      expect(getWidget(dateRange)).toMatchObject({ hidden: true });
+    },
+  );
 });
 
 describe("COHORTS_CONFIG.getDrillVizSettings", () => {
