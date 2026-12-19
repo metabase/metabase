@@ -117,7 +117,7 @@
             (workspace-section "nonexistent-db")))))))
 
 (deftest db-workspace-namespace-resolves-after-loading-test
-  (testing "after loading, db-workspace-namespace returns the configured output namespace"
+  (testing "after loading, db-workspace-namespace returns the configured output schema"
     (mt/with-empty-h2-app-db!
       (mt/with-temp [:model/Database {db-id :id} {:name "ws-test-db" :engine :postgres}]
         (advanced-config.file.workspace/apply-workspace-section!
@@ -132,6 +132,33 @@
     (mt/with-empty-h2-app-db!
       (mt/with-temp [:model/Database {db-id :id} {:name "ws-test-db" :engine :postgres}]
         (is (nil? (ws/db-workspace-namespace db-id)))))))
+
+(deftest output-without-schema-is-refused-test
+  (let [section (fn [output]
+                  {:name      "ws"
+                   :databases {:ws-test-db {:input_schemas ["public"]
+                                            :output        output}}})]
+    (testing "an output with no schema is refused"
+      (doseq [output [{} {:db "ws_alice"}]]
+        (testing (pr-str output)
+          (is (not (s/valid? :metabase-enterprise.advanced-config.file.workspace/config-file-spec
+                             (section output)))))))
+    (testing "an output with a schema is valid"
+      (is (s/valid? :metabase-enterprise.advanced-config.file.workspace/config-file-spec
+                    (section {:schema "ws_alice"}))))))
+
+(deftest output-db-next-to-schema-is-ignored-test
+  (testing "an output with db next to schema, as older builds wrote for SQL Server, is valid and its db is ignored"
+    (let [section {:name      "ws"
+                   :databases {:sqlserver-prod {:input_schemas ["dbo"]
+                                                :output        {:db "AnalyticsDB" :schema "ws_alice"}}}}]
+      (is (s/valid? :metabase-enterprise.advanced-config.file.workspace/config-file-spec section))
+      (mt/with-empty-h2-app-db!
+        (mt/with-temp [:model/Database {db-id :id} {:name    "sqlserver-prod"
+                                                    :engine  :sqlserver
+                                                    :details {:db "AnalyticsDB"}}]
+          (advanced-config.file.workspace/apply-workspace-section! section)
+          (is (= {:schema "ws_alice"} (ws/db-workspace-namespace db-id))))))))
 
 (deftest oss-rejects-workspace-section-without-premium-token-test
   (testing "OSS instances need the :config-text-file token to load a :workspace section (no special bring-up carve-out)"
@@ -193,35 +220,6 @@
         (is (nil? (ws/instance-workspace))
             "no workspace section means no workspace state was set")))))
 
-;;; ----------------------------------------- per-driver shapes -----------------------------------------
-;;;
-;;; Drivers with different cardinalities should round-trip through the wire format
-;;; without modification.
-
-(deftest mysql-cardinality-upgrade-section-test
-  (testing "MySQL workspace: `db-workspace-namespace` has only the `:db` slot (no schema layer)"
-    (testing "after the loader runs, `db-workspace-namespace` has the MySQL output namespace in its `:db` slot"
-      (mt/with-empty-h2-app-db!
-        (mt/with-temp [:model/Database {db-id :id} {:name "mysql-prod" :engine :mysql :details {:db "prod_db"}}]
-          (advanced-config.file.workspace/apply-workspace-section!
-           {:name "ws"
-            :databases {:mysql-prod {:input_schemas ["prod_db"]
-                                     :output        {:db "ws_alice"}}}})
-          (is (= {:db "ws_alice"} (ws/db-workspace-namespace db-id))))))))
-
-(deftest bigquery-3-slot-section-test
-  (testing "BigQuery workspace: project + dataset in the :output map"
-    ;; db-workspace-namespace expands the stored schema through the driver, so it needs
-    ;; the driver on the classpath.
-    (when (workspaces.tu/driver-loadable? :bigquery-cloud-sdk)
-      (mt/with-empty-h2-app-db!
-        (mt/with-temp [:model/Database {db-id :id} {:name "bq-prod" :engine :bigquery-cloud-sdk :details {:project-id "metabase-prod"}}]
-          (advanced-config.file.workspace/apply-workspace-section!
-           {:name "ws"
-            :databases {:bq-prod {:input_schemas ["core"]
-                                  :output        {:db "metabase-prod" :schema "ws_alice"}}}})
-          (is (= {:db "metabase-prod" :schema "ws_alice"} (ws/db-workspace-namespace db-id))))))))
-
 ;;; ----------------------------------------- per-driver YAML fixtures -----------------------------------------
 ;;;
 ;;; The `resources/workspace_config_<driver>.yml` files are reference fixtures
@@ -232,16 +230,14 @@
 ;;;   - the YAML parses
 ;;;   - the `:workspace` section validates against the spec
 ;;;   - after the loader applies it, `db-workspace-namespace` returns the per-driver
-;;;     expected output namespace
+;;;     expected output schema
 ;;;
 ;;; If a driver's wire format drifts, the corresponding fixture and this test
 ;;; both have to be updated together - keeps doc and code aligned.
 
 (def ^:private per-driver-fixture-expectations
   "Per-driver fixture metadata: db-name + engine + connection details from the fixture,
-   the wire-shape `:input_schemas`, and the `:output` map (already expanded in the
-   YAML since `workspaces.config/build-workspace-config` emits the runtime shape
-   directly)."
+   and the wire-shape `:input_schemas` and `:output`."
   {:postgres   {:db-name        "test-data (postgres)"
                 :engine         :postgres
                 :details        {}
@@ -252,11 +248,6 @@
                 :details        {}
                 :input_schemas  ["public"]
                 :output         {:schema "mb__isolation_44490_1933"}}
-   :mysql      {:db-name        "test-data (mysql)"
-                :engine         :mysql
-                :details        {:db "prod_db"}
-                :input_schemas  ["prod_db"]
-                :output         {:db "ws_alice"}}
    :clickhouse {:db-name        "test-data (clickhouse)"
                 :engine         :clickhouse
                 :details        {}
@@ -266,12 +257,12 @@
                 :engine         :sqlserver
                 :details        {:db "AnalyticsDB"}
                 :input_schemas  ["dbo"]
-                :output         {:db "AnalyticsDB" :schema "ws_alice"}}
+                :output         {:schema "ws_alice"}}
    :bigquery   {:db-name        "test-data (bigquery)"
                 :engine         :bigquery-cloud-sdk
                 :details        {:project-id "metabase-prod"}
                 :input_schemas  ["core"]
-                :output         {:db "metabase-prod" :schema "ws_alice"}}})
+                :output         {:schema "ws_alice"}}})
 
 (deftest per-driver-fixtures-parse-and-validate-test
   (testing "Each per-driver fixture YAML parses, has the expected workspace section, and round-trips through the loader"
@@ -290,16 +281,15 @@
           (testing "validates against the workspace section spec"
             (is (true? (s/valid? :metabase-enterprise.advanced-config.file.workspace/config-file-spec section))
                 (str driver " fixture must satisfy the section spec")))
-          ;; db-workspace-namespace expands the stored schema through the driver, so this
-          ;; part needs the driver on the classpath.
+          ;; a Database row needs its driver on the classpath
           (when (workspaces.tu/driver-loadable? (:engine expectations))
-            (testing "after apply-workspace-section!, `db-workspace-namespace` returns the fixture's output namespace"
+            (testing "after apply-workspace-section!, `db-workspace-namespace` returns the fixture's output schema"
               (mt/with-empty-h2-app-db!
                 (mt/with-temp [:model/Database {db-id :id} {:name    (:db-name expectations)
                                                             :engine  (:engine expectations)
                                                             :details (:details expectations)}]
                   (advanced-config.file.workspace/apply-workspace-section! section)
-                  (is (= (:output expectations) (ws/db-workspace-namespace db-id))
+                  (is (= (select-keys (:output expectations) [:schema]) (ws/db-workspace-namespace db-id))
                       (str driver " db-workspace-namespace matches fixture")))))))))))
 
 ;;; ----------------------------------------- settings form ----------------------------------------
@@ -331,8 +321,8 @@
           (mt/with-temp [:model/Database {db-id :id db-name :name} {:engine :h2 :details (:details (mt/db))}]
             (workspaces.tu/with-workspace-db! db-id "ws_old"
               (fn []
-                (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC" :from_table_name "VENUES"
-                                                   :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__VENUES"})
+                (t2/insert! :model/TableRemapping {:database_id db-id :from_schema "PUBLIC" :from_table_name "VENUES"
+                                                   :to_schema "ws_old" :to_table_name "PUBLIC__VENUES"})
                 (let [initialize! (fn [schema]
                                     (advanced-config.file/initialize!
                                      {:version 1
@@ -393,8 +383,8 @@
       (mt/with-temp [:model/Database {db-id :id} {:name "ws-upgrade-db" :engine :postgres}]
         (let [json (str "{\"name\":\"old\",\"databases\":{\"" db-id
                         "\":{\"input_schemas\":[\"public\"],\"output\":{\"schema\":\"ws_old\"}}}}")
-              row  {:database_id db-id :from_db "" :from_schema "public" :from_table_name "t"
-                    :to_db "" :to_schema "ws_old" :to_table_name "public__t"}
+              row  {:database_id db-id :from_schema "public" :from_table_name "t"
+                    :to_schema "ws_old" :to_table_name "public__t"}
               config {:version 1
                       :config  {:workspace {:name      "old"
                                             :databases {:ws-upgrade-db {:input_schemas ["public"]
@@ -423,22 +413,6 @@
               (setting/restore-cache!)
               (t2/delete! :model/TableRemapping :database_id db-id))))))))
 
-(deftest boot-names-the-source-database-that-the-config-file-sets-test
-  (testing "remappings stored without their source database get the one that the config file names at this boot"
-    (mt/with-premium-features #{:config-text-file :workspaces}
-      (mt/with-temp [:model/Database {db-id :id db-name :name} {:engine :mysql :details {}}]
-        (t2/insert! :model/TableRemapping {:database_id   db-id
-                                           :from_table_name "t"
-                                           :to_db         "ws"
-                                           :to_table_name "__t"})
-        (with-redefs-fn {#'advanced-config.file/config-from-disk
-                         (constantly {:version 1
-                                      :config  {:databases [{:name    db-name
-                                                             :engine  "mysql"
-                                                             :details {:host "localhost" :dbname "appdata"}}]}})}
-          advanced-config.file/boot-initialize!)
-        (is (= ["appdata"] (t2/select-fn-vec :from_db :model/TableRemapping :database_id db-id)))))))
-
 (deftest config-with-conflicting-schemas-is-refused-test
   (testing "a config whose databases[].settings and :workspace section name different schemas for one database is
             refused before anything is written, so no boot deletes the remap rows"
@@ -457,9 +431,9 @@
                                       :workspace {:name      "W"
                                                   :databases {(keyword db-name) {:input_schemas ["PUBLIC"]
                                                                                  :output        {:schema "ws_l"}}}}}})]
-              (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC"
+              (t2/insert! :model/TableRemapping {:database_id db-id :from_schema "PUBLIC"
                                                  :from_table_name "VENUES"
-                                                 :to_db "" :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
+                                                 :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
               (is (thrown-with-msg? ExceptionInfo #"two workspace schemas"
                                     (advanced-config.file/initialize! (config "ws_s"))))
               (is (= ["ws_l"] (t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id)))
@@ -487,9 +461,9 @@
                                                   :databases {(keyword db-name) {:input_schemas ["PUBLIC"]
                                                                                  :output        {:schema "ws_l"}}}}}})
                   rows   #(t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id)]
-              (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC"
+              (t2/insert! :model/TableRemapping {:database_id db-id :from_schema "PUBLIC"
                                                  :from_table_name "VENUES"
-                                                 :to_db "" :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
+                                                 :to_schema "ws_l" :to_table_name "PUBLIC__VENUES"})
               (testing "control: settings that name the same schema keep the row"
                 (is (= :ok (advanced-config.file/initialize! (config {:database-workspace-schema "ws_l"}))))
                 (is (= ["ws_l"] (rows))))

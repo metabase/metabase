@@ -6,7 +6,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.driver.connection :as driver.conn]
-   [metabase.driver.connection.workspaces :as driver.w]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -177,19 +176,6 @@
        (testing "returns :default when not requested even if configured"
          (is (= :default (driver.conn/connection-pool-type configured))))))))
 
-(deftest effective-details-admin-with-workspace-swap-test
-  (mt/when-ee-evailable
-   (mt/with-premium-features #{:workspaces}
-     (testing "effective-details applies workspace swap AFTER admin-details merge"
-       (let [database {:lib/type      :metadata/database
-                       :id            1
-                       :details       {:host "host" :user "reader" :port 5432}
-                       :admin-details {:user "root" :password "admin-pass" :admin true}}]
-         (driver.w/with-swapped-connection-details 1 {:user "ws-user" :password "ws-pass"}
-           (driver.conn/with-admin-connection
-             (is (=? {:host "host" :user "ws-user" :password "ws-pass" :port 5432 :admin true}
-                     (driver.conn/effective-details database))))))))))
-
 (deftest type-resolved-metric-admin-test
   (mt/when-ee-evailable
    (mt/with-premium-features #{:workspaces}
@@ -212,17 +198,6 @@
              (driver.conn/effective-details database))
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "admin"}))))))
-     (testing "type-resolved counter does NOT increment when workspace swap is active"
-       (mt/with-prometheus-system! [_ system]
-         (let [database {:lib/type      :metadata/database
-                         :id            1
-                         :details       {:host "read-host" :port 5432}
-                         :admin-details {:host "admin-host"}}]
-           (driver.w/with-swapped-connection-details 1 {:user "ws-user"}
-             (driver.conn/with-admin-connection
-               (driver.conn/effective-details database)))
-           (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
-                                                           {:connection-type "admin"}))))))
      (testing "type-resolved counter does NOT increment inside without-resolution-telemetry"
        (mt/with-prometheus-system! [_ system]
          (let [database {:lib/type      :metadata/database
@@ -236,26 +211,10 @@
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "admin"})))))))))
 
-(deftest effective-details-with-workspace-swap-test
-  (testing "effective-details applies workspace swap in :default connection type"
-    (let [database {:lib/type :metadata/database
-                    :id       1
-                    :details  {:host "read-host" :user "admin" :port 5432}}]
-      (driver.w/with-swapped-connection-details 1 {:user "ws-user" :password "ws-pass"}
-        (is (=? {:host "read-host" :user "ws-user" :password "ws-pass" :port 5432}
-                (driver.conn/effective-details database))))))
+(deftest effective-details-write-data-merge-test
   (mt/when-ee-evailable
    (mt/with-premium-features #{:writable-connection}
-     (testing "effective-details applies workspace swap AFTER write-data merge"
-       (let [database {:lib/type           :metadata/database
-                       :id                 1
-                       :details            {:host "host" :user "admin" :port 5432}
-                       :write-data-details {:user "writer" :password "write-pass" :write true}}]
-         (driver.w/with-swapped-connection-details 1 {:user "ws-user" :password "ws-pass"}
-           (driver.conn/with-write-connection
-             (is (=? {:host "host" :user "ws-user" :password "ws-pass" :port 5432 :write true}
-                     (driver.conn/effective-details database)))))))
-     (testing "without workspace swap, effective-details is unchanged (regression)"
+     (testing "the write-data details are merged only in a write connection"
        (let [database {:lib/type           :metadata/database
                        :id                 1
                        :details            {:host "host" :user "admin"}
@@ -295,17 +254,6 @@
                          :details            {:host "read-host" :port 5432}
                          :write-data-details {:host "write-host"}}]
            (driver.conn/effective-details database)
-           (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
-                                                           {:connection-type "write-data"}))))))
-     (testing "type-resolved counter does NOT increment when workspace swap is active"
-       (mt/with-prometheus-system! [_ system]
-         (let [database {:lib/type           :metadata/database
-                         :id                 1
-                         :details            {:host "read-host" :port 5432}
-                         :write-data-details {:host "write-host"}}]
-           (driver.w/with-swapped-connection-details 1 {:user "ws-user"}
-             (driver.conn/with-write-connection
-               (driver.conn/effective-details database)))
            (is (prometheus-test/approx= 0 (mt/metric-value system :metabase-db-connection/type-resolved
                                                            {:connection-type "write-data"}))))))
      (testing "type-resolved counter does NOT increment inside without-resolution-telemetry"

@@ -1,6 +1,7 @@
 (ns metabase.sync.fetch-metadata-test
   (:require
    [clojure.test :refer :all]
+   [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
@@ -92,7 +93,7 @@
     (let [id-field  {:name "id", :database-type "int", :base-type :type/Integer, :database-position 0}
           ;; a subtype of `:type/JSON`, so that only `isa?` and not `=` finds it
           doc       {:name "doc", :database-type "json", :base-type :type/DruidJSON, :database-position 1}
-          remap     (constantly {:db nil, :schema "ISO", :name "VENUES_COPY"})
+          remap     (constantly {:schema "ISO", :name "VENUES_COPY"})
           throwing  (fn [_from-spec] (throw (ex-info "the remap read failed" {})))]
       (testing "no JSON column: no search, no remap, and the fields are returned as they are"
         (is (= {:fields #{id-field}, :searched []}
@@ -104,6 +105,24 @@
         (let [{:keys [fields searched nested]} (include-nested-fields! #{id-field doc} true remap)]
           (is (= #{id-field doc nested} fields))
           (is (= ["VENUES_COPY"] searched)))))))
+
+(deftest index-metadata-reads-the-remapped-table-test
+  (testing "index-metadata asks the driver for the indexes of the table that remap-table gives"
+    (mt/test-driver :h2
+      (let [database (lib.metadata/database (mt/metadata-provider))
+            table    (t2/select-one :model/Table :id (mt/id :venues))
+            asked    (atom [])]
+        ;; `describe-table-indexes` is a multimethod, which `mt/with-dynamic-fn-redefs` cannot replace
+        (with-redefs [driver/describe-table-indexes (fn [_driver _database t]
+                                                      (swap! asked conj (select-keys t [:schema :name]))
+                                                      #{})]
+          (testing "without a remap, the table itself"
+            (fetch-metadata/index-metadata database table (constantly nil))
+            (is (= [{:schema "PUBLIC" :name "VENUES"}] @asked)))
+          (reset! asked [])
+          (testing "with a remap, the workspace copy"
+            (fetch-metadata/index-metadata database table (constantly {:schema "ISO" :name "VENUES_COPY"}))
+            (is (= [{:schema "ISO" :name "VENUES_COPY"}] @asked))))))))
 
 (deftest nested-field-search-count-skips-tables-without-json-test
   (testing "a table with no JSON column is neither searched for nested field columns nor counted as searched"

@@ -41,7 +41,6 @@
 
 (mr/def ::table-spec
   [:map {:closed true}
-   [:db     {:optional true} [:maybe :string]]
    [:schema {:optional true} [:maybe :string]]
    [:table  :string]])
 
@@ -323,37 +322,27 @@
    from-spec   :- ::table-spec]
   (t2/select-one :model/TableRemapping
                  :database_id     database-id
-                 :from_db         (:db from-spec)
                  :from_schema     (:schema from-spec)
                  :from_table_name (:table from-spec)))
 
 (mu/defn upsert-table-remapping!
   "Make the TableRemapping from `from-spec` point at `to-spec`: insert it, or update one that points elsewhere, such as
   a row left from an earlier workspace schema. Leaves a row that already points at `to-spec` untouched. Keyed on the
-  unique constraint `(database_id, from_db, from_schema, from_table_name)`: [[app-db/update-or-insert!]] retries the
-  lookup when a concurrent insert wins the race."
+  unique constraint `(database_id, from_schema, from_table_name)`: [[app-db/update-or-insert!]] retries the lookup
+  when a concurrent insert wins the race."
   [database-id :- ::lib.schema.id/database
    from-spec   :- ::table-spec
    to-spec     :- ::table-spec]
-  (let [to-columns {:to_db         (:db to-spec)
-                    :to_schema     (:schema to-spec)
+  (let [to-columns {:to_schema     (:schema to-spec)
                     :to_table_name (:table to-spec)}]
     (app-db/update-or-insert!
      :model/TableRemapping
      {:database_id     database-id
-      :from_db         (:db from-spec)
       :from_schema     (:schema from-spec)
       :from_table_name (:table from-spec)}
      (fn [existing]
        (when (not= to-columns (select-keys existing (keys to-columns)))
          to-columns)))))
-
-(mu/defn set-source-database-of-table-remappings!
-  "Set `from_db` to `source-database` on the TableRemappings of the Database with `database-id` that have none. Returns
-  the number of rows updated."
-  [database-id     :- ::lib.schema.id/database
-   source-database :- :string]
-  (t2/update! :model/TableRemapping {:database_id database-id :from_db ""} {:from_db source-database}))
 
 (mu/defn delete-table-remapping!
   "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`. Returns the number of
@@ -362,14 +351,8 @@
    from-spec   :- ::table-spec]
   (t2/delete! :model/TableRemapping
               :database_id     database-id
-              :from_db         (:db from-spec)
               :from_schema     (:schema from-spec)
               :from_table_name (:table from-spec)))
-
-(mu/defn delete-table-remappings-by-id!
-  "Delete the TableRemappings with `ids`. Returns the number of rows deleted."
-  [ids :- [:sequential ms/PositiveInt]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :id [:in %]) ids))
 
 (mu/defn delete-table-remappings-of-database!
   "Delete the TableRemappings of the Database with `database-id`. Returns the number of rows deleted."
@@ -382,12 +365,11 @@
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :database_id [:in %]) database-ids))
 
 (mu/defn delete-table-remappings-into!
-  "Delete the TableRemappings of the Database with `database-id` whose target is in the `(to-db, to-schema)`
-  namespace. Returns the number of rows deleted."
+  "Delete the TableRemappings of the Database with `database-id` whose target is in the schema `to-schema`. Returns the
+  number of rows deleted."
   [database-id :- ::lib.schema.id/database
-   to-db       :- :string
    to-schema   :- :string]
-  (t2/delete! :model/TableRemapping :database_id database-id :to_db to-db :to_schema to-schema))
+  (t2/delete! :model/TableRemapping :database_id database-id :to_schema to-schema))
 
 (mu/defn delete-all-table-remappings!
   "Delete every TableRemapping."

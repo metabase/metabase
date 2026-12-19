@@ -11,26 +11,16 @@
 (set! *warn-on-reflection* true)
 
 (defn- retarget
-  "Point `target` at the workspace to-spec. [[workspace-transform-target]] uses it for both the
-   existence check and the write, so the two cannot drift."
-  [target {to-db :db to-schema :schema to-name :name}]
-  ;; **Replace** `:db` and `:schema` on the target with the to-spec's values
-  ;; — not just merge in the populated ones. The canonical target carries the
-  ;; input namespace; after rewriting, the target points at the iso namespace
-  ;; which on MySQL lives at `:db`, not `:schema`. Failing to clear the
-  ;; canonical `:schema` leaves the SQL compiler with two competing
-  ;; qualifiers and the output lands in the wrong place.
-  ;;
-  ;; The to-spec arrives denormalized (`""` sentinels already converted to nil),
-  ;; so we can `assoc` directly without a per-call shim.
-  (assoc target :db to-db :schema to-schema :name to-name))
+  "Point `target` at the workspace to-spec: its schema and name replace the target's."
+  [target {to-schema :schema to-name :name}]
+  (assoc target :schema to-schema :name to-name))
 
 (defenterprise workspace-transform-target
   "Enterprise impl of the read-only transform-target hook.
 
    When a `WorkspaceDatabase` is provisioned for `db-id`, the transform writes to the
    workspace's output namespace rather than the canonical target. Returns the target with
-   `:db`, `:schema` and `:name` rewritten to the to-side
+   `:schema` and `:name` rewritten to the to-side
    [[ws.table-remapping/transform-target-remapping]] computes, without recording anything.
    The remapped table name is derived deterministically from the canonical `(schema, name)`
    so that two source tables sharing a name across different schemas land at distinct

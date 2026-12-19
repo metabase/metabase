@@ -52,7 +52,7 @@
                 (table-remapping/invalidate-database-ids!)))
 
 (defsetting database-workspace-schema
-  (deferred-tru "The schema this database''s transforms write to when `workspaces-enabled` is on. On engines without schemas (MySQL), a database name. While `MB_WORKSPACES_ENABLED` is set, this setting changes only through `config.yml` or a restart with new configuration: `PUT /api/database/:id` and `POST /api/ee/workspace-instance/current` refuse to change it.")
+  (deferred-tru "The schema this database''s transforms write to when `workspaces-enabled` is on. While `MB_WORKSPACES_ENABLED` is set, this setting changes only through `config.yml` or a restart with new configuration: `PUT /api/database/:id` and `POST /api/ee/workspace-instance/current` refuse to change it.")
   :type           :string
   :encryption     :no
   :visibility     :admin

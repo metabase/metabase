@@ -4832,6 +4832,83 @@
             (t2/delete! :metabase_database :id db-id)
             (is (not (t2/exists? :table_remapping :id rm-id)))))))))
 
+(deftest drop-table-remapping-catalog-columns-test
+  (testing "yybk6d..hqgt41 drop from_db and to_db, and make (schema, table) alone unique on each side"
+    (impl/test-migrations ["yybk6d" "hqgt41"] [migrate!]
+      (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                                   :engine     "sqlserver"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+            row       (fn [catalog from-table to-table]
+                        {:database_id     db-id
+                         :from_db         catalog
+                         :from_schema     "dbo"
+                         :from_table_name from-table
+                         :to_db           catalog
+                         :to_schema       "ws"
+                         :to_table_name   to-table})
+            ;; the Database's catalog changed between two runs: the first two rows have one source, the next two one
+            ;; target
+            _         (t2/insert! :table_remapping [(row "old" "orders" "dbo__orders")
+                                                    (row "new" "orders" "dbo__orders")
+                                                    (row "old" "a__b" "dbo__a__b")
+                                                    (row "new" "b" "dbo__a__b")
+                                                    (row "old" "people" "dbo__people")])
+            remaps    #(t2/select-fn-set (juxt :from_table_name :to_table_name) :table_remapping :database_id db-id)
+            kept      #{["orders" "dbo__orders"] ["b" "dbo__a__b"] ["people" "dbo__people"]}
+            new-row   #(dissoc (row nil %1 %2) :from_db :to_db)
+            boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                        (liquibase/with-liquibase [liquibase conn]
+                          (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "the newest row of each source and of each target stays"
+          (is (= kept (remaps))))
+        (is (not-any? #{:from_db :to_db} (keys (t2/select-one :table_remapping :database_id db-id))))
+        (testing "a second remapping of the same source table is refused"
+          (is (thrown? Exception (t2/insert! :table_remapping (new-row "orders" "other")))))
+        (testing "a second source table mapped to the same target is refused"
+          (is (thrown? Exception (t2/insert! :table_remapping (new-row "other" "dbo__orders")))))
+        (testing "a rollback brings the columns and their constraints back, empty"
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= kept (remaps)))
+          (is (= #{["" ""]} (t2/select-fn-set (juxt :from_db :to_db) :table_remapping :database_id db-id)))
+          (is (thrown? Exception (t2/insert! :table_remapping (row "" "orders" "other"))))
+          (is (thrown? Exception (t2/insert! :table_remapping (row "" "other" "dbo__orders"))))
+          (testing "two catalogs are two sources again"
+            (is (= 1 (t2/insert! :table_remapping (row "other" "orders" "dbo__orders"))))))
+        (testing "deleting the database still deletes its remappings"
+          (t2/delete! :metabase_database :id db-id)
+          (is (= #{} (set (remaps)))))))))
+
+(deftest drop-table-remapping-catalog-columns-keeps-newest-row-test
+  (testing "yybk6d..hqgt41 keep, by id, the newest row of a source with two targets and of a target with two sources"
+    (impl/test-migrations ["yybk6d" "hqgt41"] [migrate!]
+      (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                               :engine     "sqlserver"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :details    "{}"})
+            row   (fn [catalog from-table to-schema to-table]
+                    {:database_id     db-id
+                     :from_db         catalog
+                     :from_schema     "dbo"
+                     :from_table_name from-table
+                     :to_db           catalog
+                     :to_schema       to-schema
+                     :to_table_name   to-table})
+            ids   (fn [& rows] (mapv #(t2/insert-returning-pk! :table_remapping %) rows))
+            [old-source new-source] (ids (row "old" "orders" "ws_a" "dbo__orders")
+                                         (row "new" "orders" "ws_b" "dbo__orders"))
+            [old-target new-target] (ids (row "old" "a__b" "ws_c" "dbo__a__b")
+                                         (row "new" "b" "ws_c" "dbo__a__b"))]
+        (is (< old-source new-source))
+        (is (< old-target new-target))
+        (migrate!)
+        (is (= #{new-source new-target} (t2/select-pks-set :table_remapping :database_id db-id)))))))
+
 (deftest ^:parallel recreate-workspace-tables-test
   (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"
     (impl/test-migrations ["ucb8em" "xj2pfn"] [migrate!]

@@ -77,9 +77,6 @@
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.sql-errors :as sql-errors]
-   [metabase.driver :as driver]
-   [metabase.driver.sql :as driver.sql]
-   [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
@@ -93,59 +90,6 @@
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-(defn engine-namespace-positions
-  "Return `{:db ?, :schema ?}` — the values that should populate the `:db` and
-   `:schema` AST slots for a Table row in `database`. `table` is optional; pass
-   it when you want the schema position derived from the Table's `:schema`
-   column (the normal `spec-for-table` case). Pass nil for `table` when you only
-   need the `:db` slot (workspace `output_namespace` expansion, GRANT emission).
-
-   `nil` for either slot means \"this driver doesn't emit this AST level.\"
-   Empty-string sentinel coercion happens at the storage boundary, not here.
-
-   Driven by [[metabase.driver.sql/table-qualification-style]] +
-   [[metabase.driver.sql/db-slot-value]] -- third-party drivers participate by
-   implementing those rather than getting a new case branch here."
-  ([database]       (engine-namespace-positions database nil))
-  ([database table]
-   (case (driver.sql/table-qualification-style (:engine database))
-     :table-qualification-style/table
-     {:db nil
-      :schema nil}
-
-     :table-qualification-style/schema-table
-     {:db nil
-      :schema (:schema table)}
-
-     :table-qualification-style/db-table
-     {:db (driver.sql/db-slot-value (:engine database) database)
-      :schema nil}
-
-     :table-qualification-style/db-schema-table
-     {:db (driver.sql/db-slot-value (:engine database) database)
-      :schema (:schema table)})))
-
-(defn expand-output-namespace
-  "Expand a driver-opaque `output-namespace` string into the `{:db ?, :schema ?}`
-   namespace map QP middleware, transform_hooks, and table_remapping consume.
-
-   For 3-slot drivers (SQL Server, BigQuery) the `:db` slot is filled from
-   `Database.details`. For 2-slot drivers the namespace string lands in the
-   schema slot. For no-schema drivers (MySQL) it lands in the db slot.
-
-   `output-namespace` blank → `:schema` is `nil`: the workspace database isn't
-   provisioned yet and QP/transform consumers treat it as having no output
-   mapping."
-  [db output-namespace]
-  (let [components (set (driver/qualified-name-components (:engine db)))
-        positions  (engine-namespace-positions db)
-        schema     (when-not (str/blank? output-namespace) output-namespace)]
-    (cond-> {}
-      (:db components)     (assoc :db (:db positions))
-      (:schema components) (assoc :schema schema)
-      (and (:db components) (not (:schema components)))
-      (assoc :db schema))))
 
 (defn- database-workspace-schema
   "The trimmed, non-blank `database-workspace-schema` database-local setting of `database`,
@@ -284,7 +228,7 @@
       (t2/with-transaction [_conn]
         (let [pairs (vec (for [[database-id {:keys [output]}] databases
                                :let  [database (ws.db/database (parse-long (name database-id)))
-                                      schema   (some-> (or (:schema output) (:db output)) str/trim not-empty)]
+                                      schema   (some-> (:schema output) str/trim not-empty)]
                                :when (and database schema)]
                            [database schema]))]
           (database/update-databases! (mapv (fn [[database schema]] (workspace-schema-row database schema)) pairs)
@@ -293,29 +237,6 @@
     (when (setting/db-stored-value :instance-workspace)
       (ws.settings/instance-workspace! nil)))
   nil)
-
-(defn name-remapping-source-databases!
-  "Startup step for TableRemappings stored without the name of their source database, which an earlier version did on a
-  Database that names it `:dbname` in its details, such as a MySQL one made in the admin form. Store the name, so that
-  the remapping stands for that table only, and so that another run of the transform finds it.
-
-  A Database for which this fails, such as one whose driver is not installed or whose details cannot be read, keeps
-  its remappings as they are: that is logged, and does not stop the startup."
-  []
-  (let [database-ids (vec (ws.db/table-remapping-database-ids))
-        ;; One Database that cannot be loaded fails the batch. Then each is loaded alone, so that only it fails.
-        id->database (try
-                       (u/index-by :id (ws.db/databases database-ids))
-                       (catch Throwable _
-                         nil))]
-    (doseq [database-id database-ids]
-      (try
-        (when-let [database (if id->database (get id->database database-id) (ws.db/database database-id))]
-          (let [source-database (:db (engine-namespace-positions database))]
-            (when-not (str/blank? source-database)
-              (table-remapping/set-source-database! database-id source-database))))
-        (catch Throwable e
-          (log/warnf e "Cannot store the source database of the table remappings of Database %d" database-id))))))
 
 (defenterprise workspace-mode?
   "EE impl: true iff this instance is a workspace (the `workspaces-enabled` setting
@@ -338,16 +259,13 @@
   [database-id]
   (ws.db/database-has-workspace-databases? database-id))
 
-(defn db-workspace-namespace
-  "Return the workspace output namespace map `{:db ?, :schema ?}` for `db-id`, or
-   `nil` when this instance is not a workspace or the database has no
-   `database-workspace-schema`. Either key may be absent depending on the driver's
-   `qualified-name-components`."
-  [db-id]
+(mu/defn db-workspace-namespace :- [:maybe [:map {:closed true} [:schema ms/NonBlankString]]]
+  "Where the transforms of the Database with `db-id` write, as `{:schema <schema>}`, or `nil` when this instance is not
+   a workspace or the database has no `database-workspace-schema`. A map, so that other kinds of isolation can add
+   keys."
+  [db-id :- ::lib.schema.id/database]
   (when (ws.settings/workspaces-enabled)
-    (when-let [database (ws.db/database db-id)]
-      (some->> (database-workspace-schema database)
-               (expand-output-namespace database)))))
+    (some->> (ws.db/database db-id) database-workspace-schema (hash-map :schema))))
 
 (defn list-remappings
   "Return all TableRemapping rows, ordered by id."
@@ -413,25 +331,20 @@
                     {:status-code 400 :database_id (:id database)}))))
 
 (defn- assert-input-schemas
-  "Return `input-schemas`, refusing (400, with `message`) an empty list for a driver that has schemas.
-   On such a driver an empty list leaves the workspace nothing to read. On the
-   `schema-filters` drivers (Postgres, Redshift, SQL Server) it is also unsafe: the
+  "Return `input-schemas`, refusing (400, with `message`) an empty list, which leaves the
+   workspace nothing to read. On the `schema-filters` drivers (Postgres, Redshift, SQL Server) it is also unsafe: the
    workspace config's inclusion filter is then blank, and a blank filter syncs every
-   schema, the workspace's own output schema included. Empty is legitimate only for
-   schemaless drivers (MySQL), where the connection's bound database scopes sync instead.
-   The `:schemas` check matches the drivers [[metabase-enterprise.workspaces.config]]
-   builds a schema filter for; keep the two in step."
+   schema, the workspace's own output schema included."
   [database input-schemas message]
-  (when (and (empty? input-schemas)
-             (driver.u/supports? (:engine database) :schemas database))
+  (when (empty? input-schemas)
     (throw (ex-info message {:status-code 400 :database_id (:id database)})))
   input-schemas)
 
 (defn- new-workspace-database
   "The WorkspaceDatabase to insert for `database`: `:provisioning`, with all of the database's known schemas as its
   input schemas. Refuses (400) a database that is not eligible for workspaces, see
-  [[workspace-database/database-eligible-for-workspaces?]], and one with no input schemas on a driver with schemas,
-  see [[assert-input-schemas]]."
+  [[workspace-database/database-eligible-for-workspaces?]], and one with no input schemas, see
+  [[assert-input-schemas]]."
   [database]
   (assert-database-eligible-for-workspaces database)
   {:database_id   (:id database)
@@ -970,8 +883,7 @@
   - a remove of a schema in neither `current` nor `synced`, so a misspelled name fails rather than revoke nothing,
     and only stored or synced names reach the warehouse. A remove that `current` no longer names passes while its
     schema has synced tables. A grant that failed part-way may have granted schemas that `current` does not name;
-    each is synced, as every add is, so a remove of it passes. On a driver without schemas (MySQL), where both sets
-    are empty, every remove is refused."
+    each is synced, as every add is, so a remove of it passes."
   [current output-schema synced adds removes]
   (let [current (set current)
         adds    (set adds)
