@@ -10,6 +10,10 @@ import {
 import { EntityEmptyState } from "metabase/common/components/EntityEmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import type { OmniPickerTableItem } from "metabase/common/components/Pickers";
+import {
+  canAccessModelActionsMigration,
+  canConvertModelActions,
+} from "metabase/common/data-studio/selectors";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { getUserIsAdmin } from "metabase/current-user";
 import { LibraryTreePage } from "metabase/data-studio/common/components/LibraryTreePage";
@@ -44,7 +48,8 @@ export function ActionListPage() {
     error: databasesError,
   } = useActionDatabases();
   const isAdmin = useSelector(getUserIsAdmin);
-  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
+  const canAccessMigration = useSelector(canAccessModelActionsMigration);
+  const canConvert = useSelector(canConvertModelActions);
   const canCreate = isAdmin && canCreateActions(databases);
   const {
     tree,
@@ -89,13 +94,13 @@ export function ActionListPage() {
             icon: "view_archive",
             to: Urls.dataStudioArchivedActions(),
           },
-          ...(isAdmin
+          ...(canAccessMigration
             ? [
                 {
                   label: t`Migrate model actions`,
                   icon: "model" as const,
                   to: Urls.dataStudioMigrateModelActions(),
-                  disabled: isRemoteSyncReadOnly,
+                  disabled: !canConvert,
                 },
               ]
             : []),

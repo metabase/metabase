@@ -39,3 +39,9 @@ export const getUserCanWriteMeasures = (
 
   return !isRemoteSyncReadOnly || !isTablePublished;
 };
+
+export const canAccessModelActionsMigration = (state: State): boolean =>
+  canAccessDataStudio(state) && getUserIsAdmin(state);
+
+export const canConvertModelActions = (state: State): boolean =>
+  canAccessModelActionsMigration(state) && !getIsCurrentWorktreeReadOnly(state);

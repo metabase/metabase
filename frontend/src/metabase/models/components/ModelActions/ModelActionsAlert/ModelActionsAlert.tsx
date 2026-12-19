@@ -1,16 +1,14 @@
 import { jt, t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
-import { getUserIsAdmin } from "metabase/current-user";
+import { canAccessModelActionsMigration } from "metabase/common/data-studio/selectors";
 import { trackModelActionsMigrationLinkClicked } from "metabase/models/analytics";
 import { useSelector } from "metabase/redux";
 import { Alert, Icon, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { isWithinIframe } from "metabase/utils/iframe";
 
 export function ModelActionsAlert() {
-  const isAdmin = useSelector(getUserIsAdmin);
-  const hasMigrateLink = isAdmin && !isWithinIframe();
+  const hasMigrateLink = useSelector(canAccessModelActionsMigration);
   const dataStudio = hasMigrateLink ? (
     <Link
       key="data-studio"
