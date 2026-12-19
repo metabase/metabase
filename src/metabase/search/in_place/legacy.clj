@@ -618,7 +618,7 @@
 (defmethod search-query-for-model "indexed-entity"
   [model search-ctx]
   (-> (base-query-for-model model search-ctx)
-      (sql.helpers/left-join [(t2/table-name :model/ModelIndex) :model-index]
+      (sql.helpers/left-join [(t2/table-name :model/RecordIndex) :model-index]
                              [:= :model-index.id :model-index-value.model_index_id])
       (sql.helpers/left-join [(t2/table-name :model/Card) :model] [:= :model-index.model_id :model.id])
       (sql.helpers/left-join [(t2/table-name :model/Collection) :collection] [:= :model.collection_id :collection.id])

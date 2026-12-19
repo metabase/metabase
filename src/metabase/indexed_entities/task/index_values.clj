@@ -6,7 +6,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.driver :as driver]
    [metabase.indexed-entities.db :as indexed-entities.db]
-   [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.task.core :as task]
    [metabase.util :as u]
@@ -120,6 +120,6 @@
   (task/add-job! refresh-job)
   (recreate-missing-triggers!))
 
-(defmethod task/init! ::ModelIndexValues
+(defmethod task/init! ::RecordIndexValues
   [_]
   (job-init!))

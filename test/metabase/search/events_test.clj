@@ -11,7 +11,7 @@
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
-   [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -176,12 +176,12 @@
         (is (= one-queries three-queries))))))
 
 (deftest model-index-feeds-index-on-delete-only-test
-  (testing "a ModelIndex feeds the index on delete, and its inserts and updates do not"
-    (is (isa? :model/ModelIndex :search/indexed-deletes))
-    (is (false? (isa? :model/ModelIndex :search/indexed)))
-    (is (true? (#'search.events/feeds-index? :model/ModelIndex :delete)))
-    (is (false? (#'search.events/feeds-index? :model/ModelIndex :create)))
-    (is (false? (#'search.events/feeds-index? :model/ModelIndex :update)))))
+  (testing "a RecordIndex feeds the index on delete, and its inserts and updates do not"
+    (is (isa? :model/RecordIndex :search/indexed-deletes))
+    (is (false? (isa? :model/RecordIndex :search/indexed)))
+    (is (true? (#'search.events/feeds-index? :model/RecordIndex :delete)))
+    (is (false? (#'search.events/feeds-index? :model/RecordIndex :create)))
+    (is (false? (#'search.events/feeds-index? :model/RecordIndex :update)))))
 
 ;;; Re-derivation on delete
 
@@ -327,12 +327,12 @@
   (testing "the Revision of a model reindexes the model's own documents, not its indexed values or actions"
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-temp [:model/Card       {card-id :id} {:name "Indexed Model", :type :model}
-                     :model/ModelIndex _             {:model_id   card-id
-                                                      :pk_ref     (mt/$ids $venues.id)
-                                                      :value_ref  (mt/$ids $venues.name)
-                                                      :schedule   "0 0 0 * * ? *"
-                                                      :state      "indexed"
-                                                      :creator_id (mt/user->id :rasta)}]
+                     :model/RecordIndex _             {:model_id   card-id
+                                                       :pk_ref     (mt/$ids $venues.id)
+                                                       :value_ref  (mt/$ids $venues.name)
+                                                       :schedule   "0 0 0 * * ? *"
+                                                       :state      "indexed"
+                                                       :creator_id (mt/user->id :rasta)}]
         (is (= #{"card" "dataset" "metric"}
                (enqueued-search-models
                 (capture-enqueues! #(revision/publish-created! [{:model    "Card"
@@ -771,21 +771,21 @@
   (testing "deleting a model index purges the indexed-entity documents its cascade removed, by their compound ids"
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-temp [:model/Card {card-id :id} {:name "Indexed Model", :type :model}]
-        (let [mi-id   (t2/insert-returning-pk! :model/ModelIndex {:model_id   card-id
-                                                                  :pk_ref     (mt/$ids $venues.id)
-                                                                  :value_ref  (mt/$ids $venues.name)
-                                                                  :schedule   "0 0 0 * * ? *"
-                                                                  :state      "indexed"
-                                                                  :creator_id (mt/user->id :rasta)})
+        (let [mi-id   (t2/insert-returning-pk! :model/RecordIndex {:model_id   card-id
+                                                                   :pk_ref     (mt/$ids $venues.id)
+                                                                   :value_ref  (mt/$ids $venues.name)
+                                                                   :schedule   "0 0 0 * * ? *"
+                                                                   :state      "indexed"
+                                                                   :creator_id (mt/user->id :rasta)})
               indexed #(indexed-count "indexed-entity" (str mi-id ":1") (str mi-id ":2"))]
-          (t2/insert! :model/ModelIndexValue [{:model_index_id mi-id, :model_pk 1, :name "Red Medicine"}
-                                              {:model_index_id mi-id, :model_pk 2, :name "Stout Burgers"}])
-          ;; ModelIndexValue carries no row-level search hook, so index its documents by hand.
+          (t2/insert! :model/RecordIndexValue [{:model_index_id mi-id, :model_pk 1, :name "Red Medicine"}
+                                               {:model_index_id mi-id, :model_pk 2, :name "Stout Burgers"}])
+          ;; RecordIndexValue carries no row-level search hook, so index its documents by hand.
           (search.ingestion/bulk-ingest! [["indexed-entity" [:= mi-id :this.model_index_id]]])
           (is (= 2 (indexed)))
-          ;; model_index_value.model_index_id carries ON DELETE CASCADE, so the values go with no toucan statement.
+          ;; record_index_value.model_index_id carries ON DELETE CASCADE, so the values go with no toucan statement.
           (model-index/delete-model-indexes! [mi-id])
-          (is (zero? (t2/count :model/ModelIndexValue :model_index_id mi-id)))
+          (is (zero? (t2/count :model/RecordIndexValue :model_index_id mi-id)))
           (is (zero? (indexed))))))))
 
 ;;; Failure handling
@@ -805,14 +805,14 @@
   (testing "when the re-derivation of the deleted rows throws, the cascade reconcile still runs"
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-temp [:model/Card {card-id :id} {:name "Failing Reindex Model", :type :model}]
-        (let [mi-id   (t2/insert-returning-pk! :model/ModelIndex {:model_id   card-id
-                                                                  :pk_ref     (mt/$ids $venues.id)
-                                                                  :value_ref  (mt/$ids $venues.name)
-                                                                  :schedule   "0 0 0 * * ? *"
-                                                                  :state      "indexed"
-                                                                  :creator_id (mt/user->id :rasta)})
+        (let [mi-id   (t2/insert-returning-pk! :model/RecordIndex {:model_id   card-id
+                                                                   :pk_ref     (mt/$ids $venues.id)
+                                                                   :value_ref  (mt/$ids $venues.name)
+                                                                   :schedule   "0 0 0 * * ? *"
+                                                                   :state      "indexed"
+                                                                   :creator_id (mt/user->id :rasta)})
               indexed #(indexed-count "indexed-entity" (str mi-id ":1"))]
-          (t2/insert! :model/ModelIndexValue [{:model_index_id mi-id, :model_pk 1, :name "Red Medicine"}])
+          (t2/insert! :model/RecordIndexValue [{:model_index_id mi-id, :model_pk 1, :name "Red Medicine"}])
           (search.ingestion/bulk-ingest! [["indexed-entity" [:= mi-id :this.model_index_id]]])
           (is (= 1 (indexed)))
           (mt/with-dynamic-fn-redefs [search/bulk-update! (fn [_instances] (throw (ex-info "reindex failed" {})))]

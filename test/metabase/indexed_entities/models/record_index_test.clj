@@ -1,6 +1,6 @@
-(ns metabase.indexed-entities.models.model-index-test
-  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase.indexed-entities.models.model-index-test]}
-                                                            metabase.test.data/run-mbql-query {:namespaces [metabase.indexed-entities.models.model-index-test]}}}}}}
+(ns metabase.indexed-entities.models.record-index-test
+  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query     {:namespaces [metabase.indexed-entities.models.record-index-test]}
+                                                            metabase.test.data/run-mbql-query {:namespaces [metabase.indexed-entities.models.record-index-test]}}}}}}
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
@@ -8,7 +8,7 @@
    [malli.error :as me]
    [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
-   [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.indexed-entities.task.index-values :as task.index-values]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.test :as qp]
@@ -66,14 +66,14 @@
                        :error      nil}
                       (mt/user-http-request :rasta :get 200 (str "/model-index/" (:id model-index))))))
             (testing "We can invoke the task ourself manually"
-              (model-index/add-values! (t2/select-one :model/ModelIndex :id (:id model-index)))
-              (is (= 9 (count (t2/select :model/ModelIndexValue :model_index_id (:id model-index)))))
+              (model-index/add-values! (t2/select-one :model/RecordIndex :id (:id model-index)))
+              (is (= 9 (count (t2/select :model/RecordIndexValue :model_index_id (:id model-index)))))
               (is (= (into #{} cat (mt/rows (qp/process-query
                                              (mt/mbql-query products {:fields [$title]
                                                                       :filter [:and
                                                                                [:> $id 0]
                                                                                [:< $id 10]]}))))
-                     (t2/select-fn-set :name :model/ModelIndexValue :model_index_id (:id model-index)))))
+                     (t2/select-fn-set :name :model/RecordIndexValue :model_index_id (:id model-index)))))
             (testing "When the values change the indexed values change"
               ;; update the filter on the model to simulate different values indexed
               (t2/update! :model/Card
@@ -82,17 +82,17 @@
                                             {:filter [:and
                                                       [:> $id 10]
                                                       [:< $id 20]]})})
-              (model-index/add-values! (t2/select-one :model/ModelIndex :id (:id model-index)))
-              (is (= 9 (count (t2/select :model/ModelIndexValue :model_index_id (:id model-index)))))
+              (model-index/add-values! (t2/select-one :model/RecordIndex :id (:id model-index)))
+              (is (= 9 (count (t2/select :model/RecordIndexValue :model_index_id (:id model-index)))))
               (is (= (into #{} cat (mt/rows (qp/process-query
                                              (mt/mbql-query products {:fields [$title]
                                                                       :filter [:and
                                                                                [:> $id 10]
                                                                                [:< $id 20]]}))))
-                     (t2/select-fn-set :name :model/ModelIndexValue :model_index_id (:id model-index))))
+                     (t2/select-fn-set :name :model/RecordIndexValue :model_index_id (:id model-index))))
               (is (=? {:error nil
                        :state "indexed"}
-                      (t2/select-one :model/ModelIndex :id (u/the-id model-index)))))
+                      (t2/select-one :model/RecordIndex :id (u/the-id model-index)))))
             (let [index-trigger! #(->> (task/scheduler-info)
                                        :jobs
                                        (by-key "metabase.task.IndexValues.job")
@@ -266,12 +266,12 @@
                                                :pk_ref    (by-name pk-name)
                                                :value_ref (by-name value-name)})]
         ;; post most likely creates this, but duplicate to be sure
-        (model-index/add-values! (t2/select-one :model/ModelIndex :id (:id model-index)))
+        (model-index/add-values! (t2/select-one :model/RecordIndex :id (:id model-index)))
         (is (= "indexed"
-               (t2/select-one-fn :state :model/ModelIndex :id (u/the-id model-index))))
+               (t2/select-one-fn :state :model/RecordIndex :id (u/the-id model-index))))
         (is (= quantity
-               (t2/count :model/ModelIndexValue :model_index_id (:id model-index))))
-        (is (set/subset? subset (t2/select-fn-set :name :model/ModelIndexValue
+               (t2/count :model/RecordIndexValue :model_index_id (:id model-index))))
+        (is (set/subset? subset (t2/select-fn-set :name :model/RecordIndexValue
                                                   :model_index_id (:id model-index))))
         (mt/user-http-request :rasta :delete 200 (str "/model-index/" (:id model-index)))))))
 
@@ -326,20 +326,20 @@
         (mt/with-temp [:model/Card model (assoc (mt/card-with-source-metadata-for-query query)
                                                 :type :model
                                                 :name "model index test")
-                       :model/ModelIndex mi {:model_id   (u/the-id model)
-                                             :pk_ref     pk-ref
-                                             :value_ref  invalid-value-ref
-                                             :creator_id (mt/user->id :rasta)
-                                             :schedule   "0 0 23 * * ? *"
-                                             :state      "initial"}]
+                       :model/RecordIndex mi {:model_id   (u/the-id model)
+                                              :pk_ref     pk-ref
+                                              :value_ref  invalid-value-ref
+                                              :creator_id (mt/user->id :rasta)
+                                              :schedule   "0 0 23 * * ? *"
+                                              :state      "initial"}]
           (model-index/add-values! mi)
-          (let [bad-attempt (t2/select-one :model/ModelIndex :id (u/the-id mi))]
+          (let [bad-attempt (t2/select-one :model/RecordIndex :id (u/the-id mi))]
             (is (=? {:state "error"
                      :error #"(?s)Error executing query.*"}
                     bad-attempt))))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
-  (mt/with-model-cleanup [:model/ModelIndex :model/Card]
+  (mt/with-model-cleanup [:model/RecordIndex :model/Card]
     (let [model-id (t2/insert-returning-pk! :model/Card (assoc (mt/with-temp-defaults :model/Card) :type :model))
           rows     (fn [n]
                      (mapv (fn [_] {:model-id   model-id
@@ -358,7 +358,7 @@
 
 (deftest add-values-statement-count-test
   (testing "indexing 10 values runs as many statements as indexing 40, search ingestion included"
-    (mt/with-model-cleanup [:model/ModelIndex :model/Card]
+    (mt/with-model-cleanup [:model/RecordIndex :model/Card]
       (search.tu/with-temp-index-table
         (let [model-id   (t2/insert-returning-pk! :model/Card (assoc (mt/with-temp-defaults :model/Card) :type :model))
               statements (fn [n]
@@ -369,6 +369,6 @@
                              (with-redefs-fn {#'model-index/fetch-values (constantly [nil (for [i (range n)] [(inc i) (str "Value " i)])])}
                                (fn []
                                  (u/prog1 (events.tu/statement-count! #(model-index/add-values! model-index))
-                                   (is (= n (t2/count :model/ModelIndexValue :model_index_id (:id model-index)))))))))]
+                                   (is (= n (t2/count :model/RecordIndexValue :model_index_id (:id model-index)))))))))]
           (statements 2)
           (is (= (statements 10) (statements 40))))))))

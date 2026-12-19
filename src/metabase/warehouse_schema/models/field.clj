@@ -191,7 +191,8 @@
    :fingerprint_origin transform-fingerprint-origin
    :settings           mi/transform-json
    :nfc_path           mi/transform-json
-   :json_unfolding     mi/transform-boolean})
+   :json_unfolding     mi/transform-boolean
+   :search_indexed     mi/transform-boolean})
 
 (t2/deftransforms :model/Field field-transforms)
 
@@ -873,7 +874,8 @@
            :display_name :visibility_type :fk_target_field_id :points_of_interest :caveats :database_type
            :has_field_values :settings :database_position :custom_position :effective_type :coercion_strategy
            :nfc_path :database_required :json_unfolding :database_is_auto_increment :database_partitioned
-           :database_is_pk :database_is_nullable :database_is_generated :database_default :data_sensitivity]
+           :database_is_pk :database_is_nullable :database_is_generated :database_default :data_sensitivity
+           :search_indexed]
    :skip  [:database_indexed :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
            :is_defective_duplicate :unique_field_helper :fingerprint_origin]})
 
@@ -884,8 +886,8 @@
                          :database_indexed :database_is_auto_increment :database_is_generated :database_is_nullable
                          :database_is_pk :database_partitioned :database_position :database_required :database_type
                          :description :display_name :effective_type :has_field_values
-                         :json_unfolding :name :nfc_path :points_of_interest :position :preview_display :semantic_type
-                         :settings :visibility_type]
+                         :json_unfolding :name :nfc_path :points_of_interest :position :preview_display :search_indexed
+                         :semantic_type :settings :visibility_type]
    :skip                [:custom_position :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
                          :is_defective_duplicate :unique_field_helper :fingerprint_origin]
    :children            {:dimensions :model/Dimension}
@@ -896,7 +898,8 @@
                          :database_is_auto_increment false
                          :database_required          false
                          :json_unfolding             false
-                         :preview_display            true}
+                         :preview_display            true
+                         :search_indexed             false}
    :entity-ref          warehouse-schema.serialization/field-entity-ref
    :storage-paths       warehouse-schema.serialization/field-storage-paths
    :import-dependencies warehouse-schema.serialization/field-import-dependencies

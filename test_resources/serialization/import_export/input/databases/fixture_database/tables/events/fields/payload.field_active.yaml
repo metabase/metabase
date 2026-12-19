@@ -34,3 +34,4 @@ database_is_generated: true
 database_is_nullable: true
 database_is_pk: true
 database_partitioned: true
+search_indexed: true

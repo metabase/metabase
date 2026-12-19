@@ -19,6 +19,7 @@ fk_target_field_id:
 has_field_values: none
 json_unfolding: false
 points_of_interest: text
+search_indexed: false
 semantic_type: type/PK
 settings:
   map.region: text

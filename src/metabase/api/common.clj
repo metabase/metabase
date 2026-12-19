@@ -606,7 +606,7 @@
    "dataset"           {:db-model :model/Card               :alias :card}
    "document"          {:db-model :model/Document           :alias :document}
    "exploration"       {:db-model :model/Exploration        :alias :exploration}
-   "indexed-entity"    {:db-model :model/ModelIndexValue    :alias :model-index-value}
+   "indexed-entity"    {:db-model :model/RecordIndexValue    :alias :model-index-value}
    "metric"            {:db-model :model/Card               :alias :card}
    "segment"           {:db-model :model/Segment            :alias :segment}
    "measure"           {:db-model :model/Measure            :alias :measure}

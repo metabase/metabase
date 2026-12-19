@@ -1102,12 +1102,12 @@
                                               :name "Fish Tank Setup"
                                               :database_id (mt/id)
                                               :collection_id coll-id)
-                   :model/ModelIndex model-index-1 {:model_id (:id model-1)
-                                                    :pk_ref (mt/$ids :products $id)
-                                                    :value_ref (mt/$ids :products $title)
-                                                    :schedule "0 0 0 * * *"
-                                                    :state "initial"
-                                                    :creator_id (mt/user->id :rasta)}]
+                   :model/RecordIndex model-index-1 {:model_id (:id model-1)
+                                                     :pk_ref (mt/$ids :products $id)
+                                                     :value_ref (mt/$ids :products $title)
+                                                     :schedule "0 0 0 * * *"
+                                                     :state "initial"
+                                                     :creator_id (mt/user->id :rasta)}]
       (let [docs [{:model "dataset"
                    :id (:id model-1)
                    :name (:name model-1)

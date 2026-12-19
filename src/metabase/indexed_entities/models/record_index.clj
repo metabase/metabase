@@ -1,4 +1,4 @@
-(ns metabase.indexed-entities.models.model-index
+(ns metabase.indexed-entities.models.record-index
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -29,25 +29,25 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;; model lifecycle ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(methodical/defmethod t2/table-name :model/ModelIndex [_model] :model_index)
-(methodical/defmethod t2/table-name :model/ModelIndexValue [_model] :model_index_value)
+(methodical/defmethod t2/table-name :model/RecordIndex [_model] :record_index)
+(methodical/defmethod t2/table-name :model/RecordIndexValue [_model] :record_index_value)
 
-(derive :model/ModelIndex :metabase/model)
-(derive :model/ModelIndex :hook/worktree-id)
-(derive :model/ModelIndexValue :metabase/model)
-(derive :model/ModelIndexValue :hook/worktree-id)
+(derive :model/RecordIndex :metabase/model)
+(derive :model/RecordIndex :hook/worktree-id)
+(derive :model/RecordIndexValue :metabase/model)
+(derive :model/RecordIndexValue :hook/worktree-id)
 
-(derive :model/ModelIndex :hook/created-at-timestamped?)
+(derive :model/RecordIndex :hook/created-at-timestamped?)
 ;; TODO disabled due to issues having an update hook causes, seemingly due to a toucan2 bug
-#_(derive :model/ModelIndex :search/indexed)
-(derive :model/ModelIndex :search/indexed-deletes)
+#_(derive :model/RecordIndex :search/indexed)
+(derive :model/RecordIndex :search/indexed-deletes)
 
-(t2/define-before-insert :model/ModelIndex
+(t2/define-before-insert :model/RecordIndex
   [model-index]
   (app-db/check-default-worktree (tru "Model indexes can only be created in the default worktree."))
   model-index)
 
-(t2/deftransforms :model/ModelIndex
+(t2/deftransforms :model/RecordIndex
   ;; TODO (Cam 10/1/25) -- update these to normalize to MBQL 5 Field refs (or stop storing field refs like this in the
   ;; first place!) on the way out
   #_{:clj-kondo/ignore [:deprecated-var]}
@@ -62,7 +62,7 @@
 (defn remove-indexing-job
   "Remove the indexing job for `model-index`.
 
-  This and [[trigger-key]] live here rather than with the job itself so that deleting a ModelIndex can cancel its
+  This and [[trigger-key]] live here rather than with the job itself so that deleting a RecordIndex can cancel its
   trigger without reaching into [[metabase.indexed-entities.task.index-values]], which reads this namespace."
   [model-index]
   (task/delete-trigger! (trigger-key (:id model-index))))
@@ -130,7 +130,7 @@
 (mu/defn value-for-pk :- [:maybe :string]
   "The indexed value of the record of `model-index`'s model whose primary key is `pk`, as the current user sees it:
   the model is queried through the QP, so data permissions, sandboxing, impersonation and routing all apply. This
-  deliberately never reads `model_index_value`, which is a lens-free copy shared by every user and reachable only
+  deliberately never reads `record_index_value`, which is a lens-free copy shared by every user and reachable only
   through search. Nil when no record matches or the user may not run the model."
   [model-index :- ::indexed-entities.schema/model-index
    pk          :- :int]
@@ -159,7 +159,7 @@
 ;;; ------------------------------------------------------ Writes ------------------------------------------------------
 
 (mu/defn add-values!
-  "Add indexed values to the model_index_value table."
+  "Add indexed values to the record_index_value table."
   [model-index :- ::indexed-entities.schema/model-index]
   (let [[error-message values-to-index] (fetch-values model-index)
         current-index-values            (into #{}
@@ -177,7 +177,7 @@
                                                     (str (:id model-index) ":" pk))
                                                   deletions-part)]]
                 (indexed-entities.db/delete-model-index-values! (:id model-index) (->> deletions-part (map first)))
-                (search/delete! :model/ModelIndexValue search-model-ids)))
+                (search/delete! :model/RecordIndexValue search-model-ids)))
             (when (seq additions)
               (doseq [additions-part (partition-all 10000 additions)]
                 (indexed-entities.db/insert-model-index-values!
@@ -207,7 +207,7 @@
   (u.cron/schedule-map->cron-string (sync.schedules/randomly-once-a-day)))
 
 (defn- prepare-model-indexes
-  "The ModelIndex rows that the `rows` of a call give: each with the default schedule and the initial state."
+  "The RecordIndex rows that the `rows` of a call give: each with the default schedule and the initial state."
   [rows]
   (mapv (fn [{:keys [model-id pk-ref value-ref creator-id]}]
           {:model_id   model-id
@@ -219,35 +219,35 @@
         rows))
 
 (mu/defn create-model-indexes! :- [:sequential :map]
-  "Create a ModelIndex from each of `rows`, with the default schedule and the initial state, and return the new
+  "Create a RecordIndex from each of `rows`, with the default schedule and the initial state, and return the new
   instances in order, in one transaction, publishing their create event."
   [rows :- [:sequential ::indexed-entities.schema/model-index.create]]
-  (app-db/create-batched! :model/ModelIndex rows
+  (app-db/create-batched! :model/RecordIndex rows
                           {:before-create prepare-model-indexes
                            :after-create  #(events/publish-event! :event/model-index-create (events/create-event %))}))
 
 (defn- remove-indexing-jobs-and-publish!
-  "Remove the indexing jobs of the ModelIndexes `rows`, then publish their delete event."
+  "Remove the indexing jobs of the RecordIndexes `rows`, then publish their delete event."
   [rows]
   (run! remove-indexing-job rows)
   (events/publish-event! :event/model-index-delete (events/delete-event rows)))
 
 (mu/defn delete-model-indexes! :- :nil
-  "Delete the ModelIndexes with `ids` in one transaction, removing their indexing jobs and publishing their delete event
+  "Delete the RecordIndexes with `ids` in one transaction, removing their indexing jobs and publishing their delete event
   right before the first statement."
   [ids :- [:sequential ms/PositiveInt]]
-  (app-db/delete-batched! :model/ModelIndex ids {:before-delete remove-indexing-jobs-and-publish!}))
+  (app-db/delete-batched! :model/RecordIndex ids {:before-delete remove-indexing-jobs-and-publish!}))
 
 ;;; ------------------------------------------------------ Specs -------------------------------------------------------
 
-(defmethod app-db-copy/spec :model/ModelIndex [_model]
+(defmethod app-db-copy/spec :model/RecordIndex [_model]
   {:skip? false})
 
-(defmethod app-db-copy/spec :model/ModelIndexValue [_model]
+(defmethod app-db-copy/spec :model/RecordIndexValue [_model]
   {:skip?    false
    :sequence false})
 
-(defmethod search/spec :model/ModelIndexValue
+(defmethod search/spec :model/RecordIndexValue
   [_model]
   {"indexed-entity"
    {:visibility   :app-user
@@ -266,6 +266,6 @@
                    :model-name      :model.name
                    :pk-ref          :model_index.pk_ref
                    :model-index-id  :model_index.id}
-    :joins        {:model_index [:model/ModelIndex [:= :model_index.id :this.model_index_id]]
+    :joins        {:model_index [:model/RecordIndex [:= :model_index.id :this.model_index_id]]
                    :model       [:model/Card [:= :model.id :model_index.model_id]]
                    :collection  [:model/Collection [:= :collection.id :model.collection_id]]}}})

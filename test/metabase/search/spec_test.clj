@@ -166,14 +166,14 @@
 
 (deftest ^:parallel search-index-model-test
   (testing "All the required models, but Revision and QueryAction, which publish no lifecycle event, have a search spec or derive :search/indexed\n"
-    ;; TODO restore hooks to ModelIndex when toucan issue is resolved
-    (let [expected-models (keys (dissoc (#'search.spec/model-hooks) :model/ModelIndex :model/ModelIndexValue :model/Revision :model/QueryAction))
+    ;; TODO restore hooks to RecordIndex when toucan issue is resolved
+    (let [expected-models (keys (dissoc (#'search.spec/model-hooks) :model/RecordIndex :model/RecordIndexValue :model/Revision :model/QueryAction))
           ;; Some models have submodels, so absorb those too
           expected-models (into (set expected-models) (mapcat descendants) expected-models)
           spec-models     (keys (methods search.spec/spec))
           actual-models   (-> (set (descendants :search/indexed))
                               (into (mapcat #(cons % (descendants %))) spec-models)
-                              (disj :model/ModelIndexValue))]
+                              (disj :model/RecordIndexValue))]
       (doseq [em (sort-by name expected-models)]
         (testing (str "- " em)
           (is (actual-models em))))

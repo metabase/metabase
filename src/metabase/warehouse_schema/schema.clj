@@ -150,6 +150,7 @@
    :nfc_path                   [:sequential [:or :string :keyword]]
    :database_required          [:boolean {:default false}]
    :json_unfolding             [:boolean {:default false}]
+   :search_indexed             [:boolean {:default false}]
    :database_is_auto_increment [:boolean {:default false}]
    :database_indexed           :boolean
    :database_partitioned       :boolean
@@ -179,7 +180,7 @@
                :database_required :json_unfolding :database_is_auto_increment :database_indexed
                :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
                :database_is_generated :database_default :dimension_interestingness :data_sensitivity
-               :unique_field_helper :dimensions :name_field :target :table
+               :search_indexed :unique_field_helper :dimensions :name_field :target :table
                ;; the model does not return it; `fingerprint-origins` in the Field model reads it
                :fingerprint_origin]}))
 
@@ -195,7 +196,7 @@
                :database_required :json_unfolding :database_is_auto_increment :database_indexed
                :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
                :database_is_generated :database_default :dimension_interestingness :data_sensitivity
-               :fingerprint_origin]}))
+               :search_indexed :fingerprint_origin]}))
 
 (mr/def ::field.create
   "What a caller gives to create a Field: the columns of an update without the `:id`, and its Table and name."
@@ -208,7 +209,8 @@
                :database_position :custom_position :effective_type :coercion_strategy :nfc_path :database_required
                :json_unfolding :database_is_auto_increment :database_indexed :database_partitioned
                :is_defective_duplicate :database_is_pk :database_is_nullable :database_is_generated
-               :database_default :dimension_interestingness :data_sensitivity :fingerprint_origin]}))
+               :database_default :dimension_interestingness :data_sensitivity :fingerprint_origin
+               :search_indexed]}))
 
 (mr/def ::field-user-settings.settings
   "The `:settings` column of a FieldUserSettings, decoded."
@@ -231,6 +233,7 @@
    :caveats                :string
    :points_of_interest     :string
    :json_unfolding         :boolean
+   :search_indexed         :boolean
    :settings               ::field-user-settings.settings
    :data_sensitivity       ::lib.schema.common/keyword
    :custom_position        :int
@@ -248,7 +251,7 @@
    {:optional         [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
                        :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
                        :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path
-                       :field]
+                       :search_indexed :field]
     :optional-not-nil [:id :description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-user-settings.update
@@ -259,7 +262,8 @@
    {:required         [:id]
     :optional         [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
                        :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
-                       :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
+                       :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path
+                       :search_indexed]
     :optional-not-nil [:description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-user-settings.create
@@ -269,7 +273,8 @@
    {:required         [:field_id]
     :optional         [:created_at :updated_at :semantic_type :description :display_name :visibility_type
                        :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
-                       :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
+                       :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path
+                       :search_indexed]
     :optional-not-nil [:description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-values.human-readable-values
@@ -536,7 +541,8 @@
     (mu/map-of
      (assoc field-properties :dimensions [:sequential [:ref ::external-nested-dimension]])
      {:required [:name :base_type :active :preview_display :table_id :database_type :database_required
-                 :json_unfolding :database_is_auto_increment :position :database_position :visibility_type]
+                 :json_unfolding :database_is_auto_increment :position :database_position :visibility_type
+                 :search_indexed]
       :optional [:semantic_type :description :parent_id :display_name :fk_target_field_id :points_of_interest :caveats
                  :has_field_values :settings :effective_type :coercion_strategy :nfc_path :database_indexed
                  :database_partitioned :database_is_pk :database_is_nullable :database_is_generated :database_default
@@ -550,7 +556,7 @@
     {:required [:field_id :description_set :semantic_type_set :fk_target_field_id_set]
      :optional [:semantic_type :description :display_name :visibility_type :fk_target_field_id :has_field_values
                 :effective_type :coercion_strategy :caveats :points_of_interest :json_unfolding :settings
-                :data_sensitivity :custom_position :serdes/meta]})])
+                :data_sensitivity :custom_position :search_indexed :serdes/meta]})])
 
 (mr/def ::external-field-values
   "A FieldValues as serialization writes it, with portable references in place of ids."

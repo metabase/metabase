@@ -6589,3 +6589,73 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
+
+(deftest record-index-migration-test
+  (testing "haw5c0 through uyyjsr rename the model index tables to record index tables, keeping their rows, and the
+            rollback renames them back, dropping the record indexes of Fields"
+    (impl/test-migrations ["haw5c0" "uyyjsr"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                          :last_name   "User"
+                                                          :email       "user@example.com"
+                                                          :password    "superstrong"
+                                                          :entity_id   (u/generate-nano-id)
+                                                          :date_joined [:now]})
+            db-id    (t2/insert-returning-pk! :metabase_database {:name       "db"
+                                                                  :engine     "postgres"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            table-id (t2/insert-returning-pk! :metabase_table {:db_id      db-id
+                                                               :name       "t"
+                                                               :active     true
+                                                               :created_at [:now]
+                                                               :updated_at [:now]})
+            field-id (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                               :name          "name"
+                                                               :base_type     "type/Text"
+                                                               :database_type "TEXT"
+                                                               :created_at    [:now]
+                                                               :updated_at    [:now]})
+            index-id (t2/insert-returning-pk! :model_index {:pk_ref     "[\"field\",1,null]"
+                                                            :value_ref  "[\"field\",2,null]"
+                                                            :schedule   "0 0 0 * * ? *"
+                                                            :state      "indexed"
+                                                            :creator_id user-id
+                                                            :created_at [:now]})
+            _        (t2/insert! :model_index_value {:model_index_id index-id :model_pk 5 :name "Widget"})
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "the model index keeps its id, and its value"
+          (is (= {:id index-id :state "indexed" :field_id nil}
+                 (select-keys (t2/select-one :record_index :id index-id) [:id :state :field_id])))
+          (is (= [{:model_pk 5 :name "Widget"}]
+                 (t2/select [:record_index_value :model_pk :name] :model_index_id index-id))))
+        (testing "a record index of a Field has no refs or creator"
+          (let [field-index-id (t2/insert-returning-pk! :record_index {:field_id   field-id
+                                                                       :schedule   "0 0 0 * * ? *"
+                                                                       :state      "initial"
+                                                                       :created_at [:now]})]
+            (t2/insert! :record_index_value {:model_index_id field-index-id
+                                             :model_pk       7
+                                             :name           "Gadget"})
+            (is (= 1 (t2/count :record_index_value :model_index_id field-index-id)))
+            (testing "one per Field"
+              (is (thrown? Exception (t2/insert! :record_index {:field_id   field-id
+                                                                :schedule   "0 0 0 * * ? *"
+                                                                :state      "initial"
+                                                                :created_at [:now]}))))))
+        (testing "search_indexed is false for a Field unless set, also in v_worktree_field"
+          (is (= [false false]
+                 (mapv (:out mi/transform-boolean)
+                       [(t2/select-one-fn :search_indexed :metabase_field :id field-id)
+                        (t2/select-one-fn :search_indexed :v_worktree_field :worktree_id 1 :id field-id)]))))
+        (testing "the rollback"
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= [index-id] (t2/select-pks-vec :model_index)))
+          (is (= [{:model_pk 5 :name "Widget"}]
+                 (t2/select [:model_index_value :model_pk :name] :model_index_id index-id)))
+          (is (not (contains? (t2/select-one :metabase_field :id field-id) :search_indexed))))))))

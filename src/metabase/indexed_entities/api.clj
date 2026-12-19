@@ -4,7 +4,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.indexed-entities.db :as indexed-entities.db]
-   [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.indexed-entities.schema :as indexed-entities.schema]
    [metabase.indexed-entities.task.index-values :as task.index-values]
    ;; legacy usage, do not use this in new code
@@ -41,7 +41,7 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
-  "Create ModelIndex."
+  "Create RecordIndex."
   [_route-params
    _query-params
    {:keys [model_id pk_ref value_ref] :as _model-index} :- [:map {:closed true}
@@ -81,7 +81,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
-  "Retrieve list of ModelIndex."
+  "Retrieve list of RecordIndex."
   [_route-params
    {:keys [model_id]} :- [:map {:closed true}
                           [:model_id ms/PositiveInt]]]
@@ -97,7 +97,7 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
-  "Retrieve ModelIndex."
+  "Retrieve RecordIndex."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [model-index (api/check-404 (indexed-entities.db/model-index id))
@@ -113,7 +113,7 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :delete "/:id"
-  "Delete ModelIndex."
+  "Delete RecordIndex."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/let-404 [model-index (indexed-entities.db/model-index id)]

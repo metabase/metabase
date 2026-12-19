@@ -105,13 +105,13 @@
       (mt/with-temp [:model/Card question (assoc (mt/card-with-source-metadata-for-query query)
                                                  :type :question
                                                  :name "model index question")]
-        (mt/with-model-cleanup [:model/ModelIndex]
+        (mt/with-model-cleanup [:model/RecordIndex]
           (is (re-find #"is not a model"
                        (mt/user-http-request :crowberto :post 400 "/model-index"
                                              {:model_id  (:id question)
                                               :pk_ref    (mt/$ids $products.id)
                                               :value_ref (mt/$ids $products.title)})))
-          (is (empty? (t2/select :model/ModelIndex :model_id (:id question)))))))))
+          (is (empty? (t2/select :model/RecordIndex :model_id (:id question)))))))))
 
 (deftest snowplow-create-model-index-event-test
   (testing "Send a snowplow event when “Surface individual records matching against column” is toggled on (and saved)"
@@ -146,4 +146,4 @@
                                          {:model_id  (:id model)
                                           :pk_ref    (mt/$ids $products.id)
                                           :value_ref (mt/$ids $products.title)})))
-            (is (not (t2/exists? :model/ModelIndex :model_id (:id model))))))))))
+            (is (not (t2/exists? :model/RecordIndex :model_id (:id model))))))))))

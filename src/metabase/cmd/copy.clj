@@ -105,8 +105,8 @@
     :model/ImplicitAction
     :model/QueryAction
     :model/DashboardTab
-    :model/ModelIndex
-    :model/ModelIndexValue
+    :model/RecordIndex
+    :model/RecordIndexValue
     ;; 48+
     :model/AuditLog
     :model/RecentViews

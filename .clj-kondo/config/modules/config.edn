@@ -318,12 +318,12 @@
                     :model/Document
                     :model/Exploration
                     :model/Measure
-                    :model/ModelIndexValue
                     :model/NativeQuerySnippet
                     :model/PermissionsGroup
                     :model/Pulse
                     :model/PulseCard
                     :model/PulseChannel
+                    :model/RecordIndexValue
                     :model/Segment
                     :model/Table
                     :model/Timeline
@@ -1390,7 +1390,7 @@
            sync
            task
            util}
-   :model-exports #{:model/ModelIndex :model/ModelIndexValue}
+   :model-exports #{:model/RecordIndex :model/RecordIndexValue}
    :model-imports #{:model/Card :model/Collection}}
 
   interestingness
@@ -2820,10 +2820,10 @@
                     :model/Exploration
                     :model/ExplorationBookmark
                     :model/Measure
-                    :model/ModelIndex
                     :model/ModerationReview
                     :model/QueryAction
                     :model/RecentViews
+                    :model/RecordIndex
                     :model/Revision
                     :model/Segment
                     :model/Table
@@ -3940,8 +3940,8 @@
                     :model/DashboardCard
                     :model/Database
                     :model/Field
-                    :model/ModelIndex
                     :model/Query
+                    :model/RecordIndex
                     :model/Revision
                     :model/Segment
                     :model/Table}}

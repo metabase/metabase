@@ -7,7 +7,7 @@
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.documents.models.document :as document]
    [metabase.explorations.models.exploration :as exploration]
-   [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.lib.core :as lib]
    [metabase.measures.models.measure :as measure]
    [metabase.permissions.core :as perms]
@@ -132,9 +132,9 @@
                                                                                        :pk-ref     $venues.id
                                                                                        :value-ref  $venues.name
                                                                                        :creator-id (mt/user->id :rasta)})]))
-                            values  (fn [] (t2/reducible-select :model/ModelIndexValue :model_index_id (:id index)))]
+                            values  (fn [] (t2/reducible-select :model/RecordIndexValue :model_index_id (:id index)))]
                         (doseq [[i n] (map-indexed vector names)]
-                          (t2/insert! :model/ModelIndexValue {:model_index_id (:id index), :model_pk i, :name n}))
+                          (t2/insert! :model/RecordIndexValue {:model_index_id (:id index), :model_pk i, :name n}))
                         (run! search/update! (values))))})
 
 (def ^:private archived-write-check-models
@@ -206,7 +206,7 @@
   (let [models (rasta-visible-models)]
     (mt/with-model-cleanup (->> models
                                 (map (comp :db-model search.config/model->db-model))
-                                (remove #{:model/ModelIndexValue}) ; no id; goes with its model's Card
+                                (remove #{:model/RecordIndexValue}) ; no id; goes with its model's Card
                                 distinct)
       (mt/with-premium-features #{:data-apps}
         (testing "in-place"

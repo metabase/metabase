@@ -489,8 +489,8 @@
   [instance]
   (let [xforms (try
                  (let [model (t2/model instance)]
-                   ;; We know ModelIndexValue to have no transforms.
-                   (when-not (and (keyword? model) (= (name model) "ModelIndexValue"))
+                   ;; We know RecordIndexValue to have no transforms.
+                   (when-not (and (keyword? model) (= (name model) "RecordIndexValue"))
                      (#'t2.transformed/in-transforms model)))
                  (catch Exception _     ; may happen for other models that have no transforms
                    nil))]
@@ -520,7 +520,7 @@
   (methods spec)
   (model-hooks)
 
-  (let [where (-> (:model/ModelIndexValue (model-hooks)) first :where)]
+  (let [where (-> (:model/RecordIndexValue (model-hooks)) first :where)]
     (insert-values where :updated {:model_index_id 1 :model_pk 5})))
 
 ;;;; indexing helpers

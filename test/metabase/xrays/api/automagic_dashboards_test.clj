@@ -7,7 +7,7 @@
    [malli.core :as mc]
    [metabase.api.macros :as api.macros]
    [metabase.collections.models.collection :as collection]
-   [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
@@ -357,7 +357,7 @@
                                                                     :creator-id (mt/user->id :crowberto)}]))]
         (model-index/add-values! model-index)
         (f {:model       model
-            :model-index (t2/select-one :model/ModelIndex :id (:id model-index))
+            :model-index (t2/select-one :model/RecordIndex :id (:id model-index))
             :model-pk    1})))))
 
 (defmacro with-indexed-model!
@@ -556,7 +556,7 @@
       (mt/with-temp [:model/Card model (mt/card-with-metadata {:type          :model
                                                                :table_id      (mt/id :products)
                                                                :dataset_query (mt/mbql-query products)})]
-        (mt/with-model-cleanup [:model/ModelIndex]
+        (mt/with-model-cleanup [:model/RecordIndex]
           (let [model-index  (first (model-index/create-model-indexes! [{:model-id   (:id model)
                                                                          :pk-ref     (mt/$ids :products $id)
                                                                          :value-ref  (mt/$ids :products $title)
@@ -566,7 +566,7 @@
                 url          (format "automagic-dashboards/model_index/%d/primary_key/1" (:id model-index))
                 fk-field-ids (mt/$ids #{%orders.product_id %reviews.product_id})]
             (model-index/add-values! model-index)
-            (t2/update! :model/ModelIndexValue {:model_index_id (:id model-index) :model_pk 1} {:name sentinel})
+            (t2/update! :model/RecordIndexValue {:model_index_id (:id model-index) :model_pk 1} {:name sentinel})
             (testing "an admin gets a dashboard filtered on the pk from the URL, titled with the record's value as
                       read through the QP -- never the cached one"
               (let [dash       (mt/user-http-request :crowberto :get 200 url)

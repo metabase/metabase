@@ -7,7 +7,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
-   [metabase.indexed-entities.models.model-index :as model-index]
+   [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
@@ -484,14 +484,14 @@
                                                                  :type          "model"
                                                                  :database_id   (mt/id)
                                                                  :collection_id coll-id)
-                     :model/ModelIndex      model-index   {:model_id   (:id model)
-                                                           :pk_ref     (mt/$ids :products $id)
-                                                           :value_ref  (mt/$ids :products $title)
-                                                           :schedule   "0 0 0 * * *"
-                                                           :state      "initial"
-                                                           :creator_id (mt/user->id :rasta)}]
+                     :model/RecordIndex      model-index   {:model_id   (:id model)
+                                                            :pk_ref     (mt/$ids :products $id)
+                                                            :value_ref  (mt/$ids :products $title)
+                                                            :schedule   "0 0 0 * * *"
+                                                            :state      "initial"
+                                                            :creator_id (mt/user->id :rasta)}]
         (model-index/add-values! model-index)
-        (let [miv (t2/select-one :model/ModelIndexValue :model_index_id (:id model-index))]
+        (let [miv (t2/select-one :model/RecordIndexValue :model_index_id (:id model-index))]
           (testing "Adding values indexes them"
             (is (=? [(index-entity
                       {:model         "indexed-entity"
@@ -506,7 +506,7 @@
                                                                                      (-> query
                                                                                          (lib/filter (lib/!= products-id (:model_pk miv))))))))
             (model-index/add-values! model-index)
-            (let [miv2 (t2/select-one :model/ModelIndexValue :model_index_id (:id model-index))]
+            (let [miv2 (t2/select-one :model/RecordIndexValue :model_index_id (:id model-index))]
               (is (=? [(index-entity
                         {:model         "indexed-entity"
                          :model_id      (model-id miv2)
@@ -524,12 +524,12 @@
                                                                :type          "model"
                                                                :database_id   (mt/id)
                                                                :collection_id coll-id)
-                   :model/ModelIndex      model-index   {:model_id   (:id model)
-                                                         :pk_ref     (mt/$ids :products $id)
-                                                         :value_ref  (mt/$ids :products $title)
-                                                         :schedule   "0 0 0 * * *"
-                                                         :state      "initial"
-                                                         :creator_id (mt/user->id :rasta)}]
+                   :model/RecordIndex      model-index   {:model_id   (:id model)
+                                                          :pk_ref     (mt/$ids :products $id)
+                                                          :value_ref  (mt/$ids :products $title)
+                                                          :schedule   "0 0 0 * * *"
+                                                          :state      "initial"
+                                                          :creator_id (mt/user->id :rasta)}]
       (model-index/add-values! model-index)
       (is (= "indexed-entity" (:model (u/rlast (search.ingestion/searchable-documents))))))))
 
@@ -565,16 +565,17 @@
 
 (def ^:private model->deleted-descendants
   ;; Note that these refer to the table names, not the search-model names.
-  {"collection"         #{"action" "document" "exploration" "model_index_value" "report_card" "report_dashboard" "transform"}
-   "core_user"          #{"action" "collection" "document" "exploration" "measure" "model_index_value" "report_card" "report_dashboard" "segment" "transform"}
-   "model_index"        #{"model_index_value"}
-   "metabase_database"  #{"action" "measure" "metabase_table" "model_index_value" "report_card" "segment" "transform"}
-   "metabase_table"     #{"action" "measure" "model_index_value" "report_card" "segment"}
-   "document"           #{"action" "model_index_value" "report_card"}
-   "exploration"        #{"action" "document" "model_index_value" "report_card"}
-   "report_card"        #{"action" "model_index_value"}
-   "report_dashboard"   #{"action" "model_index_value" "report_card"}
-   "remote_sync_worktree" #{"action" "collection" "document" "exploration" "measure" "model_index_value" "report_card"
+  {"collection"         #{"action" "document" "exploration" "record_index_value" "report_card" "report_dashboard" "transform"}
+   "core_user"          #{"action" "collection" "document" "exploration" "measure" "record_index_value" "report_card" "report_dashboard" "segment" "transform"}
+   "record_index"       #{"record_index_value"}
+   "metabase_database"  #{"action" "measure" "metabase_table" "record_index_value" "report_card" "segment" "transform"}
+   "metabase_field"     #{"record_index_value"}
+   "metabase_table"     #{"action" "measure" "record_index_value" "report_card" "segment"}
+   "document"           #{"action" "record_index_value" "report_card"}
+   "exploration"        #{"action" "document" "record_index_value" "report_card"}
+   "report_card"        #{"action" "record_index_value"}
+   "report_dashboard"   #{"action" "record_index_value" "report_card"}
+   "remote_sync_worktree" #{"action" "collection" "document" "exploration" "measure" "record_index_value" "report_card"
                             "report_dashboard" "segment" "transform"}})
 
 (def ^:private ee-model->deleted-descendants

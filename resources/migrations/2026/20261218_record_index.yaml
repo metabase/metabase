@@ -1,0 +1,169 @@
+## Model indexes become record indexes, which index a column of a model or of a table so that search finds its rows:
+## model_index and model_index_value are renamed to record_index and record_index_value, and keep their rows. A record
+## index of a table has field_id, the indexed Field of that table, and no pk_ref or value_ref, so both become nullable.
+## Rolling back deletes the record indexes of tables, which the older schema cannot hold. A Field gets search_indexed, a user setting that makes
+## a record index of it, mirrored onto metabase_field like the other user settings and read in v_worktree_field.
+
+databaseChangeLog:
+  - changeSet:
+      id: haw5c0
+      author: Alexander Polyankin
+      comment: Rename model_index to record_index
+      changes:
+        - renameTable:
+            oldTableName: model_index
+            newTableName: record_index
+
+  - changeSet:
+      id: necgew
+      author: Alexander Polyankin
+      comment: Rename model_index_value to record_index_value
+      changes:
+        - renameTable:
+            oldTableName: model_index_value
+            newTableName: record_index_value
+
+  - changeSet:
+      id: plr3e4
+      author: Alexander Polyankin
+      comment: Rename the id sequence of record_index after its table
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: ALTER SEQUENCE IF EXISTS model_index_id_seq RENAME TO record_index_id_seq
+      rollback:
+        - sql:
+            sql: ALTER SEQUENCE IF EXISTS record_index_id_seq RENAME TO model_index_id_seq
+
+  - changeSet:
+      id: xg0ban
+      author: Alexander Polyankin
+      comment: Make record_index.pk_ref nullable, since a record index of a table has none
+      changes:
+        - dropNotNullConstraint:
+            tableName: record_index
+            columnName: pk_ref
+            columnDataType: ${text.type}
+      rollback:
+        - addNotNullConstraint:
+            tableName: record_index
+            columnName: pk_ref
+            columnDataType: ${text.type}
+
+  - changeSet:
+      id: yple8v
+      author: Alexander Polyankin
+      comment: Make record_index.value_ref nullable, since a record index of a table has none
+      changes:
+        - dropNotNullConstraint:
+            tableName: record_index
+            columnName: value_ref
+            columnDataType: ${text.type}
+      rollback:
+        - addNotNullConstraint:
+            tableName: record_index
+            columnName: value_ref
+            columnDataType: ${text.type}
+
+  - changeSet:
+      id: cmaiak
+      author: Alexander Polyankin
+      comment: Make record_index.creator_id nullable, since the startup reconcile makes record indexes of tables with no user
+      changes:
+        - dropNotNullConstraint:
+            tableName: record_index
+            columnName: creator_id
+            columnDataType: int
+      rollback:
+        - sql:
+            sql: DELETE FROM record_index WHERE creator_id IS NULL
+        - addNotNullConstraint:
+            tableName: record_index
+            columnName: creator_id
+            columnDataType: int
+
+  - changeSet:
+      id: es24hw
+      author: Alexander Polyankin
+      comment: Add record_index.field_id, the indexed Field of a record index of a table
+      changes:
+        - addColumn:
+            tableName: record_index
+            columns:
+              - column:
+                  name: field_id
+                  type: int
+                  remarks: The indexed Field of a record index of a table; null for a record index of a model
+      rollback:
+        - sql:
+            sql: DELETE FROM record_index WHERE field_id IS NOT NULL
+        - dropColumn:
+            tableName: record_index
+            columnName: field_id
+
+  - changeSet:
+      id: ashmw5
+      author: Alexander Polyankin
+      comment: Make the record index of a Field unique in each worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: record_index
+            columnNames: field_id, worktree_id
+            constraintName: uq_record_index_field_id_worktree_id
+
+  - changeSet:
+      id: lqs29y
+      author: Alexander Polyankin
+      comment: Delete the record index of a Field with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: record_index
+            baseColumnNames: field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_record_index_field_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: iwiys6
+      author: Alexander Polyankin
+      comment: Add metabase_field.search_indexed, whether search finds the rows of the Field's table by its value
+      changes:
+        - addColumn:
+            tableName: metabase_field
+            columns:
+              - column:
+                  name: search_indexed
+                  type: ${boolean.type}
+                  defaultValueBoolean: false
+                  remarks: Whether search finds the rows of the Field's table by its value
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: koccxf
+      author: Alexander Polyankin
+      comment: Add metabase_field_user_settings.search_indexed, the user-set search_indexed of a Field
+      changes:
+        - addColumn:
+            tableName: metabase_field_user_settings
+            columns:
+              - column:
+                  name: search_indexed
+                  type: ${boolean.type}
+                  remarks: The user-set search_indexed of the Field; null when no user set it
+
+  - changeSet:
+      id: uyyjsr
+      author: Alexander Polyankin
+      comment: Read search_indexed in v_worktree_field
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v5/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v4/worktree_field.sql
+            relativeToChangelogFile: true

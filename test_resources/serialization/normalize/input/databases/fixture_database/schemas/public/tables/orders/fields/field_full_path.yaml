@@ -11,6 +11,7 @@ database_is_auto_increment: false
 database_required: false
 json_unfolding: false
 preview_display: true
+search_indexed: false
 position: 0
 database_position: 0
 serdes/meta:

@@ -106,8 +106,8 @@
     :model/MetabotPermissions                metabase-enterprise.metabot.models.metabot-permissions
     :model/MetabotPrompt                     metabase.metabot.models.metabot-prompt
     :model/MetabotPromptSnapshot             metabase.metabot.models.metabot-prompt-snapshot
-    :model/ModelIndex                        metabase.indexed-entities.models.model-index
-    :model/ModelIndexValue                   metabase.indexed-entities.models.model-index
+    :model/RecordIndex                        metabase.indexed-entities.models.record-index
+    :model/RecordIndexValue                   metabase.indexed-entities.models.record-index
     :model/ModerationReview                  metabase.content-verification.models.moderation-review
     :model/NativeQuerySnippet                metabase.native-query-snippets.models.native-query-snippet
     :model/Notification                      metabase.notification.models

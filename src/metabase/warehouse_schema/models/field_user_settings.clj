@@ -377,7 +377,7 @@
 (defmethod change-log/spec :model/FieldUserSettings [_model]
   {:track [:field_id :semantic_type :description :display_name :visibility_type :fk_target_field_id :has_field_values
            :effective_type :coercion_strategy :caveats :points_of_interest :nfc_path :json_unfolding :settings
-           :data_sensitivity :description_set :semantic_type_set :fk_target_field_id_set :custom_position]
+           :data_sensitivity :description_set :semantic_type_set :fk_target_field_id_set :custom_position :search_indexed]
    :skip  []})
 
 (defmethod serialization/spec :model/FieldUserSettings [_]
@@ -386,7 +386,7 @@
    :copy                [:semantic_type :description :display_name :visibility_type
                          :has_field_values :effective_type :coercion_strategy :caveats
                          :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position
-                         :description_set :semantic_type_set :fk_target_field_id_set]
+                         :search_indexed :description_set :semantic_type_set :fk_target_field_id_set]
    :skip                [:nfc_path]
    :defaults            {:description_set        false
                          :semantic_type_set      false

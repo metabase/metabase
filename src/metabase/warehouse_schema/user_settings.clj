@@ -8,7 +8,8 @@
   "The Field columns users can set, whose values `metabase_field` holds while `metabase_field_user_settings` records
   which ones a user set."
   #{:semantic_type :description :display_name :visibility_type :has_field_values :effective_type :coercion_strategy
-    :fk_target_field_id :caveats :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position})
+    :fk_target_field_id :caveats :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position
+    :search_indexed})
 
 (def field-set-flags
   "The user-settable Field columns sync also writes, mapped to the flag that says the user set the column, NULL

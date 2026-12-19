@@ -571,6 +571,7 @@
    [:database-partitioned       {:optional true} [:maybe :boolean]]
    [:database-required          {:optional true} [:maybe :boolean]]
    [:json-unfolding             {:optional true} [:maybe :boolean]]
+   [:search-indexed             {:optional true} [:maybe :boolean]]
    [:preview-display            {:optional true} [:maybe :boolean]]
    [:fingerprint-version        {:optional true} [:maybe :int]]
    [:created-at                 {:optional true} [:maybe [:ref ::column.timestamp]]]

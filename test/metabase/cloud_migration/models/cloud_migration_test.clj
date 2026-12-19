@@ -295,8 +295,8 @@
           :model/MetabotToolCall
           :model/MetabotUsedTable
           :model/MetadataSyncMergedHash
-          :model/ModelIndex
-          :model/ModelIndexValue
+          :model/RecordIndex
+          :model/RecordIndexValue
           :model/ModerationReview
           :model/NativeQuerySnippet
           :model/Notification

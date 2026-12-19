@@ -431,8 +431,8 @@
     :model/MetabotSourceFeedback
     :model/MetabotToolCall
     :model/MetabotUsedTable
-    :model/ModelIndex
-    :model/ModelIndexValue
+    :model/RecordIndex
+    :model/RecordIndexValue
     :model/ModerationReview
     :model/OAuthAccessToken
     :model/OAuthAuthorizationCode

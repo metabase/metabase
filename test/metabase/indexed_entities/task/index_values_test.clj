@@ -2,8 +2,8 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.indexed-entities.task.index-values-test]}}}}}}
   (:require
    [clojure.test :refer :all]
-   [metabase.indexed-entities.models.model-index :as model-index]
-   [metabase.indexed-entities.models.model-index-test :refer [with-scheduler-setup!]]
+   [metabase.indexed-entities.models.record-index :as model-index]
+   [metabase.indexed-entities.models.record-index-test :refer [with-scheduler-setup!]]
    [metabase.indexed-entities.task.index-values :as task.index-values]
    [metabase.task.impl :as task]
    [metabase.test :as mt]
@@ -21,12 +21,12 @@
           (mt/with-temp [:model/Card model (assoc (mt/card-with-source-metadata-for-query query)
                                                   :type :model
                                                   :name "model index recreate trigger test")
-                         :model/ModelIndex model-index {:model_id   (u/the-id model)
-                                                        :pk_ref     pk-ref
-                                                        :value_ref  value-ref
-                                                        :creator_id (mt/user->id :rasta)
-                                                        :schedule   "0 0 23 * * ? *"
-                                                        :state      "initial"}]
+                         :model/RecordIndex model-index {:model_id   (u/the-id model)
+                                                         :pk_ref     pk-ref
+                                                         :value_ref  value-ref
+                                                         :creator_id (mt/user->id :rasta)
+                                                         :schedule   "0 0 23 * * ? *"
+                                                         :state      "initial"}]
             (let [trigger-key (format "metabase.task.IndexValues.trigger.%d" (:id model-index))
                   get-trigger #(->> (task/scheduler-info)
                                     :jobs

@@ -279,6 +279,6 @@
            (when (seq excluded-dashboard-ids) [:dashboard_id [:not-in excluded-dashboard-ids]]))))
 
 (mu/defn model-index
-  "The ModelIndex with `model-index-id`, or nil."
+  "The RecordIndex with `model-index-id`, or nil."
   [model-index-id :- ms/PositiveInt]
-  (t2/select-one :model/ModelIndex :id model-index-id))
+  (t2/select-one :model/RecordIndex :id model-index-id))
