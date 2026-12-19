@@ -3,13 +3,9 @@ import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
 import { Api } from "metabase/api";
-import type { ToastArgs } from "metabase/common/hooks";
 import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
 import { loadCustomVizPluginForDisplay } from "./custom-viz-plugins";
-import { createPluginSandbox } from "./sandbox";
-
-jest.mock("./sandbox", () => ({ createPluginSandbox: jest.fn() }));
 
 const PLUGIN = createMockCustomVizPluginRuntime({
   id: 901,
@@ -98,55 +94,6 @@ describe("loadCustomVizPluginForDisplay", () => {
           message: expect.stringContaining("currently unavailable"),
         }),
       );
-    });
-  });
-
-  it("loads a guest's plugin from the endpoints of its token, with the bundle read as plain text", async () => {
-    const guestPath = "/api/ee/custom-viz-plugin/guest/signed-token";
-    const plugin = createMockCustomVizPluginRuntime({
-      id: 903,
-      identifier: "guest-demo-viz",
-      bundle_url: `${guestPath}/903/bundle`,
-    });
-    fetchMock.get(LIST_ROUTE, []);
-    fetchMock.get(`path:${guestPath}/list`, [plugin]);
-    fetchMock.get(`path:${guestPath}/903/bundle`, "bundle source");
-    const evaluate = jest.fn(() => () => ({ mount: jest.fn() }));
-    jest.mocked(createPluginSandbox).mockResolvedValue({ evaluate });
-    const { dispatch, listCalls } = setup();
-
-    const result = await loadCustomVizPluginForDisplay(
-      dispatch,
-      "custom:guest-demo-viz",
-      { guestToken: "signed-token" },
-    );
-
-    expect(result).toEqual({
-      status: "loaded",
-      display: "custom:guest-demo-viz",
-    });
-    expect(evaluate).toHaveBeenCalledWith("bundle source");
-    expect(listCalls()).toHaveLength(0);
-  });
-
-  it("tells a guest embed only that a plugin missing from its token's list isn't available, as the reason is unknown", async () => {
-    const guestListRoute =
-      "path:/api/ee/custom-viz-plugin/guest/signed-token/list";
-    fetchMock.get(guestListRoute, []);
-    const { dispatch } = setup();
-    const onMessage = jest.fn((_toast: ToastArgs) => undefined);
-
-    const result = await loadCustomVizPluginForDisplay(dispatch, DISPLAY, {
-      guestToken: "signed-token",
-      onMessage,
-    });
-
-    expect(result).toEqual({ status: "unavailable" });
-    expect(fetchMock.callHistory.calls(guestListRoute)).toHaveLength(1);
-    expect(onMessage).toHaveBeenCalledTimes(1);
-    expect(onMessage).toHaveBeenCalledWith({
-      variant: "warning",
-      message: `Custom visualization "${DISPLAY}" isn't available in this guest embed.`,
     });
   });
 

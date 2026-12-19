@@ -1,6 +1,8 @@
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import type { CardId, DashboardId } from "metabase-types/api";
 
+import { navigateToEntitySelectionStep } from "../sdk-iframe-embedding-setup/helpers";
+
 const { H } = cy;
 const { ORDERS_ID } = SAMPLE_DATABASE;
 
@@ -246,6 +248,25 @@ describe(
           },
         );
       });
+    });
+
+    it("renders the custom visualization of an unpublished dashboard in the embed wizard's preview", () => {
+      cy.signInAsAdmin();
+      cy.get<DashboardId>("@dashboardId").then((dashboardId) => {
+        cy.request("PUT", `/api/dashboard/${dashboardId}`, {
+          enable_embedding: false,
+        });
+      });
+
+      navigateToEntitySelectionStep({
+        experience: "dashboard",
+        resourceName: "Custom Viz Guest Dashboard",
+        preselectGuest: true,
+      });
+
+      H.getSimpleEmbedIframeContent()
+        .findByText("Custom viz rendered successfully")
+        .should("be.visible");
     });
   },
 );

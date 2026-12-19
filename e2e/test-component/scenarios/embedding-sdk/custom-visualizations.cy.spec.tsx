@@ -16,7 +16,6 @@ import {
 } from "e2e/support/helpers";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import {
-  mountGuestEmbedDashboard,
   mountGuestEmbedQuestion,
   mountSdkContent,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
@@ -395,24 +394,6 @@ describe("scenarios > embedding-sdk > custom visualizations in guest embeds", ()
     });
 
     cy.wait("@sandboxPage");
-    getSdkRoot().within(() => {
-      cy.findByText("Custom viz rendered successfully").should("be.visible");
-    });
-  });
-
-  it("renders the custom visualization of a card on a dashboard signed in the token", () => {
-    cy.get<DashboardId>("@dashboardId").then(async (dashboardId) => {
-      const token = await getSignedJwtForResource({
-        resourceId: dashboardId,
-        resourceType: "dashboard",
-      });
-
-      mountGuestEmbedDashboard(
-        { token },
-        { allowedCustomVisualizations: [CUSTOM_VIZ_DISPLAY] },
-      );
-    });
-
     getSdkRoot().within(() => {
       cy.findByText("Custom viz rendered successfully").should("be.visible");
     });

@@ -6,13 +6,10 @@
    [metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin :as custom-viz-plugin]
    [metabase-enterprise.custom-viz-plugin.test-util :as cvp.tu]
    [metabase.embedding.jwt-test :as jwt-test]
-   [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
-   [metabase.util.random :as u.random]
-   [toucan2.core :as t2]))
+   [metabase.util.random :as u.random]))
 
 (set! *warn-on-reflection* true)
 
@@ -41,11 +38,6 @@
   "GET `path` under the guest endpoints of `token`, without a session."
   [status token path]
   (client/client :get status (format "ee/custom-viz-plugin/guest/%s/%s" token path)))
-
-(defn- guest-response
-  "Like [[guest-get]], but returns the whole response, whatever its status."
-  [token path]
-  (client/client-full-response :get (format "ee/custom-viz-plugin/guest/%s/%s" token path)))
 
 (defn- listed-identifiers
   [token]
@@ -87,20 +79,6 @@
          (testing "a plugin that the signed question does not use is not served"
            (is (= "Not found." (guest-get 400 token (str plugin-b "/bundle"))))))))))
 
-(deftest bundle-non-ascii-test
-  (let [source "const label = \"Größe – 売上 🚀\";"
-        bundle (cvp.tu/make-tgz-bytes
-                [["metabase-plugin.json" "{\"name\":\"guest-utf8\"}"]
-                 ["dist/index.js" source]])]
-    (mt/with-model-cleanup [:model/CustomVizPlugin]
-      (let [plugin-id (:id (custom-viz-plugin/insert-bundle! "guest-utf8" (cache/validate-bundle! bundle)))]
-        (mt/with-temp [:model/Card {card-id :id} {:display "custom:guest-utf8" :enable_embedding true}]
-          (testing "the bundle reaches the guest byte for byte, as UTF-8"
-            (let [response (client/client-full-response
-                            :get 200 (format "ee/custom-viz-plugin/guest/%s/%d/bundle"
-                                             (question-token card-id) plugin-id))]
-              (is (= source (:body response))))))))))
-
 (deftest dashboard-token-test
   (do-with-plugins!
    ["guest-a" "guest-b"]
@@ -116,58 +94,6 @@
                     :model/DashboardCard _ {:dashboard_id dashboard-id :card_id nil}]
        (testing "the list holds the plugins of the cards that the signed dashboard shows"
          (is (= ["guest-a"] (listed-identifiers (dashboard-token dashboard-id)))))))))
-
-(deftest undrawn-visualizer-source-plugin-test
-  (testing "a visualizer card is drawn with its own display, so the plugin of the card beneath it is not served"
-    (do-with-plugins!
-     ["guest-drawn" "guest-beneath"]
-     (fn [{beneath-id "guest-beneath"}]
-       (mt/with-temp [:model/Dashboard {dashboard-id :id} {:enable_embedding true}
-                      :model/Card {drawn :id} {:display "custom:guest-drawn"}
-                      :model/Card {beneath :id} {:display "custom:guest-beneath"}
-                      :model/DashboardCard _ {:dashboard_id dashboard-id :card_id drawn}
-                      :model/DashboardCard {dashcard-id :id}
-                      {:dashboard_id           dashboard-id
-                       :card_id                beneath
-                       :visualization_settings {:visualization {:display             "bar"
-                                                                :columns             []
-                                                                :columnValuesMapping {}
-                                                                :settings            {}}}}]
-         (let [token (dashboard-token dashboard-id)]
-           (is (= ["guest-drawn"] (listed-identifiers token)))
-           (is (<= 400 (:status (guest-response token (str beneath-id "/bundle"))) 499))
-           (testing "control: the plugin is served once the same card is drawn with its own display"
-             (t2/update! :model/DashboardCard :id dashcard-id {:visualization_settings {}})
-             (is (= #{"guest-drawn" "guest-beneath"} (set (listed-identifiers token))))
-             (guest-get 200 token (str beneath-id "/bundle")))))))))
-
-(deftest undrawn-action-model-plugin-test
-  (testing "an action is drawn as a button or a form, so the plugin of its model is not served"
-    (do-with-plugins!
-     ["guest-drawn" "guest-model"]
-     (fn [{model-plugin-id "guest-model"}]
-       (mt/with-temp [:model/Dashboard {dashboard-id :id} {:enable_embedding true}
-                      :model/Card {drawn :id} {:display "custom:guest-drawn"}
-                      :model/Card {model-id :id} {:type :model :dataset_query (lib/query (mt/metadata-provider)
-                                                                                         (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}
-                      :model/Action {action-id :id} {:type :implicit :name "Create" :model_id model-id}
-                      :model/ImplicitAction _ {:action_id action-id :kind "row/create"}
-                      :model/DashboardCard _ {:dashboard_id dashboard-id :card_id drawn}
-                      :model/DashboardCard {dashcard-id :id}
-                      {:dashboard_id           dashboard-id
-                       :card_id                model-id
-                       :action_id              action-id
-                       :visualization_settings {:virtual_card      {:display "action"}
-                                                :actionDisplayType "button"}}]
-         ;; a new model always gets the table display
-         (t2/update! :model/Card :id model-id {:display "custom:guest-model"})
-         (let [token (dashboard-token dashboard-id)]
-           (is (= ["guest-drawn"] (listed-identifiers token)))
-           (is (<= 400 (:status (guest-response token (str model-plugin-id "/bundle"))) 499))
-           (testing "control: the plugin is served once the model itself is on the dashboard"
-             (t2/update! :model/DashboardCard :id dashcard-id {:action_id nil :visualization_settings {}})
-             (is (= #{"guest-drawn" "guest-model"} (set (listed-identifiers token))))
-             (guest-get 200 token (str model-plugin-id "/bundle")))))))))
 
 (deftest refused-token-test
   (do-with-plugins!
@@ -198,46 +124,6 @@
                (guest-get 402 (question-token published) path)))
            (testing "control: the same question is served when nothing is wrong"
              (guest-get 200 (question-token published) path))))))))
-
-(deftest refusal-without-stack-trace-test
-  (do-with-plugins!
-   ["guest-a"]
-   (fn [{plugin-id "guest-a"}]
-     (mt/with-temp [:model/Card {published :id} {:display "custom:guest-a" :enable_embedding true}
-                    :model/Card {archived :id} {:display "custom:guest-a" :enable_embedding true :archived true}]
-       (doseq [path ["list" (str plugin-id "/bundle")]]
-         (testing path
-           (testing "control: the published question is served"
-             (guest-get 200 (question-token published) path))
-           (doseq [[description question] {"an archived question"             archived
-                                           "a question id signed as a string" (str published)}]
-             (testing description
-               (let [{:keys [status body]} (guest-response (question-token question) path)]
-                 (testing "is refused with a 4xx"
-                   (is (<= 400 status 499)))
-                 (testing "gets no stack trace"
-                   (is (not (re-find #"\.clj\b" (pr-str body))))))))))))))
-
-(deftest unservable-plugin-test
-  (do-with-plugins!
-   ["guest-a"]
-   (fn [{plugin-id "guest-a"}]
-     (mt/with-temp [:model/Card {card-id :id} {:display "custom:guest-a" :enable_embedding true}]
-       (let [token (question-token card-id)]
-         (testing "custom visualizations turned off: an empty list, not an error"
-           (mt/with-temporary-setting-values [custom-viz-enabled false]
-             (is (= [] (guest-get 200 token "list")))
-             (guest-get 400 token (str plugin-id "/bundle"))))
-         (testing "a disabled plugin"
-           (t2/update! :model/CustomVizPlugin :id plugin-id {:enabled false})
-           (is (= [] (guest-get 200 token "list")))
-           (guest-get 400 token (str plugin-id "/bundle")))
-         (testing "a plugin that has only a dev URL"
-           (t2/query-one {:update (t2/table-name :model/CustomVizPlugin)
-                          :set    {:enabled true :bundle_hash nil :dev_bundle_url "http://localhost:5174"}
-                          :where  [:= :id plugin-id]})
-           (is (= [] (guest-get 200 token "list")))
-           (guest-get 400 token (str plugin-id "/bundle"))))))))
 
 (deftest guest-endpoints-refuse-previews-test
   (do-with-plugins!

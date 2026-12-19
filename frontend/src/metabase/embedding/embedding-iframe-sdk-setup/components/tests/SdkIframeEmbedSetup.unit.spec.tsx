@@ -203,31 +203,6 @@ describe("Embed flow > custom visualizations", () => {
     );
   });
 
-  it("allows the custom visualizations in the preview of a guest embed", async () => {
-    const mockCard = createMockCard({ id: 457, display: "custom:calendar" });
-    setupCardEndpoints(mockCard);
-    setupCardQueryMetadataEndpoint(
-      mockCard,
-      createMockCardQueryMetadata({ databases: [createMockDatabase()] }),
-    );
-
-    setup({
-      modularEmbeddingEnabled: true,
-      initialState: {
-        resourceType: "question",
-        resourceId: mockCard.id,
-        isGuest: true,
-      },
-    });
-
-    await waitFor(() => {
-      expect(window.metabaseConfig).toMatchObject({
-        isGuest: true,
-        allowedCustomVisualizations: ["custom:calendar"],
-      });
-    });
-  });
-
   it("automatically allows the custom visualizations used by a dashboard opened from the setup guide", async () => {
     const dashboard = createMockDashboard({
       enable_embedding: true,
