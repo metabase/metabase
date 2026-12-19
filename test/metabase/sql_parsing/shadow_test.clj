@@ -1,15 +1,42 @@
 (ns metabase.sql-parsing.shadow-test
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.analytics-interface.core :as analytics]
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.shadow :as shadow]
    [metabase.test :as mt]
    [metabase.util :as u])
   (:import
-   (java.util.concurrent ExecutorService TimeUnit)))
+   (java.util.concurrent ThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
+
+(def ^:private ^:dynamic *executors*
+  "The thread pools of the shadow parsers the current test made."
+  nil)
+
+(defn- drained?
+  "Shut down the current test's thread pools and wait for their comparisons, metrics included, so none lands in the
+  next test's registry. Returns whether they finished within ten seconds."
+  []
+  (every? (fn [^ThreadPoolExecutor executor]
+            (.shutdown executor)
+            (.awaitTermination executor 10 TimeUnit/SECONDS))
+          @*executors*))
+
+(defn- completed-comparisons
+  "How many comparisons the current test's thread pools have finished."
+  []
+  (transduce (map #(.getCompletedTaskCount ^ThreadPoolExecutor %)) + @*executors*))
+
+(use-fixtures :each (fn [thunk]
+                      (binding [*executors* (atom [])]
+                        (try
+                          (thunk)
+                          (finally
+                            ;; an assertion here has no test var to report under
+                            (when-not (drained?)
+                              (throw (ex-info "Shadow comparisons still running after ten seconds" {}))))))))
 
 (defn- stub-parser
   "A SqlParser whose every method calls `(f method-keyword args)`."
@@ -29,19 +56,14 @@
     (transpile-sql [_ sql from-dialect to-dialect] (f :transpile-sql [sql from-dialect to-dialect]))))
 
 (defn- shadow-parser
-  [primary shadow & {:keys [sample? log-difference! record-difference! executor]
+  [primary shadow & {:keys [sample? log-difference! record-difference!]
                      :or   {sample? (constantly true), log-difference! (fn [_]), record-difference! (fn [_])}}]
-  (shadow/parser {:primary-backend :sqlglot, :primary primary
-                  :shadow-backend :sqlglot-java, :shadow shadow
-                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!
-                  :executor executor}))
-
-(defn- drained?
-  "Shut `executor` down and wait for its comparisons, their metrics included, so none lands in the next test's
-  registry. Returns whether they finished within ten seconds."
-  [^ExecutorService executor]
-  (.shutdown executor)
-  (.awaitTermination executor 10 TimeUnit/SECONDS))
+  (let [executor (#'shadow/executor)]
+    (swap! *executors* conj executor)
+    (shadow/parser {:primary-backend :sqlglot, :primary primary
+                    :shadow-backend :sqlglot-java, :shadow shadow
+                    :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!
+                    :executor executor})))
 
 (defn- comparisons
   [system method outcome]
@@ -125,11 +147,9 @@
 (deftest slow-shadow-drops-comparisons-test
   (testing "a shadow parser that does not return never delays the caller; comparisons past the queue are dropped"
     (mt/with-prometheus-system! [_ system]
-      (let [release  (promise)
-            executor (#'shadow/executor)
-            parser   (shadow-parser (stub-parser (fn [_ _] []))
-                                    (stub-parser (fn [_ _] @release []))
-                                    :executor executor)]
+      (let [release (promise)
+            parser  (shadow-parser (stub-parser (fn [_ _] []))
+                                   (stub-parser (fn [_ _] @release [])))]
         (try
           (dotimes [_ 100]
             (is (= [] (protocol/referenced-tables parser "postgres" "sql"))))
@@ -137,7 +157,9 @@
           (is (== 34 (comparisons system "referenced-tables" "dropped")))
           (finally
             (deliver release true)))
-        (is (drained? executor))))))
+        (testing "the 66 that found room run on the parser's pool"
+          (is (drained?))
+          (is (== 66 (completed-comparisons))))))))
 
 (deftest comparison-that-throws-is-counted-test
   (mt/with-prometheus-system! [_ system]
@@ -303,11 +325,9 @@
 
 (deftest metric-failure-answers-with-the-primary-test
   (testing "a metric that cannot be written does not replace the primary's value or exception"
-    ;; the redefinitions only reach this thread, so the pool's comparisons record real metrics until drained
-    (let [error    (protocol/call-failed-ex "ParseError: x")
-          executor (#'shadow/executor)
-          parser   (fn [primary shadow]
-                     (shadow-parser (stub-parser primary) (stub-parser shadow) :executor executor))]
+    (let [error  (protocol/call-failed-ex "ParseError: x")
+          parser (fn [primary shadow]
+                   (shadow-parser (stub-parser primary) (stub-parser shadow)))]
       (mt/with-dynamic-fn-redefs [analytics/inc!       (fn [& _] (throw (RuntimeException. "error when updating metric")))
                                   analytics/observe!   (fn [& _] (throw (RuntimeException. "error when updating metric")))
                                   analytics/set-gauge! (fn [& _] (throw (RuntimeException. "error when updating metric")))]
@@ -322,8 +342,7 @@
             (dotimes [_ 70]
               (is (= [] (protocol/referenced-tables stuck "postgres" "sql"))))
             (finally
-              (deliver release true)))))
-      (is (drained? executor)))))
+              (deliver release true))))))))
 
 (deftest in-flight-gauge-shows-a-stuck-shadow-test
   (mt/with-prometheus-system! [_ system]
