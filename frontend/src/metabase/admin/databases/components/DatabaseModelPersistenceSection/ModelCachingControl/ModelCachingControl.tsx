@@ -9,6 +9,7 @@ import { findErrorMessage } from "metabase/api/utils/errors";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { useDocsUrl } from "metabase/common/hooks";
 import { hasFeature } from "metabase/databases";
+import { PLUGIN_TRANSFORMS } from "metabase/plugins";
 import { useSetting } from "metabase/settings";
 import { Alert, Box, Flex, Icon, Switch } from "metabase/ui";
 import { getModelCacheSchemaName } from "metabase-lib/v1/metadata/utils/models";
@@ -79,6 +80,9 @@ export function ModelCachingControl({ database, disabled }: Props) {
             >{t`Learn more.`}</ExternalLink>
           )}`}
         </Description>
+      </Box>
+      <Box mt="md">
+        <PLUGIN_TRANSFORMS.ModelPersistenceAlert />
       </Box>
       {disabled && (
         <Box>

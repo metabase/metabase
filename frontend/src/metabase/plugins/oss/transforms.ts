@@ -6,7 +6,11 @@ import {
   pluginPlaceholderRoute,
 } from "metabase/plugins/components/PluginPlaceholder";
 import type { PluginRoute } from "metabase/plugins/types";
-import type { PythonTransformSourceDraft, Transform } from "metabase-types/api";
+import type {
+  CardId,
+  PythonTransformSourceDraft,
+  Transform,
+} from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
@@ -15,9 +19,14 @@ export type TransformPickerItem = OmniPickerItem & {
   model: "transform";
 };
 
+export type ModelPersistenceAlertProps = {
+  modelId?: CardId;
+};
+
 export type TransformsPlugin = {
   isEnabled: boolean;
   TransformsUpsellPage: ComponentType;
+  ModelPersistenceAlert: ComponentType<ModelPersistenceAlertProps>;
 };
 
 export type PythonTransformEditorUiOptions = {
@@ -66,6 +75,7 @@ export type PythonTransformsPlugin = {
 const getDefaultPluginTransforms = (): TransformsPlugin => ({
   isEnabled: true, // transforms are enabled by default in OSS
   TransformsUpsellPage: PluginPlaceholder,
+  ModelPersistenceAlert: PluginPlaceholder,
 });
 
 export const PLUGIN_TRANSFORMS = definePluginSlot(getDefaultPluginTransforms);

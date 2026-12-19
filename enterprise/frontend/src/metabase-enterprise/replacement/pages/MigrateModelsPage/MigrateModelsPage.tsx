@@ -6,7 +6,9 @@ import { t } from "ttag";
 import { useSearchQuery } from "metabase/api";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { ListErrorState } from "metabase/common/components/ListErrorState";
+import { useLocation } from "metabase/router";
 import { Card, Flex, Stack } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type { CardId } from "metabase-types/api";
 
 import S from "./MigrateModelsPage.module.css";
@@ -15,6 +17,7 @@ import { ModelTable } from "./ModelTable";
 import { PageHeader } from "./PageHeader";
 
 export function MigrateModelsPage() {
+  const location = useLocation();
   const { data, isLoading, error } = useSearchQuery({
     models: ["dataset"],
     context: "model-migration",
@@ -22,17 +25,21 @@ export function MigrateModelsPage() {
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
-  const [selectedCardId, setSelectedCardId] = useState<CardId>();
+  const [selectedCardId, setSelectedCardId] = useState<CardId | undefined>(() =>
+    Urls.extractEntityId(
+      new URLSearchParams(location.search).get("modelId") ?? undefined,
+    ),
+  );
   const searchResults = data?.data ?? [];
   const selectedSearchResult = searchResults.find(
     (result) => result.id === selectedCardId,
   );
 
   useLayoutEffect(() => {
-    if (selectedCardId != null && selectedSearchResult == null) {
+    if (!isLoading && selectedCardId != null && selectedSearchResult == null) {
       setSelectedCardId(undefined);
     }
-  }, [selectedCardId, selectedSearchResult]);
+  }, [isLoading, selectedCardId, selectedSearchResult]);
 
   return (
     <Flex

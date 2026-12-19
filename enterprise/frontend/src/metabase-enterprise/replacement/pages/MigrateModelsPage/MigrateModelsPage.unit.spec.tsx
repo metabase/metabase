@@ -78,7 +78,11 @@ function createModelSearchResult(card: Card, database: Database) {
   });
 }
 
-function setup() {
+type SetupOpts = {
+  initialRoute?: string;
+};
+
+function setup({ initialRoute = "/" }: SetupOpts = {}) {
   setupSearchEndpoints([
     createModelSearchResult(SAMPLE_DB_MODEL, SAMPLE_DATABASE),
     createModelSearchResult(TARGET_MODEL, WRITABLE_DATABASE),
@@ -105,6 +109,7 @@ function setup() {
   renderWithProviders(<Route path="/" element={<MigrateModelsPage />} />, {
     storeInitialState: state,
     withRouter: true,
+    initialRoute,
   });
 }
 
@@ -199,5 +204,15 @@ describe("MigrateModelsPage", () => {
       target_collection_id: null,
       transform_tag_ids: [],
     });
+  });
+
+  it("opens the model in the modelId URL parameter", async () => {
+    setup({ initialRoute: `/?modelId=${TARGET_MODEL.id}` });
+
+    expect(
+      await within(
+        await screen.findByTestId("model-sidebar-header"),
+      ).findByText("Target model"),
+    ).toBeInTheDocument();
   });
 });

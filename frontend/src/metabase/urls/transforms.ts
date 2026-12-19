@@ -110,8 +110,15 @@ export function transformInspect(transformId: TransformId) {
   return `${TRANSFORMS_ROOT_URL}/${transformId}/inspect`;
 }
 
-export function transformMigrateModels() {
-  return `${TRANSFORMS_ROOT_URL}/tools/migrate-models`;
+export type TransformMigrateModelsParams = {
+  modelId?: CardId;
+};
+
+export function transformMigrateModels({
+  modelId,
+}: TransformMigrateModelsParams = {}) {
+  const url = `${TRANSFORMS_ROOT_URL}/tools/migrate-models`;
+  return modelId != null ? `${url}?modelId=${modelId}` : url;
 }
 
 export function transformJobList() {
