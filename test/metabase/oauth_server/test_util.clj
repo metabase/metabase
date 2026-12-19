@@ -4,7 +4,9 @@
    [clojure.string :as str]
    [metabase.oauth-server.api.oauth :as api.oauth]
    [metabase.test :as mt]
-   [metabase.test.http-client :as client])
+   [metabase.test.http-client :as client]
+   [oidc-provider.util :as oidc-util]
+   [toucan2.core :as t2])
   (:import
    (java.util Base64)))
 
@@ -15,6 +17,42 @@
   []
   (doseq [throttler [@#'api.oauth/token-client-throttler @#'api.oauth/token-ip-throttler]]
     (reset! (:attempts throttler) '())))
+
+(def ^:private redirect-uri
+  "https://example.com/callback")
+
+(defn create-client!
+  "Insert a confidential OAuth client that may ask for `mb:full`, with `overrides` for any of its columns, and return it
+  with its plaintext `:client_secret`."
+  [& {:as overrides}]
+  (let [secret   (oidc-util/generate-client-secret)
+        [client] (t2/insert-returning-instances!
+                  :model/OAuthClient
+                  (merge {:client_id          (str (random-uuid))
+                          :client_type        "confidential"
+                          :client_secret_hash (oidc-util/hash-client-secret secret)
+                          :redirect_uris      [redirect-uri]
+                          :client_name        "Heron CLI"
+                          :grant_types        ["authorization_code" "refresh_token"]
+                          :response_types     ["code"]
+                          :scopes             ["mb:full"]
+                          :application_type   "web"
+                          :registration_type  "dynamic"}
+                         overrides))]
+    (assoc client :client_secret secret)))
+
+(defn insert-token!
+  "Insert a row of `model`, OAuthAccessToken or OAuthRefreshToken, for the User with `user-id` and the client
+  `client-id`, with `columns` over its defaults, storing a new token hashed as an issued one is. Returns the row's `:id`
+  and the plaintext `:token`."
+  [model user-id client-id columns]
+  (let [token (str (random-uuid))]
+    {:id    (first (t2/insert-returning-pks! model (merge {:token     (oidc-util/hash-token token)
+                                                           :user_id   user-id
+                                                           :client_id client-id
+                                                           :scope     ["mb:full"]}
+                                                          columns)))
+     :token token}))
 
 (defmacro with-oauth-client
   "Execute `body` with a freshly registered `oauth_client` row, binding `client-id-binding` to its
@@ -29,9 +67,6 @@
                    :scopes            ["openid"]
                    :registration_type "static"}]
      ~@body))
-
-(def ^:private redirect-uri
-  "https://example.com/callback")
 
 (defn register-client!
   "Register a confidential client through `POST /oauth/register`, asking for `scopes`;
@@ -118,13 +153,18 @@
                                                                             (:client_secret client))}}}
                    params)))
 
+(defn authorization-code!
+  "Approve `client` as `user` for `scopes` on the consent page and return the authorization code it redirects with."
+  [user client scopes]
+  (let [decision (approve! user (:client_id client) (consent-page user (:client_id client) scopes))]
+    (query-param (get-in decision [:headers "Location"]) "code")))
+
 (defn grant!
   "Drive the public authorization-code flow as `user` for `client` and return the token response."
   [user client scopes]
-  (let [decision (approve! user (:client_id client) (consent-page user (:client_id client) scopes))]
-    (token-request! client {:grant_type   "authorization_code"
-                            :code         (query-param (get-in decision [:headers "Location"]) "code")
-                            :redirect_uri redirect-uri})))
+  (token-request! client {:grant_type   "authorization_code"
+                          :code         (authorization-code! user client scopes)
+                          :redirect_uri redirect-uri}))
 
 (defn refresh!
   [client refresh-token & {:as opts}]

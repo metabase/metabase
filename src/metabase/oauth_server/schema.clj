@@ -6,6 +6,10 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
+(def jwt-bearer-client-id
+  "The `client_id` of the built-in OAuthClient every JWT bearer grant token is issued to."
+  "metabase-jwt-bearer")
+
 (mr/def ::oauth-access-token
   "A OAuthAccessToken as selected from the app DB: every column of `:oauth_access_token`."
   ::oauth-access-token.update)
@@ -177,3 +181,10 @@
    [:user-id ::lib.schema.id/user]
    [:details [:map {:closed true}
               [:scope ms/NonBlankString]]]])
+
+(mr/def :event/oauth-grant-revoked
+  "The user with `:user-id` revoked their grant to the OAuth client `:client-id`."
+  [:map {:closed true}
+   [:user-id ::lib.schema.id/user]
+   [:details [:map {:closed true}
+              [:client-id :string]]]])

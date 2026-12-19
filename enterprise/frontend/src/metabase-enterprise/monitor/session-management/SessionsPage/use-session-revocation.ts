@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { msgid, ngettext, t } from "ttag";
 
-import { useRevocation } from "metabase/monitor/hooks";
+import { useRevocation } from "metabase/common/hooks/use-revocation";
 import { useRevokeSessionsMutation } from "metabase-enterprise/api";
 import type { RevokeSessionsRequest, Session } from "metabase-types/api";
 
@@ -32,7 +32,7 @@ export function useSessionRevocation({
           `${count} new sessions started while revoking`,
           count,
         ),
-      failed: t`Could not revoke sessions.`,
+      failed: () => t`Could not revoke sessions.`,
     },
     onRevoked,
   });

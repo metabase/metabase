@@ -182,6 +182,18 @@ describe("OAuthAuthorizationsPage", () => {
     expect(within(table).getByText("Denied")).toBeInTheDocument();
   });
 
+  it("renders a grant_revoked event as access revoked", async () => {
+    setup({
+      response: createMockListOAuthAuthorizationsResponse({
+        data: [createMockOAuthAuthorization({ event_type: "grant_revoked" })],
+        total: 1,
+      }),
+    });
+
+    const table = await screen.findByTestId("oauth-authorizations-table");
+    expect(within(table).getByText("Access revoked")).toBeInTheDocument();
+  });
+
   it("does not filter by event type by default", async () => {
     setup();
 

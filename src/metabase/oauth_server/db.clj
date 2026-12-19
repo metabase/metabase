@@ -85,6 +85,126 @@
   [user-ids :- [:sequential {:min 1} ::lib.schema.id/user]]
   (mdb/sum-batched mdb/update-partition-size #(t2/update! :model/OAuthRefreshToken {:user_id [:in %], :revoked_at nil} {:revoked_at [:now]}) user-ids))
 
+(def ^:private grant-token-models [:model/OAuthAccessToken :model/OAuthRefreshToken])
+
+(def ^:private grant-clause
+  "The `:where` clause for the tokens that make up grants: those of every client but the built-in JWT bearer one, which
+  no user consents to. In SQL, so it compares client ids as the rest of the statement does."
+  [:not= :client_id oauth-server.schema/jwt-bearer-client-id])
+
+(defn- unexpired-at
+  "The `:where` clause for the tokens that have not expired at `now`, the epoch millisecond."
+  [now]
+  [:or [:= :expiry nil] [:> :expiry now]])
+
+(defn- revocations-in-force
+  "The query for the `grant_revoked` OAuthClientEvents of the User `user-id` for the client `client-id` that no later
+  `approved` event of theirs for the client follows. Each argument is a value or a column of an enclosing statement. The
+  User's grant to the client is revoked while this has a row."
+  [user-id client-id]
+  ;; Later by id, the insert order, as two events can share a `created_at`.
+  ^:allow-subquery
+  {:select [:revocation.id]
+   :from   [[(t2/table-name :model/OAuthClientEvent) :revocation]]
+   :join   [[(t2/table-name :model/OAuthClient) :revoked_client] [:= :revocation.oauth_client_id :revoked_client.id]]
+   :where  [:and
+            [:= :revocation.user_id user-id]
+            [:= :revoked_client.client_id client-id]
+            [:= :revocation.event_type "grant_revoked"]
+            [:not [:exists ^:allow-subquery {:select [:approval.id]
+                                             :from   [[(t2/table-name :model/OAuthClientEvent) :approval]]
+                                             :where  [:and
+                                                      [:= :approval.oauth_client_id :revocation.oauth_client_id]
+                                                      [:= :approval.user_id :revocation.user_id]
+                                                      [:= :approval.event_type "approved"]
+                                                      [:> :approval.id :revocation.id]]}]]]})
+
+(defn- in-unrevoked-grant
+  "The `:where` clause for the rows of the token model `model` whose user has not revoked their grant to its client."
+  [model]
+  (let [table (name (t2/table-name model))]
+    [:not [:exists (revocations-in-force (keyword table "user_id") (keyword table "client_id"))]]))
+
+(mu/defn grant-revoked? :- :boolean
+  "Whether the User with `user-id` has revoked their grant to the client `client-id` and not approved the client since."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (boolean (seq (t2/query (assoc (revocations-in-force user-id client-id) :limit 1)))))
+
+(mu/defn client-approved-by-user? :- :boolean
+  "Whether the User with `user-id` has ever approved the client `client-id`."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (boolean (seq (t2/query {:select [:e.id]
+                           :from   [[(t2/table-name :model/OAuthClientEvent) :e]]
+                           :join   [[(t2/table-name :model/OAuthClient) :c] [:= :e.oauth_client_id :c.id]]
+                           :where  [:and
+                                    [:= :e.user_id user-id]
+                                    [:= :c.client_id client-id]
+                                    [:= :e.event_type "approved"]]
+                           :limit  1}))))
+
+(mu/defn live-grant-tokens-of-user :- [:sequential [:map {:closed true}
+                                                    [:client_id  :string]
+                                                    [:scope      [:sequential :string]]
+                                                    [:created_at ms/TemporalInstant]]]
+  "The `client_id`, `scope` and `created_at` of the OAuthAccessTokens and OAuthRefreshTokens of the grants of the User
+  with `user-id` that are unrevoked and unexpired at `now`, the epoch millisecond, leaving out the grants the User has
+  revoked."
+  [user-id :- ::lib.schema.id/user
+   now     :- ms/PositiveInt]
+  (into [] (mapcat #(t2/select [% :client_id :scope :created_at]
+                               :user_id user-id :revoked_at nil
+                               {:where [:and grant-clause (unexpired-at now) (in-unrevoked-grant %)]}))
+        grant-token-models))
+
+(mu/defn oauth-clients-with-client-ids :- [:sequential [:map {:closed true}
+                                                        [:client_id     :string]
+                                                        [:client_name   [:maybe :string]]
+                                                        [:redirect_uris [:sequential :string]]]]
+  "The `client_id`, `client_name` and `redirect_uris` of the OAuthClients with `client-ids`."
+  [client-ids :- [:sequential :string]]
+  (mdb/select-batched #(t2/select [:model/OAuthClient :client_id :client_name :redirect_uris] :client_id [:in %])
+                      client-ids))
+
+(mu/defn latest-approval-times-by-client-id :- [:map-of :string ms/TemporalInstant]
+  "The time of the latest `approved` OAuthClientEvent of the User with `user-id`, by the client id of each of the
+  OAuthClients with `client-ids` that has one."
+  [user-id    :- ::lib.schema.id/user
+   client-ids :- [:sequential :string]]
+  (mdb/select-batched-map
+   #(into {}
+          (map (juxt :client_id :approved_at))
+          (t2/query {:select   [:c.client_id [[:max :e.created_at] :approved_at]]
+                     :from     [[(t2/table-name :model/OAuthClientEvent) :e]]
+                     :join     [[(t2/table-name :model/OAuthClient) :c] [:= :e.oauth_client_id :c.id]]
+                     :where    [:and
+                                [:= :e.user_id user-id]
+                                [:= :e.event_type "approved"]
+                                [:in :c.client_id %]]
+                     :group-by [:c.client_id]}))
+   client-ids))
+
+(mu/defn revoke-access-tokens-of-grant! :- ms/IntGreaterThanOrEqualToZero
+  "Revoke the unrevoked OAuthAccessTokens of the grant of the User with `user-id` to the client `client-id`, returning
+  the number revoked."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (t2/update! :model/OAuthAccessToken {:user_id user-id, :client_id client-id, :revoked_at nil} {:revoked_at [:now]}))
+
+(mu/defn revoke-refresh-tokens-of-grant! :- ms/IntGreaterThanOrEqualToZero
+  "Revoke the unrevoked OAuthRefreshTokens of the grant of the User with `user-id` to the client `client-id`, returning
+  the number revoked."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (t2/update! :model/OAuthRefreshToken {:user_id user-id, :client_id client-id, :revoked_at nil} {:revoked_at [:now]}))
+
+(mu/defn authorization-code-ids-of-grant :- [:sequential ms/PositiveInt]
+  "The ids of the OAuthAuthorizationCodes of the User with `user-id` issued to the client `client-id`."
+  [user-id   :- ::lib.schema.id/user
+   client-id :- :string]
+  (vec (t2/select-pks-vec :model/OAuthAuthorizationCode :user_id user-id :client_id client-id)))
+
 (mu/defn authorization-code-ids-of-users :- [:sequential ms/PositiveInt]
   "The ids of every OAuthAuthorizationCode of the Users with `user-ids`."
   [user-ids :- [:sequential {:min 1} ::lib.schema.id/user]]
@@ -149,11 +269,12 @@
   (t2/insert! :model/OAuthAccessToken row))
 
 (mu/defn unrevoked-access-token
-  "The unrevoked OAuthAccessToken `token`, or nil."
+  "The OAuthAccessToken `token` if neither it nor its user's grant to its client is revoked, else nil."
   [token :- :string]
   (when-not (string? token)
     (throw (ex-info "token must be a string" {:token token})))
-  (t2/select-one :model/OAuthAccessToken :token token :revoked_at nil))
+  (t2/select-one :model/OAuthAccessToken :token token :revoked_at nil
+                 {:where (in-unrevoked-grant :model/OAuthAccessToken)}))
 
 (mu/defn insert-refresh-token!
   "Insert the OAuthRefreshToken `row`, returning the number inserted."
@@ -161,11 +282,12 @@
   (t2/insert! :model/OAuthRefreshToken row))
 
 (mu/defn unrevoked-refresh-token
-  "The unrevoked OAuthRefreshToken `token`, or nil."
+  "The OAuthRefreshToken `token` if neither it nor its user's grant to its client is revoked, else nil."
   [token :- :string]
   (when-not (string? token)
     (throw (ex-info "token must be a string" {:token token})))
-  (t2/select-one :model/OAuthRefreshToken :token token :revoked_at nil))
+  (t2/select-one :model/OAuthRefreshToken :token token :revoked_at nil
+                 {:where (in-unrevoked-grant :model/OAuthRefreshToken)}))
 
 (mu/defn revoke-access-token!
   "Revoke the OAuthAccessToken `token`, returning the number revoked."

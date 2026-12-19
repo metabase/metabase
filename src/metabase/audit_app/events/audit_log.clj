@@ -432,6 +432,7 @@
 (events/derive! :event/mfa-enrolled ::user-event)
 (events/derive! :event/mfa-disabled ::user-event)
 (events/derive! :event/mcp-jwt-token-issued ::user-event)
+(events/derive! :event/oauth-grant-revoked ::user-event)
 
 (defn- user-details
   "The details that the row of the event `topic` of a manual action on a User stores of the `user`."

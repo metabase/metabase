@@ -552,14 +552,8 @@
   ([user-id client-id]
    (issue-bearer! user-id client-id ["agent:content:read"]))
   ([user-id client-id scope]
-   (let [token (str (random-uuid))]
-     (t2/insert! :model/OAuthAccessToken
-                 {:token     (oidc.util/hash-token token)
-                  :user_id   user-id
-                  :client_id client-id
-                  :scope     scope
-                  :expiry    (u/wallclock-ms-in 3600000)})
-     token)))
+   (:token (oauth-server.tu/insert-token! :model/OAuthAccessToken user-id client-id
+                                          {:scope scope, :expiry (u/wallclock-ms-in 3600000)}))))
 
 (deftest deactivated-user-bearer-token-is-refused-test
   (testing (str "GHY-4337 / round-1 4a: a bearer token that names a DEACTIVATED user must not authenticate. The "
@@ -594,6 +588,29 @@
                 (is (str/includes? (get-in response [:headers "WWW-Authenticate"] "") "invalid_token"))
                 (is (str/includes? (get-in response [:headers "WWW-Authenticate"] "") "resource_metadata=")
                     "the invalid_token challenge still carries RFC 9728 discovery")))))))))
+
+(deftest revoked-bearer-token-is-refused-on-an-existing-mcp-session-test
+  (testing (str "A bearer token revoked from Account settings is refused on the MCP session it opened: the session id "
+                "only correlates requests, so the token it arrives with is checked before the session is looked at")
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+      (oauth-server.tu/with-oauth-client [client-id]
+        (mt/with-model-cleanup [:model/OAuthAccessToken :model/OAuthClientEvent]
+          (let [rasta-id   (mt/user->id :rasta)
+                auth       {"authorization" (str "Bearer " (issue-bearer! rasta-id client-id))}
+                session-id (initialize auth)]
+            (try
+              (mcp.session/get-or-create-embedding-session! session-id rasta-id)
+              (is (= 200 (:status (mcp-request auth (ping-call) {"mcp-session-id" session-id}))))
+              (is (= {:revoked 1}
+                     (mt/user-http-request :rasta :delete 200 (str "oauth/grants/" client-id))))
+              (let [response (client/client-full-response :post 401 endpoint
+                                                          {:request-options
+                                                           {:headers (assoc auth "mcp-session-id" session-id)}}
+                                                          (ping-call))]
+                (is (str/includes? (get-in response [:headers "WWW-Authenticate"] "") "invalid_token"))
+                (is (nil? (get-in response [:body :result]))))
+              (finally
+                (mcp.session/delete! session-id rasta-id)))))))))
 
 (defn- invoke-transport
   "Invoke an MCP transport handler directly, bypassing the session middleware, as `user-id` with the given extra

@@ -1656,10 +1656,7 @@
   mcp.oauth-server
   {:team "Security"
    :ns-prefix "metabase.oauth-server"
-   :api #{metabase.oauth-server.api
-          metabase.oauth-server.api.admin
-          metabase.oauth-server.core
-          metabase.oauth-server.init}
+   :api #{metabase.oauth-server.api metabase.oauth-server.core metabase.oauth-server.init}
    :uses #{api
            api-scope
            app-db

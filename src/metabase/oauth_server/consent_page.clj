@@ -181,13 +181,25 @@
   syncAllow();
 })();")
 
+(defn- render-redirect-destinations
+  "The line that says where the client sends the user after they decide, or nil when nothing says where, from the
+  `:local-app?` and `:web-hosts` that [[metabase.oauth-server.display/redirect-destinations]] returns."
+  [{:keys [local-app? web-hosts]}]
+  (let [hosts (when (seq web-hosts)
+                [:strong (str/join ", " web-hosts)])]
+    (cond
+      (and local-app? hosts) [:p.destination "Access will be granted to an app on your device and to " hosts]
+      local-app?             [:p.destination "Access will be granted to an app on your device"]
+      hosts                  [:p.destination "Access will be granted to " hosts])))
+
 (defn render-consent-page
   "Render a server-side HTML consent page for the OAuth authorization flow.
 
   `scopes` is a vector of `{:scope :description :full-access? :locked?}` maps describing what the client is
   requesting, in display order; each is shown as a `granted_scope` checkbox (see [[render-scope-list]]) which can be
-  unchecked, except for the MCP baseline, which cannot be unchecked."
-  [{:keys [client-name oauth-params nonce csrf-token params-sig scopes]}]
+  unchecked, except for the MCP baseline, which cannot be unchecked. `redirects-to` says where the request's redirect
+  URI sends the user (see [[render-redirect-destinations]])."
+  [{:keys [client-name oauth-params nonce csrf-token params-sig scopes redirects-to]}]
   (let [{:keys [font-family logo-url default-logo? brand-color]} (appearance-settings)
         css-font-family (css-escape-font-name font-family)]
     (str
@@ -266,8 +278,7 @@
          ;; under one (site-url like https://example.com/metabase).
          [:form {:id "consent-form" :method "POST" :action (absolute-url "/oauth/authorize/decision")}
           (render-scope-list scopes client-name)
-          (when-let [redirect-host (some-> (:redirect_uri oauth-params) not-empty (java.net.URI.) (.getHost))]
-            [:p.destination "Redirects to " [:strong redirect-host]])
+          (render-redirect-destinations redirects-to)
           [:input {:type "hidden" :name "csrf_token" :value csrf-token}]
           [:input {:type "hidden" :name "params_sig" :value params-sig}]
           (for [[k v] oauth-params
