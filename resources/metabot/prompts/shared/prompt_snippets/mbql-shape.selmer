@@ -28,6 +28,8 @@ Questions of the form *"which / who / what has the most / highest / slowest / la
 
 Grouping without sort+limit answers a different question — it returns every entity, which obscures the winner.
 
-## Percentage-of-whole questions
+## Percentage questions
 
-*"What percentage of X is Y?"* is a distribution question. Group by the dimension, aggregate the measure (often a count or sum), and let the visualization present the breakdown. A pie chart handles this well but isn't mandatory. Don't try to compute the percentage in a calculated column unless the user needs the number as a column value.
+*"What percentage of X is Y?"* asks for one value: the share of X that is Y, a fraction from 0 to 1, as described under scalar questions above. Use the `share` aggregation when Y is a condition on rows of X; otherwise divide one aggregation by another.
+
+*"What is the breakdown of X by Y?"* or *"What share does each Y have?"* asks for every category. Group by the dimension, aggregate the measure (often a count or sum), and let the visualization present the proportions. A pie chart handles this well but isn't mandatory.

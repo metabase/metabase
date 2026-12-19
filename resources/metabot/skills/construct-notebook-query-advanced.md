@@ -110,7 +110,15 @@ Re-aggregate — average daily total by month:
 
 ## Rates and ratios (numerator ÷ denominator)
 
-A rate like **open rate**, **bounce rate**, **conversion rate**, or **% of total** divides one aggregation by another. What you **cannot** do is divide two aggregations inside `expressions:` — a custom column is computed per row, so aggregations aren't allowed there and you get a *non-aggregation expression* error. Two shapes do work:
+A rate like **open rate**, **bounce rate**, **conversion rate**, **growth rate**, or **% of total** divides one aggregation by another. Keep the result unscaled (0.427, not 42.7) and never multiply it by 100: a saved question that stores 42.7 gives wrong answers when it is reused in another calculation. A share lies between 0 and 1; a growth or change rate can be negative or above 1.
+
+When the rate is the fraction of rows that match a condition ("what percentage of orders are under $50?"), use `share` instead of dividing. It is one aggregation, and its result is typed as a percentage, so Metabase shows 0.427 as 42.7%:
+
+```json
+"aggregation": [["share", {}, ["<", {}, ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]], 50]]]
+```
+
+Divide when the numerator and denominator are different aggregations (a sum over a sum, a count over a distinct count), or when you also want them as their own columns. What you **cannot** do is divide two aggregations inside `expressions:` — a custom column is computed per row, so aggregations aren't allowed there and you get a *non-aggregation expression* error. Two shapes do work:
 
 **One stage — divide inside `aggregation:`** (simplest when the ratio is all you need). An arithmetic clause over aggregations is itself a valid aggregation:
 
@@ -119,16 +127,17 @@ A rate like **open rate**, **bounce rate**, **conversion rate**, or **% of total
  "stages": [{"lib/type": "mbql.stage/mbql",
              "source-table": ["Sample Database", null, "ORDERS"],
              "aggregation": [["/", {},
-                              ["count-where", {},
+                              ["sum-where", {},
+                               ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]],
                                ["<", {}, ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]], 50]],
-                              ["count", {}]]],
+                              ["sum", {}, ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]]]]],
              "breakout": [["field", {"temporal-unit": "month"},
                            ["Sample Database", null, "ORDERS", "CREATED_AT"]]]}]}
 ```
 
 **Two stages** — use this when you also want the numerator and denominator as their own columns, or when the ratio needs further post-aggregation work. Compute them as separate aggregations in **stage 1**, then divide in **stage 2**.
 
-Worked example — share of small orders per month (`count of orders under $50 ÷ total orders`):
+Worked example — share of revenue from small orders per month (`revenue from orders under $50 ÷ total revenue`). It weights each order by its total, so `share` cannot express it:
 
 ```json
 {"lib/type": "mbql/query",
@@ -136,18 +145,20 @@ Worked example — share of small orders per month (`count of orders under $50 �
    {"lib/type": "mbql.stage/mbql",
     "source-table": ["Sample Database", null, "ORDERS"],
     "aggregation": [
-      ["count-where", {}, ["<", {}, ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]], 50]],
-      ["count", {}]],
+      ["sum-where", {"name": "small_order_revenue"},
+       ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]],
+       ["<", {}, ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]], 50]],
+      ["sum", {}, ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]]]],
     "breakout": [["field", {"temporal-unit": "month"},
                   ["Sample Database", null, "ORDERS", "CREATED_AT"]]]},
    {"lib/type": "mbql.stage/mbql",
     "expressions": {
-      "Small Order Rate": ["/", {}, ["field", {}, "count_where"], ["field", {}, "count"]]},
+      "Small Order Revenue Share": ["/", {}, ["field", {}, "small_order_revenue"], ["field", {}, "sum"]]},
     "fields": [["field", {}, "CREATED_AT"],
-               ["expression", {}, "Small Order Rate"]]}]}
+               ["expression", {}, "Small Order Revenue Share"]]}]}
 ```
 
-Stage 2 references each stage-1 aggregation by the **output column name** it produced — `count`, `sum`, `avg`, etc., and `count_where` for `count-where` — and a `breakout`/passthrough column keeps its own name (e.g. `CREATED_AT`). Don't worry about the exact spelling: the tool canonicalises common variants for you (a hyphenated `count-where` or a quoted `"count"` is matched to the real column), so use the natural name. If two aggregations would collide on a name, give one an explicit `{"name": "..."}` to disambiguate. Multiply by 100 for a percentage: `["*", {}, ["/", {}, ["field", {}, "count_where"], ["field", {}, "count"]], 100]`.
+Stage 2 references each stage-1 aggregation by the **output column name** it produced — `count`, `sum`, `avg`, etc., `count_where` for `count-where`, or the `name` you gave it, as `small_order_revenue` above — and a `breakout`/passthrough column keeps its own name (e.g. `CREATED_AT`). Don't worry about the exact spelling: the tool canonicalises common variants for you (a hyphenated `count-where` or a quoted `"count"` is matched to the real column), so use the natural name. If two aggregations would collide on a name, give one an explicit `{"name": "..."}` to disambiguate.
 
 ## Saved questions and models (`source-card`)
 
