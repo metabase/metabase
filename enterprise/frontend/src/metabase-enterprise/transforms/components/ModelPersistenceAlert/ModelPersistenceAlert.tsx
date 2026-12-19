@@ -4,7 +4,7 @@ import { Link } from "metabase/common/components/Link";
 import type { ModelPersistenceAlertProps } from "metabase/plugins";
 import { PLUGIN_REPLACEMENT } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { Alert, Icon, Stack, Text } from "metabase/ui";
+import { Alert, Box, Icon, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { isWithinIframe } from "metabase/utils/iframe";
 import { trackModelPersistenceAlertLinkClicked } from "metabase-enterprise/transforms/analytics";
@@ -44,7 +44,7 @@ export function ModelPersistenceAlert({
               {migrateModelsMessage}
             </Link>
           ) : (
-            <Text>{migrateModelsMessage}</Text>
+            <Box>{migrateModelsMessage}</Box>
           ))}
       </Stack>
     </Alert>
