@@ -6,16 +6,16 @@ export function referenceSegments() {
   return "/reference/segments";
 }
 
-export type ReferenceSegmentOpts = {
+export type ReferenceSegmentUrlOpts = {
   id: SegmentId;
   name?: string;
 };
 
-export function referenceSegment({ id, name }: ReferenceSegmentOpts) {
+export function referenceSegment({ id, name }: ReferenceSegmentUrlOpts) {
   return `${referenceSegments()}/${appendNameSlug(id, name)}`;
 }
 
-export type ReferenceSegmentFieldsOpts = {
+export type ReferenceSegmentFieldsUrlOpts = {
   id: SegmentId;
   name?: string;
 };
@@ -23,23 +23,23 @@ export type ReferenceSegmentFieldsOpts = {
 export function referenceSegmentFields({
   id,
   name,
-}: ReferenceSegmentFieldsOpts) {
+}: ReferenceSegmentFieldsUrlOpts) {
   return `${referenceSegment({ id, name })}/fields`;
 }
 
-export type ReferenceSegmentFieldOpts = {
+export type ReferenceSegmentFieldUrlOpts = {
   id: SegmentId;
   name?: string;
 };
 
 export function referenceSegmentField(
-  { id, name }: ReferenceSegmentFieldOpts,
+  { id, name }: ReferenceSegmentFieldUrlOpts,
   fieldId: FieldId,
 ) {
   return `${referenceSegmentFields({ id, name })}/${fieldId}`;
 }
 
-export type ReferenceSegmentQuestionsOpts = {
+export type ReferenceSegmentQuestionsUrlOpts = {
   id: SegmentId;
   name?: string;
 };
@@ -47,11 +47,11 @@ export type ReferenceSegmentQuestionsOpts = {
 export function referenceSegmentQuestions({
   id,
   name,
-}: ReferenceSegmentQuestionsOpts) {
+}: ReferenceSegmentQuestionsUrlOpts) {
   return `${referenceSegment({ id, name })}/questions`;
 }
 
-export type ReferenceSegmentRevisionsOpts = {
+export type ReferenceSegmentRevisionsUrlOpts = {
   id: SegmentId;
   name?: string;
 };
@@ -59,6 +59,6 @@ export type ReferenceSegmentRevisionsOpts = {
 export function referenceSegmentRevisions({
   id,
   name,
-}: ReferenceSegmentRevisionsOpts) {
+}: ReferenceSegmentRevisionsUrlOpts) {
   return `${referenceSegment({ id, name })}/revisions`;
 }

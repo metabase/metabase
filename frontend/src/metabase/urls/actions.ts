@@ -13,14 +13,14 @@ export function newAction(parentModel: ParentModelProps) {
   return `${baseUrl}/new`;
 }
 
-export type ActionOpts = {
+export type ActionUrlOpts = {
   id: WritebackActionId;
   name?: string;
 };
 
 export function action(
   parentModel: ParentModelProps,
-  { id, name }: ActionOpts,
+  { id, name }: ActionUrlOpts,
 ) {
   const baseUrl = modelDetail(parentModel, "actions");
   return `${baseUrl}/${appendNameSlug(id, name)}`;

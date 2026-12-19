@@ -17,7 +17,7 @@ export type TableItemKind = "segment" | "measure";
 
 export type TableItemId = SegmentId | MeasureId;
 
-export type TableItemOpts = {
+export type TableItemUrlOpts = {
   id: TableItemId;
   name?: string;
 };
@@ -38,11 +38,11 @@ type TableItemConfig = {
   readonly getPublishedListUrl: (tableId: TableId) => string;
   readonly getPublishedItemUrl: (
     tableId: TableId,
-    item: TableItemOpts,
+    item: TableItemUrlOpts,
   ) => string;
   readonly getDataModelItemUrl: (
     params: DataModelTableParams,
-    item: TableItemOpts,
+    item: TableItemUrlOpts,
   ) => string;
 };
 
@@ -80,7 +80,7 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
 type TableItemTestUrlOpts = {
   kind: TableItemKind;
   table: DataTestSubjectTable | null;
-  item: TableItemOpts;
+  item: TableItemUrlOpts;
   testId: DataTestId;
 };
 

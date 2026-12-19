@@ -12,7 +12,7 @@ import {
 } from "metabase-types/api/mocks";
 
 import type { TableItemTestUrls } from "../../hooks/use-table-item-test-urls";
-import type { TableItemOpts } from "../../table-items";
+import type { TableItemUrlOpts } from "../../table-items";
 import { DataTestStoryDecorator } from "../../tests/story-decorator";
 
 import { TableItemTestHeader } from "./TableItemTestHeader";
@@ -46,7 +46,7 @@ const DATA_MODEL_TABLE_PARAMS = {
 function getUrls(
   location: TableItemTestUrls["location"],
   itemListUrl: string,
-  getItemUrl: (item: TableItemOpts) => string,
+  getItemUrl: (item: TableItemUrlOpts) => string,
 ): TableItemTestUrls {
   return {
     location,

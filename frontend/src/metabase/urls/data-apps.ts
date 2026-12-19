@@ -46,26 +46,26 @@ export function dataStudioDataAppActions(slug: string) {
   return `${dataStudioDataApp(slug)}/actions`;
 }
 
-export type DataStudioDataAppQuestionOpts = {
+export type DataStudioDataAppQuestionUrlOpts = {
   id: CardId;
   name?: string;
 };
 
 export function dataStudioDataAppQuestion(
   slug: string,
-  { id, name }: DataStudioDataAppQuestionOpts,
+  { id, name }: DataStudioDataAppQuestionUrlOpts,
 ) {
   return `${dataStudioDataAppQuestions(slug)}/${appendNameSlug(id, name)}`;
 }
 
-export type DataStudioDataAppQuestionDependenciesOpts = {
+export type DataStudioDataAppQuestionDependenciesUrlOpts = {
   id: CardId;
   name?: string;
 };
 
 export function dataStudioDataAppQuestionDependencies(
   slug: string,
-  { id, name }: DataStudioDataAppQuestionDependenciesOpts,
+  { id, name }: DataStudioDataAppQuestionDependenciesUrlOpts,
 ) {
   return `${dataStudioDataAppQuestion(slug, { id, name })}/dependencies`;
 }
@@ -74,26 +74,26 @@ export function dataStudioDataAppPermissions(slug: string) {
   return `${dataStudioDataApp(slug)}/permissions`;
 }
 
-export type DataStudioDataAppActionOpts = {
+export type DataStudioDataAppActionUrlOpts = {
   id: WritebackActionId;
   name?: string;
 };
 
 export function dataStudioDataAppAction(
   slug: string,
-  { id, name }: DataStudioDataAppActionOpts,
+  { id, name }: DataStudioDataAppActionUrlOpts,
 ) {
   return `${dataStudioDataAppActions(slug)}/${appendNameSlug(id, name)}`;
 }
 
-export type DataStudioDataAppActionFieldsOpts = {
+export type DataStudioDataAppActionFieldsUrlOpts = {
   id: WritebackActionId;
   name?: string;
 };
 
 export function dataStudioDataAppActionFields(
   slug: string,
-  { id, name }: DataStudioDataAppActionFieldsOpts,
+  { id, name }: DataStudioDataAppActionFieldsUrlOpts,
   fieldId?: string,
 ) {
   const fieldsUrl = `${dataStudioDataAppAction(slug, { id, name })}/fields`;
@@ -102,14 +102,14 @@ export function dataStudioDataAppActionFields(
     : fieldsUrl;
 }
 
-export type DataStudioDataAppActionDependenciesOpts = {
+export type DataStudioDataAppActionDependenciesUrlOpts = {
   id: WritebackActionId;
   name?: string;
 };
 
 export function dataStudioDataAppActionDependencies(
   slug: string,
-  { id, name }: DataStudioDataAppActionDependenciesOpts,
+  { id, name }: DataStudioDataAppActionDependenciesUrlOpts,
 ) {
   return `${dataStudioDataAppAction(slug, { id, name })}/dependencies`;
 }

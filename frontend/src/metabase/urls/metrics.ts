@@ -21,43 +21,46 @@ export function exploreMeasure(measureId: number): string {
   return `${METRICS_VIEWER_ROOT}?measureId=${measureId}`;
 }
 
-export type MetricAboutOpts = {
+export type MetricAboutUrlOpts = {
   id: CardId;
   name?: string;
 };
 
-export function metricAbout({ id, name }: MetricAboutOpts): string {
+export function metricAbout({ id, name }: MetricAboutUrlOpts): string {
   return `/metric/${appendNameSlug(id, name)}`;
 }
 
-export type MetricOverviewOpts = {
+export type MetricOverviewUrlOpts = {
   id: CardId;
   name?: string;
 };
 
-export function metricOverview({ id, name }: MetricOverviewOpts): string {
+export function metricOverview({ id, name }: MetricOverviewUrlOpts): string {
   return `/metric/${appendNameSlug(id, name)}/overview`;
 }
 
-export type MetricQueryOpts = {
+export type MetricQueryUrlOpts = {
   id: CardId;
   name?: string;
 };
 
-export function metricQuery({ id, name }: MetricQueryOpts): string {
+export function metricQuery({ id, name }: MetricQueryUrlOpts): string {
   return `/metric/${appendNameSlug(id, name)}/query`;
 }
 
-export type MetricDimensionsOpts = {
+export type MetricDimensionsUrlOpts = {
   id: CardId;
   name?: string;
 };
 
-export function metricDimensions({ id, name }: MetricDimensionsOpts): string {
+export function metricDimensions({
+  id,
+  name,
+}: MetricDimensionsUrlOpts): string {
   return `/metric/${appendNameSlug(id, name)}/dimensions`;
 }
 
-export type MetricDependenciesOpts = {
+export type MetricDependenciesUrlOpts = {
   id: CardId;
   name?: string;
 };
@@ -65,16 +68,16 @@ export type MetricDependenciesOpts = {
 export function metricDependencies({
   id,
   name,
-}: MetricDependenciesOpts): string {
+}: MetricDependenciesUrlOpts): string {
   return `/metric/${appendNameSlug(id, name)}/dependencies`;
 }
 
-export type MetricHistoryOpts = {
+export type MetricHistoryUrlOpts = {
   id: CardId;
   name?: string;
 };
 
-export function metricHistory({ id, name }: MetricHistoryOpts): string {
+export function metricHistory({ id, name }: MetricHistoryUrlOpts): string {
   return `/metric/${appendNameSlug(id, name)}/history`;
 }
 

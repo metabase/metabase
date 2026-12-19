@@ -8,7 +8,7 @@ import type { DataTestId } from "metabase-types/api";
 import {
   TABLE_ITEMS,
   type TableItemKind,
-  type TableItemOpts,
+  type TableItemUrlOpts,
 } from "../../table-items";
 
 type TableItemTestRouteParams = {
@@ -20,18 +20,18 @@ type TableItemTestRouteParams = {
 export type TableItemTestUrls = {
   readonly location: "published-table" | "data-model";
   readonly itemListUrl: string;
-  readonly getItemUrl: (item: TableItemOpts) => string;
-  readonly getTestListUrl: (item: TableItemOpts) => string;
-  readonly getTestUrl: (item: TableItemOpts, testId: DataTestId) => string;
+  readonly getItemUrl: (item: TableItemUrlOpts) => string;
+  readonly getTestListUrl: (item: TableItemUrlOpts) => string;
+  readonly getTestUrl: (item: TableItemUrlOpts, testId: DataTestId) => string;
   readonly getTestRunsUrl: (
-    item: TableItemOpts,
+    item: TableItemUrlOpts,
     testId: DataTestId,
     params?: Urls.DataTestRunListParams,
   ) => string;
 };
 
 function getTestUrls(
-  getItemUrl: (item: TableItemOpts) => string,
+  getItemUrl: (item: TableItemUrlOpts) => string,
 ): Pick<
   TableItemTestUrls,
   "getItemUrl" | "getTestListUrl" | "getTestUrl" | "getTestRunsUrl"

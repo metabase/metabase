@@ -7,12 +7,12 @@ export function newDocument() {
   return `/document/new`;
 }
 
-export type DocumentOpts = {
+export type DocumentUrlOpts = {
   id: DocumentId;
   name?: string;
 };
 
-export function document({ id, name }: DocumentOpts) {
+export function document({ id, name }: DocumentUrlOpts) {
   return `/document/${appendNameSlug(id, name)}`;
 }
 
@@ -21,13 +21,13 @@ export function publicDocument(uuid: string) {
   return `${siteUrl}/public/document/${uuid}`;
 }
 
-export type DocumentWithAnchorOpts = {
+export type DocumentWithAnchorUrlOpts = {
   id: DocumentId;
   name?: string;
 };
 
 export function documentWithAnchor(
-  { id, name }: DocumentWithAnchorOpts,
+  { id, name }: DocumentWithAnchorUrlOpts,
   blockId: string,
 ) {
   const siteUrl = MetabaseSettings.get("site-url");
