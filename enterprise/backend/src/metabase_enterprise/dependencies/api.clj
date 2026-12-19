@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [malli.core :as mc]
+   [metabase-enterprise.data-testing.core :as data-testing]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
@@ -25,6 +26,7 @@
    [metabase.lib.schema.validate :as lib.schema.validate]
    [metabase.measures.schema]
    [metabase.native-query-snippets.schema]
+   [metabase.premium-features.core :as premium-features]
    [metabase.queries.schema :as queries.schema]
    [metabase.request.core :as request]
    [metabase.revisions.core :as revisions]
@@ -549,6 +551,19 @@
                          [:to_entity_type ::deps.dependency-types/dependency-types]
                          [:to_entity_id ::deps.dependency-types/entity-id]]]]])
 
+(mu/defn- readable-upstream-nodes! :- [:sequential ::deps.schema/node]
+  "The entity of `entity-type` with `id`, and every entity that the current user can see and that it reaches through
+  entities the user can see, directly or transitively, archived ones included. Throws unless the current user can read
+  the entity. When this node's scheduler is disabled, first computes the dependencies that await computation, which
+  writes to the app DB."
+  [entity-type :- [:maybe ::deps.dependency-types/dependency-types]
+   id          :- [:maybe ::deps.dependency-types/entity-id]]
+  (api/read-check (dependencies.db/entity entity-type id))
+  (task.dependency/drain-unless-scheduled!)
+  (let [starting-nodes [[entity-type id]]]
+    (vec (into (set starting-nodes)
+               (graph/transitive (readable-graph-dependencies {:include-archived-items :all}) starting-nodes)))))
+
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
@@ -559,17 +574,11 @@
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
                          [:type {:optional true} ::deps.dependency-types/dependency-types]]]
-  (api/read-check (dependencies.db/entity type id))
-  (task.dependency/drain-unless-scheduled!)
-  (let [starting-nodes [[type id]]
-        upstream-graph (readable-graph-dependencies {:include-archived-items :all})
+  (let [nodes            (readable-upstream-nodes! type id)
         downstream-graph (graph/cached-graph (readable-graph-dependents))
-        edge-graph (graph/cached-graph (readable-graph-dependents {:include-archived-items :all}))
-        nodes (vec (into (set starting-nodes)
-                         (graph/transitive upstream-graph starting-nodes)))
-        edges (graph/edges-between edge-graph nodes)]
+        edge-graph       (graph/cached-graph (readable-graph-dependents {:include-archived-items :all}))]
     {:nodes (expanded-nodes downstream-graph nodes)
-     :edges edges}))
+     :edges (graph/edges-between edge-graph nodes)}))
 
 (def ^:private sort-directions
   "Valid sort directions for dependency item endpoints."
@@ -662,6 +671,76 @@
    [:include-personal-collections  {:optional true} :boolean]
    [:sort-column                   {:optional true} (ms/enum-decode-keyword dependents-sort-columns)]
    [:sort-direction                {:optional true} (ms/enum-decode-keyword sort-directions)]])
+
+(mr/def ::node-row
+  "What coverage reads of a node's row: its id, its name, its type for a card or an action, a data app's slug and a
+  table's display name."
+  [:map {:closed true}
+   [:id           ::deps.dependency-types/entity-id]
+   [:name         {:optional true} [:maybe :string]]
+   [:type         {:optional true} :keyword]
+   [:slug         {:optional true} [:maybe :string]]
+   [:display_name {:optional true} [:maybe :string]]])
+
+(mu/defn- node-rows :- [:map-of ::deps.schema/node ::node-row]
+  "The row of each of `nodes` that exists, by node."
+  [nodes :- [:sequential ::deps.schema/node]]
+  (into {}
+        (mapcat (fn [[entity-type type-nodes]]
+                  (map (fn [row] [[entity-type (:id row)] (select-keys row [:id :name :type :slug :display_name])])
+                       (dependencies.db/entities-with-columns entity-type
+                                                              (entity-select-fields entity-type)
+                                                              (mapv second type-nodes)))))
+        (group-by first nodes)))
+
+(mr/def ::coverage-scope
+  "The entity a coverage report starts from: its type, its id, its name as `GET /graph` names it (a table by its
+  display name; nil for a sandbox), and a data app's slug."
+  [:map {:closed true}
+   [:type ::deps.dependency-types/dependency-types]
+   [:id   ::deps.dependency-types/entity-id]
+   [:name [:maybe :string]]
+   [:slug {:optional true} :string]])
+
+(mr/def ::coverage-response
+  "The coverage of an entity and of what it depends on, and the entity it starts from as `scope`."
+  [:merge
+   ::data-testing.schema/coverage
+   [:map {:closed true}
+    [:scope ::coverage-scope]]])
+
+(api.macros/defendpoint :get "/graph/coverage" :- ::coverage-response
+  "The test coverage of the entity with `type` and `id` and of every entity among its `GET /graph` nodes. Lists each
+  card, transform, segment, measure and query action among those nodes that the current user can read, with its status
+  and the saved tests of it that the user can read; each test has the status, id and start time of its newest run. A
+  Python transform is listed, though no test of it can be saved. Also returns counts by status and by kind, and
+  `scope`: the type, id and name of the starting entity, and a data app's slug. Needs Data Studio access and the
+  transforms testing feature."
+  [_route-params
+   {root-id :id, root-type :type} :- [:map {:closed true}
+                                      [:id   ms/PositiveInt]
+                                      [:type ::deps.dependency-types/dependency-types]]]
+  (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing"))
+  (api/check-data-studio-access)
+  ;; The nodes of `GET /graph`, from its permission walk. The walk can show a node that the user cannot read, such as
+  ;; a transform that reads a table a data analyst may not query. `subject-tests` leaves out such a node's tests, so
+  ;; without this read check the node would show as `uncovered`.
+  (let [nodes    (readable-upstream-nodes! root-type root-id)
+        rows     (node-rows nodes)
+        root     (rows [root-type root-id])
+        subjects (data-testing/readable-subjects
+                  (into []
+                        (keep (fn [[entity-type :as node]]
+                                (when-let [row (rows node)]
+                                  (data-testing/coverage-subject entity-type (select-keys row [:id :name :type])))))
+                        nodes))]
+    (assoc (data-testing/coverage subjects (data-testing/subject-tests subjects))
+           :scope (cond-> {:type root-type
+                           :id   root-id
+                           :name (entity-name {:id   root-id
+                                               :type root-type
+                                               :data (select-keys root [:name :display_name])})}
+                    (= :data-app root-type) (assoc :slug (:slug root))))))
 
 (api.macros/defendpoint :get "/graph/dependents" :- [:sequential ::entity]
   "Returns a list of dependents for the specified entity.

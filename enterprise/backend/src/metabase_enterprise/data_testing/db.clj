@@ -202,9 +202,10 @@
   (t2/select model))
 
 (mu/defn saved-tests-where :- [:sequential ::data-testing.schema/saved-test]
-  "The saved tests of `model` whose `column` is one of `values`."
+  "The saved tests of `model` whose `column` holds one of `values`. `column` is `:id`, `:entity_id`, or the column of
+  `model` that holds its subject's id."
   [model  :- :keyword
-   column :- [:enum :id :entity_id]
+   column :- [:enum :id :entity_id :transform_id :card_id :action_id :segment_id :measure_id]
    values :- [:sequential [:or ms/PositiveInt :string]]]
   (app-db/select-batched #(t2/select model column [:in %]) values))
 
