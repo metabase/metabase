@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
+import { transformMigrateModels } from "metabase/urls";
 import type { EnterpriseSettings } from "metabase-types/api";
 import { createMockUser } from "metabase-types/api/mocks";
 
@@ -32,7 +33,7 @@ describe("TransformToolsMenu", () => {
 
     expect(
       screen.getByRole("menuitem", { name: /Migrate models/ }),
-    ).not.toHaveAttribute("aria-disabled", "true");
+    ).toHaveAttribute("href", transformMigrateModels());
   });
 
   it("shows the models migration disabled in remote sync read-only mode", async () => {
@@ -42,6 +43,6 @@ describe("TransformToolsMenu", () => {
 
     expect(
       screen.getByRole("menuitem", { name: /Migrate models/ }),
-    ).toHaveAttribute("aria-disabled", "true");
+    ).toBeDisabled();
   });
 });
