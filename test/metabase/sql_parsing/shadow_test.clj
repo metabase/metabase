@@ -11,30 +11,19 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private ^:dynamic *executors*
-  "The thread pools of the shadow parsers the current test made."
+(def ^:private ^:dynamic ^ThreadPoolExecutor *executor*
+  "The thread pool the current test's shadow parsers compare on."
   nil)
 
-(defn- drained?
-  "Shut down the current test's thread pools and wait for their comparisons, metrics included, so none lands in the
-  next test's registry. Returns whether they finished within ten seconds."
-  []
-  (doseq [^ThreadPoolExecutor executor @*executors*]
-    (.shutdown executor))
-  (every? true? (mapv #(.awaitTermination ^ThreadPoolExecutor % 10 TimeUnit/SECONDS) @*executors*)))
-
-(defn- completed-comparisons
-  "How many comparisons the current test's thread pools have finished."
-  []
-  (transduce (map #(.getCompletedTaskCount ^ThreadPoolExecutor %)) + @*executors*))
-
 (use-fixtures :each (fn [thunk]
-                      (binding [*executors* (atom [])]
+                      (binding [*executor* (#'shadow/executor)]
                         (try
                           (thunk)
                           (finally
-                            ;; an assertion here has no test var to report under
-                            (when-not (drained?)
+                            ;; drain it, so no comparison writes to the next test's registry; an assertion here has
+                            ;; no test var to report under
+                            (.shutdown *executor*)
+                            (when-not (.awaitTermination *executor* 10 TimeUnit/SECONDS)
                               (throw (ex-info "Shadow comparisons still running after ten seconds" {}))))))))
 
 (defn- stub-parser
@@ -57,12 +46,10 @@
 (defn- shadow-parser
   [primary shadow & {:keys [sample? log-difference! record-difference!]
                      :or   {sample? (constantly true), log-difference! (fn [_]), record-difference! (fn [_])}}]
-  (let [executor (#'shadow/executor)]
-    (swap! *executors* conj executor)
-    (shadow/parser {:primary-backend :sqlglot, :primary primary
-                    :shadow-backend :sqlglot-java, :shadow shadow
-                    :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!
-                    :executor executor})))
+  (shadow/parser {:primary-backend :sqlglot, :primary primary
+                  :shadow-backend :sqlglot-java, :shadow shadow
+                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!
+                  :executor *executor*}))
 
 (defn- comparisons
   [system method outcome]
@@ -157,8 +144,9 @@
           (finally
             (deliver release true)))
         (testing "the 66 that found room run on the parser's pool"
-          (is (drained?))
-          (is (== 66 (completed-comparisons))))))))
+          (.shutdown *executor*)
+          (.awaitTermination *executor* 10 TimeUnit/SECONDS)
+          (is (== 66 (.getCompletedTaskCount *executor*))))))))
 
 (deftest comparison-that-throws-is-counted-test
   (mt/with-prometheus-system! [_ system]

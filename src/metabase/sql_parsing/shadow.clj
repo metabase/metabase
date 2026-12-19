@@ -246,9 +246,9 @@
   (let [ctx (merge {:log-difference!    #(log/info %)
                     :record-difference! (fn [_])}
                    opts
-                   {:in-flight   (AtomicLong.)
-                    :next-logged (atom {})})
-        ctx (update ctx :executor #(or % (executor)))]
+                   {:executor    (or (:executor opts) (executor))
+                    :in-flight   (AtomicLong.)
+                    :next-logged (atom {})})]
     (reify protocol/SqlParser
       (referenced-tables [_ dialect sql]
         (run ctx :referenced-tables dialect sql [] #(protocol/referenced-tables % dialect sql)))
