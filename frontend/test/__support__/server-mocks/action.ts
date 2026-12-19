@@ -23,6 +23,12 @@ export function setupActionEndpoints(action: WritebackAction) {
   fetchMock.delete(`path:/api/action/${action.id}`, action);
 }
 
+export function setupConvertActionEndpoint(action: WritebackAction) {
+  fetchMock.post(`path:/api/action/${action.id}/convert`, action, {
+    name: `action-${action.id}-convert`,
+  });
+}
+
 export function setupGetActionEndpointError(
   actionId: WritebackActionId,
   status: number,

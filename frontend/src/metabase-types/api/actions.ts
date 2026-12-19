@@ -46,7 +46,7 @@ interface BaseUpdateActionRequest {
   archived?: boolean;
   collection_id?: CollectionId | null;
   description?: string | null;
-  model_id?: CardId | null;
+  model_id?: CardId;
   name?: string;
   parameter_mappings?: Record<ParameterId, ParameterTarget>;
   parameters?: WritebackParameter[];
@@ -68,6 +68,11 @@ export interface UpdateImplicitActionRequest extends BaseUpdateActionRequest {
 export type UpdateActionRequest =
   | UpdateQueryActionRequest
   | UpdateImplicitActionRequest;
+
+export interface ConvertActionRequest {
+  id: WritebackActionId;
+  collection_id: CollectionId | null;
+}
 
 export interface WritebackParameter extends Parameter {
   target: ParameterTarget;

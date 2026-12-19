@@ -1,7 +1,7 @@
 import { t } from "ttag";
 import * as Yup from "yup";
 
-import { useUpdateActionMutation } from "metabase/api";
+import { useConvertActionMutation } from "metabase/api";
 import FormCollectionPicker from "metabase/common/collections/containers/FormCollectionPicker";
 import {
   Form,
@@ -19,11 +19,7 @@ import {
   Stack,
   Text,
 } from "metabase/ui";
-import type {
-  Card,
-  UpdateActionRequest,
-  WritebackAction,
-} from "metabase-types/api";
+import type { Card, WritebackAction } from "metabase-types/api";
 
 import {
   ACTION_COLLECTION_NAMESPACES,
@@ -53,12 +49,13 @@ export function MoveToDataActionsModal({
   onClose,
   onMove,
 }: MoveToDataActionsModalProps) {
-  const [updateAction] = useUpdateActionMutation();
+  const [convertAction] = useConvertActionMutation();
 
   const handleSubmit = async ({ collectionId }: MoveToDataActionsValues) => {
-    await updateAction(
-      getMoveRequest(action, card, collectionId ?? null),
-    ).unwrap();
+    await convertAction({
+      id: action.id,
+      collection_id: collectionId ?? null,
+    }).unwrap();
     onClose();
     onMove();
   };
@@ -113,20 +110,4 @@ export function MoveToDataActionsModal({
       </FormProvider>
     </Modal>
   );
-}
-
-function getMoveRequest(
-  action: WritebackAction,
-  card: Card,
-  collectionId: number | null,
-): UpdateActionRequest {
-  if (action.type === "implicit") {
-    return {
-      id: action.id,
-      model_id: null,
-      collection_id: collectionId,
-      table_id: card.table_id ?? null,
-    };
-  }
-  return { id: action.id, model_id: null, collection_id: collectionId };
 }

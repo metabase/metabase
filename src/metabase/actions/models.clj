@@ -884,9 +884,10 @@
       (check-data-app-action action (collection-namespace collection)))))
 
 (defn- check-model-unchanged
-  "Throws a 400 when the update in `context` gives its Action a model, the one change of model allowed being to none."
-  [{:keys [changes]}]
-  (when (some? (:model_id changes))
+  "Throws a 400 when the update in `context` changes the model of its Action, or, for an Action being converted, gives it
+  one."
+  [convert? {:keys [changes]}]
+  (when (if convert? (some? (:model_id changes)) (contains? changes :model_id))
     (throw (ex-info (tru "An action''s model can''t be changed.") {:status-code 400}))))
 
 (defn- detail-updates
@@ -969,8 +970,9 @@
 
   - an Action that moves or changes type fits the model Card and the Collection it goes to
   - an Action in a data app Collection is one a data app may hold
-  - an Action gets no model, unless `opts` has a `:writer`"
-  [contexts opts]
+  - the model of an Action does not change, unless `opts` has a `:writer`, and an Action being converted, which
+    `convert?` says, only loses its model"
+  [contexts opts convert?]
   (when-not (= :cascade (:writer opts))
     (let [cards       (placements-of (map :action (filter :placement? contexts)))
           query-ids   (into [] (comp (filter #(and (implicit? (:action %)) (contains? (:changes %) :type)))
@@ -981,7 +983,7 @@
           collections (collections-of (map :action (filter :placed? contexts)))]
       (run! #(check-update % cards queries collections) contexts)))
   (when (nil? (:writer opts))
-    (run! check-model-unchanged contexts)))
+    (run! (partial check-model-unchanged convert?) contexts)))
 
 (defn- write-action-updates!
   "Writes the `contexts` and details `updates` of the `stored` Actions, deletes the DashboardCards of those that are
@@ -1005,8 +1007,9 @@
                       action-rows contexts)})))
 
 (defn- update-action-batch!
-  "Checks and writes the Actions of `batch`, up to one partition of the call, and returns what the event needs."
-  [batch opts]
+  "Checks and writes the Actions of `batch`, up to one partition of the call, `convert?` saying whether they are being
+  converted, and returns what the event needs."
+  [batch opts convert?]
   (let [stored   (actions.db/actions-by-ids (mapv :id batch))
         details  (when (some #(seq (select-keys % (mapcat val detail-columns))) batch)
                    (into {} (map (juxt :action_id identity))
@@ -1014,8 +1017,19 @@
                                  (actions.db/implicit-actions (mapv :id batch)))))
         planned  (update-action-contexts stored details batch)]
     (check-detached-implicit-tables stored batch)
-    (check-action-updates (:contexts planned) opts)
+    (check-action-updates (:contexts planned) opts convert?)
     (write-action-updates! stored planned opts)))
+
+(defn- write-actions!
+  "Checks and writes `rows`, as [[update-actions!]] takes them, `convert?` saying whether they convert their Actions."
+  [rows opts convert?]
+  (t2/with-transaction [_conn]
+    (let [batches (mapv #(update-action-batch! % opts convert?) (partition-all mdb/update-partition-size rows))]
+      (publish-update! (into {} (map :stored) batches)
+                       (into {} (map :updated) batches)
+                       (into [] (mapcat :rows) batches)
+                       (if (= :import (:writer opts)) (mapv :id rows) [])
+                       opts))))
 
 (mu/defn update-actions! :- :nil
   "Apply the changes in each of `rows`, the id of an Action, the Action columns to change and the columns of its
@@ -1025,14 +1039,56 @@
    (update-actions! rows nil))
   ([rows :- [:sequential ::actions.schema/action.update]
     opts :- :metabase.events.schema/write-opts]
-   (t2/with-transaction [_conn]
-     (let [batches (mapv #(update-action-batch! % opts) (partition-all mdb/update-partition-size rows))]
-       (publish-update! (into {} (map :stored) batches)
-                        (into {} (map :updated) batches)
-                        (into [] (mapcat :rows) batches)
-                        (if (= :import (:writer opts)) (mapv :id rows) [])
-                        opts)))
+   (write-actions! rows opts false)
    nil))
+
+(defmulti convert-for-actions!
+  "Update the rows of `model` that show the Actions in `action-id->parameter-ids`, which lost their model, to the
+  parameter ids each Action now has. The DashboardCard model, whose namespace requires this one, implements it with its
+  own write function."
+  {:arglists '([model action-id->parameter-ids])}
+  (fn [model _action-id->parameter-ids] model))
+
+(defn- converted-parameters
+  "The stored parameters of the implicit Action `action`, as selected with its parameters filled in from its model, that
+  keep the names its model gives them once it takes them from its Table, `stored` being its stored row."
+  [action stored]
+  (let [saved (m/index-by :id (:parameters stored))]
+    (mapv (fn [{:keys [id display-name]}]
+            (merge (get saved id) {:id id :display-name display-name}))
+          (:parameters action))))
+
+(mu/defn convert-actions! :- :nil
+  "Take each Action of `rows`, its `:id` and the `:collection_id` of the data actions Collection it goes to, nil for the
+  root, out of its model, in one transaction: an implicit Action gets its model's Table and keeps the names its model
+  gives its parameters, and the DashboardCards that show it lose their model and the parameter mappings of parameters
+  it no longer has."
+  [rows :- [:sequential [:map {:closed true}
+                         [:id ::lib.schema.id/action]
+                         [:collection_id [:maybe ::lib.schema.id/collection]]]]]
+  (when (seq rows)
+    (t2/with-transaction [_conn]
+      (let [ids     (mapv :id rows)
+            actions (m/index-by :id (select-actions-for-ids ids))
+            stored  (actions.db/actions-by-ids ids)
+            _       (doseq [id ids
+                            :when (not (:model_id (get actions id)))]
+                      (throw (ex-info (tru "Only an action of a model can be converted.") {:status-code 400})))
+            models  (actions.db/cards-by-id (into [] (comp (map :model_id) (distinct)) (vals actions)))
+            updates (for [{:keys [id collection_id]} rows
+                          :let [action (get actions id)]]
+                      (cond-> {:id id :model_id nil :collection_id collection_id}
+                        (implicit? action)
+                        (assoc :table_id   (:table-id (query/query->database-and-table-ids
+                                                       (:dataset_query (get models (:model_id action)))))
+                               :parameters (converted-parameters action (get stored id)))))]
+        (write-actions! (vec updates) nil true)
+        (t2/resolve-model :model/DashboardCard)
+        (convert-for-actions! :model/DashboardCard
+                              (into {}
+                                    (map (juxt :id #(into #{} (map :id) (:parameters %))))
+                                    (select-actions-for-ids ids))))))
+  nil)
 
 (mu/defn update-action! :- :nil
   "Apply `changes`, the columns of the Action with `id` and those of its details, in one transaction, publishing one

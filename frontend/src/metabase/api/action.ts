@@ -2,6 +2,7 @@ import _ from "underscore";
 
 import type {
   ActionExecutionResult,
+  ConvertActionRequest,
   CreateActionRequest,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
@@ -106,6 +107,20 @@ export const actionApi = Api.injectEndpoints({
           patchResult.undo();
         }
       },
+    }),
+    convertAction: builder.mutation<WritebackAction, ConvertActionRequest>({
+      query: ({ id, collection_id }) => ({
+        method: "POST",
+        url: `/api/action/${id}/convert`,
+        body: { collection_id },
+      }),
+      invalidatesTags: (action, error) =>
+        action
+          ? invalidateTags(error, [
+              listTag("action"),
+              idTag("action", action.id),
+            ])
+          : [],
     }),
     deleteAction: builder.mutation<WritebackAction, WritebackActionId>({
       query: (id) => ({
@@ -219,6 +234,7 @@ export const {
   useListPublicActionsQuery,
   useCreateActionMutation,
   useUpdateActionMutation,
+  useConvertActionMutation,
   useDeleteActionMutation,
   useCreateActionPublicLinkMutation,
   useDeleteActionPublicLinkMutation,

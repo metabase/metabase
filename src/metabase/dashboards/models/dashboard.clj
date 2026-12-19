@@ -837,6 +837,24 @@
   [_model action-ids]
   (remove-dashcards! (mapv :id (dashboards.db/dashcards-of-actions action-ids))))
 
+(defn- action-parameter-id
+  "The id of the Action parameter that `mapping`, a parameter mapping of an action DashboardCard, targets, or nil when
+  it targets none."
+  [mapping]
+  (let [[kind [tag-kind tag]] (:target mapping)]
+    (when (and (= "variable" (name kind)) (= "template-tag" (name tag-kind)))
+      tag)))
+
+(defmethod actions.models/convert-for-actions! :model/DashboardCard
+  [_model action-id->parameter-ids]
+  (update-dashcards!
+   (for [dashcard (dashboards.db/dashcards-of-actions (vec (keys action-id->parameter-ids)))
+         :let     [parameter-ids (get action-id->parameter-ids (:action_id dashcard))]]
+     {:id                 (:id dashcard)
+      :card_id            nil
+      :parameter_mappings (filterv #(let [id (action-parameter-id %)] (or (nil? id) (contains? parameter-ids id)))
+                                   (:parameter_mappings dashcard))})))
+
 (defmethod collection/archive-in-collections! :model/Dashboard
   [model collection-ids opts]
   (when-let [ids (not-empty (collection/item-ids-to-archive model collection-ids))]

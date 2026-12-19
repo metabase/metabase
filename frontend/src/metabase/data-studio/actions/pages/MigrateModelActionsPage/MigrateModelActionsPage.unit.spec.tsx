@@ -5,6 +5,7 @@ import {
   setupActionEndpoints,
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
+  setupConvertActionEndpoint,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
@@ -82,6 +83,8 @@ function setup() {
   ]);
   setupActionEndpoints(QUERY_ACTION);
   setupActionEndpoints(IMPLICIT_ACTION);
+  setupConvertActionEndpoint(QUERY_ACTION);
+  setupConvertActionEndpoint(IMPLICIT_ACTION);
   setupCardEndpoints(MODEL);
   setupCollectionByIdEndpoint({ collections: [ROOT_COLLECTION] });
   mockGetBoundingClientRect();
@@ -119,13 +122,13 @@ async function moveAction(name: string) {
   );
 }
 
-async function getPutBody(actionId: number): Promise<unknown> {
+async function getConvertBody(actionId: number): Promise<unknown> {
   await waitFor(() => {
-    expect(fetchMock.callHistory.calls(`action-${actionId}-put`)).toHaveLength(
-      1,
-    );
+    expect(
+      fetchMock.callHistory.calls(`action-${actionId}-convert`),
+    ).toHaveLength(1);
   });
-  const call = fetchMock.callHistory.lastCall(`action-${actionId}-put`);
+  const call = fetchMock.callHistory.lastCall(`action-${actionId}-convert`);
   return JSON.parse(String(call?.options.body));
 }
 
@@ -142,28 +145,23 @@ describe("MigrateModelActionsPage", () => {
     expect(screen.queryByText("Data action")).not.toBeInTheDocument();
   });
 
-  it("moves a query action out of its model", async () => {
+  it("converts a query action into the chosen folder", async () => {
     setup();
 
     await moveAction("Refund order");
 
-    expect(await getPutBody(QUERY_ACTION.id)).toEqual({
-      id: QUERY_ACTION.id,
-      model_id: null,
+    expect(await getConvertBody(QUERY_ACTION.id)).toEqual({
       collection_id: null,
     });
   });
 
-  it("moves an implicit action out of its model onto the model's table", async () => {
+  it("converts an implicit action into the chosen folder", async () => {
     setup();
 
     await moveAction("Update order");
 
-    expect(await getPutBody(IMPLICIT_ACTION.id)).toEqual({
-      id: IMPLICIT_ACTION.id,
-      model_id: null,
+    expect(await getConvertBody(IMPLICIT_ACTION.id)).toEqual({
       collection_id: null,
-      table_id: MODEL.table_id,
     });
   });
 });

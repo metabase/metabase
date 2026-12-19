@@ -117,6 +117,20 @@
                                :num_parameters (count parameters)})
       action)))
 
+(api.macros/defendpoint :post "/:id/convert" :- ::actions.schema/action
+  "Take an Action out of its model into the data actions Collection with `collection_id`, or the data actions root when
+  it is nil, and update the dashboard cards that show it. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id [:or ::actions.schema/id ms/NanoIdString]]]
+   _query-params
+   {:keys [collection_id]} :- [:map {:closed true}
+                               [:collection_id [:maybe ms/PositiveInt]]]]
+  (let [id              (eid-translation/->id-or-404 :model/Action id-or-entity-id)
+        existing-action (api/write-check :model/Action id)]
+    (api/update-check existing-action {:model_id nil :collection_id collection_id})
+    (actions.models/convert-actions! [{:id id :collection_id collection_id}])
+    (actions/select-action :id id)))
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
