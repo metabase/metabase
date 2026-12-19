@@ -45,8 +45,8 @@
 
    For the per-database check, use the EE function
    `metabase-enterprise.workspaces.core/db-workspace-namespace` (returns the
-   schema that the database's transforms write to if this instance is in workspace
-   mode AND the database has a `database-workspace-schema`).
+   workspace-isolated output namespace map if this instance is in workspace mode
+   AND the database has a `database-workspace-schema`).
 
    The OSS fallback returns false."
   metabase-enterprise.workspaces.core

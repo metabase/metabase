@@ -702,11 +702,9 @@
                                                                :database_id     (:id ws-db)
                                                                :from_schema     main-schema
                                                                :from_table_name tgt-b-name)
-                                          b-to-table  (:to_table_name b-row)
-                                          rows (jdbc/query admin-spec
-                                                           [(format "SELECT n FROM %s"
-                                                                    (qualified-table-sql admin-driver admin-details
-                                                                                         (:to_schema b-row) b-to-table))])]
+                                          b-iso-table (qualified-table-sql admin-driver admin-details
+                                                                           (:to_schema b-row) (:to_table_name b-row))
+                                          rows (jdbc/query admin-spec [(format "SELECT n FROM %s" b-iso-table)])]
                                       (is (= [{:n 3}] (vec rows))
                                           "B's iso output reflects rewriter routing B's SELECT to A's iso table"))))))))))
                     (finally

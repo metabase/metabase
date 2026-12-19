@@ -117,15 +117,14 @@
                               :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:mysql feature] [_driver _feature _db] supported?))
 
+;;; MySQL has no schema layer: its "database" is what other engines call a schema and what JDBC calls a catalog, so a
+;;; qualified name is `db.table`, and the connection is bound to one database. Sync stores no schema for a MySQL table,
+;;; so compiled SQL names it without a database; these methods do not change that.
+
 (defmethod driver/qualified-name-components :mysql
   [_driver]
-  ;; MySQL's "schema" doesn't exist; its "database" is what other engines call a schema and what JDBC calls a catalog,
-  ;; so a qualified name populates the `:db` AST slot (= SQLGlot `Table.catalog`). Compiled SELECTs emit an unqualified
-  ;; `t`, because the SQL compiler reads the per-driver `quote-name` rules, not this multimethod.
   [:db])
 
-;;; MySQL has no schema layer: a qualified name is `db.table`, and the connection is bound to one database. Compiled
-;;; SELECTs emit an unqualified `t`, because the SQL compiler reads the `quote-name` rules, not this multimethod.
 (defmethod driver.sql/table-qualification-style :mysql
   [_driver]
   :table-qualification-style/db-table)

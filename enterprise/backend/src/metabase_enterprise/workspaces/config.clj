@@ -388,7 +388,8 @@
   (`parent-login-keys`), with the WorkspaceDatabase's override credentials, drops SSH-tunnel secrets the tunnel does
   not use (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of the inlined secrets in use
   (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`. Each workspace entry
-  gives the output schema as `{:schema ...}`, the shape the sidecar's `workspace:` section loader turns into settings. Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
+  gives the output schema as `{:schema ...}`, the shape the sidecar's `workspace:` section loader turns into settings.
+  Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
   database is not `:provisioned`. Retry while a database is `:provisioning` or `:deprovisioning`. In any other status,
   waiting does not clear the 409; remove that database or delete the workspace. Throws a 422 when only an admin can
   clear the cause: its `:additional-options` set a login (`check-additional-options!`), it uses SSL client-certificate
