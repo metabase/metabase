@@ -1311,3 +1311,15 @@
        (let [dashboard (mt/user-http-request :crowberto :post 200 "dashboard/save" {:name "Main x-ray"})]
          (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:collection_id dashboard))))
          (mt/user-http-request :crowberto :put 200 (str "dashboard/" (:id dashboard)) {:name "Main x-ray edit"}))))))
+
+(deftest read-only-worktree-refuses-stash-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (let [task-count #(mdb/with-worktree-scope worktree-id (t2/count :model/RemoteSyncTask))
+           before     (task-count)]
+       (testing "worktree of read-only instance refuses stash and starts no task"
+         (is (= "A read-only instance can only pull."
+                (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash" opts
+                                      {:new_branch "stashed" :message "Stash"})))
+         (is (= before (task-count)))
+         (is (not-any? #{"stashed"} (:items (mt/user-http-request :crowberto :get 200 "ee/remote-sync/branches")))))))))
