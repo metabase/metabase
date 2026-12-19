@@ -11,11 +11,17 @@ const getRangeRect = (editor: Editor, range: Range) => {
   return new DOMRect(left, top, 0, bottom - top);
 };
 
-export const getPillRectAt = (editor: Editor, pos: number) =>
+export const getPillRectAt = (editor: Editor, pos: number): DOMRect =>
   getRangeRect(editor, getPillRangeAt(editor, pos));
 
-export const getCaretAnchorRect = (editor: Editor) => {
+export const getCaretAnchorRect = (editor: Editor): DOMRect => {
   const caret = editor.view.dom.querySelector("[data-caret-frame]");
   const frame = caret?.closest("[data-editing]") ?? caret;
-  return frame?.getBoundingClientRect() ?? null;
+  if (frame) {
+    return frame.getBoundingClientRect();
+  }
+
+  // If we hit this fallback, something went wrong...
+  const { head } = editor.state.selection;
+  return getRangeRect(editor, { from: head, to: head });
 };

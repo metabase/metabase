@@ -6,12 +6,11 @@ import { ExpandingContent } from "metabase/common/components/ExpandingContent";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import CS from "metabase/css/core/index.css";
 import { Box, Flex } from "metabase/ui";
-import type * as Lib from "metabase-lib";
 
 import type {
   NotebookStep as INotebookStep,
+  NotebookQueryUpdate,
   NotebookStepAction,
-  UpdateQueryOptions,
 } from "../../types";
 import { useNotebookContext } from "../Notebook/context";
 
@@ -31,10 +30,7 @@ interface NotebookStepProps {
   reportTimezone: string;
   readOnly?: boolean;
   openStep: (id: string) => void;
-  updateQuery: (
-    query: Lib.Query,
-    options?: UpdateQueryOptions,
-  ) => Promise<void>;
+  updateQuery: NotebookQueryUpdate;
 }
 
 export function NotebookStep({

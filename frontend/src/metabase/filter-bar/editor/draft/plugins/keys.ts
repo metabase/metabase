@@ -1,7 +1,5 @@
 import { type Editor, Extension } from "@tiptap/core";
-import type { ResolvedPos } from "@tiptap/pm/model";
-import { type EditorState, Plugin, TextSelection } from "@tiptap/pm/state";
-import { match } from "ts-pattern";
+import { TextSelection } from "@tiptap/pm/state";
 
 import { exitDraft } from "../actions";
 import { placeDraftInput } from "../layout";
@@ -10,7 +8,6 @@ import {
   getCaretInput,
   getDraftRange,
   getInputRange,
-  getInputs,
   hasParts,
   readDraft,
 } from "../read";
@@ -146,46 +143,6 @@ const moveByArrow = (editor: Editor, isBackward: boolean) => {
   );
 };
 
-/** Where the caret can go in the draft at `$pos`: the start of its first input and the end of its last */
-const getDraftCaretBounds = ($pos: ResolvedPos) => {
-  const draft = findDraftAt($pos);
-  const inputs = draft ? getInputs(draft) : [];
-  const first = inputs.at(0);
-  const last = inputs.at(-1);
-  return first && last ? { start: first.from, end: last.to } : null;
-};
-
-const moveCaretInDraft = (editor: Editor, edge: "start" | "end") => {
-  const bounds = getDraftCaretBounds(editor.state.selection.$head);
-  return bounds !== null && editor.commands.setTextSelection(bounds[edge]);
-};
-
-/** Consumes arrow presses that would move the caret out of the draft */
-const keepCaretInDraft = ({ selection }: EditorState, event: KeyboardEvent) => {
-  const bounds = getDraftCaretBounds(selection.$head);
-  if (!bounds) {
-    return false;
-  }
-  // allow collapsing selection ending on draft edge by pressing arrow
-  const isCollapsingSelection =
-    !selection.empty &&
-    !event.shiftKey &&
-    !event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey;
-  return match(event.key)
-    .with("ArrowUp", "ArrowDown", () => true)
-    .with(
-      "ArrowLeft",
-      () => !isCollapsingSelection && selection.head <= bounds.start,
-    )
-    .with(
-      "ArrowRight",
-      () => !isCollapsingSelection && selection.head >= bounds.end,
-    )
-    .otherwise(() => false);
-};
-
 // Keyboard shortcuts that apply *after* the suggestions extension
 export const createDraftKeys = () =>
   Extension.create({
@@ -199,16 +156,5 @@ export const createDraftKeys = () =>
       "Shift-Tab": ({ editor }) => tabToPart(editor, true),
       ArrowLeft: ({ editor }) => moveByArrow(editor, true),
       ArrowRight: ({ editor }) => moveByArrow(editor, false),
-      Home: ({ editor }) => moveCaretInDraft(editor, "start"),
-      End: ({ editor }) => moveCaretInDraft(editor, "end"),
-      "Meta-ArrowLeft": ({ editor }) => moveCaretInDraft(editor, "start"),
-      "Meta-ArrowRight": ({ editor }) => moveCaretInDraft(editor, "end"),
     }),
-    addProseMirrorPlugins: () => [
-      new Plugin({
-        props: {
-          handleKeyDown: (view, event) => keepCaretInDraft(view.state, event),
-        },
-      }),
-    ],
   });

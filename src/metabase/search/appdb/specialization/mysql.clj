@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
    [metabase.search.ingestion.query :as search.ingestion.query]
@@ -59,9 +60,11 @@
       (finally
         (search.db/set-mysql-fulltext-stopwords! stopwords?)))))
 
+(def ^:private identity-suffix "identity_idx")
+
 (def ^:private index-statements
   "The suffix of each index name, and the statement that creates the index from its name and the table name."
-  [["identity_idx"       "CREATE UNIQUE INDEX %s ON %s (model, model_id)"]
+  [[identity-suffix      "CREATE UNIQUE INDEX %s ON %s (model, model_id)"]
    ["text_idx"           "CREATE FULLTEXT INDEX %s ON %s (search_terms)"]
    ["native_text_idx"    "CREATE FULLTEXT INDEX %s ON %s (native_search_terms)"]
    ["name_idx"           "CREATE FULLTEXT INDEX %s ON %s (name_terms)"]
@@ -88,6 +91,17 @@
 (defmethod specialization/table-abandoned? :mysql [table-name]
   (and (not (specialization/table-complete? table-name))
        (search.db/mysql-table-older-than? (name table-name) abandoned-after-minutes)))
+
+(defmethod specialization/batch-delete! :mysql [table model ids]
+  ;; MariaDB 10.6 can scan (model, archived) and wait on unrelated records even at READ COMMITTED.
+  (let [index (keyword (index-name (name table) identity-suffix))]
+    (try
+      (search.db/delete-index-batch! [table :s {:force-index index}] model ids)
+      (catch Exception e
+        ;; A pending table is visible between CREATE TABLE and CREATE UNIQUE INDEX.
+        (if (= :index-not-found (sql-errors/error-kind e))
+          (search.db/delete-index-batch! table model ids)
+          (throw e))))))
 
 (def ^:private max-allowed-packet
   (mdb/memoize-for-application-db #(search.db/mysql-max-allowed-packet)))

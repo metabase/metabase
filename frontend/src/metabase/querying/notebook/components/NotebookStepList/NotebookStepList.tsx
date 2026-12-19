@@ -8,8 +8,8 @@ import type Question from "metabase-lib/v1/Question";
 
 import type {
   NotebookStep as INotebookStep,
+  NotebookQueryUpdateOptions,
   OpenSteps,
-  UpdateQueryOptions,
 } from "../../types";
 import { NotebookStep } from "../NotebookStep";
 
@@ -18,7 +18,10 @@ interface NotebookStepListProps {
   question: Question;
   sourceQuestion?: Question;
   reportTimezone: string;
-  updateQuestion: (question: Question) => Promise<void>;
+  updateQuestion: (
+    question: Question,
+    options?: NotebookQueryUpdateOptions,
+  ) => Promise<void>;
   readOnly?: boolean;
 }
 
@@ -78,7 +81,7 @@ export function NotebookStepList({
     async (
       query: Query,
       step: INotebookStep,
-      options: UpdateQueryOptions = {},
+      options: NotebookQueryUpdateOptions = {},
     ) => {
       if (options.keepOpen) {
         // the step may be visible only because it has clauses (e.g. a saved
@@ -87,7 +90,7 @@ export function NotebookStepList({
         setOpenSteps((openSteps) => ({ ...openSteps, [step.id]: true }));
       }
       const updatedQuestion = question.setQuery(Lib.dropEmptyStages(query));
-      await updateQuestion(updatedQuestion);
+      await updateQuestion(updatedQuestion, options);
 
       if (!options.keepOpen) {
         // mark the step as "closed" since we can assume
@@ -107,7 +110,10 @@ export function NotebookStepList({
       {steps.map((step, index) => {
         const isLast = index === steps.length - 1;
         const isLastOpened = lastOpenedStep === step.id;
-        const onChange = async (query: Query, options?: UpdateQueryOptions) => {
+        const onChange = async (
+          query: Query,
+          options?: NotebookQueryUpdateOptions,
+        ) => {
           await handleQueryChange(query, step, options);
         };
 

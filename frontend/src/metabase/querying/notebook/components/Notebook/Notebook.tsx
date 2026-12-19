@@ -6,7 +6,11 @@ import { setUIControls } from "metabase/redux/query-builder";
 import { Box } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
-import type { NotebookDataPickerOptions, NotebookStepProps } from "../../types";
+import type {
+  NotebookDataPickerOptions,
+  NotebookQueryUpdateOptions,
+  NotebookStepProps,
+} from "../../types";
 import { NotebookStepList } from "../NotebookStepList";
 
 import { VisualizeButton } from "./VisualizationButton";
@@ -19,7 +23,10 @@ export type NotebookProps = {
   isResultDirty: boolean;
   reportTimezone: string;
   hasVisualizeButton?: boolean;
-  updateQuestion: (question: Question) => Promise<void>;
+  updateQuestion: (
+    question: Question,
+    options?: NotebookQueryUpdateOptions,
+  ) => Promise<void>;
   runQuestionQuery?: () => Promise<void>;
   setQueryBuilderMode?: (mode: string) => void;
   readOnly?: boolean;
@@ -45,9 +52,12 @@ export const Notebook = ({
 }: NotebookProps) => {
   const dispatch = useDispatch();
 
-  const handleUpdateQuestion = (question: Question): Promise<void> => {
+  const handleUpdateQuestion = (
+    question: Question,
+    options?: NotebookQueryUpdateOptions,
+  ): Promise<void> => {
     dispatch(setUIControls({ isModifiedFromNotebook: true }));
-    return updateQuestion(question);
+    return updateQuestion(question, options);
   };
 
   return (

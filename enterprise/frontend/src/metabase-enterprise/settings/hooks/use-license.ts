@@ -11,12 +11,26 @@ import type { TokenStatus } from "metabase-types/api";
 
 export const LICENSE_ACCEPTED_URL_HASH = "#activated";
 
+export function markLicenseActivated() {
+  const url = new URL(window.location.href);
+  url.hash = LICENSE_ACCEPTED_URL_HASH;
+  window.location.href = url.toString();
+}
+
 const getInvalidTokenError = () =>
   t`This token doesn't seem to be valid. Double-check it, then contact support if you think it should be working.`;
 
 const getUnableToValidateToken = () =>
   // eslint-disable-next-line metabase/no-literal-metabase-strings
   t`We're having trouble validating your token. Please double-check that your instance can connect to Metabase's servers.`;
+
+export const getTokenUpdateError = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "status" in error &&
+  error.status === 503
+    ? getUnableToValidateToken()
+    : getInvalidTokenError();
 
 export const useLicense = (onActivated?: () => void) => {
   const dispatch = useDispatch();
@@ -46,16 +60,11 @@ export const useLicense = (onActivated?: () => void) => {
         // In order to apply pro and enterprise features we need to perform a full reload
         const isValidTokenAccepted = token.trim().length > 0;
         if (isValidTokenAccepted) {
-          window.location.href += LICENSE_ACCEPTED_URL_HASH;
+          markLicenseActivated();
         }
         reload();
       } catch (e) {
-        // Unjustified type cast. FIXME
-        if ((e as any).status === 503) {
-          setError(getUnableToValidateToken());
-        } else {
-          setError(getInvalidTokenError());
-        }
+        setError(getTokenUpdateError(e));
       } finally {
         setIsUpdating(false);
       }

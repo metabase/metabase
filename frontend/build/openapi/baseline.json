@@ -175,6 +175,7 @@
   "datasetApi:getAdhocQuery",
   "datasetApi:getAdhocQueryMetadata",
   "datasetApi:getAdhocStatsQuery",
+  "datasetApi:getInstanceQuery",
   "datasetApi:getNativeDataset",
   "datasetApi:getRemappedParameterValue",
   "dbRoutingApi:createDestinationDatabase",

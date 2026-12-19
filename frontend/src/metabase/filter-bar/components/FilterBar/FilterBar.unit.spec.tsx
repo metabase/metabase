@@ -172,15 +172,17 @@ const setup = async ({
     },
   );
   const ref = createRef<FilterBarHandle<MockFilter>>();
-  renderWithProviders(
+  const adapter = createAdapter(renderValuePicker);
+  const renderBar = () => (
     <FilterBar
       ref={ref}
       defaultValue={value}
-      adapter={createAdapter(renderValuePicker)}
+      adapter={adapter}
       autoFocus={autoFocus}
       onChange={onChange}
-    />,
+    />
   );
+  const { rerender } = renderWithProviders(renderBar());
   await act(() => Promise.resolve());
   const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
@@ -188,13 +190,25 @@ const setup = async ({
     getConfig().asyncWrapper(async () =>
       getConfig().eventWrapper(() => ref.current?.focus()),
     );
-  return { onChange, sendValue, focus, renderValuePicker };
+  return {
+    onChange,
+    sendValue,
+    focus,
+    renderValuePicker,
+    rerender: () => rerender(renderBar()),
+  };
 };
 
 const getErrorElements = () =>
   screen.queryAllByText(
     (_, element) => element?.hasAttribute("data-error") === true,
   );
+
+// Mantine marks the keyboard-selected option only with this attribute, not aria-selected
+const getSelectedOption = () =>
+  screen
+    .queryAllByRole("option")
+    .find((option) => option.hasAttribute("data-combobox-selected")) ?? null;
 
 const click = (element: Element) => userEvent.click(element);
 
@@ -382,6 +396,37 @@ describe("FilterBar", () => {
         leaf(mockSegment("Active users")),
       ]);
       expect(getPillTexts()).toEqual(["Active users"]);
+    });
+
+    it("focuses the bar when a pill is removed", async () => {
+      await setup({
+        value: [
+          and(
+            leaf(mockFilter("id", "=", "1")),
+            leaf(mockSegment("Active users")),
+          ),
+        ],
+      });
+      expect(getEditor()).not.toHaveFocus();
+
+      await userEvent.click(screen.getAllByLabelText("Remove filter")[0]);
+
+      expect(getPillTexts()).toEqual(["Active users"]);
+      await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
+    it("focuses the bar when a connector is removed", async () => {
+      await setup({
+        value: [
+          or(leaf(mockSegment("Active users")), leaf(mockSegment("Admins"))),
+        ],
+      });
+      expect(getEditor()).not.toHaveFocus();
+
+      await userEvent.click(within(getEditor()).getByText("or"));
+
+      expect(within(getEditor()).queryByText("or")).not.toBeInTheDocument();
+      await waitFor(() => expect(getEditor()).toHaveFocus());
     });
 
     it("does not focus the bar when a pill is pressed", async () => {
@@ -675,14 +720,10 @@ describe("FilterBar", () => {
     it("selects no column until text is typed", async () => {
       await setup();
       await focusBar();
-      expect(
-        screen.queryByRole("option", { selected: true }),
-      ).not.toBeInTheDocument();
+      expect(getSelectedOption()).not.toBeInTheDocument();
 
       await typeText("sub");
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "Subtotal",
-      );
+      expect(getSelectedOption()).toHaveTextContent("Subtotal");
     });
 
     it("keeps the column on Tab after Shift+Tab back to it", async () => {
@@ -699,9 +740,7 @@ describe("FilterBar", () => {
       expect(within(getEditor()).getByText("Subtotal")).toBeInTheDocument();
       expect(within(getEditor()).queryByText("ID")).not.toBeInTheDocument();
       expect(screen.queryByText("Orders")).not.toBeInTheDocument();
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "is between",
-      );
+      expect(getSelectedOption()).toHaveTextContent("is between");
     });
 
     it("selects the first operator", async () => {
@@ -711,9 +750,37 @@ describe("FilterBar", () => {
 
       await userEvent.keyboard("{Enter}");
 
-      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
-        "is between",
-      );
+      expect(getSelectedOption()).toHaveTextContent("is between");
+    });
+
+    it("shows typed text as text until a column is picked", async () => {
+      await setup();
+      await focusBar();
+      await typeText("sub");
+      expect(within(getEditor()).getByText("sub")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Remove filter")).not.toBeInTheDocument();
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(screen.getByLabelText("Remove filter")).toBeInTheDocument();
+    });
+
+    it("shows a pill being edited as a pill", async () => {
+      await setup({ value: [leaf(mockFilter("id", "=", "1"))] });
+      await editPill(0);
+      expect(screen.getByLabelText("Remove filter")).toBeInTheDocument();
+    });
+
+    it("keeps the selected operator when the bar re-renders", async () => {
+      const { rerender } = await setup();
+      await focusBar();
+      await typeText("sub");
+      await userEvent.keyboard("{Enter}{ArrowDown}{ArrowDown}");
+      expect(getSelectedOption()).toHaveTextContent("is not");
+
+      rerender();
+
+      expect(getSelectedOption()).toHaveTextContent("is not");
     });
 
     it.each(["{Enter}", "{Tab}"])(

@@ -1,5 +1,0 @@
-path: library_1.py
-source: text
-entity_id: pythonlibrary_0000001
-serdes/meta:
-- model: PythonLibrary

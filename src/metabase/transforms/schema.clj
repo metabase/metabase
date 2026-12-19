@@ -163,7 +163,7 @@
    :created_at            ms/TemporalInstant
    :updated_at            ms/TemporalInstant
    :source_type           [:or :keyword :string]
-   :creator_id            ::lib.schema.id/user
+   :creator_id            ::models.schema/creator-id
    :source_database_id    ::lib.schema.id/database
    :collection_id         ::lib.schema.id/collection
    :owner_user_id         ::lib.schema.id/user
@@ -186,8 +186,8 @@
    :source_readable       :boolean
    :requestable_indexes   ::requestable-indexes
    :serdes/meta           ::models.schema/external-meta
-   :tags                  [:sequential [:ref ::external-transform-transform-tag]]
-   :indexes               [:sequential [:ref ::indexes.schema/external-table-index]]})
+   :tags                  [:sequential {:default []} [:ref ::external-transform-transform-tag]]
+   :indexes               [:sequential {:default []} [:ref ::indexes.schema/external-table-index]]})
 
 (mr/def ::transform
   "A Transform as selected from the app DB: every column of `:transform`, plus what callers hydrate onto it or add for
@@ -283,7 +283,7 @@
    :active          :boolean
    :tag_ids         [:sequential ms/PositiveInt]
    :serdes/meta     ::models.schema/external-meta
-   :job_tags        [:sequential [:ref ::external-transform-job-transform-tag]]})
+   :job_tags        [:sequential {:default []} [:ref ::external-transform-job-transform-tag]]})
 
 (mr/def ::transform-job
   "A TransformJob as selected from the app DB: every column of `:transform_job`."
@@ -546,38 +546,60 @@
    [:message         [:maybe :string]]
    [:user_id         [:maybe ::lib.schema.id/user]]])
 
+(defn- add-source-table-names
+  "The serialized `source-table` with the Database, schema and name that its `table_id` refers to when it has none."
+  [{:keys [table table_id] :as source-table}]
+  (if (and (nil? table) (sequential? table_id) (= 3 (count table_id)))
+    (merge (zipmap [:database_id :schema :table] table_id) source-table)
+    source-table))
+
+(defn- add-derived-values
+  "The serialized `transform` with what an import or export derives from its source: its `source_database_id`, the
+  Database of its target, that of the query of a query transform, and the names of its source tables."
+  [{:keys [source target] :as transform}]
+  (if-not (and (map? source) (map? target))
+    transform
+    (let [{:keys [query source-database source-tables]} source
+          database-name                                 #(when (string? %) %)
+          query-database                                (database-name (:database query))
+          database                                      (or query-database (database-name source-database))]
+      (cond-> (assoc-in transform [:target :database] (or query-database (:database target)))
+        database                    (assoc :source_database_id database)
+        (sequential? source-tables) (update-in [:source :source-tables] (partial mapv add-source-table-names))))))
+
 (mr/def ::external-transform
   "A Transform as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (mu/map-of
-    (assoc transform-properties :creator_id [:schema {:default config/internal-mb-user-email} ::lib.schema.id/user])
-    {:required [:name :source :target :entity_id :creator_id]
-     :optional [:description :source_database_id :collection_id :owner_user_id :owner_email :serdes/meta :tags
-                :indexes]})])
+   [:merge
+    [:map {:closed true, :decode/normalize {:leave add-derived-values}}]
+    (mu/map-of
+     (assoc transform-properties :creator_id [:schema {:default config/internal-mb-user-email} ::lib.schema.id/user])
+     {:required [:name :source :target :entity_id :creator_id :tags :indexes]
+      :optional [:description :source_database_id :collection_id :owner_user_id :owner_email :serdes/meta]})]])
 
 (mr/def ::external-transform-transform-tag
   "A TransformTransformTag as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    transform-transform-tag-properties
-    {:required [:tag_id :position]
-     :optional [:entity_id :serdes/meta]})])
+    (assoc transform-transform-tag-properties :entity_id ::models.schema/external-child-entity-id)
+    {:required [:tag_id :position :entity_id]
+     :optional [:serdes/meta]})])
 
 (mr/def ::external-transform-job
   "A TransformJob as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
     transform-job-properties
-    {:required [:name :schedule :entity_id :ui_display_type]
-     :optional [:description :built_in_type :serdes/meta :job_tags]})])
+    {:required [:name :schedule :entity_id :ui_display_type :job_tags]
+     :optional [:description :built_in_type :serdes/meta]})])
 
 (mr/def ::external-transform-job-transform-tag
   "A TransformJobTransformTag as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    transform-job-transform-tag-properties
-    {:required [:tag_id :position]
-     :optional [:entity_id :serdes/meta]})])
+    (assoc transform-job-transform-tag-properties :entity_id ::models.schema/external-child-entity-id)
+    {:required [:tag_id :position :entity_id]
+     :optional [:serdes/meta]})])
 
 (mr/def ::external-transform-tag
   "A TransformTag as serialization writes it, with portable references in place of ids."

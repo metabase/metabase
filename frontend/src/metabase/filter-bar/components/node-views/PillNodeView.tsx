@@ -13,6 +13,7 @@ import {
   hasErrorDecoration,
   hasSelectionDecoration,
   isDraftNode,
+  isTextDraft,
 } from "../../editor";
 import {
   isExpressionPillContent,
@@ -27,14 +28,23 @@ import { PillPart } from "../pill/PillPart/PillPart";
 import { useNodeClick } from "./use-node-click";
 
 export const PillNodeView = (props: NodeViewProps) => {
-  const { node, decorations, deleteNode } = props;
+  const { editor, node, decorations, deleteNode } = props;
   const nodeClick = useNodeClick(props);
+  const handleRemove = () => {
+    deleteNode();
+    editor.commands.focus();
+  };
 
   if (isDraftNode(node)) {
+    const isText = isTextDraft(node);
     return (
       <NodeViewWrapper as="span">
-        <PillFrame isEditing onRemove={deleteNode}>
-          <NodeViewContent<"span"> as="span" className={PartsS.parts} />
+        <PillFrame isEditing isText={isText} onRemove={handleRemove}>
+          <NodeViewContent<"span">
+            as="span"
+            className={PartsS.parts}
+            data-text={isText || undefined}
+          />
         </PillFrame>
       </NodeViewWrapper>
     );
@@ -54,7 +64,7 @@ export const PillNodeView = (props: NodeViewProps) => {
         isSelected={hasSelectionDecoration(decorations)}
         hasError={hasErrorDecoration(decorations)}
         isOpaqueContent={isOpaque}
-        onRemove={deleteNode}
+        onRemove={handleRemove}
       >
         <Flex
           className={PartsS.parts}

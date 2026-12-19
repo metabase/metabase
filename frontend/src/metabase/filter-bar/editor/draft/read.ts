@@ -6,7 +6,7 @@ import {
 import type { Node as PmNode, ResolvedPos } from "@tiptap/pm/model";
 import { match } from "ts-pattern";
 
-import { getDraftPart } from "../nodes/nodes";
+import { getDraftPart, getEditedPill } from "../nodes/nodes";
 import {
   type DraftNode,
   isColumnNode,
@@ -65,6 +65,12 @@ export const isEmptyDraft = (draft: DraftNode) =>
   !hasParts(draft) &&
   draft.textContent === "" &&
   getDraftPart(draft.child(0)) === null;
+
+/** Should draft be presented as plain text? */
+export const isTextDraft = (draft: DraftNode) =>
+  !hasParts(draft) &&
+  getDraftPart(draft.child(0)) === null &&
+  getEditedPill(draft) === null;
 
 const getAllowedSteps = ({
   column,

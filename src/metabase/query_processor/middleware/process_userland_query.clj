@@ -335,5 +335,10 @@
                     (some-> e ex-cause ex-message)
                     (ex-message e)))
                   (throw (ex-info (ex-message e)
-                                  {:query-execution execution-info}
+                                  ;; the routing binding is gone when `catch-exceptions` logs the error, so the
+                                  ;; destination database goes to that log line through `:log/keys`
+                                  (cond-> {:query-execution execution-info}
+                                    (:is_db_routed execution-info)
+                                    (assoc :destination-db-id (:database_id execution-info)
+                                           :log/keys          #{:destination-db-id}))
                                   e)))))))))))

@@ -1,0 +1,5 @@
+name: Metabot use verified content
+entity_id: denormalized_00000078
+serdes/meta:
+- model: Metabot
+prompts: []
