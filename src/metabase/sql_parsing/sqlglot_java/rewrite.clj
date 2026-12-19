@@ -190,7 +190,8 @@
    (find-table-replacement table-map db schema table quoted nil))
   ([table-map db schema table quoted unquoted-case]
    (let [[db schema table] (map #(stored-name %1 %2 unquoted-case) [db schema table] quoted)
-         shapes            [[db schema table] [nil schema table] [nil nil table]]]
+         ;; a key with the db "" matches only a reference written without a catalog
+         shapes            [[(or db "") schema table] [nil schema table] [nil nil table]]]
      (or (some #(not-empty (get table-map %)) shapes)
          (when-not unquoted-case
            (some (fn [shape]

@@ -355,4 +355,24 @@
    :dialect      "tsql"
    :sql          "SELECT kpi.v, #kpi.v FROM kpi CROSS JOIN #kpi"
    :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
-   :expected     "SELECT dbo__kpi.v, #kpi.v FROM ws.dbo__kpi CROSS JOIN #kpi"}]}
+   :expected     "SELECT dbo__kpi.v, #kpi.v FROM ws.dbo__kpi CROSS JOIN #kpi"}
+
+  {:name         "a key with the db \"\" is only a reference without a catalog, and a key with a db only one in that catalog"
+   :dialect      "tsql"
+   :sql          "SELECT * FROM dbo.kpi, appdata.dbo.kpi AS a, other.dbo.kpi AS o"
+   :replacements {:tables [[{:db "" :schema "dbo" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]
+                           [{:db "appdata" :schema "dbo" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
+   :expected     "SELECT * FROM ws.dbo__kpi, appdata.ws.dbo__kpi AS a, other.dbo.kpi AS o"}
+
+  {:name         "a T-SQL reference that leaves out its schema is not the table of a key with another db"
+   :dialect      "tsql"
+   :sql          "SELECT * FROM kpi, appdata..kpi AS a, other..kpi AS o"
+   :replacements {:tables [[{:db "" :schema "" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]
+                           [{:db "appdata" :schema "" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
+   :expected     "SELECT * FROM ws.dbo__kpi, appdata.ws.dbo__kpi AS a, other..kpi AS o"}
+
+  {:name         "a column qualifier in another catalog does not follow a key with the db \"\""
+   :dialect      "tsql"
+   :sql          "SELECT dbo.kpi.v, other.dbo.kpi.v FROM dbo.kpi CROSS JOIN other.dbo.kpi"
+   :replacements {:tables [[{:db "" :schema "dbo" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
+   :expected     "SELECT ws.dbo__kpi.v, other.dbo.kpi.v FROM ws.dbo__kpi CROSS JOIN other.dbo.kpi"}]}

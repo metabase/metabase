@@ -18,7 +18,8 @@
 
 (mr/def ::table-spec
   "Schema for table identifier used in replacements. `:db` is the top-level qualifier for
-  drivers that emit one (BigQuery project, ClickHouse database)."
+  drivers that emit one (BigQuery project, ClickHouse database). A key without a `:db` matches a reference in any
+  catalog, and a key with the `:db` \"\" only a reference written without a catalog."
   [:map {:closed true}
    [:table :string]
    [:schema {:optional true} [:maybe :string]]
