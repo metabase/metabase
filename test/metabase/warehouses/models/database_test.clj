@@ -33,6 +33,7 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.serialization :as warehouses.serialization]
@@ -964,6 +965,23 @@
       (let [exported (first (serialization/export-batch :model/Database [db]))]
         (is (not (contains? exported :is_sample)))
         (is (false? (:is_sample (first (serialization/import :model/Database [(assoc exported :is_sample true)])))))))))
+
+(deftest import-refuses-h2-test
+  (testing "serialization import never writes an H2 Database, whether or not the H2 testing flag is set"
+    (doseq [allow-h2? [false true]]
+      (binding [driver.settings/*allow-testing-h2-connections* allow-h2?]
+        (testing (str "*allow-testing-h2-connections* " allow-h2?)
+          (mt/with-temp [:model/Database existing {:engine :h2 :name "import-h2-target" :details {:db "mem:import-h2-target"}}
+                         :model/Database template {:engine :postgres :name "import-h2-template" :details {}}]
+            (let [entity  (first (serialization/export-batch :model/Database [template]))
+                  payload {:db "file:/tmp/import-h2-poc;LOCK_TIMEOUT=1000 --\\" :cache_size "8192"}
+                  ;; production does not check `mu/defn` schemas, so the import runs with the checks off
+                  import! #(mu/disable-enforcement (serialization/load :model/Database %))]
+              (testing "an entity that leaves out the engine and matches an existing H2 Database by name"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"h2 is not supported for serialization import"
+                                      (import! [(-> entity (dissoc :engine) (assoc :name "import-h2-target" :details payload))])))
+                (is (= {:db "mem:import-h2-target"}
+                       (t2/select-one-fn :details :model/Database :id (:id existing))))))))))))
 
 (deftest assert-sqlite-not-hosted-test
   (testing "serdes import refuses a SQLite Database on a hosted instance (SEC-1175); self-hosted and non-SQLite are fine"
