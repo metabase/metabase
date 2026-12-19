@@ -1788,19 +1788,20 @@
   [{:keys [location]} ancestors]
   (some->> location location-path->parent-id (get ancestors)))
 
-(defn- worktree-root?
+(defn- writable-worktree-root?
   "Whether `row`, a new Collection with no `parent`, is at the root of the default or shared tenant namespace in a
-  remote sync worktree other than the default one."
+  remote sync worktree other than the default one, whose synced content isn't read-only."
   [row parent]
   (and (nil? parent)
        (contains? #{nil (name shared-tenant-ns)} (some-> (:namespace row) name))
-       (mdb/non-default-worktree?)))
+       (mdb/non-default-worktree?)
+       (not (remote-sync/current-worktree-read-only?))))
 
 (defn- inherited-columns
   "The `namespace`, `type` and `is_remote_synced` columns `row` gets where it leaves them unset: the first two from
   its `parent`, `type` only when `parent` is a section of the library, and `is_remote_synced` from its `parent`, or
   true for a root Collection of the default or shared tenant namespace in a remote sync worktree other than the
-  default one."
+  default one, unless that worktree is read-only."
   [row parent]
   (cond-> {}
     (and parent (nil? (:namespace row)) (:namespace parent))
@@ -1812,7 +1813,7 @@
     (and parent (nil? (:is_remote_synced row)))
     (assoc :is_remote_synced (boolean (:is_remote_synced parent)))
 
-    (and (nil? (:is_remote_synced row)) (worktree-root? row parent))
+    (and (nil? (:is_remote_synced row)) (writable-worktree-root? row parent))
     (assoc :is_remote_synced true)))
 
 (defn- check-namespace-columns

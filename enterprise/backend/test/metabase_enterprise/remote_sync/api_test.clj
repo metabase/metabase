@@ -1262,3 +1262,52 @@
     (is (true? (main-transform-survives-auto-import! false))))
   (testing "worktree pull of branch with transforms leaves main app's unsynced transform through automatic pull"
     (is (true? (main-transform-survives-auto-import! true)))))
+
+(defn- do-with-read-only-pulled-worktree!
+  "Calls `f` with the request options of a worktree of the branch `feature` that pulled a synced Card, on a read-only
+  instance."
+  [f]
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree :model/Collection :model/Dashboard]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id _wt-card]
+             (mt/with-temporary-setting-values [git-sync-type :read-only]
+               (let [opts (worktree.tu/worktree-request-options worktree-id)]
+                 (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
+                 (f worktree-id opts))))))))))
+
+(defn- synced-collection-names
+  "The names of the synced Collections of the worktree with `worktree-id` that are named `coll-name`."
+  [worktree-id coll-name]
+  (mdb/with-worktree-scope worktree-id
+    (t2/select-fn-set :name :model/Collection :name coll-name :is_remote_synced true)))
+
+(deftest read-only-worktree-top-level-collection-is-unsynced-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (testing "worktree of read-only instance creates unsynced top-level collection"
+       (is (=? {:is_remote_synced false}
+               (mt/user-http-request :crowberto :post 200 "collection" opts {:name "Worktree root"})))
+       (is (empty? (synced-collection-names worktree-id "Worktree root")))
+       (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts))))
+     (testing "main app of read-only instance creates unsynced top-level collection"
+       (is (=? {:is_remote_synced false}
+               (mt/user-http-request :crowberto :post 200 "collection" {:name "Main root"})))
+       (is (empty? (synced-collection-names mdb/default-worktree-id "Main root")))))))
+
+(deftest read-only-worktree-x-ray-save-is-unsynced-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (testing "x-ray save in worktree of read-only instance creates editable dashboard in unsynced collection"
+       (let [dashboard (mt/user-http-request :crowberto :post 200 "dashboard/save" opts {:name "Worktree x-ray"})]
+         (is (empty? (synced-collection-names worktree-id "Automatically Generated Dashboards")))
+         (mt/user-http-request :crowberto :put 200 (str "dashboard/" (:id dashboard)) opts {:name "Worktree x-ray edit"}))
+       (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts))))
+     (testing "x-ray save in main app of read-only instance creates editable dashboard in unsynced collection"
+       (let [dashboard (mt/user-http-request :crowberto :post 200 "dashboard/save" {:name "Main x-ray"})]
+         (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:collection_id dashboard))))
+         (mt/user-http-request :crowberto :put 200 (str "dashboard/" (:id dashboard)) {:name "Main x-ray edit"}))))))
