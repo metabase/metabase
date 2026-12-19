@@ -58,41 +58,38 @@ function setup({
   );
 }
 
+const ALERT_TEXT = /Model persistence will stop working in a future release/;
+const MODELS_MESSAGE =
+  "An admin can convert your models to transforms in Data Studio.";
+const MODEL_MESSAGE =
+  "An admin can convert this model to a transform in Data Studio.";
+
 describe("ModelPersistenceAlert", () => {
   afterEach(() => {
     reinitialize();
     jest.mocked(trackModelPersistenceAlertLinkClicked).mockClear();
   });
 
-  it("links to the migrate models page", () => {
+  it("links admins to migrate models page", () => {
     setup();
-    expect(
-      screen.getByText(
-        /Model persistence will stop working in a future release/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Convert your models to transforms" }),
-    ).toHaveAttribute("href", "/data-studio/transforms/tools/migrate-models");
-    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
+    expect(screen.getByText(ALERT_TEXT)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: MODELS_MESSAGE })).toHaveAttribute(
+      "href",
+      "/data-studio/transforms/tools/migrate-models",
+    );
   });
 
-  it("links to the model on the migrate models page", () => {
+  it("links admins to model on migrate models page", () => {
     setup({ modelId: 10 });
-    expect(
-      screen.getByRole("link", { name: "Convert this model to a transform" }),
-    ).toHaveAttribute(
+    expect(screen.getByRole("link", { name: MODEL_MESSAGE })).toHaveAttribute(
       "href",
       "/data-studio/transforms/tools/migrate-models?model-id=10",
     );
-    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
   });
 
   it("tracks link click on database page", async () => {
     setup({ triggeredFrom: "database_page" });
-    await userEvent.click(
-      screen.getByRole("link", { name: "Convert your models to transforms" }),
-    );
+    await userEvent.click(screen.getByRole("link", { name: MODELS_MESSAGE }));
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledTimes(1);
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledWith({
       modelId: undefined,
@@ -102,9 +99,7 @@ describe("ModelPersistenceAlert", () => {
 
   it("tracks link click with model id on model sidebar", async () => {
     setup({ modelId: 10, triggeredFrom: "model_sidebar" });
-    await userEvent.click(
-      screen.getByRole("link", { name: "Convert this model to a transform" }),
-    );
+    await userEvent.click(screen.getByRole("link", { name: MODEL_MESSAGE }));
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledTimes(1);
     expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledWith({
       modelId: 10,
@@ -112,54 +107,34 @@ describe("ModelPersistenceAlert", () => {
     });
   });
 
-  it("has no link without the replacement feature", () => {
-    setup({ hasReplacementFeature: false });
-    expect(
-      screen.getByText(
-        /Model persistence will stop working in a future release/,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-  });
-
-  it("tells non-admins that an admin can convert models", () => {
+  it("shows same message without link for non-admins", () => {
     setup({ isAdmin: false });
-    expect(
-      screen.getByText(
-        "An admin can convert your models to transforms in Data Studio.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText(ALERT_TEXT)).toBeInTheDocument();
+    expect(screen.getByText(MODELS_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("tells non-admins that an admin can convert this model", () => {
+  it("shows same model message without link for non-admins", () => {
     setup({ modelId: 10, isAdmin: false });
-    expect(
-      screen.getByText(
-        "An admin can convert this model to a transform in Data Studio.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText(MODEL_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("has no admin message for non-admins without the replacement feature", () => {
-    setup({ isAdmin: false, hasReplacementFeature: false });
-    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
-  });
-
-  it("has no admin message for non-admins in interactive embedding", () => {
-    setup({ isAdmin: false, isEmbedded: true });
-    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
-  });
-
-  it("has no link in interactive embedding", () => {
+  it("shows message without link in interactive embedding", () => {
     setup({ modelId: 7, isEmbedded: true });
-    expect(
-      screen.getByText(
-        /Model persistence will stop working in a future release/,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText(MODEL_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
+  });
+
+  it("has no message without replacement feature", () => {
+    setup({ hasReplacementFeature: false });
+    expect(screen.getByText(ALERT_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText(MODELS_MESSAGE)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("has no message for non-admins without replacement feature", () => {
+    setup({ isAdmin: false, hasReplacementFeature: false });
+    expect(screen.queryByText(MODELS_MESSAGE)).not.toBeInTheDocument();
   });
 });

@@ -117,7 +117,7 @@ describe("ModelCacheManagementSection", () => {
     setup({ hasReplacementFeature: true });
     expect(
       await screen.findByRole("link", {
-        name: "Convert this model to a transform",
+        name: "An admin can convert this model to a transform in Data Studio.",
       }),
     ).toHaveAttribute(
       "href",

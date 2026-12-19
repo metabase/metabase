@@ -14,9 +14,11 @@ export function ModelPersistenceAlert({
   triggeredFrom,
 }: ModelPersistenceAlertProps) {
   const canReplaceSources = useSelector(PLUGIN_REPLACEMENT.canReplaceSources);
-  const hasReplacementHint = PLUGIN_REPLACEMENT.isEnabled && !isWithinIframe();
-  const hasMigrateModelsLink = hasReplacementHint && canReplaceSources;
-  const hasAdminMessage = hasReplacementHint && !canReplaceSources;
+  const hasMigrateModelsLink = canReplaceSources && !isWithinIframe();
+  const migrateModelsMessage =
+    modelId != null
+      ? t`An admin can convert this model to a transform in Data Studio.`
+      : t`An admin can convert your models to transforms in Data Studio.`;
 
   return (
     <Alert
@@ -27,26 +29,23 @@ export function ModelPersistenceAlert({
     >
       <Stack gap="md" align="flex-start">
         {t`Model persistence will stop working in a future release. Use transforms instead: a transform saves a query's results as a table in your database and refreshes it on a schedule.`}
-        {hasMigrateModelsLink && (
-          <Link
-            to={Urls.transformMigrateModels({ modelId })}
-            variant="brand"
-            onClick={() =>
-              trackModelPersistenceAlertLinkClicked({ modelId, triggeredFrom })
-            }
-          >
-            {modelId != null
-              ? t`Convert this model to a transform`
-              : t`Convert your models to transforms`}
-          </Link>
-        )}
-        {hasAdminMessage && (
-          <Text size="sm" c="text-secondary">
-            {modelId != null
-              ? t`An admin can convert this model to a transform in Data Studio.`
-              : t`An admin can convert your models to transforms in Data Studio.`}
-          </Text>
-        )}
+        {PLUGIN_REPLACEMENT.isEnabled &&
+          (hasMigrateModelsLink ? (
+            <Link
+              to={Urls.transformMigrateModels({ modelId })}
+              variant="brand"
+              onClick={() =>
+                trackModelPersistenceAlertLinkClicked({
+                  modelId,
+                  triggeredFrom,
+                })
+              }
+            >
+              {migrateModelsMessage}
+            </Link>
+          ) : (
+            <Text>{migrateModelsMessage}</Text>
+          ))}
       </Stack>
     </Alert>
   );
