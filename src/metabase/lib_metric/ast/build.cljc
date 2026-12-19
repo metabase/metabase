@@ -322,7 +322,7 @@
 (defn- mbql5-query->source-node
   "Parse MBQL 5 query into source node structure using lib functions.
    For source-card queries (metrics based on models or saved questions),
-   falls back to the table-id from the entity metadata."
+   falls back to the table-id from the entity metadata, and omits :base-table when there is none."
   [source-type id metadata mbql5-query]
   (let [source-card-id (lib.util/source-card-id mbql5-query)
         table-id       (or (lib.util/source-table-id mbql5-query)
@@ -335,8 +335,10 @@
              :name        (:name metadata)
              :aggregation (or (mbql-aggregation->node aggregation)
                               {:node/type :aggregation/count})
-             :base-table  (table-node table-id)
              :metadata    metadata}
+      ;; A metric on a card may have no table ID (e.g. a metric saved on a model); compile reads
+      ;; :source-card-id for those, so leave :base-table out rather than give it a nil ID.
+      table-id       (assoc :base-table (table-node table-id))
       source-card-id (assoc :source-card-id source-card-id)
       source-joins   (assoc :joins source-joins)
       source-filter  (assoc :filters source-filter))))

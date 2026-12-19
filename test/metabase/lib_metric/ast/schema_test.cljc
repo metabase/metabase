@@ -267,7 +267,29 @@
        :name        "Revenue"
        :aggregation {:node/type :aggregation/sum
                      :column    {:node/type :ast/column :id 10}}
-       :base-table  {:node/type :ast/table :id 1 :name "orders"}})))
+       :base-table  {:node/type :ast/table :id 1 :name "orders"}}
+      {:node/type      :source/metric
+       :id             1
+       :aggregation    {:node/type :aggregation/count}
+       :source-card-id 2}
+      {:node/type      :source/metric
+       :id             1
+       :aggregation    {:node/type :aggregation/count}
+       :base-table     {:node/type :ast/table :id 1}
+       :source-card-id 2}))
+  (testing "a source needs a base table or a source card (#89704)"
+    (are [node] (some? (me/humanize (mr/explain ::ast.schema/source-metric node)))
+      {:node/type   :source/metric
+       :id          1
+       :aggregation {:node/type :aggregation/count}}
+      {:node/type      :source/metric
+       :id             1
+       :aggregation    {:node/type :aggregation/count}
+       :source-card-id nil}
+      {:node/type   :source/metric
+       :id          1
+       :aggregation {:node/type :aggregation/count}
+       :base-table  {:node/type :ast/table :id nil}})))
 
 (deftest ^:parallel source-measure-test
   (testing "valid source measure nodes"

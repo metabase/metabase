@@ -232,18 +232,24 @@
 ;;; -------------------- Source Nodes --------------------
 
 (defn- source-node-schema
-  "Create a source node schema with the given node-type keyword."
+  "Create a source node schema with the given node-type keyword.
+   A source reads from either a table (`:base-table`) or a card (`:source-card-id`). A source
+   card may have no table at all (e.g. a model on a native query), so `:base-table` is optional."
   [node-type]
-  [:map {:closed true}
-   [:node/type [:= node-type]]
-   [:id pos-int?]
-   [:name {:optional true} [:maybe string?]]
-   [:aggregation ::aggregation-node]
-   [:base-table ::table-node]
-   [:source-card-id {:optional true} [:maybe pos-int?]]
-   [:metadata {:optional true} [:maybe [:or ::lib.schema.metadata/metric ::lib.schema.metadata/measure]]]
-   [:joins {:optional true} [:maybe [:sequential ::join-node]]]
-   [:filters {:optional true} [:maybe [:ref ::filter-node]]]])
+  [:and
+   [:map {:closed true}
+    [:node/type [:= node-type]]
+    [:id pos-int?]
+    [:name {:optional true} [:maybe string?]]
+    [:aggregation ::aggregation-node]
+    [:base-table {:optional true} ::table-node]
+    [:source-card-id {:optional true} [:maybe pos-int?]]
+    [:metadata {:optional true} [:maybe [:or ::lib.schema.metadata/metric ::lib.schema.metadata/measure]]]
+    [:joins {:optional true} [:maybe [:sequential ::join-node]]]
+    [:filters {:optional true} [:maybe [:ref ::filter-node]]]]
+   [:fn
+    {:error/message "source must have a :base-table or a :source-card-id"}
+    (fn [source] (or (contains? source :base-table) (some? (:source-card-id source))))]])
 
 (mr/def ::source-metric
   "Metric source - contains the metric's query as AST."
