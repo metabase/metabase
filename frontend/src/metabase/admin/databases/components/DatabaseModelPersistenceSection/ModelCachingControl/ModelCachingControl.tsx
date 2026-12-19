@@ -82,7 +82,7 @@ export function ModelCachingControl({ database, disabled }: Props) {
         </Description>
       </Box>
       <Stack gap="md">
-        <PLUGIN_TRANSFORMS.ModelPersistenceAlert />
+        <PLUGIN_TRANSFORMS.ModelPersistenceAlert triggeredFrom="database_page" />
         {disabled && (
           <Alert
             size="compact"

@@ -108,7 +108,10 @@ export function ModelCacheManagementSection({ model }: Props) {
       )}
 
       {shouldShowRefreshStatus && (
-        <PLUGIN_TRANSFORMS.ModelPersistenceAlert modelId={model.id()} />
+        <PLUGIN_TRANSFORMS.ModelPersistenceAlert
+          modelId={model.id()}
+          triggeredFrom="model_sidebar"
+        />
       )}
     </>
   );

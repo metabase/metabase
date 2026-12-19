@@ -131,7 +131,7 @@ export const ModelPersistenceConfiguration = () => {
           maw="40rem"
         >
           {modelPersistenceEnabled && (
-            <PLUGIN_TRANSFORMS.ModelPersistenceAlert />
+            <PLUGIN_TRANSFORMS.ModelPersistenceAlert triggeredFrom="performance_page" />
           )}
           <Text>
             {c(

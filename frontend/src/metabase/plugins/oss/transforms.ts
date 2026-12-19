@@ -19,8 +19,14 @@ export type TransformPickerItem = OmniPickerItem & {
   model: "transform";
 };
 
+export type ModelPersistenceAlertTriggeredFrom =
+  | "model_sidebar"
+  | "database_page"
+  | "performance_page";
+
 export type ModelPersistenceAlertProps = {
   modelId?: CardId;
+  triggeredFrom: ModelPersistenceAlertTriggeredFrom;
 };
 
 export type TransformsPlugin = {

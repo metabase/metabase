@@ -1,10 +1,14 @@
+import userEvent from "@testing-library/user-event";
+
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
+import type { ModelPersistenceAlertTriggeredFrom } from "metabase/plugins";
 import type * as IframeUtils from "metabase/utils/iframe";
 import { isWithinIframe } from "metabase/utils/iframe";
+import { trackModelPersistenceAlertLinkClicked } from "metabase-enterprise/transforms/analytics";
 import type { CardId } from "metabase-types/api";
 import {
   createMockTokenFeatures,
@@ -13,6 +17,8 @@ import {
 
 import { ModelPersistenceAlert } from "./ModelPersistenceAlert";
 
+jest.mock("metabase-enterprise/transforms/analytics");
+
 jest.mock("metabase/utils/iframe", () => ({
   ...jest.requireActual<typeof IframeUtils>("metabase/utils/iframe"),
   isWithinIframe: jest.fn(() => false),
@@ -20,6 +26,7 @@ jest.mock("metabase/utils/iframe", () => ({
 
 type SetupOpts = {
   modelId?: CardId;
+  triggeredFrom?: ModelPersistenceAlertTriggeredFrom;
   hasReplacementFeature?: boolean;
   isAdmin?: boolean;
   isEmbedded?: boolean;
@@ -27,6 +34,7 @@ type SetupOpts = {
 
 function setup({
   modelId,
+  triggeredFrom = "database_page",
   hasReplacementFeature = true,
   isAdmin = true,
   isEmbedded = false,
@@ -42,14 +50,18 @@ function setup({
   });
   setupEnterprisePlugins();
 
-  renderWithProviders(<ModelPersistenceAlert modelId={modelId} />, {
-    storeInitialState: state,
-  });
+  renderWithProviders(
+    <ModelPersistenceAlert modelId={modelId} triggeredFrom={triggeredFrom} />,
+    {
+      storeInitialState: state,
+    },
+  );
 }
 
 describe("ModelPersistenceAlert", () => {
   afterEach(() => {
     reinitialize();
+    jest.mocked(trackModelPersistenceAlertLinkClicked).mockClear();
   });
 
   it("links to the migrate models page", () => {
@@ -72,6 +84,30 @@ describe("ModelPersistenceAlert", () => {
       "href",
       "/data-studio/transforms/tools/migrate-models?model-id=10",
     );
+  });
+
+  it("tracks link click on database page", async () => {
+    setup({ triggeredFrom: "database_page" });
+    await userEvent.click(
+      screen.getByRole("link", { name: "Convert your models to transforms" }),
+    );
+    expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledTimes(1);
+    expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledWith({
+      modelId: undefined,
+      triggeredFrom: "database_page",
+    });
+  });
+
+  it("tracks link click with model id on model sidebar", async () => {
+    setup({ modelId: 10, triggeredFrom: "model_sidebar" });
+    await userEvent.click(
+      screen.getByRole("link", { name: "Convert this model to a transform" }),
+    );
+    expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledTimes(1);
+    expect(trackModelPersistenceAlertLinkClicked).toHaveBeenCalledWith({
+      modelId: 10,
+      triggeredFrom: "model_sidebar",
+    });
   });
 
   it("has no link without the replacement feature", () => {
