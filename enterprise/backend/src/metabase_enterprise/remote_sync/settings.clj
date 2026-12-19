@@ -213,7 +213,7 @@
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
-  unless the instance syncs with a folder, which has no branches. A read-only instance keeps its worktrees read-only."
+  unless the instance syncs with a folder, which has no branches. On a read-only instance a worktree only pulls."
   :feature :remote-sync
   []
   (not (and (git-sync-enabled) (= :folder (git-sync-mode)))))

@@ -48,7 +48,7 @@
                    (tru "The branch {0} is read-only. Changes reach it only through a reviewed pull request." branch))))
 
 (defn- check-worktrees-enabled
-  "Throws a 400 unless this instance syncs with a git repository, whose branches worktrees check out."
+  "Throws a 400 when this instance syncs with a folder, which has no branches for worktrees to check out."
   []
   (api/check-400 (remote-sync.settings/worktrees-enabled?)
                  (tru "An instance in the folder mode has no branches, so it has no worktrees.")))
