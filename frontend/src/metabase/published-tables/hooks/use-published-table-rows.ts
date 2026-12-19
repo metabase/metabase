@@ -71,13 +71,16 @@ function getRowsQuery(
   searchText: string,
   sort: RowSort | null,
   segmentId: SegmentId | null,
+  baseQuery: Lib.Query | null,
 ) {
   const tableMetadata = Lib.tableMetadata(metadataProvider, table.id);
   if (tableMetadata == null) {
-    return { query: undefined, canMatch: true };
+    return { query: undefined, filteredQuery: undefined, canMatch: true };
   }
 
-  let query = Lib.queryFromTableOrCardMetadata(metadataProvider, tableMetadata);
+  let query =
+    baseQuery ??
+    Lib.queryFromTableOrCardMetadata(metadataProvider, tableMetadata);
 
   if (segmentId != null) {
     const segment = Lib.segmentMetadata(query, segmentId);
@@ -89,10 +92,11 @@ function getRowsQuery(
   if (searchText.length > 0) {
     const filter = getSearchFilter(query, searchText);
     if (filter == null) {
-      return { query: undefined, canMatch: false };
+      return { query: undefined, filteredQuery: undefined, canMatch: false };
     }
     query = Lib.filter(query, -1, filter);
   }
+  const filteredQuery = query;
 
   if (sort != null) {
     const column = Lib.orderableColumns(query, -1).find(
@@ -105,11 +109,20 @@ function getRowsQuery(
     }
   }
 
-  return { query: Lib.limit(query, -1, ROW_LIMIT), canMatch: true };
+  return {
+    query: Lib.limit(query, -1, ROW_LIMIT),
+    filteredQuery,
+    canMatch: true,
+  };
 }
 
 type RowsOptions = {
   segmentId?: SegmentId | null;
+  /**
+   * The table's query with filters already on it. The segment, the search and
+   * the sort go on top. The plain table when it is left out.
+   */
+  baseQuery?: Lib.Query | null;
   /** Every column, in the table's order, instead of the List defaults. */
   showAllColumns?: boolean;
   /** The icon at the start of each row. */
@@ -127,6 +140,7 @@ export function usePublishedTableRows(
   sort: RowSort | null,
   {
     segmentId = null,
+    baseQuery = null,
     showAllColumns = false,
     showIcon = true,
   }: RowsOptions = {},
@@ -134,16 +148,21 @@ export function usePublishedTableRows(
   const metadataProvider = useMetadataProvider(table.db_id);
   const term = searchText.trim();
 
-  const { jsQuery, canMatch } = useMemo(() => {
-    const { query, canMatch } = getRowsQuery(
+  const { jsQuery, filteredQuery, canMatch } = useMemo(() => {
+    const { query, filteredQuery, canMatch } = getRowsQuery(
       metadataProvider,
       table,
       term,
       sort,
       segmentId,
+      baseQuery,
     );
-    return { jsQuery: query ? Lib.toJsQuery(query) : undefined, canMatch };
-  }, [metadataProvider, table, term, sort, segmentId]);
+    return {
+      jsQuery: query ? Lib.toJsQuery(query) : undefined,
+      filteredQuery,
+      canMatch,
+    };
+  }, [metadataProvider, table, term, sort, segmentId, baseQuery]);
 
   const {
     data: dataset,
@@ -179,6 +198,9 @@ export function usePublishedTableRows(
     settings,
     // The query and its raw result, for a visualization other than the List.
     jsQuery,
+    // The table with every filter on it (base query, segment, search), before
+    // the sort and the row limit.
+    filteredQuery,
     dataset,
     isFetching,
     canMatch,

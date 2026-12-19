@@ -33,22 +33,29 @@ export interface VariantProps {
   tab: PublishedTableTab;
 }
 
-// PROTOTYPE: each variant renders the whole page for a table. Add one here
-// and it shows up in the picker.
-const VARIANTS: { name: string; Component: ComponentType<VariantProps> }[] = [
-  { name: "Refined", Component: RefinedVariant },
-  { name: "Side panel", Component: ListVariant },
-  { name: "Focus", Component: FocusVariant },
-  { name: "Pill headers", Component: PillHeadersVariant },
+interface Variant {
+  name: string;
+  Component: ComponentType<VariantProps>;
+  /** The page has the Overview / Fields / Segments / … tabs. */
+  hasTabs?: boolean;
+}
+
+// PROTOTYPE: each variant renders the whole page for a table. The first one is
+// the chosen design. The rest are kept for the record, in the picker's menu.
+const VARIANTS: Variant[] = [
+  { name: "Chill crumb", Component: ChillCrumbVariant },
+  { name: "Refined", Component: RefinedVariant, hasTabs: true },
+  { name: "Side panel", Component: ListVariant, hasTabs: true },
+  { name: "Focus", Component: FocusVariant, hasTabs: true },
+  { name: "Pill headers", Component: PillHeadersVariant, hasTabs: true },
   { name: "Chill Mode", Component: ChillVariant },
   { name: "Chill tabs", Component: ChillTabsVariant },
-  { name: "Chill crumb", Component: ChillCrumbVariant },
 ];
 
 const VARIANT_NAMES = VARIANTS.map((variant) => variant.name);
 
-// PROTOTYPE: a second axis, independent of the first: what the tabs other
-// than Overview show.
+// PROTOTYPE: a second axis for the variants that have tabs: what the tabs
+// other than Overview show.
 const TAB_SETS: { name: string; tabSet: TabSet }[] = [
   { name: "Default tabs", tabSet: "default" },
   { name: "Consumption tabs", tabSet: "consumption" },
@@ -61,26 +68,39 @@ export function PublishedTablePage() {
   const { tab } = usePublishedTableLocation();
   const tableId = Urls.extractEntityId(tableSlug);
   const { table, isLoading, error } = useLoadTableWithMetadata(tableId);
-  const variant = usePrototypeVariant(VARIANTS.length);
-  const tabSet = usePrototypeVariant(TAB_SETS.length, "tabs");
-  const { Component } = VARIANTS[variant.current];
+  const {
+    current: variantIndex,
+    mountKey: variantKey,
+    select: selectVariant,
+  } = usePrototypeVariant(VARIANTS.length);
+  const {
+    current: tabSetIndex,
+    mountKey: tabSetKey,
+    select: selectTabSet,
+  } = usePrototypeVariant(TAB_SETS.length, "tabs");
+  const { Component, hasTabs = false } = VARIANTS[variantIndex];
 
-  const pickerGroups: PickerGroup[] = useMemo(
-    () => [
+  const pickerGroups = useMemo(() => {
+    const groups: PickerGroup[] = [
       {
         names: VARIANT_NAMES,
-        current: variant.current,
-        onSelect: variant.select,
+        current: variantIndex,
+        onSelect: selectVariant,
+        menuFrom: 1,
+        menuLabel: "Earlier variants",
       },
-      {
+    ];
+    // The tab sets change nothing on a page without tabs.
+    if (hasTabs) {
+      groups.push({
         names: TAB_SET_NAMES,
-        current: tabSet.current,
-        onSelect: tabSet.select,
+        current: tabSetIndex,
+        onSelect: selectTabSet,
         cycleKey: "t",
-      },
-    ],
-    [variant.current, variant.select, tabSet.current, tabSet.select],
-  );
+      });
+    }
+    return groups;
+  }, [variantIndex, selectVariant, tabSetIndex, selectTabSet, hasTabs]);
 
   return (
     <>
@@ -89,9 +109,9 @@ export function PublishedTablePage() {
           <LoadingAndErrorWrapper loading={isLoading} error={error} />
         </Center>
       ) : (
-        <TabSetContext.Provider value={TAB_SETS[tabSet.current].tabSet}>
+        <TabSetContext.Provider value={TAB_SETS[tabSetIndex].tabSet}>
           <Component
-            key={`${variant.mountKey}-${tabSet.mountKey}`}
+            key={`${variantKey}-${tabSetKey}`}
             table={table}
             tab={tab}
           />

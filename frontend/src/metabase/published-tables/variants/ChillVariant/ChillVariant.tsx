@@ -1,4 +1,3 @@
-import cx from "classnames";
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
@@ -6,7 +5,11 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { MetricCardVisualization } from "metabase/common/data-studio/components/OverviewVisualization";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { getUserCanWriteSegments } from "metabase/common/data-studio/selectors";
+import { getTableQuery } from "metabase/detail-view/utils";
 import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
+import { FilterPanel } from "metabase/querying/filters/components/FilterPanel";
+import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
   Box,
@@ -25,13 +28,16 @@ import {
   UnstyledButton,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { SegmentId } from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import type { Segment, SegmentId } from "metabase-types/api";
 
 import { usePublishedTableRows } from "../../hooks/use-published-table-rows";
 import type { VariantProps } from "../../pages/PublishedTablePage/PublishedTablePage";
 import { ListSkeleton } from "../ListVariant/ListVariant";
 
 import S from "./ChillVariant.module.css";
+import { SaveSegmentModal } from "./SaveSegmentModal";
+import { TableActions } from "./TableActions";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SKELETON_ROW_HEIGHT = 36;
@@ -48,6 +54,10 @@ interface ChillVariantProps extends VariantProps {
    * inside it under the search box, or as the last step of the header's
    * breadcrumbs, which opens a menu. Except at the side, Filter and Summarize
    * move up to the header.
+   *
+   * "breadcrumb" is the chosen design. Only there do Filter and Summarize work
+   * on the page; in the other two, kept for the record, they open the query
+   * builder.
    */
   segmentsAs?: "side" | "tabs" | "breadcrumb";
 }
@@ -62,11 +72,58 @@ export function ChillVariant({
 }: ChillVariantProps) {
   const [searchText, setSearchText] = useState("");
   const [segmentId, setSegmentId] = useState<SegmentId | null>(null);
+  // The table's query with the filters added on this page, once there are any.
+  const [userFilterQuery, setUserFilterQuery] = useState<Lib.Query | null>(
+    null,
+  );
+  const [isSavingSegment, setIsSavingSegment] = useState(false);
   const debouncedSearchText = useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS);
+  const canWriteSegments = useSelector((state) =>
+    getUserCanWriteSegments(state, table.collection != null),
+  );
   const buildQuestion = useQuestionFromOptsBuilder();
+  const tableQuery = useSelector((state) => getTableQuery(state, table));
+  const filterQuery = userFilterQuery ?? tableQuery;
 
-  const { dataset, jsQuery, isFetching, canMatch, error, refetch } =
-    usePublishedTableRows(table, debouncedSearchText, null, { segmentId });
+  // What a question made from this page starts from: the filters and the
+  // segment, without the search text.
+  const questionQuery = useMemo(() => {
+    const segment =
+      filterQuery != null && segmentId != null
+        ? Lib.segmentMetadata(filterQuery, segmentId)
+        : null;
+    return filterQuery != null && segment != null
+      ? Lib.filter(filterQuery, -1, segment)
+      : filterQuery;
+  }, [filterQuery, segmentId]);
+
+  const {
+    dataset,
+    jsQuery,
+    filteredQuery,
+    isFetching,
+    canMatch,
+    error,
+    refetch,
+  } = usePublishedTableRows(table, debouncedSearchText, null, {
+    segmentId,
+    baseQuery: userFilterQuery,
+  });
+
+  // Filters or a search that someone may want back later, as a segment.
+  const hasUnsavedFilters =
+    debouncedSearchText.trim().length > 0 ||
+    (userFilterQuery != null && Lib.filters(userFilterQuery, -1).length > 0);
+  const canSaveSegment =
+    canWriteSegments && hasUnsavedFilters && filteredQuery != null;
+
+  // The page moves from the loose filters to the segment made of them.
+  const handleSegmentSave = (segment: Segment) => {
+    setIsSavingSegment(false);
+    setUserFilterQuery(null);
+    setSearchText("");
+    setSegmentId(segment.id);
+  };
 
   // The table visualization draws a card, so the query gets one.
   const card = useMemo(
@@ -88,8 +145,8 @@ export function ChillVariant({
     segments.find((segment) => segment.id === segmentId)?.name ??
     t`All records`;
 
-  // PROTOTYPE: filtering and summarizing happen in the query builder, so both
-  // buttons open the table there.
+  // PROTOTYPE: in the variants kept for the record, filtering and summarizing
+  // happen in the query builder, so both buttons open the table there.
   const queryButtons = (
     <>
       <Button
@@ -175,36 +232,53 @@ export function ChillVariant({
         </Group>
 
         <Group gap="xs" wrap="nowrap">
-          {hasHeaderQueryButtons && queryButtons}
-          <Tooltip label={t`Explore`}>
-            <ActionIcon
-              component={ForwardRefLink}
-              to={exploreUrl}
-              variant="filled"
-              size="md"
-              aria-label={t`Explore`}
-              data-testid="explore-link"
-            >
-              <Icon name="click" />
-            </ActionIcon>
-          </Tooltip>
-          <Tooltip label={t`Refresh`}>
-            <ActionIcon size="md" aria-label={t`Refresh`} onClick={refetch}>
-              <Icon name="refresh" />
-            </ActionIcon>
-          </Tooltip>
-          <Tooltip label={t`Open in a new tab`}>
-            <ActionIcon
-              component="a"
-              href={exploreUrl}
-              target="_blank"
-              rel="noreferrer"
-              size="md"
-              aria-label={t`Open in a new tab`}
-            >
-              <Icon name="external" />
-            </ActionIcon>
-          </Tooltip>
+          {hasSegmentCrumb ? (
+            filterQuery != null &&
+            questionQuery != null && (
+              <TableActions
+                filterQuery={filterQuery}
+                questionQuery={questionQuery}
+                onFilterQueryChange={setUserFilterQuery}
+                onRefresh={refetch}
+                onSaveSegment={
+                  canSaveSegment ? () => setIsSavingSegment(true) : undefined
+                }
+              />
+            )
+          ) : (
+            <>
+              {hasHeaderQueryButtons && queryButtons}
+              <Tooltip label={t`Explore`}>
+                <ActionIcon
+                  component={ForwardRefLink}
+                  to={exploreUrl}
+                  variant="filled"
+                  size="md"
+                  aria-label={t`Explore`}
+                  data-testid="explore-link"
+                >
+                  <Icon name="click" />
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label={t`Refresh`}>
+                <ActionIcon size="md" aria-label={t`Refresh`} onClick={refetch}>
+                  <Icon name="refresh" />
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label={t`Open in a new tab`}>
+                <ActionIcon
+                  component="a"
+                  href={exploreUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  size="md"
+                  aria-label={t`Open in a new tab`}
+                >
+                  <Icon name="external" />
+                </ActionIcon>
+              </Tooltip>
+            </>
+          )}
         </Group>
       </Flex>
 
@@ -252,6 +326,15 @@ export function ChillVariant({
             {!hasHeaderQueryButtons && queryButtons}
           </Flex>
 
+          {/* The filters added on this page, each one open to change or removal. */}
+          {userFilterQuery != null && (
+            <FilterPanel
+              className={S.filters}
+              query={userFilterQuery}
+              onChange={setUserFilterQuery}
+            />
+          )}
+
           {segments.length > 0 && hasSegmentTabs && (
             <Tabs
               value={segmentId != null ? String(segmentId) : ALL_RECORDS}
@@ -281,18 +364,13 @@ export function ChillVariant({
             </Tabs>
           )}
 
-          <Flex
-            className={cx(S.visualization, {
-              [S.stale]: isPending && dataset != null,
-            })}
-            direction="column"
-          >
+          <Flex className={S.visualization} direction="column">
             {error != null ? (
               <Message
                 title={t`We couldn't load these rows`}
-                message={t`Try again, or open the table with Explore.`}
+                message={t`Try refreshing the table.`}
               />
-            ) : dataset == null && canMatch ? (
+            ) : isPending || (dataset == null && canMatch) ? (
               <ListSkeleton
                 rowHeight={SKELETON_ROW_HEIGHT}
                 columnCount={SKELETON_COLUMNS}
@@ -301,7 +379,7 @@ export function ChillVariant({
             ) : !hasRows || card == null ? (
               <Message
                 title={t`No rows to show`}
-                message={t`Try a different search or segment.`}
+                message={t`Try a different search, filter or segment.`}
               />
             ) : (
               <MetricCardVisualization
@@ -314,6 +392,14 @@ export function ChillVariant({
           </Flex>
         </Box>
       </Flex>
+
+      {isSavingSegment && filteredQuery != null && (
+        <SaveSegmentModal
+          query={filteredQuery}
+          onSave={handleSegmentSave}
+          onClose={() => setIsSavingSegment(false)}
+        />
+      )}
     </PageContainer>
   );
 }

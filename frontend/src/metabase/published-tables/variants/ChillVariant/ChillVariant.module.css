@@ -11,6 +11,13 @@
   border-bottom: 1px solid var(--mb-color-border-neutral-subtle);
 }
 
+/* The row of filter pills lines up with the search row above it. The panel
+   sets a wider padding of its own, hence !important. */
+.filters {
+  padding-inline: var(--mantine-spacing-md) !important;
+  border-bottom-color: var(--mb-color-border-neutral-subtle) !important;
+}
+
 /* The search box never has a frame, focused or not: the card's top row is the
    field. The input's own border rules are more specific, hence !important. */
 .searchInput,
@@ -26,11 +33,6 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-}
-
-/* Rows of the previous search stay up while the next one loads. */
-.stale {
-  opacity: 0.5;
 }
 
 /* The last step of the header's breadcrumbs, which opens the segment menu. */

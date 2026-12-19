@@ -9,6 +9,8 @@ import {
   useState,
 } from "react";
 
+import { Icon, Menu } from "metabase/ui";
+
 import "./PrototypePicker.module.css";
 
 function getRequestedVariant(param: string, count: number) {
@@ -57,6 +59,13 @@ export interface PickerGroup {
    * number and arrow keys are its own.
    */
   cycleKey?: string;
+  /**
+   * The variants from this index on are kept for the record. They share one
+   * button, which opens a menu of them.
+   */
+  menuFrom?: number;
+  /** What that button says while none of its variants is showing. */
+  menuLabel?: string;
 }
 
 interface PrototypePickerProps {
@@ -133,18 +142,23 @@ export function PrototypePicker({ groups }: PrototypePickerProps) {
 }
 
 function PickerItems({ group }: { group: PickerGroup }) {
-  const { names, current, onSelect } = group;
+  const { names, current, onSelect, menuLabel } = group;
+  const menuFrom = group.menuFrom ?? names.length;
+  const isMenuVariantShowing = current >= menuFrom;
+  // The button of the menu stands for every variant inside it.
+  const highlightIndex = Math.min(current, menuFrom);
   const highlightRef = useRef<HTMLSpanElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const moveHighlight = useCallback(() => {
-    const item = itemRefs.current[current];
+    const item = itemRefs.current[highlightIndex];
     const highlight = highlightRef.current;
     if (item && highlight) {
       highlight.style.width = `${item.offsetWidth}px`;
       highlight.style.transform = `translateX(${item.offsetLeft}px)`;
     }
-  }, [current]);
+    // The menu's button is as wide as the name it shows, hence `current`.
+  }, [highlightIndex, current]);
 
   useLayoutEffect(() => {
     moveHighlight();
@@ -159,7 +173,7 @@ function PickerItems({ group }: { group: PickerGroup }) {
         aria-hidden="true"
         ref={highlightRef}
       />
-      {names.map((name, index) => (
+      {names.slice(0, menuFrom).map((name, index) => (
         <button
           key={name}
           className="proto-picker-item"
@@ -173,6 +187,38 @@ function PickerItems({ group }: { group: PickerGroup }) {
           {name}
         </button>
       ))}
+      {menuFrom < names.length && (
+        <Menu position="top">
+          <Menu.Target>
+            <button
+              className="proto-picker-item"
+              data-active={isMenuVariantShowing ? "" : undefined}
+              aria-current={isMenuVariantShowing ? "true" : undefined}
+              ref={(element) => {
+                itemRefs.current[menuFrom] = element;
+              }}
+            >
+              {isMenuVariantShowing ? names[current] : menuLabel} ▾
+            </button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            {names.slice(menuFrom).map((name, offset) => {
+              const index = menuFrom + offset;
+              return (
+                <Menu.Item
+                  key={name}
+                  rightSection={
+                    index === current ? <Icon name="check" /> : null
+                  }
+                  onClick={() => onSelect(index)}
+                >
+                  {name}
+                </Menu.Item>
+              );
+            })}
+          </Menu.Dropdown>
+        </Menu>
+      )}
     </>
   );
 }
