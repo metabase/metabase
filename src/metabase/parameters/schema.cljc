@@ -64,13 +64,6 @@
                        [:map {:closed true}
                         [:values {:optional true} [:* [:schema [:ref ::lib.schema.parameter/values-source-config.value]]]]]]]]]))
 
-(defn- normalize-parameter
-  "Normalize a stored parameter declaration: keywordize its keys and drop every namespaced key, which the code that reads a
-  parameter adds and computes again instead of storing."
-  [m]
-  (when-let [m (lib.schema.common/normalize-map-no-kebab-case m)]
-    (into {} (remove (comp qualified-keyword? key)) m)))
-
 (mr/def ::values-source-type
   [:enum {:decode/normalize lib.schema.common/normalize-keyword} :static-list :card])
 
@@ -85,7 +78,7 @@
   [:map
    {:closed true
     :description      "parameter must be a map with :id and :type keys"
-    :decode/normalize normalize-parameter}
+    :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
    [:default              {:optional true} [:ref ::lib.schema.parameter/parameter.value]]
    [:display-name         {:optional true} [:maybe :string]]
    ;; TODO (Cam 9/18/25) -- why are we mixing `camelCase` and `snake_case` here? Is this to make me sad?

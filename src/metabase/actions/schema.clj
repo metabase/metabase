@@ -3,6 +3,7 @@
    [metabase.actions.types :as actions.types]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.actions :as lib.schema.actions]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
@@ -120,14 +121,20 @@
    [true  ::lib-be.schema/empty-query]
    [false ::query-action.native-dataset-query]])
 
+(defn- normalize-action-parameter
+  [m]
+  (when-let [m (lib.schema.common/normalize-map-no-kebab-case m)]
+    ;; the namespaced annotations are computed from the Fields on read, and a stored or exported Field id breaks import
+    (into {} (remove (comp qualified-keyword? key)) m)))
+
 (mr/def ::action.parameter
   "One entry of an Action's `:parameters`. An implicit action's are computed from the model's Fields rather than
-  authored, and carry annotations `metabase.actions.models/implicit-action-parameters` adds and
-  `select-actions-implicit-params` reads when it filters and orders them. Normalizing drops the namespaced ones, so they
-  are never stored or exported."
+  authored, and carry namespaced annotations that `select-actions-implicit-params` reads when it filters and orders
+  them. Normalizing drops every namespaced key, so they are never stored or exported."
   [:merge
    ::parameters.schema/parameter
    [:map
+    {:decode/normalize normalize-action-parameter}
     [:is-auto-increment                {:optional true} [:maybe :boolean]]
     [:metabase.actions.models/field-id {:optional true} [:maybe ::lib.schema.id/field]]
     [:metabase.actions.models/pk?      {:optional true} [:maybe :boolean]]]])
