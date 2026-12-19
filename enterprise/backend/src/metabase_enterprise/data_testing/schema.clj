@@ -576,10 +576,10 @@
   [:re #"^[0-9a-f]{64}$"])
 
 (mr/def ::tested-definition
-  "What a run tested, recorded as it starts. A revision id names the latest Revision of the subject or the test only
-  when that Revision's snapshot is what the run read, and is nil otherwise: a write without a user, such as an import,
-  makes no Revision. The subject's hash covers the keys of it that a run reads; the test's covers its definition, its
-  subject and the contents of the fixtures it names."
+  "What a run tested, stored as the run starts. A revision id names the latest Revision of the subject or of the test
+  when that Revision's snapshot is what the run read, and is nil otherwise, as after a write that records no Revision.
+  The subject's hash covers the keys of it that a run reads; the test's covers its definition, its subject and the
+  contents of the fixtures it names."
   [:map {:closed true}
    [:subject_revision_id     [:maybe ms/PositiveInt]]
    [:test_revision_id        [:maybe ms/PositiveInt]]
@@ -856,11 +856,12 @@
   "One test run with the user who started it. `:can_read_result` indicates whether the caller may read the result.
   `:result` is nil when access is denied or no stored result is available.
 
-  `:subject_revision_id` and `:test_revision_id` name the Revisions of the subject and the test that the run tested, or
-  are nil when no Revision describes what it tested; a Revision can be pruned later. `:subject_changed` and
-  `:test_changed` say whether what a run reads of the subject, or of the test and its fixtures, differs now from what
-  this run read. They are nil for a run recorded before Metabase recorded what runs tested. A subject that is gone has
-  changed."
+  `:subject_revision_id` and `:test_revision_id` name the Revisions of the subject and the test that the run tested.
+  Each is nil when no Revision held what the run read, or when the caller may not read that Revision. A Revision can be
+  pruned later. `:subject_changed` and `:test_changed` say whether what a run reads of the subject, or of the test and
+  its fixtures, differs now from what this run read. Both are nil for a run from before runs stored what they tested.
+  `:subject_changed` is also nil when the subject's revision id is withheld, and `:test_changed` for a caller who may
+  not read the fixtures that the test names."
   [:merge
    ::data-test-run.response
    [:map {:closed true}

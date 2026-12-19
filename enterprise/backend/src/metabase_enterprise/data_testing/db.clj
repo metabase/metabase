@@ -452,7 +452,8 @@
   nil)
 
 (def run-columns
-  "Every DataTestRun column except `worktree_id` and the stored result, which can be large."
+  "The DataTestRun columns that a read of runs selects: every column but `worktree_id`, the stored result, which can be
+  large, and the columns that record what the run tested, which only the run detail reads."
   [:id :test_type :test_id :initiated_by :database_id :start_time :end_time :status :last_heartbeat])
 
 (def ^:private run-without-result
@@ -461,8 +462,8 @@
   (into [:model/DataTestRun] run-columns))
 
 (def ^:private tested-columns
-  "The DataTestRun columns that record what the run tested, a [[::data-testing.schema/tested-definition]]."
-  [:subject_revision_id :test_revision_id :subject_definition_hash :test_definition_hash])
+  "The DataTestRun columns that record what a run tested: the keys of a [[::data-testing.schema/tested-definition]]."
+  (mc/explicit-keys (mr/resolve-schema ::data-testing.schema/tested-definition)))
 
 (mu/defn insert-test-run! :- ::data-testing.schema/data-test-run
   "Insert a started DataTestRun of the `test-type` test `test-id` that reads `database-id` and tests `tested`, and
@@ -550,13 +551,14 @@
 (mu/defn test-run-detail :- [:maybe [:merge
                                      ::data-testing.schema/data-test-run
                                      [:map {:closed true}
-                                      [:result                  {:optional true} [:maybe ::data-testing.schema/stored-run-result]]
+                                      [:result                  {:optional true}
+                                       [:maybe ::data-testing.schema/stored-run-result]]
                                       [:subject_revision_id     [:maybe ms/PositiveInt]]
                                       [:test_revision_id        [:maybe ms/PositiveInt]]
                                       [:subject_definition_hash [:maybe ::data-testing.schema/definition-hash]]
                                       [:test_definition_hash    [:maybe ::data-testing.schema/definition-hash]]]]]
   "The run, with what it tested, if it belongs to this test and started no earlier than the test was created. Include
-  its result when requested. What it tested is nil for a run recorded before runs recorded it."
+  its result when requested. What it tested is nil for a run from before runs stored it."
   [test-type       :- ::data-testing.schema/test-type
    test-id         :- ms/PositiveInt
    run-id          :- ms/PositiveInt

@@ -15,7 +15,9 @@
  [metabase.revisions.db
   latest-revision]
  [metabase.revisions.models.revision
+  comparable-definition
   describe-columns
+  revision-readable?
   revisions
   same-definition?
   snapshot]
