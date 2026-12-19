@@ -146,46 +146,68 @@
 
 (defn- load-dump!
   [db-name h2-filename version]
-  (let [db-type driver/*driver*
-        db-def {:database-name db-name}
+  (let [db-type     driver/*driver*
+        db-def      {:database-name db-name}
         data-source (get-data-source db-type db-def)]
-    (create-current-database! db-type db-def data-source)
-    (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
-      (mt/dataset sad-toucan-incidents
-        (is (= 200
-               (ffirst (mt/formatted-rows
-                        [int]
-                        (mt/run-mbql-query incidents
-                          {:aggregation [[:count]]})))))
-        (log/info "loading dump" h2-filename "version" version)
-        (load-from-h2/load-from-h2! (dump-filename h2-filename version))
-        ;; check that we can run the query using data from the dump
-        (is (= 18
-               (ffirst (mt/formatted-rows
-                        [int]
-                        (mt/run-mbql-query bird
-                          {:aggregation [[:count]]})))))))))
+    (try
+      (create-current-database! db-type db-def data-source)
+      (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
+        (mt/dataset sad-toucan-incidents
+          (is (= 200
+                 (ffirst (mt/formatted-rows
+                          [int]
+                          (mt/run-mbql-query incidents
+                            {:aggregation [[:count]]})))))
+          (log/info "loading dump" h2-filename "version" version)
+          (load-from-h2/load-from-h2! (dump-filename h2-filename version))
+          ;; check that we can run the query using data from the dump
+          (is (= 18
+                 (ffirst (mt/formatted-rows
+                          [int]
+                          (mt/run-mbql-query bird
+                            {:aggregation [[:count]]})))))))
+      (finally
+        (tx/destroy-db! db-type db-def)))))
 
-(deftest down-migrate-and-load-dump-test
+(defn- down-migrate-and-load-dump!
+  "Roll back `downgrade-offset` major versions from the latest Liquibase major version, migrate back up via
+  [[dump-to-h2/dump-to-h2!]], and load the resulting dump into a fresh database."
+  [downgrade-offset]
   (mt/test-drivers #{:mysql :postgres}
     (mt/with-temp-dir [dir nil]
-      (let [h2-filename (str dir "/dump")
+      (let [h2-filename     (str dir "/dump")
             current-version (or @current-major-version
                                 (throw (ex-info "Couldn't determine current major version" {})))
-            supported-downgrades 4
-            versions (range current-version (- current-version supported-downgrades) -1)
-            db-type driver/*driver*
-            source-db-def {:database-name "load-test-source"}
-            data-source (get-data-source db-type source-db-def)]
+            version         (- current-version downgrade-offset)
+            db-type         driver/*driver*
+            suffix          (subs (str (random-uuid)) 0 8)
+            source-db-def   {:database-name (format "load-test-source-%d-%s" downgrade-offset suffix)}
+            target-db-name  (format "load-test-target-%d-%s" downgrade-offset suffix)
+            data-source     (get-data-source db-type source-db-def)]
         ;; migrate as a release of the current major: every deployment a development build makes records the same dev
         ;; version, which `migrate down` refuses to roll back from
         (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag (format "v0.%d.0" current-version))]
-          ;; Create "load-test-source" once and then reuse it because creating it for each supported version, running
-          ;; all migrations and populating with data takes a lot of time.
-          (log/info "creating database")
-          (create-current-database! db-type source-db-def data-source)
-          (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
-            (fabricate-per-major-version-history!))
-          (doseq [version versions]
+          (try
+            (log/info "creating database" (:database-name source-db-def))
+            (create-current-database! db-type source-db-def data-source)
+            (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
+              (fabricate-per-major-version-history!))
             (migrate-down-then-up-and-create-dump! source-db-def h2-filename version)
-            (load-dump! "load-test-target" h2-filename version)))))))
+            (finally
+              (tx/destroy-db! db-type source-db-def)))
+          (load-dump! target-db-name h2-filename version))))))
+
+;; One `deftest` per supported downgrade offset (0..3) so CI shards and parallel workers can run them concurrently.
+;; Intentionally omits `^:parallel` because `down-migrate-and-load-dump!` redefines `config/mb-version-info`.
+
+(deftest down-migrate-and-load-dump-current-test
+  (down-migrate-and-load-dump! 0))
+
+(deftest down-migrate-and-load-dump-minus-1-test
+  (down-migrate-and-load-dump! 1))
+
+(deftest down-migrate-and-load-dump-minus-2-test
+  (down-migrate-and-load-dump! 2))
+
+(deftest down-migrate-and-load-dump-minus-3-test
+  (down-migrate-and-load-dump! 3))
