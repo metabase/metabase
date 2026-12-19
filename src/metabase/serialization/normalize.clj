@@ -2,15 +2,27 @@
   "Normalizes entities by the schemas of their models."
   (:require
    [metabase.serialization.entity :as serialization.entity]
-   [metabase.serialization.spec :as serialization.spec]))
+   [metabase.serialization.spec :as serialization.spec]
+   [metabase.util.malli.decoder :as mu.decoder]))
 
 (set! *warn-on-reflection* true)
+
+(defn- decode-entity
+  "`entity`, an entity of `model`, decoded by the `:schema` of its spec without the keys it does not declare. Throws the
+  [[metabase.serialization.error/schema-error]] of an entity too malformed to decode."
+  [model entity]
+  (try
+    ((mu.decoder/decoder (serialization.spec/schema model)) entity)
+    (catch Exception e
+      (serialization.entity/check-entity model entity)
+      (throw e))))
 
 (defn- normalize-entity
   "`entity`, an entity of `model`, decoded by the `:schema` of its spec, which fills in the defaults that an import
   sets, without what an export leaves out."
   [model entity]
   (->> (serialization.entity/external-entity model entity)
+       (decode-entity model)
        (serialization.entity/check-entity model)
        (serialization.entity/without-defaults model)))
 

@@ -10,7 +10,6 @@
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
@@ -119,7 +118,7 @@
                                 (m/update-existing :fk_target_field_id
                                                    #(if (number? %) % (serialization/visit-some :model/Field % visit)))))))
     (and (some? result-metadata) (not (serialization/collecting? visit)))
-    ((mu.decoder/decoder ::queries.schema/card.result-metadata))))
+    (lib/normalize ::queries.schema/card.result-metadata)))
 
 (defn- export-database-ids
   "A transform fn exporting the Database of each card whose query doesn't name it, the only reference of an empty

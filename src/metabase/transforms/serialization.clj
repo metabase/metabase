@@ -2,11 +2,11 @@
   "The SerDes of Transforms, TransformJobs and TransformTags."
   (:require
    [medley.core :as m]
+   [metabase.lib.core :as lib]
    [metabase.serialization.core :as serialization]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.schema :as transforms.schema]
-   [metabase.util.log :as log]
-   [metabase.util.malli.decoder :as mu.decoder]))
+   [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
 
@@ -67,7 +67,7 @@
                                         (mapv entry entries))))
                  (m/update-existing-in [:source-incremental-strategy :checkpoint-filter-field-id]
                                        (ref-or-id :model/Field)))
-      (not (serialization/collecting? visit)) ((mu.decoder/decoder ::transforms.schema/transform-source)))))
+      (not (serialization/collecting? visit)) (lib/normalize ::transforms.schema/transform-source))))
 
 (defn- export-sources
   "Exports the `source` values `sources` of Transforms with references in place of ids."
@@ -108,7 +108,7 @@
   [visit target]
   (cond->> (m/update-existing (drop-merge-key-field-ids target) :database
                               #(cond->> % (string? %) (visit :model/Database)))
-    (not (serialization/collecting? visit)) ((mu.decoder/decoder ::transforms.schema/transform.target))))
+    (not (serialization/collecting? visit)) (lib/normalize ::transforms.schema/transform.target)))
 
 (defn- import-targets
   "Imports the exported `target` values `targets` of Transforms with the ids of their Databases."

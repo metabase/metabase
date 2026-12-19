@@ -2,8 +2,8 @@
   "The SerDes of Databases."
   (:require
    [metabase.driver :as driver]
+   [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features]
-   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.warehouses.db :as warehouses.db]
    [metabase.warehouses.schema :as warehouses.schema]))
 
@@ -43,7 +43,7 @@
   [_store entities values _opts]
   (let [name->target (warehouses.db/database-settings-by-name (into [] (keep :name) entities))]
     (mapv (fn [{db-name :name} settings]
-            (let [settings ((mu.decoder/decoder [:maybe ::warehouses.schema/database.settings]) settings)
+            (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
                   target   (name->target db-name)
                   kept     (when (map? target) (select-keys target instance-local-settings))]
               (if (map? settings)

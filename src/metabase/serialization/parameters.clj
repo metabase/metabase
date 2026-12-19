@@ -2,11 +2,11 @@
   "Export and import of the `:parameters` and `:parameter_mappings` of Cards, Dashboards and DashboardCards, in bulk."
   (:require
    [medley.core :as m]
+   [metabase.lib.core :as lib]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.serialization.mbql :as mbql]
    [metabase.serialization.resolve :as resolve]
-   [metabase.util :as u]
-   [metabase.util.malli.decoder :as mu.decoder]))
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -34,7 +34,7 @@
   [visit mappings]
   (some->> mappings
            (mapv #(cond->> (walk-import-parameter-mapping visit %)
-                    (not (resolve/collecting? visit)) ((mu.decoder/decoder ::parameters.schema/parameter-mapping))))))
+                    (not (resolve/collecting? visit)) (lib/normalize ::parameters.schema/parameter-mapping)))))
 
 (defn- walk-parameter
   "`parameter` with its references replaced: the Card of its values source by `walk-card`, its `:mappings` by
@@ -70,7 +70,7 @@
                             :walk-clause  #(mbql/walk-import-clause visit %)
                             :walk-mapping #(walk-import-parameter-mapping visit %)}
                            parameter)
-    (not (resolve/collecting? visit)) ((mu.decoder/decoder ::parameters.schema/parameter))))
+    (not (resolve/collecting? visit)) (lib/normalize ::parameters.schema/parameter)))
 
 (defn walk-export-parameters
   "The :parameters field of a `Card` or `Dashboard` with its ids replaced by what `visit` returns for their

@@ -19,12 +19,12 @@
    [metabase.audit-app.core :as audit]
    [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -151,7 +151,7 @@
                    :fixture_rows {:export (fn [_store _rows values _opts] values)
                                   ;; YAML reads the keys of a row as keywords; a row is keyed by column name, a string.
                                   :import (fn [_store _entities values _opts]
-                                            (mapv (mu.decoder/decoder ::data-testing.schema/fixture-row-list) values))
+                                            (mapv #(lib/normalize ::data-testing.schema/fixture-row-list %) values))
                                   :as     :rows}}
    :insert!       #(create-test-fixtures! (import-rows %) {:writer :import})
    :update!       #(do (update-test-fixtures! (import-rows %) {:writer :import}) %)

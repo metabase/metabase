@@ -10,6 +10,7 @@
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -17,7 +18,6 @@
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
@@ -158,7 +158,7 @@
 (defn- import-bundle-paths
   "An import transform fn normalizing the bundle paths `values`."
   [_store _batch values _opts]
-  (mapv (mu.decoder/decoder ::data-apps.schema/bundle-path) values))
+  (mapv #(lib/normalize ::data-apps.schema/bundle-path %) values))
 
 (defn- export-bundles
   "Exports the `bundles` of data `apps` as the files at their bundle paths."
@@ -170,12 +170,10 @@
         bundles))
 
 (defn- import-bundles
-  "Imports the bundles of data app `entities` from the `files` at their bundle paths, nil for a missing file. The bundle
-  path of an entity arrives decoded, so the paths of the files are decoded the same way to find it."
+  "Imports the bundles of data app `entities` from the `files` at their bundle paths, nil for a missing file."
   [_store entities files _opts]
   (mapv (fn [app files]
-          (some-> (get (update-keys files (mu.decoder/decoder ::data-apps.schema/bundle-path)) (entity-bundle-path app))
-                  file->bundle))
+          (some-> (get files (entity-bundle-path app)) file->bundle))
         entities
         files))
 

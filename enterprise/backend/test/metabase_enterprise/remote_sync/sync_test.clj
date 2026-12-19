@@ -466,7 +466,7 @@
                             (:message (remote-sync.tu/pull! url v1))
                             (catch Exception e
                               (tasks/error-message e)))]
-              (is (re-find #"Invalid Card .*:template-tags .*:type" message))
+              (is (re-find #"does not match this Metabase's query schema" message))
               (is (not (re-find #"continue_on_error|MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION" message))))))))))
 
 (deftest pull-starts-syncing-transforms-test

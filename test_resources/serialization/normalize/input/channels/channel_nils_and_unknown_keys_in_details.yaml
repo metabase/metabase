@@ -4,9 +4,10 @@ details:
   auth-info:
     text: null
     unexpected: true
-  auth-method: none
-  unexpected: true
-  url: https://example.com
+  auth-method: null
+  fe-form-type: null
+  method: null
+  url: null
 name: Denormalized 54
 type: channel/http
 serdes/meta:

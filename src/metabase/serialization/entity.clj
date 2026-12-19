@@ -6,15 +6,15 @@
   name of a Database, or the `[db-name schema table-name]` of a Table."
   (:require
    [clojure.string :as str]
+   [malli.util :as mut]
    [medley.core :as m]
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
    [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
-   [metabase.util.malli.decoder :as mu.decoder]
-   [metabase.util.malli.humanize :as mu.humanize]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.humanize :as mu.humanize]))
 
 (set! *warn-on-reflection* true)
 
@@ -53,44 +53,34 @@
              (select-keys entity (external-keys model))
              (serialization.spec/children model)))
 
-(defn- schema-error
-  "The [[serialization.error/schema-error]] of `entity`, an entity of `model`, with the humanized `error`."
-  [model entity error cause]
-  (serialization.error/schema-error
-   (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity)) (pr-str error))
-   error
-   {:model model :id (entity-ref model entity)}
-   cause))
-
-(defn decode-entity
-  "`entity`, an entity of `model`, decoded by the `:schema` of its spec as the REST API decodes a request, dropping the
-  keys of its closed maps that the schema does not declare. Throws the [[serialization.error/schema-error]] of an entity
-  too malformed to decode."
-  [model entity]
-  (try
-    ((mu.decoder/decoder (serialization.spec/schema model)) entity)
-    (catch Exception e
-      (throw (schema-error model entity (ex-message e) e)))))
+(def ^:private with-optional-keys
+  "`schema` with the keys `ks` optional, compiled once for each schema and keys."
+  (memoize (fn [schema ks] (mut/optional-keys schema ks))))
 
 (defn check-entity
-  "`entity`, an entity of `model` as serialization writes it, decoded by [[decode-entity]] and throwing when it does not
-  match the `:schema` of its spec."
-  [model entity]
-  (let [schema  (serialization.spec/schema model)
-        decoded (decode-entity model entity)]
-    (when-not (mr/validate schema decoded)
-      (throw (schema-error model entity (mu.humanize/humanize (mr/explain schema decoded)) nil)))
-    decoded))
+  "`entity`, an entity of `model` as serialization writes it, normalized by the `:schema` of its spec and throwing when
+  it still does not match, with the `unchecked-keys` the schema takes as optional."
+  ([model entity]
+   (check-entity model entity #{}))
+  ([model entity unchecked-keys]
+   (let [schema (cond-> (serialization.spec/schema model)
+                  (seq unchecked-keys) (with-optional-keys (vec unchecked-keys)))]
+     (try
+       (lib/normalize schema entity {:throw? true})
+       (catch Exception e
+         (let [error (some-> (ex-data e) :error :explain mu.humanize/humanize)]
+           (throw (serialization.error/schema-error
+                   (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
+                           (pr-str (or error (ex-message e))))
+                   error
+                   {:model model :id (entity-ref model entity)}
+                   e))))))))
 
 (defn validate-export
-  "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec,
-  including when it holds a key the schema does not declare."
+  "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec."
   [model entity]
   (when (or config/is-dev? config/is-test?)
-    (let [schema  (serialization.spec/schema model)
-          decoded ((mu.decoder/decoder-keeping-extra-keys schema) entity)]
-      (when-not (mr/validate schema decoded)
-        (throw (schema-error model entity (mu.humanize/humanize (mr/explain schema decoded)) nil))))
+    (check-entity model entity)
     nil))
 
 (defn- transformed
@@ -159,22 +149,21 @@
 
 (defn deserialize-entities
   "The `entities` of `model` as the rows to insert, each cut to its [[external-entity]] and passed through
-  [[check-entity]], or only decoded by [[decode-entity]] when `opts` has `:skip-schema-validation?` or `:nested?`, so
-  that every import transform gets the decoded value, with their references resolved to database ids in `store` with
-  `opts` all at once, setting each column the spec copies or exports to the value of the entity, else its default, else
-  nil, a column it only imports only when the entity holds a value, and leaving out the columns imported after insert."
+  [[check-entity]], or only normalized by the `:schema` of its spec when `opts` has `:skip-schema-validation?` or
+  `:nested?`, with their references resolved to database ids in `store` with `opts` all at once, setting each column the
+  spec copies or exports to the value of the entity, else its default, else nil, a column it only imports only when the
+  entity holds a value, and leaving out the columns imported after insert."
   [model store entities opts]
   (let [defaults   (serialization.spec/defaults model)
         transforms (serialization.spec/transforms model)
-        parent-key (:key (serialization.spec/parent model))
+        raw-keys   (into [] (keep (fn [[k transform]] (when (:import transform) (:as transform k)))) transforms)
+        query-keys (into #{} (keep (fn [[k transform]] (when (:validates-query? transform) (:as transform k)))) transforms)
         check    (fn [entity]
-                   (cond-> (let [external (external-entity model entity)]
-                             (if (or (:nested? opts) (:skip-schema-validation? opts))
-                               (decode-entity model external)
-                               (check-entity model external)))
-                     ;; the loader sets the parent column, which no file holds
-                     (contains? entity parent-key) (assoc parent-key (get entity parent-key))))
-        entities (mapv check entities)
+                   (let [entity (external-entity model entity)]
+                     (if (or (:nested? opts) (:skip-schema-validation? opts))
+                       (lib/normalize (serialization.spec/schema model) (apply dissoc entity raw-keys))
+                       (check-entity model (apply dissoc entity query-keys) query-keys))))
+        entities (mapv #(into (check %) (filter (comp some? val)) (select-keys % raw-keys)) entities)
         columns  (concat (for [k (serialization.spec/copy-columns model)]
                            [k true (mapv #(get % k) entities)])
                          (for [[k transform] transforms
