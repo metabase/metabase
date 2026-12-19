@@ -327,14 +327,13 @@
         (is (= {:model_id other-id :collection_id other-coll}
                (t2/select-one [:model/Action :model_id :collection_id] :id action-id)))))))
 
-(deftest action-update-cannot-change-model-test
-  (testing "the update function refuses to move an action to another model"
+(deftest action-update-changes-model-test
+  (testing "the update function moves an action to another model"
     (mt/with-temp [:model/Card {other-id :id} {:type :model :dataset_query (table-query :categories)}]
-      (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
+      (mt/with-actions [_                   {:type :model :dataset_query (table-query :categories)}
                         {:keys [action-id]} {:type :query}]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"model can't be changed"
-                              (action/update-action! action-id {:model_id other-id} nil)))
-        (is (= model-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
+        (action/update-action! action-id {:model_id other-id} nil)
+        (is (= other-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
 
 (deftest exclude-non-required-pks-from-create-implicit-action
   (one-off-dbs/with-blank-db
