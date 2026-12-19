@@ -8,6 +8,7 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.search.core :as search]
+   [metabase.search.db :as search.db]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.spec :as search.spec]
    [metabase.search.worktree :as search.worktree]
@@ -59,9 +60,22 @@
         (search/reindex-documents! (map #(t2/instance (keyword "model" revised-model) {:id %}) batch)
                                    (readers revised-model))))))
 
+(defn- deleted-instances
+  "The rows of the delete `events` of one model, and for a Database's those of its Tables too, which reach documents the
+  Database's own relationships do not, such as Segments and Measures."
+  [model events]
+  (let [instances (mapv #(t2/instance model (:previous-object %)) events)]
+    (cond-> instances
+      (= :model/Database model)
+      (into (map #(t2/instance :model/Table {:id %}))
+            (search.db/table-ids-of-databases (map :id instances))))))
+
 (defn- capture-dependents
-  "The documents that the delete of the rows of the delete `events` of one model leaves unpurgeable, skipping the
-  enumeration on a search error, which must not fail the delete, and leaving those documents to the scheduled reindex."
+  "The documents that the delete of the rows of the delete `events` of one model leaves unpurgeable, by the remote sync
+  worktree scope they are in: the one this thread works in, or for the rows every worktree shares, such as a Table's,
+  each worktree's that has an index, which no query in another scope sees.
+  Skips the enumeration on a search error, which must not fail the delete, and leaves those documents to the scheduled
+  reindex."
   [events]
   (when-let [{:keys [model operation]} (first events)]
     (when (and (= :delete operation)
@@ -69,10 +83,22 @@
                (not search.ingestion/*disable-updates*)
                (search/supports-index?))
       (try
-        (transduce (map #(search/cascading-documents (mapv (fn [event] (t2/instance model (:previous-object event))) %)))
-                   (completing #(merge-with into %1 %2))
-                   {}
-                   (partition-all app-db/delete-partition-size events))
+        (let [scopes (if (search.ingestion/shared-model? model)
+                       (map #(hash-map :type :worktree :worktree-id %)
+                            (cons app-db/default-worktree-id (search.ingestion/indexed-worktree-ids)))
+                       [(app-db/worktree-scope)])]
+          (into {}
+                (keep (fn [scope]
+                        (when-let [cascading (not-empty
+                                              (app-db/do-with-worktree-scope
+                                               scope
+                                               #(transduce (map search/cascading-documents)
+                                                           (completing (partial merge-with into))
+                                                           {}
+                                                           (partition-all app-db/delete-partition-size
+                                                                          (deleted-instances model events)))))]
+                          [scope cascading])))
+                scopes))
         (catch InterruptedException e
           (.interrupt (Thread/currentThread))
           (log/errorf e "Interrupted; skipping search cascade enumeration for %s" model)
@@ -94,13 +120,18 @@
   "Hand off the re-derivation of the documents of the `deleted` rows once the transaction commits."
   [deleted]
   (let [instances  (mapv #(t2/instance (:model %) (:previous-object %)) deleted)
-        dependents (apply merge-with into (keep capture-dependents (vals (group-by :model deleted))))
+        dependents (apply merge-with (partial merge-with into)
+                          (keep capture-dependents (vals (group-by :model deleted))))
         steps      (cond-> []
                      (search/feeds-documents? instances)
                      (conj (fn [] (run! search/bulk-update! (partition-all app-db/delete-partition-size instances))))
 
                      (seq dependents)
-                     (conj (fn [] (search/reconcile-cascading-documents! dependents))))]
+                     (conj (fn []
+                             (doseq [[scope cascading] dependents]
+                               (app-db/do-with-worktree-scope
+                                scope
+                                #(search/reconcile-cascading-documents! cascading))))))]
     (when (seq steps)
       (apply search/after-commit! "delete" steps))))
 

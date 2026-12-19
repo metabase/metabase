@@ -271,11 +271,14 @@
       (search.engine/sync-from-restored-db! e))))
 
 (defn- hook-selectors
-  "The `[search-model where-clause]` pairs that `instances` feed, without conditions that can never match.
+  "The `[search-model where-clause]` pairs that `instances` feed, without conditions that can never match, marked by
+  [[search.ingestion/replayed-selector]] where the other worktrees' indexes need them too.
   With `always?` false, an instance contributes only to hooks whose indexed fields its changes touch."
   [instances always?]
   (into #{}
-        (comp (mapcat #(search.spec/search-models-to-update % always?))
+        (comp (mapcat (fn [instance]
+                        (map #(search.ingestion/replayed-selector instance %)
+                             (search.spec/search-models-to-update instance always?))))
               (remove (comp search.util/impossible-condition? second)))
         instances))
 

@@ -548,6 +548,11 @@
                                        [:in :status ["active" "pending"]]
                                        [:not= :worktree_id mdb/default-worktree-id]]}))))
 
+(mu/defn table-ids-of-databases :- [:set pos-int?]
+  "The ids of the Tables of the Databases with `database-ids`, as the worktree this thread works in sees them."
+  [database-ids :- [:sequential pos-int?]]
+  (t2/select-pks-set :model/Table :db_id [:in database-ids]))
+
 (mu/defn own-table-ids :- [:set pos-int?]
   "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`,
   whose search documents can differ between the two."
