@@ -9,6 +9,7 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.data-apps.core :as data-apps]
    [metabase.eid-translation.core :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -128,7 +129,9 @@
   (let [id              (eid-translation/->id-or-404 :model/Action id-or-entity-id)
         existing-action (api/write-check :model/Action id)]
     (api/update-check existing-action {:model_id nil :collection_id collection_id})
-    (actions.models/convert-actions! [{:id id :collection_id collection_id}])
+    (t2/with-transaction [_conn]
+      (actions.models/convert-action! id collection_id)
+      (dashboard/convert-action-dashcards! id (into #{} (map :id) (:parameters (actions/select-action :id id)))))
     (actions/select-action :id id)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API

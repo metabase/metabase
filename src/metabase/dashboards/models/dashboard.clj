@@ -845,14 +845,17 @@
     (when (and (= "variable" (name kind)) (= "template-tag" (name tag-kind)))
       tag)))
 
-(defmethod actions.models/convert-for-actions! :model/DashboardCard
-  [_model action-id->parameter-ids]
+(mu/defn convert-action-dashcards! :- :nil
+  "Update the DashboardCards of the Action with `action-id`, which lost its model, to show it without the model and
+  without the parameter mappings of parameters other than its `parameter-ids`."
+  [action-id     :- ::lib.schema.id/action
+   parameter-ids :- [:set :string]]
   (update-dashcards!
-   (for [dashcard (dashboards.db/dashcards-of-actions (vec (keys action-id->parameter-ids)))
-         :let     [parameter-ids (get action-id->parameter-ids (:action_id dashcard))]]
+   (for [dashcard (dashboards.db/dashcards-of-actions [action-id])]
      {:id                 (:id dashcard)
       :card_id            nil
-      :parameter_mappings (filterv #(let [id (action-parameter-id %)] (or (nil? id) (contains? parameter-ids id)))
+      :parameter_mappings (filterv #(let [parameter-id (action-parameter-id %)]
+                                      (or (nil? parameter-id) (contains? parameter-ids parameter-id)))
                                    (:parameter_mappings dashcard))})))
 
 (defmethod collection/archive-in-collections! :model/Dashboard

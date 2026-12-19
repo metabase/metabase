@@ -1042,13 +1042,6 @@
    (write-actions! rows opts false)
    nil))
 
-(defmulti convert-for-actions!
-  "Update the rows of `model` that show the Actions in `action-id->parameter-ids`, which lost their model, to the
-  parameter ids each Action now has. The DashboardCard model, whose namespace requires this one, implements it with its
-  own write function."
-  {:arglists '([model action-id->parameter-ids])}
-  (fn [model _action-id->parameter-ids] model))
-
 (defn- converted-parameters
   "The stored parameters of the implicit Action `action`, as selected with its parameters filled in from its model, that
   keep the names its model gives them once it takes them from its Table, `stored` being its stored row."
@@ -1058,36 +1051,22 @@
             (merge (get saved id) {:id id :display-name display-name}))
           (:parameters action))))
 
-(mu/defn convert-actions! :- :nil
-  "Take each Action of `rows`, its `:id` and the `:collection_id` of the data actions Collection it goes to, nil for the
-  root, out of its model, in one transaction: an implicit Action gets its model's Table and keeps the names its model
-  gives its parameters, and the DashboardCards that show it lose their model and the parameter mappings of parameters
-  it no longer has."
-  [rows :- [:sequential [:map {:closed true}
-                         [:id ::lib.schema.id/action]
-                         [:collection_id [:maybe ::lib.schema.id/collection]]]]]
-  (when (seq rows)
-    (t2/with-transaction [_conn]
-      (let [ids     (mapv :id rows)
-            actions (m/index-by :id (select-actions-for-ids ids))
-            stored  (actions.db/actions-by-ids ids)
-            _       (doseq [id ids
-                            :when (not (:model_id (get actions id)))]
-                      (throw (ex-info (tru "Only an action of a model can be converted.") {:status-code 400})))
-            models  (actions.db/cards-by-id (into [] (comp (map :model_id) (distinct)) (vals actions)))
-            updates (for [{:keys [id collection_id]} rows
-                          :let [action (get actions id)]]
-                      (cond-> {:id id :model_id nil :collection_id collection_id}
-                        (implicit? action)
-                        (assoc :table_id   (:table-id (query/query->database-and-table-ids
-                                                       (:dataset_query (get models (:model_id action)))))
-                               :parameters (converted-parameters action (get stored id)))))]
-        (write-actions! (vec updates) nil true)
-        (t2/resolve-model :model/DashboardCard)
-        (convert-for-actions! :model/DashboardCard
-                              (into {}
-                                    (map (juxt :id #(into #{} (map :id) (:parameters %))))
-                                    (select-actions-for-ids ids))))))
+(mu/defn convert-action! :- :nil
+  "Take the Action with `id` out of its model into the data actions Collection with `collection-id`, nil for the root, in
+  one transaction: an implicit Action gets its model's Table and keeps the names its model gives its parameters."
+  [id            :- ::lib.schema.id/action
+   collection-id :- [:maybe ::lib.schema.id/collection]]
+  (t2/with-transaction [_conn]
+    (let [action   (select-action :id id)
+          model-id (:model_id action)
+          _        (when-not model-id
+                     (throw (ex-info (tru "Only an action of a model can be converted.") {:status-code 400})))
+          update   (cond-> {:id id :model_id nil :collection_id collection-id}
+                     (implicit? action)
+                     (assoc :table_id   (:table-id (query/query->database-and-table-ids
+                                                    (:dataset_query (get (actions.db/cards-by-id [model-id]) model-id))))
+                            :parameters (converted-parameters action (get (actions.db/actions-by-ids [id]) id))))]
+      (write-actions! [update] nil true)))
   nil)
 
 (mu/defn update-action! :- :nil

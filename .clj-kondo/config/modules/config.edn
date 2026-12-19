@@ -166,6 +166,7 @@
            api-scope
            api.eid-translation
            collections
+           dashboards
            data-apps
            lib.schema
            models
