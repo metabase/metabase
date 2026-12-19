@@ -223,12 +223,14 @@
         call-counter   (atom {:idle 0 :step 0})
         ;; the ceiling for each wait on the loop thread, which only a hung loop reaches
         wait-ms        10000
-        two-steps      (CountDownLatch. 2)]
+        two-steps      (CountDownLatch. 2)
+        first-start    (promise)]
     (mt/with-dynamic-fn-redefs [semantic.indexer/on-indexing-idle (fn [_]
                                                                     (swap! call-counter update :idle inc)
                                                                     (when (.isInterrupted (Thread/currentThread))
                                                                       (throw (InterruptedException.))))
                                 semantic.indexer/indexing-step    (fn [& _]
+                                                                    (deliver first-start (:start-time @indexing-state))
                                                                     (swap! call-counter update :step inc)
                                                                     (.countDown two-steps)
                                                                     (when-some [ex @step-ex] (throw ex))
@@ -245,8 +247,8 @@
                 (str "calls " @call-counter
                      ", alive " (.isAlive thread)
                      ", threw " (some-> @caught-ex ex-message))))
-          (testing "start time set"
-            (is (inst? (:start-time @indexing-state))))
+          (testing "start time set before the first step"
+            (is (inst? @first-start)))
           (testing "called 1 to 1"
             (let [{:keys [idle step]} @call-counter]
               (is (<= (dec idle) step (inc idle)))))
