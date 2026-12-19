@@ -10,6 +10,7 @@ import {
 import { MeasureTestOverviewPage } from "./pages/MeasureTestOverviewPage";
 import { MeasureTestRunPage } from "./pages/MeasureTestRunPage";
 import { MeasureTestRunsPage } from "./pages/MeasureTestRunsPage";
+import { NewTestFixturePage } from "./pages/NewTestFixturePage";
 import {
   DataModelSegmentTestListPage,
   PublishedTableSegmentTestListPage,
@@ -250,12 +251,22 @@ describe("test fixture routes", () => {
     expect(getFixturePagesForUrl(url).map((page) => page.path)).toEqual([path]);
   });
 
+  it("has a page for the new fixture URL", () => {
+    expect(
+      getFixturePagesForUrl(Urls.newDataStudioTestFixture()).map(
+        (page) => page.path,
+      ),
+    ).toContain("test-fixtures/new");
+  });
+
   it.each([
-    { url: Urls.dataStudioTestFixtures(), Page: TestFixtureListPage },
-    { url: Urls.dataStudioTestFixture(7), Page: TestFixturePage },
-    { url: Urls.dataStudioTestFixtureTests(7), Page: TestFixtureTestsPage },
-  ])("loads $Page.name for $url", async ({ url, Page }) => {
-    const [{ lazy }] = getFixturePagesForUrl(url);
+    { path: "test-fixtures", Page: TestFixtureListPage },
+    { path: "test-fixtures/new", Page: NewTestFixturePage },
+    { path: "test-fixtures/:fixtureId", Page: TestFixturePage },
+    { path: "test-fixtures/:fixtureId/tests", Page: TestFixtureTestsPage },
+  ])("loads $Page.name at $path", async ({ path, Page }) => {
+    const page = fixturePages.find((fixturePage) => fixturePage.path === path);
+    const lazy = page?.lazy;
 
     expect(typeof lazy === "function" ? await lazy() : undefined).toEqual({
       Component: Page,

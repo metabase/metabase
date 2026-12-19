@@ -4,6 +4,8 @@ import {
   setupListTestFixturesEndpoint,
   setupListTestFixturesEndpointError,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -20,9 +22,14 @@ import { TestFixtureListPage } from "./TestFixtureListPage";
 type SetupOpts = {
   fixtures?: TestFixture[];
   errorStatus?: number;
+  isRemoteSyncReadOnly?: boolean;
 };
 
-function setup({ fixtures = [], errorStatus }: SetupOpts) {
+function setup({
+  fixtures = [],
+  errorStatus,
+  isRemoteSyncReadOnly = false,
+}: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   if (errorStatus === undefined) {
     setupListTestFixturesEndpoint(fixtures);
@@ -40,7 +47,16 @@ function setup({ fixtures = [], errorStatus }: SetupOpts) {
         element={<div>Fixture page</div>}
       />
     </>,
-    { withRouter: true, initialRoute: Urls.dataStudioTestFixtures() },
+    {
+      withRouter: true,
+      initialRoute: Urls.dataStudioTestFixtures(),
+      storeInitialState: createMockState({
+        settings: mockSettings({
+          "git-sync-enabled": isRemoteSyncReadOnly,
+          "git-sync-type": isRemoteSyncReadOnly ? "read-only" : null,
+        }),
+      }),
+    },
   );
 }
 
@@ -106,7 +122,27 @@ describe("TestFixtureListPage", () => {
 
     expect(await screen.findByText("No test fixtures yet")).toBeInTheDocument();
     expect(
-      screen.getByText("Create test fixtures with git integration."),
+      screen.getByText(
+        "Create a test fixture with New, or with git integration.",
+      ),
     ).toBeInTheDocument();
+  });
+
+  it("links to a new fixture", async () => {
+    setup({ fixtures: FIXTURES });
+
+    expect(await screen.findByRole("link", { name: /New/ })).toHaveAttribute(
+      "href",
+      "/data-studio/test-fixtures/new",
+    );
+  });
+
+  it("offers no new fixture when synced content is read-only", async () => {
+    setup({ fixtures: [], isRemoteSyncReadOnly: true });
+
+    expect(
+      await screen.findByText("Create test fixtures with git integration."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /New/ })).not.toBeInTheDocument();
   });
 });
