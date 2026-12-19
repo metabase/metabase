@@ -83,24 +83,88 @@
   (let [text (slurp file)]
     (every? #(str/includes? text (tag-text %)) only-tags)))
 
+(defn- normalize-path
+  ^java.nio.file.Path [f]
+  (-> ^java.io.File (io/file f) .toPath .toAbsolutePath .normalize))
+
+(defn- gitlibs-path?
+  [^java.nio.file.Path path]
+  (let [s (str/replace (str path) "\\" "/")]
+    (or (str/ends-with? s "/.gitlibs/libs")
+        (str/includes? s "/.gitlibs/libs/"))))
+
+(defn- exclude-matcher
+  [exclude-directories]
+  (let [excluded-paths (into [] (comp (remove nil?) (map normalize-path)) exclude-directories)]
+    (fn [file]
+      (let [path (normalize-path file)]
+        (or (gitlibs-path? path)
+            (boolean (some #(.startsWith path ^java.nio.file.Path %) excluded-paths)))))))
+
+(defn- excluded-directory?
+  [file exclude-directories]
+  ((exclude-matcher exclude-directories) file))
+
+(defn- include-namespace?
+  [ns-symbol namespace-pattern]
+  (or (nil? namespace-pattern)
+      (boolean (re-matches (re-pattern namespace-pattern) (name ns-symbol)))))
+
+(defn- directory-source-namespaces
+  [directories {:keys [namespace-pattern exclude-directories]}]
+  (let [excluded? (exclude-matcher exclude-directories)]
+    (for [dir   directories
+          :when (not (excluded? dir))
+          file  (ns.find/find-sources-in-dir dir)
+          :when (not (excluded? file))
+          :let  [[_ nom] (try (ns.file/read-file-ns-decl file)
+                              (catch Exception _ nil))]
+          :when (and (symbol? nom)
+                     (include-namespace? nom namespace-pattern))]
+      [file nom])))
+
 (defn- tagged-namespaces
   "The namespaces in `directories` that Hawk would load and whose files may have all of `:only-tags`."
-  [directories {:keys [only-tags namespace-pattern exclude-directories]}]
-  (let [files      (for [dir   directories
-                         :when (not (some #(str/starts-with? (str dir) %) exclude-directories))
-                         file  (ns.find/find-sources-in-dir dir)
-                         :let  [[_ nom] (try (ns.file/read-file-ns-decl file)
-                                             (catch Exception _ nil))]
-                         :when (and (symbol? nom)
-                                    (or (nil? namespace-pattern)
-                                        (re-matches (re-pattern namespace-pattern) (name nom))))]
-                     [file nom])
+  [directories {:keys [only-tags], :as options}]
+  (let [files      (directory-source-namespaces directories options)
         namespaces (for [[file nom] files
                          :when      (may-have-only-tags? file only-tags)]
                      nom)]
     (log/infof "Loading %d of %d test namespaces: the others do not contain the text of %s."
                (count namespaces) (count files) (pr-str only-tags))
     namespaces))
+
+;; Match Hawk's stdout discovery lines so `bin/test-agent`'s `clean_output` strips them cleanly.
+#_{:clj-kondo/ignore [:discouraged-var]}
+(defn- print-discovery-line
+  [& args]
+  (apply println args))
+
+;;; Replace Hawk's `java.io.File` method so `:only` directories (e.g. `:only "test"` in CI) also skip loading
+;;; namespaces that cannot match `:only-tags`. Explicit single files skip text pre-filtering so macro-tagged tests in
+;;; directly targeted files still run, while still respecting `:exclude-directories` and `:namespace-pattern`.
+(defmethod hawk/find-tests java.io.File
+  [^java.io.File file {:keys [only-tags namespace-pattern exclude-directories], :as options}]
+  (cond
+    (.isFile file)
+    (when-not (excluded-directory? file exclude-directories)
+      (let [[_ nom :as decl] (try (ns.file/read-file-ns-decl file)
+                                  (catch Exception _ nil))]
+        (when (and decl nom (symbol? nom)
+                   (include-namespace? nom namespace-pattern))
+          (hawk/find-tests nom options))))
+
+    (.isDirectory file)
+    (let [path (normalize-path file)]
+      (when-not (gitlibs-path? path)
+        (if (excluded-directory? file exclude-directories)
+          (print-discovery-line "Excluding directory" (pr-str (str file)))
+          (do
+            (print-discovery-line "Looking for test namespaces in directory" (str file))
+            (let [namespaces (if (seq only-tags)
+                               (tagged-namespaces [file] options)
+                               (map second (directory-source-namespaces [file] options)))]
+              (hawk/find-tests namespaces options))))))))
 
 ;;; replace the default method that finds all tests on the classpath with one that ignores driver directories, and with
 ;;; `:only-tags`, the namespaces that cannot have the tags

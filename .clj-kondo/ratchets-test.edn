@@ -35,7 +35,7 @@
  :discouraged-var-counts       {:clojure.core/pr                                  1
                                 :clojure.core/print                               1
                                 :clojure.core/printf                              2
-                                :clojure.core/println                             9
+                                :clojure.core/println                             10
                                 :clojure.core/prn                                 1
                                 :clojure.core/time                                1
                                 :clojure.java.jdbc/get-connection                 1
