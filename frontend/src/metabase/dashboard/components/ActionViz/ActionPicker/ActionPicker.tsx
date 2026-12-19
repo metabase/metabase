@@ -28,19 +28,19 @@ import {
 import type { Card, WritebackAction } from "metabase-types/api";
 
 import S from "./ActionPicker.module.css";
-import { getDataActions, sortAndGroupActions } from "./utils";
+import { getDataActions, getModelActions, sortAndGroupActions } from "./utils";
 
 type ActionPickerModel = Pick<Card, "id" | "name" | "database_id">;
 
 export function ActionPicker({
   models,
-  actions,
+  modelActions,
   dataActions,
   onClick,
   currentAction,
 }: {
   models: ActionPickerModel[];
-  actions: WritebackAction[];
+  modelActions: WritebackAction[];
   dataActions: WritebackAction[];
   onClick: (action: WritebackAction) => void;
   currentAction?: WritebackAction;
@@ -51,7 +51,10 @@ export function ActionPicker({
       [models],
     ) ?? [];
 
-  const actionsByModel = useMemo(() => sortAndGroupActions(actions), [actions]);
+  const actionsByModel = useMemo(
+    () => sortAndGroupActions(modelActions),
+    [modelActions],
+  );
 
   return (
     <div className={CS.scrollY}>
@@ -251,7 +254,7 @@ function ModelActionPicker({
 function ActionPickerWithModels(
   props: Omit<
     Parameters<typeof ActionPicker>[0],
-    "models" | "actions" | "dataActions"
+    "models" | "modelActions" | "dataActions"
   >,
 ) {
   const {
@@ -280,6 +283,7 @@ function ActionPickerWithModels(
         ]
       : [],
   );
+  const modelActions = getModelActions(actions);
   const dataActions = getDataActions(actions, dataActionCollections);
   const isLoading = isLoadingSearch || isLoadingActions || isLoadingCollections;
   const error = searchError || actionsError || collectionsError;
@@ -288,7 +292,7 @@ function ActionPickerWithModels(
       <ActionPicker
         {...props}
         models={models}
-        actions={actions}
+        modelActions={modelActions}
         dataActions={dataActions}
       />
     </LoadingAndErrorWrapper>

@@ -3,7 +3,7 @@ import {
   createMockQueryAction,
 } from "metabase-types/api/mocks";
 
-import { getDataActions, sortAndGroupActions } from "./utils";
+import { getDataActions, getModelActions, sortAndGroupActions } from "./utils";
 
 const testActions = [
   createMockQueryAction({ id: 2, name: "Bear Action", model_id: 1 }),
@@ -23,6 +23,15 @@ describe("Actions > ActionPicker", () => {
         2: [testActions[2], testActions[1]],
         3: [testActions[3]],
       });
+    });
+  });
+
+  describe("getModelActions", () => {
+    it("keeps only the actions of a model", () => {
+      const modelAction = createMockQueryAction({ id: 1, model_id: 1 });
+      const dataAction = createMockQueryAction({ id: 2, model_id: null });
+
+      expect(getModelActions([modelAction, dataAction])).toEqual([modelAction]);
     });
   });
 

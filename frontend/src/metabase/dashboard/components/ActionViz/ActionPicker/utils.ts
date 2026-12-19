@@ -19,9 +19,10 @@ export const sortAndGroupActions = (
   return sortedGroupedActions;
 };
 
-/**
- * The unarchived actions without a model in the data actions root or one of `dataActionCollections`, sorted by name.
- */
+export const getModelActions = (
+  actions: WritebackAction[],
+): WritebackAction[] => actions.filter((action) => action.model_id != null);
+
 export const getDataActions = (
   actions: WritebackAction[],
   dataActionCollections: Collection[],
