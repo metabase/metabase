@@ -49,6 +49,7 @@ function getIsRemoteSyncConfigured(state: State): boolean {
   return (
     getUserIsAdmin(state) &&
     Boolean(getSetting(state, "git-sync-enabled")) &&
+    getSetting(state, "git-sync-mode") !== "folder" &&
     Boolean(getSetting(state, "git-sync-branch"))
   );
 }
