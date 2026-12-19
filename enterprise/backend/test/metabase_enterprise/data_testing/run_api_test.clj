@@ -1005,9 +1005,9 @@
                                           :filter       [:= [:field (mt/id :venues :price) nil] 1]}})
           detail-of   (fn [legacy?]
                         (mt/with-temp [:model/Card     {card-id :id}  {:dataset_query (lib/filter (data-testing.test-util/table-query :venues)
-                                                                                         (lib/= (lib.metadata/field (mt/metadata-provider)
-                                                                                                                    (mt/id :venues :price))
-                                                                                                1))}
+                                                                                                  (lib/= (lib.metadata/field (mt/metadata-provider)
+                                                                                                                             (mt/id :venues :price))
+                                                                                                         1))}
                                        :model/CardTest card-test
                                        {:card_id card-id :created_at created-before-its-runs :inputs []
                                         :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
