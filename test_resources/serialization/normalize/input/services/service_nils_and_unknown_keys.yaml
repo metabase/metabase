@@ -1,0 +1,12 @@
+name: Service with nils
+entity_id: denormalized_00000104
+description: null
+request:
+  url: https://crm.example.com
+response: null
+secrets:
+- name: api_token
+variables: null
+unexpected: true
+serdes/meta:
+- model: HttpService

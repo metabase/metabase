@@ -25,6 +25,7 @@
     :model/ExplorationPage
     :model/ExplorationQuery
     :model/ExplorationThread
+    :model/HttpService
     :model/Metabot
     :model/MetabotPrompt
     :model/OsiAiContext
