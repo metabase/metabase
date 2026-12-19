@@ -726,7 +726,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
   (let [resolved-id (eid-translation/->id-or-404 :model/Card id)]
-    (queries/batch-fetch-card-metadata [(get-card resolved-id)])))
+    (queries/batch-fetch-card-metadata [(api/read-check :model/Card resolved-id)])))
 
 ;;; ------------------------------------------------- Deleting Cards -------------------------------------------------
 

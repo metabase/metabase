@@ -36,6 +36,7 @@
    [metabase.public-sharing.test-util :as public-sharing.test-util]
    [metabase.queries-rest.api.card :as api.card]
    [metabase.queries.card :as queries.card]
+   [metabase.queries.db :as queries.db]
    [metabase.queries.models.card :as card]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
@@ -2002,6 +2003,9 @@
       (mt/with-temp [:model/Collection collection {}
                      :model/Card       card {:collection_id (u/the-id collection)
                                              :dataset_query (mt/mbql-query venues)}]
+        (testing "Query metadata requires Collection read permissions"
+          (is (= "You don't have permissions to do that."
+                 (mt/user-http-request :rasta :get 403 (str "card/" (:entity_id card) "/query_metadata")))))
         (testing "Should be able to get query metadata using entity ID when you have Collection read perms"
           (perms/grant-collection-read-permissions! (perms-group/all-users) collection)
           (is (map? (mt/user-http-request :rasta :get 200 (str "card/" (:entity_id card) "/query_metadata")))))))))
@@ -5293,6 +5297,18 @@
             :databases [{:id (mt/id) :engine string?}]}
            (-> (mt/user-http-request :crowberto :get 200 (str "card/" card-id-2 "/query_metadata"))
                (api.test-util/select-query-metadata-keys-for-debugging)))))))
+
+(deftest ^:parallel query-metadata-skips-execution-history-test
+  (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}]
+    (let [lookups (atom [])
+          record  (fn [card-ids]
+                    (swap! lookups into card-ids)
+                    [])]
+      (mt/with-dynamic-fn-redefs [queries.db/average-running-times-by-card record
+                                  queries.db/last-query-starts-by-card     record]
+        (is (=? {:cards [{:id card-id}]}
+                (mt/user-http-request :crowberto :get 200 (str "card/" card-id "/query_metadata"))))
+        (is (empty? @lookups))))))
 
 (deftest card-query-metadata-with-archived-and-deleted-source-card-test
   (testing "Don't throw an error if source card is deleted (#48461)"
