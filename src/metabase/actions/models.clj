@@ -950,13 +950,26 @@
     {:updates  updates
      :contexts (mapv #(update-context (get stored (:id %)) %) action-rows)}))
 
+(defn- check-detached-implicit-tables
+  "Throws a 400 for each of `rows`, updates of the `stored` Actions, that takes the model of an implicit Action away
+  without giving it a Table."
+  [stored rows]
+  (doseq [row  rows
+          :let [before (get stored (:id row))]]
+    (when (and (implicit? (merge before row))
+               (:model_id before)
+               (contains? row :model_id)
+               (nil? (:model_id row))
+               (nil? (:table_id row)))
+      (throw (ex-info (tru "An implicit action needs a table.") {:status-code 400})))))
+
 (defn- check-action-updates
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has
   `:writer :cascade`:
 
   - an Action that moves or changes type fits the model Card and the Collection it goes to
   - an Action in a data app Collection is one a data app may hold
-  - the model of an Action does not change, unless `opts` has a `:writer`"
+  - an Action gets no model, unless `opts` has a `:writer`"
   [contexts opts]
   (when-not (= :cascade (:writer opts))
     (let [cards       (placements-of (map :action (filter :placement? contexts)))
@@ -1000,6 +1013,7 @@
                          (concat (actions.db/query-actions (mapv :id batch))
                                  (actions.db/implicit-actions (mapv :id batch)))))
         planned  (update-action-contexts stored details batch)]
+    (check-detached-implicit-tables stored batch)
     (check-action-updates (:contexts planned) opts)
     (write-action-updates! stored planned opts)))
 

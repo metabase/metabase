@@ -106,8 +106,6 @@
                    (tru "A model''s action can''t be archived. Delete it instead."))
     (when (some #(contains? action %) [:dataset_query :database_id :type :kind :model_id :table_id])
       (let [merged (merge (actions/select-action :id id) action)]
-        (api/check-400 (not (and (= "implicit" (name (:type merged))) (nil? (:model_id merged)) (nil? (:table_id merged))))
-                       (tru "An implicit action needs a table."))
         (actions/check-implicit-actions-table-pk [merged])
         (actions/check-action-databases-enabled merged)))
     (actions.models/update-action! id (dissoc action :id) nil)

@@ -233,12 +233,15 @@
                      :database_id (mt/id)
                      :parameters  [{:id "name"}]}
                     (action/select-action :id action-id)))))))
-    (testing "an implicit action can't be detached from its model"
+    (testing "an implicit action loses its model only when it gets a table"
       (mt/with-actions-enabled
         (mt/with-actions [{:keys [action-id]} {:type :implicit :kind "row/create"}]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An action's model can't be changed"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An implicit action needs a table"
                                 (action/update-action! action-id {:model_id nil} nil)))
-          (is (some? (t2/select-one-fn :model_id :model/Action :id action-id))))))))
+          (is (some? (t2/select-one-fn :model_id :model/Action :id action-id)))
+          (action/update-action! action-id {:model_id nil :table_id (mt/id :categories)} nil)
+          (is (=? {:model_id nil :table_id (mt/id :categories)}
+                  (action/select-action :id action-id))))))))
 
 (deftest switching-to-implicit-checks-the-model-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
