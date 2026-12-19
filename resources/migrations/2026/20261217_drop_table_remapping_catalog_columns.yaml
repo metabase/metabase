@@ -8,7 +8,7 @@ databaseChangeLog:
   - changeSet:
       id: yybk6d
       author: nvoxland
-      comment: Keep only the newest table_remapping row of each source table, whatever its catalog or copy
+      comment: Keep only the table_remapping row with the highest id of each source table, whatever its catalog or copy
       changes:
         - sql:
             sql: >-
@@ -27,7 +27,7 @@ databaseChangeLog:
   - changeSet:
       id: setivq
       author: nvoxland
-      comment: Keep only the newest table_remapping row of each copy, whatever its catalog or source
+      comment: Keep only the table_remapping row with the highest id of each copy, whatever its catalog or source
       changes:
         - sql:
             sql: >-

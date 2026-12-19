@@ -1,9 +1,8 @@
 # BigQuery workspace - 3-slot identifiers.
 #
 # BigQuery emits `project.dataset.table` natively (qualified-name-components
-# is [:db :schema]). The :db slot carries the GCP project ID (the AST
-# catalog), the :schema slot carries the dataset name. Authentication is
-# via service-account credentials in :details, not in the wire format.
+# is [:db :schema]). A workspace schema is a dataset; the GCP project and the
+# service-account credentials are in :details, not in the workspace section.
 version: 1
 config:
   databases:
