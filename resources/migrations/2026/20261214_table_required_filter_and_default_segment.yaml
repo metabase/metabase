@@ -190,11 +190,11 @@ databaseChangeLog:
       comment: Replace v_worktree_table with one that also reads the required filter columns, which a worktree takes from its metabase_table_user_settings when it sets the required filter
       changes:
         - sqlFile:
-            path: ../worktree_views/table/v3/worktree_table.sql
+            path: ../worktree_views/table/v4/worktree_table.sql
             relativeToChangelogFile: true
       rollback:
         - sql:
             sql: DROP VIEW v_worktree_table
         - sqlFile:
-            path: ../worktree_views/table/v2/worktree_table.sql
+            path: ../worktree_views/table/v3/worktree_table.sql
             relativeToChangelogFile: true

@@ -36,6 +36,7 @@
    [metabase.cmd.load-from-h2-test :as load-from-h2-test]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
@@ -6623,3 +6624,102 @@
           (is (thrown? Exception (t2/select-one [:metabase_table_user_settings :default_segment_id])))
           (is (thrown? Exception (t2/select-one [:v_worktree_table :required_filter_field_id])))
           (is (= [] (t2/select [:v_worktree_table :id] :id table-id))))))))
+
+(deftest ^:parallel search-index-metadata-worktree-rollback-test
+  (testing "zf2n8u..jbdmt2: the rollback deletes the other worktrees' index metadata before it restores the old key"
+    (impl/test-migrations ["zf2n8u" "jbdmt2"] [migrate!]
+      (let [boundary    (with-open [conn (.getConnection (mdb/data-source))]
+                          (liquibase/with-liquibase [liquibase conn]
+                            (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            _           (migrate!)
+            worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "search-rollback-test"})
+            index-row   (fn [index-name]
+                          {:engine     "appdb"
+                           :version    "rollback-test"
+                           :lang_code  "en"
+                           :status     "active"
+                           :index_name index-name})]
+        ;; one active index per worktree for the same engine, version and locale, which the old key does not allow
+        (t2/insert! :search_index_metadata (assoc (index-row "search_index__main") :worktree_id 1))
+        (t2/insert! :search_index_metadata (assoc (index-row "search_index__worktree") :worktree_id worktree-id))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "only the default worktree's index metadata stays"
+          (is (= #{"search_index__main"}
+                 (t2/select-fn-set :index_name :search_index_metadata :version "rollback-test"))))
+        (testing "the old key allows one active index per engine, version and locale again"
+          (is (thrown? Exception
+                       (t2/insert! :search_index_metadata (index-row "search_index__second")))))
+        (testing "the old key covers each of engine, version, locale and status, so a change to any one is allowed"
+          (doseq [[column value] {:engine "semantic", :version "rollback-test-2", :lang_code "fr", :status "pending"}]
+            (is (some? (t2/insert! :search_index_metadata
+                                   (assoc (index-row (str "search_index__" (name column))) column value)))
+                (str "a row that differs only in " (name column)))))))))
+
+(deftest worktree-view-flags-test
+  (testing "f5e0ld and ajv6hr: a worktree reads show_in_getting_started and json_unfolding as stored or as it set them,
+            and the rollback brings back the views that read both as true on MySQL and MariaDB"
+    (impl/test-migrations ["f5e0ld" "ajv6hr"] [migrate!]
+      (let [mysql?    (= :mysql (mdb/db-type))
+            db-id     (t2/insert-returning-pk! :metabase_database {:name       "Flags DB"
+                                                                   :engine     "h2"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+            ;; [stored flag, flag the worktree set or nil], for false, true, true over false and false over true
+            cases     [[false nil] [true nil] [false true] [true false]]
+            table-ids (vec (for [[stored set-flag] cases
+                                 :let [table-id (t2/insert-returning-pk! :metabase_table
+                                                                         {:db_id                   db-id
+                                                                          :name                    (mt/random-name)
+                                                                          :active                  true
+                                                                          :show_in_getting_started stored
+                                                                          :created_at              [:now]
+                                                                          :updated_at              [:now]})]]
+                             (do (when (some? set-flag)
+                                   (t2/insert! :metabase_table_user_settings {:table_id                table-id
+                                                                              :worktree_id             1
+                                                                              :show_in_getting_started set-flag
+                                                                              :created_at              [:now]
+                                                                              :updated_at              [:now]}))
+                                 table-id)))
+            field-ids (vec (for [[stored set-flag] cases
+                                 :let [field-id (t2/insert-returning-pk! :metabase_field
+                                                                         {:table_id       (first table-ids)
+                                                                          :name           (mt/random-name)
+                                                                          :base_type      "type/Text"
+                                                                          :database_type  "TEXT"
+                                                                          :json_unfolding stored
+                                                                          :created_at     [:now]
+                                                                          :updated_at     [:now]})]]
+                             (do (when (some? set-flag)
+                                   (t2/insert! :metabase_field_user_settings {:field_id       field-id
+                                                                              :worktree_id    1
+                                                                              :json_unfolding set-flag
+                                                                              :created_at     [:now]
+                                                                              :updated_at     [:now]}))
+                                 field-id)))
+            ;; The filter on worktree_id, which every worktree read has, is what makes MySQL send the COALESCE as BIT.
+            raw-flags (fn []
+                        {:table (mapv #(t2/select-one-fn :show_in_getting_started :v_worktree_table :worktree_id 1 :id %)
+                                      table-ids)
+                         :field (mapv #(t2/select-one-fn :json_unfolding :v_worktree_field :worktree_id 1 :id %)
+                                      field-ids)})
+            flags     (fn [] (update-vals (raw-flags) (partial mapv (:out mi/transform-boolean))))
+            expected  {:table [false true true false] :field [false true true false]}
+            broken    {:table [true true true true] :field [true true true true]}
+            boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                        (liquibase/with-liquibase [liquibase conn]
+                          (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (testing "premise: before the changesets, MySQL and MariaDB read every flag as true"
+          (is (= (if mysql? broken expected) (flags))))
+        (migrate!)
+        (is (= expected (flags)))
+        (testing "each flag comes back as an integer from MySQL and MariaDB, and as a boolean from H2 and PostgreSQL"
+          (is (every? (if mysql? integer? boolean?) (mapcat val (raw-flags)))))
+        (testing "the rollback"
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= (if mysql? broken expected) (flags))))))))

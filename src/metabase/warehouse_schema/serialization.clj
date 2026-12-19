@@ -54,6 +54,20 @@
   [entities _ctx]
   (field-paths-with-suffix entities "___fieldvalues"))
 
+(defn- ref-value
+  "`v`, the value of an identity column of an entity, as a ref holds it, the way the default ref does."
+  [v]
+  (cond
+    (string? v)  (str/trim v)
+    (keyword? v) (u/qualified-name v)
+    :else        v))
+
+(defn field-values-entity-ref
+  "The ref of a FieldValues `entity`, the ref of its Field with its type. A file without a type holds the full
+  FieldValues of its Field, which the app DB stores with the type `full`."
+  [{:keys [field_id type]}]
+  [(ref-value field_id) (ref-value (or type "full"))])
+
 (defn field-user-settings-storage-paths
   "The storage path of each of the FieldUserSettings `entities`, the one of its Field with a `___fieldusersettings`
   suffix."
