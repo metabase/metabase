@@ -112,3 +112,10 @@ export const CardSectionBorder = {
   render: CardSectionBorderTemplate,
   name: "Card section, border",
 };
+
+export const Outlined = {
+  render: DefaultTemplate,
+  args: {
+    variant: "outlined",
+  },
+};
