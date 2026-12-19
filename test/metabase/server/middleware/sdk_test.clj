@@ -315,10 +315,11 @@
     (are [uri expected]
          (= expected (route-from-mw (assoc (ring.mock/request :get uri)
                                            :uri uri)))
-      "/api/public/card/1"         "public"
-      "/api/embed/dashboard/42"    "guest-embed"
-      "/api/preview_embed/card/1"  "guest-embed"
-      "/api/metabot/query"         "metabot"))
+      "/api/public/card/1"                         "public"
+      "/api/embed/dashboard/42"                    "guest-embed"
+      "/api/preview_embed/card/1"                  "guest-embed"
+      "/api/ee/custom-viz-plugin/guest/token/list" "guest-embed"
+      "/api/metabot/query"                         "metabot"))
   (testing "route requests without header give nil *client*"
     (let [request (assoc (ring.mock/request :get "/api/public/card/1")
                          :uri "/api/public/card/1")]

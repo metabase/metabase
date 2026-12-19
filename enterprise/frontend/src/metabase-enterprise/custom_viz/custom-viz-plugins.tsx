@@ -13,6 +13,7 @@ import { api } from "metabase/api/client";
 import { ExplicitSize } from "metabase/common/components/ExplicitSize";
 import { type ToastArgs, useToast } from "metabase/common/hooks";
 import type { IconData } from "metabase/common/utils/icon";
+import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useEmbeddingEntityContext } from "metabase/embedding/context";
 import {
   type LoadCustomVizPluginForDisplayResult,
@@ -40,6 +41,7 @@ import type {
   CustomVizPluginRuntime,
   VisualizationDisplay,
 } from "metabase-types/api";
+import type { EntityToken } from "metabase-types/api/entity";
 import { isObject } from "metabase-types/guards";
 import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
@@ -69,8 +71,72 @@ const loadAppliedSeqByPluginId = new Map<CustomVizPluginId, number>();
 
 const inFlightPluginLoads = new Map<
   CustomVizPluginId,
-  { hash: string | null; promise: Promise<VisualizationDisplay | null> }
+  {
+    hash: string | null;
+    bundleUrl: string;
+    promise: Promise<VisualizationDisplay | null>;
+  }
 >();
+
+// Each guest token has its own plugin list, but all embeds of an SDK page share
+// the visualizations registry: these are the mounted charts that still need a
+// display.
+const guestChartsByDisplay = new Map<VisualizationDisplay, Set<symbol>>();
+// Charts whose list lacks the display while one of the above keeps it: each is
+// told once the last of those is gone.
+const waitingChartsByDisplay = new Map<VisualizationDisplay, Set<() => void>>();
+
+/**
+ * Unregisters a display that the list of a guest token no longer has, unless
+ * another guest embed on the page still shows it. Returns `true` until that is
+ * settled, so that the chart mounts again with its fallback.
+ */
+function useReleaseGuestDisplay(
+  token: EntityToken | null | undefined,
+  display: string | undefined,
+  plugins: CustomVizPluginRuntime[] | undefined,
+): boolean {
+  const guestDisplay =
+    token && plugins && isCustomVizDisplay(display) ? display : undefined;
+  const isListed = Boolean(
+    plugins?.some((plugin) => getCustomPluginIdentifier(plugin) === display),
+  );
+  const [attempt, setAttempt] = useState(0);
+  const missingKey =
+    guestDisplay && !isListed ? `${token}:${guestDisplay}:${attempt}` : null;
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!guestDisplay) {
+      return;
+    }
+    const charts = guestChartsByDisplay.get(guestDisplay) ?? new Set();
+    if (isListed) {
+      const chart = Symbol(guestDisplay);
+      guestChartsByDisplay.set(guestDisplay, charts.add(chart));
+      setSettledKey(null);
+      return () => {
+        charts.delete(chart);
+        if (charts.size === 0) {
+          waitingChartsByDisplay.get(guestDisplay)?.forEach((retry) => retry());
+        }
+      };
+    }
+    setSettledKey(missingKey);
+    if (charts.size === 0) {
+      unregisterCustomVizDisplay(guestDisplay);
+      return;
+    }
+    const waiting = waitingChartsByDisplay.get(guestDisplay) ?? new Set();
+    const retry = () => setAttempt((count) => count + 1);
+    waitingChartsByDisplay.set(guestDisplay, waiting.add(retry));
+    return () => {
+      waiting.delete(retry);
+    };
+  }, [guestDisplay, isListed, missingKey]);
+
+  return missingKey !== null && missingKey !== settledKey;
+}
 
 /**
  * Remove a previously-loaded custom-viz display from the global
@@ -95,19 +161,23 @@ export function unregisterCustomVizDisplay(display: VisualizationDisplay) {
 }
 
 /**
- * Hook that fetches the list of active custom visualization plugins.
+ * Hook that fetches the list of active custom visualization plugins. In a
+ * guest embed, only those of its signed question or dashboard.
  */
 export function useCustomVizPlugins({
   enabled = true,
 }: { enabled?: boolean } = {}) {
   const { token, uuid } = useEmbeddingEntityContext();
-  const isPublicOrStaticEmbed = Boolean(token || uuid);
+  // A token outside the SDK belongs to a legacy static embed
+  const isPublicOrStaticEmbed = Boolean(uuid || (token && !isEmbeddingSdk()));
   const shouldLoad = enabled && !isPublicOrStaticEmbed;
-  const { data: plugins, isLoading } = useListCustomVizPluginsQuery(undefined, {
-    skip: !shouldLoad,
-  });
+  const {
+    data: plugins,
+    isLoading,
+    isError,
+  } = useListCustomVizPluginsQuery(token ?? undefined, { skip: !shouldLoad });
 
-  return { plugins, isLoading, disabled: isPublicOrStaticEmbed };
+  return { plugins, isLoading, isError, disabled: isPublicOrStaticEmbed };
 }
 
 /**
@@ -187,7 +257,11 @@ export function useAutoLoadCustomVizPlugin(
   loading: boolean;
 } {
   const { sandboxMode = "hosted" } = options;
-  const { plugins, disabled } = useCustomVizPlugins();
+  const { token } = useEmbeddingEntityContext();
+  const { plugins, isError, disabled } = useCustomVizPlugins({
+    // a guest embed that shows no custom viz must not request the list
+    enabled: !token || isCustomVizDisplay(display),
+  });
   const [sendToast] = useToast();
   const onMessage = options.onMessage ?? sendToast;
   const [loading, setLoadingState] = useState(false);
@@ -245,6 +319,7 @@ export function useAutoLoadCustomVizPlugin(
   }, [display, plugins, load]);
 
   useCustomVizDevReload(display, plugins, setLoading, onMessage, sandboxMode);
+  const isReleasing = useReleaseGuestDisplay(token, display, plugins);
 
   // `loading` state drives re-renders when async load completes.
   // Without it, the Map-based check alone wouldn't trigger a re-render.
@@ -255,9 +330,10 @@ export function useAutoLoadCustomVizPlugin(
   const needsCustomViz = isCustomVizDisplay(display);
 
   /**
-   * Short-circuit if custom-viz plugins are disabled (e.g., public or embedded questions/dashboards).
+   * Short-circuit if custom-viz plugins are disabled (public links and legacy
+   * static embeds), or if their list can't be loaded.
    */
-  if (disabled) {
+  if (disabled || (isError && !plugins)) {
     return { loading: false };
   }
 
@@ -270,8 +346,11 @@ export function useAutoLoadCustomVizPlugin(
     plugins &&
     !plugins.find((p) => `custom:${p.identifier}` === display)
   ) {
-    unregisterCustomVizDisplay(display);
-    return { loading: false };
+    // another guest embed on the page may still show it
+    if (!token) {
+      unregisterCustomVizDisplay(display);
+    }
+    return { loading: isReleasing };
   }
 
   const matchedPlugin = needsCustomViz
@@ -290,6 +369,11 @@ export function useAutoLoadCustomVizPlugin(
     const failedHash = failedPluginHashes.get(matchedPlugin.id);
     if (loadedHash === undefined && failedHash === undefined) {
       return false;
+    }
+    // Another guest embed may have loaded a bundle newer than the one in this
+    // token's list, and nothing would load the older one again.
+    if (token) {
+      return true;
     }
     const currentHash = matchedPlugin.bundle_hash ?? null;
     return currentHash === loadedHash || currentHash === failedHash;
@@ -336,13 +420,27 @@ export async function loadCustomVizPlugin(
 
   const inFlight = inFlightPluginLoads.get(plugin.id);
   if (inFlight && inFlight.hash === currentHash) {
-    return inFlight.promise;
+    const display = await inFlight.promise;
+    // each guest has its own url, so the failure of one says nothing about the
+    // next
+    return display || inFlight.bundleUrl === plugin.bundle_url
+      ? display
+      : loadCustomVizPlugin(plugin, options);
   }
 
   const promise = fetchAndRegisterCustomVizPlugin(plugin, options);
-  inFlightPluginLoads.set(plugin.id, { hash: currentHash, promise });
+  inFlightPluginLoads.set(plugin.id, {
+    hash: currentHash,
+    bundleUrl: plugin.bundle_url,
+    promise,
+  });
   try {
-    return await promise;
+    const display = await promise;
+    // a newer bundle requested meanwhile makes this one register nothing
+    const latest = inFlightPluginLoads.get(plugin.id);
+    return latest && latest.promise !== promise
+      ? await latest.promise
+      : display;
   } finally {
     if (inFlightPluginLoads.get(plugin.id)?.promise === promise) {
       inFlightPluginLoads.delete(plugin.id);
@@ -508,9 +606,11 @@ export async function loadCustomVizPluginForDisplay(
   {
     sandboxMode,
     onMessage,
+    guestToken,
   }: {
     sandboxMode?: SandboxMode;
     onMessage?: (toast: ToastArgs) => void;
+    guestToken?: EntityToken | null;
   } = {},
 ): Promise<LoadCustomVizPluginForDisplayResult> {
   if (!isCustomVizDisplay(display)) {
@@ -518,7 +618,9 @@ export async function loadCustomVizPluginForDisplay(
   }
 
   const action = dispatch(
-    customVizPluginApi.endpoints.listCustomVizPlugins.initiate(undefined),
+    customVizPluginApi.endpoints.listCustomVizPlugins.initiate(
+      guestToken ?? undefined,
+    ),
   );
 
   try {
@@ -530,7 +632,9 @@ export async function loadCustomVizPluginForDisplay(
     if (!plugin) {
       onMessage?.({
         variant: "warning",
-        message: t`Custom visualization "${display}" was requested but no matching installed plugin was found. Check the name and that the plugin is uploaded.`,
+        message: guestToken
+          ? t`Custom visualization "${display}" isn't available in this guest embed.`
+          : t`Custom visualization "${display}" was requested but no matching installed plugin was found. Check the name and that the plugin is uploaded.`,
       });
       return { status: "unavailable" };
     }
@@ -648,7 +752,6 @@ function createCustomVizWrapper(
     return (
       <div
         ref={containerRef}
-        data-plugin-sandbox={plugin.id}
         style={{
           ...style,
           width: style?.width ?? "100%",

@@ -46,27 +46,3 @@ export function validateAllowedCustomVisualizations(
     return false;
   });
 }
-
-/**
- * The `allowedCustomVisualizations` provider prop for an embed's settings.
- * Guest embeds fail closed: custom viz needs an authenticated user.
- */
-export function resolveAllowedCustomVisualizations(settings?: {
-  isGuest?: boolean;
-  allowedCustomVisualizations?: unknown;
-}): CustomVizDisplayType[] {
-  if (settings?.isGuest) {
-    if (
-      Array.isArray(settings.allowedCustomVisualizations) &&
-      settings.allowedCustomVisualizations.length > 0
-    ) {
-      warnOnce(
-        "allowedCustomVisualizations is ignored in guest embeds: custom visualizations are not supported there.",
-      );
-    }
-    return [];
-  }
-  return validateAllowedCustomVisualizations(
-    settings?.allowedCustomVisualizations,
-  );
-}

@@ -1197,6 +1197,7 @@
            notification
            parameters
            parameters.schema
+           premium-features
            public-sharing.rest
            queries
            query-processor
@@ -4259,8 +4260,10 @@
    :api  #{metabase-enterprise.custom-viz-plugin.api metabase-enterprise.custom-viz-plugin.init metabase-enterprise.custom-viz-plugin.schema}
    :uses #{api
            api-scope
+           api.eid-translation
            app-db
            audit-app
+           embedding
            events
            lib.schema
            models
@@ -4271,7 +4274,8 @@
            settings
            util
            util.config}
-   :model-exports #{:model/CustomVizPlugin}}
+   :model-exports #{:model/CustomVizPlugin}
+   :model-imports #{:model/Card :model/Dashboard :model/DashboardCard}}
 
   enterprise/data-apps
   {:team       "Data Apps"

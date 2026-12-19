@@ -95,6 +95,7 @@ export const ALLOWED_GUEST_EMBED_SETTING_KEYS_MAP = {
     "theme",
     "locale",
     "isGuest",
+    "allowedCustomVisualizations",
   ] satisfies (keyof SdkIframeEmbedBaseSettings)[],
   dashboard: [
     "token",

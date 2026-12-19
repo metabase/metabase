@@ -1,5 +1,7 @@
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import type { CardId } from "metabase-types/api";
+import type { CardId, DashboardId } from "metabase-types/api";
+
+import { navigateToEntitySelectionStep } from "../sdk-iframe-embedding-setup/helpers";
 
 const { H } = cy;
 const { ORDERS_ID } = SAMPLE_DATABASE;
@@ -90,6 +92,181 @@ describe(
           cy.findByText("Custom viz rendered successfully").should("not.exist");
         });
       });
+    });
+  },
+);
+
+describe(
+  "scenarios > embedding > sdk iframe embedding > custom visualizations in guest embeds",
+  { tags: "@EE" },
+  () => {
+    beforeEach(() => {
+      H.prepareGuestEmbedSdkIframeEmbedTest({
+        onPrepare: () => {
+          cy.request("PUT", "/api/setting", {
+            "csp-img-enabled": true, // csp-img is required to enable custom-viz
+            "custom-viz-enabled": true,
+          });
+          H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ);
+
+          // demo-viz expects exactly one row with one numeric column.
+          H.createQuestionAndDashboard({
+            questionDetails: {
+              name: "Custom Viz Guest Question",
+              query: {
+                "source-table": ORDERS_ID,
+                aggregation: [["count"]],
+              },
+              display: H.CUSTOM_VIZ_DISPLAY,
+              enable_embedding: true,
+              embedding_type: "guest-embed",
+            },
+            dashboardDetails: {
+              name: "Custom Viz Guest Dashboard",
+              enable_embedding: true,
+              embedding_type: "guest-embed",
+            },
+          }).then(({ body: { dashboard_id }, questionId }) => {
+            cy.wrap(dashboard_id).as("dashboardId");
+            cy.wrap(questionId).as("questionId");
+          });
+        },
+      });
+    });
+
+    it("renders the custom visualization of a question signed in the token, and falls back to the default display when the allowlist is not set", () => {
+      cy.intercept("GET", "/api/ee/custom-viz-plugin/**").as("pluginRequest");
+
+      cy.get<CardId>("@questionId").then(async (questionId) => {
+        const token = await H.getSignedJwtForResource({
+          resourceId: questionId,
+          resourceType: "question",
+        });
+        const elements = [
+          { component: "metabase-question" as const, attributes: { token } },
+        ];
+
+        H.loadSdkIframeEmbedTestPage({
+          elements,
+          metabaseConfig: {
+            isGuest: true,
+            allowedCustomVisualizations: [H.CUSTOM_VIZ_DISPLAY],
+          },
+        }).within(() => {
+          cy.findByText("Custom viz rendered successfully").should(
+            "be.visible",
+          );
+        });
+
+        cy.log(
+          "The plugin list is served as JSON and the bundle as plain text",
+        );
+        cy.get("@pluginRequest.all").each(
+          (interception: {
+            request: { url: string };
+            response?: { headers: object };
+          }) => {
+            const isBundle = interception.request.url.includes("/bundle");
+            expect(interception.response?.headers)
+              .to.have.property("content-type")
+              .that.includes(isBundle ? "text/plain" : "application/json");
+          },
+        );
+
+        H.loadSdkIframeEmbedTestPage({
+          elements,
+          metabaseConfig: { isGuest: true },
+        }).within(() => {
+          cy.findByTestId("scalar-container").should("be.visible");
+          cy.findByText("Custom viz rendered successfully").should("not.exist");
+        });
+      });
+    });
+
+    it("renders the custom visualization of a card on a dashboard signed in the token", () => {
+      cy.get<DashboardId>("@dashboardId").then(async (dashboardId) => {
+        const token = await H.getSignedJwtForResource({
+          resourceId: dashboardId,
+          resourceType: "dashboard",
+        });
+
+        H.loadSdkIframeEmbedTestPage({
+          elements: [
+            { component: "metabase-dashboard", attributes: { token } },
+          ],
+          metabaseConfig: {
+            isGuest: true,
+            allowedCustomVisualizations: [H.CUSTOM_VIZ_DISPLAY],
+          },
+        }).within(() => {
+          cy.findByText("Custom viz rendered successfully").should(
+            "be.visible",
+          );
+        });
+      });
+    });
+
+    it("renders the custom visualization when the token has to be refreshed first", () => {
+      cy.intercept("GET", "/api/ee/custom-viz-plugin/**").as("pluginRequest");
+
+      cy.get<CardId>("@questionId").then(async (questionId) => {
+        const expiredToken = await H.getSignedJwtForResource({
+          resourceId: questionId,
+          resourceType: "question",
+          expirationMinutes: -1,
+        });
+        const freshToken = await H.getSignedJwtForResource({
+          resourceId: questionId,
+          resourceType: "question",
+        });
+        cy.intercept(
+          { method: "POST", pathname: "/api/mock-guest-token-provider" },
+          { jwt: freshToken },
+        );
+
+        H.loadSdkIframeEmbedTestPage({
+          elements: [
+            {
+              component: "metabase-question",
+              attributes: { token: expiredToken },
+            },
+          ],
+          metabaseConfig: {
+            isGuest: true,
+            guestEmbedProviderUri: "/api/mock-guest-token-provider",
+            allowedCustomVisualizations: [H.CUSTOM_VIZ_DISPLAY],
+          },
+        }).within(() => {
+          cy.findByText("Custom viz rendered successfully").should(
+            "be.visible",
+          );
+        });
+
+        cy.get("@pluginRequest.all").each(
+          (interception: { request: { url: string } }) => {
+            expect(interception.request.url).to.include(freshToken);
+          },
+        );
+      });
+    });
+
+    it("renders the custom visualization of an unpublished dashboard in the embed wizard's preview", () => {
+      cy.signInAsAdmin();
+      cy.get<DashboardId>("@dashboardId").then((dashboardId) => {
+        cy.request("PUT", `/api/dashboard/${dashboardId}`, {
+          enable_embedding: false,
+        });
+      });
+
+      navigateToEntitySelectionStep({
+        experience: "dashboard",
+        resourceName: "Custom Viz Guest Dashboard",
+        preselectGuest: true,
+      });
+
+      H.getSimpleEmbedIframeContent()
+        .findByText("Custom viz rendered successfully")
+        .should("be.visible");
     });
   },
 );

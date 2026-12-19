@@ -144,9 +144,7 @@ const SdkIframeEmbedPreviewInner = () => {
       theme,
       useExistingUserSession: true,
       isGuest: settings.isGuest,
-      allowedCustomVisualizations: settings.isGuest
-        ? undefined
-        : settings.allowedCustomVisualizations,
+      allowedCustomVisualizations: settings.allowedCustomVisualizations,
     }),
     [
       instanceUrl,
