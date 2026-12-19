@@ -2,7 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import cx from "classnames";
 import { type CSSProperties, useMemo, useRef } from "react";
 
-import { Icon, Stack, Text } from "metabase/ui";
+import { Icon, SortableHeaderPill, Stack, Text } from "metabase/ui";
 import type { ComputedVisualizationSettings } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import type {
@@ -24,6 +24,12 @@ export interface ListViewProps {
   entityType?: string;
   isInteractive?: boolean;
   className?: string;
+  /** In pixels. Rows are 64px tall when it is left out. */
+  rowHeight?: number;
+  /** PROTOTYPE: the refined table's look for booleans, IDs and categories. */
+  isRefined?: boolean;
+  /** PROTOTYPE: column headings as the pills of a TreeTable. */
+  headerVariant?: "pill";
   onZoomRow?: (rowIndex: number) => void;
 }
 
@@ -36,6 +42,9 @@ export function ListView({
   entityType,
   isInteractive,
   className,
+  rowHeight,
+  isRefined,
+  headerVariant,
   onZoomRow,
 }: ListViewProps) {
   const { cols, rows } = data;
@@ -44,7 +53,7 @@ export function ListView({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 64,
+    estimateSize: () => rowHeight ?? 64,
     overscan: 10,
   });
   const virtualRows = virtualizer.getVirtualItems();
@@ -67,10 +76,14 @@ export function ListView({
     <Stack
       data-testid="list-view"
       className={cx(styles.listViewContainer, className)}
-      style={{ "--grid-columns": Math.max(rightColumns.length, 1) }}
+      style={{
+        "--grid-columns": Math.max(rightColumns.length, 1),
+        ...(rowHeight != null && { "--list-row-height": `${rowHeight}px` }),
+      }}
     >
       <Stack gap={0} className={styles.listContainer}>
         <div
+          data-list-header
           className={cx(styles.listHeader, {
             [styles.withIcon]: !!entityIconEnabled,
           })}
@@ -86,6 +99,8 @@ export function ListView({
                 sortedColumnName={sortedColumnName}
                 sortingDirection={sortingDirection}
                 onSortClick={onSortClick}
+                variant={headerVariant}
+                isRefined={isRefined}
               />
             )}
           </div>
@@ -98,6 +113,8 @@ export function ListView({
                 sortedColumnName={sortedColumnName}
                 sortingDirection={sortingDirection}
                 onSortClick={onSortClick}
+                variant={headerVariant}
+                isRefined={isRefined}
                 style={{
                   flexShrink: 0,
                 }}
@@ -138,6 +155,7 @@ export function ListView({
                     }
                     titleColumn={titleColumn}
                     rightColumns={rightColumns}
+                    isRefined={isRefined}
                     onClick={() => isInteractive && onZoomRow?.(index)}
                     className={styles.listItemVirtualized}
                     style={{
@@ -161,6 +179,9 @@ interface ColumnHeaderProps {
   sortingDirection?: "asc" | "desc";
   onSortClick: (column: DatasetColumn) => void;
   style?: CSSProperties;
+  variant?: "pill";
+  /** PROTOTYPE: marks the sorted column with a small chevron. */
+  isRefined?: boolean;
 }
 
 function ColumnHeader({
@@ -168,8 +189,31 @@ function ColumnHeader({
   sortedColumnName,
   sortingDirection,
   style,
+  variant,
+  isRefined,
   onSortClick,
 }: ColumnHeaderProps) {
+  const isSorted = sortedColumnName === column.name;
+
+  if (variant === "pill") {
+    return (
+      <SortableHeaderPill
+        name={column.display_name}
+        sort={isSorted ? sortingDirection : undefined}
+        role="button"
+        tabIndex={0}
+        style={{ width: "fit-content", maxWidth: "100%" }}
+        onClick={() => onSortClick(column)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSortClick(column);
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <button
       onClick={() => onSortClick(column)}
@@ -184,14 +228,23 @@ function ColumnHeader({
       <Text fz="0.875rem" c="text-secondary" style={{ display: "inline" }}>
         {column.display_name}
       </Text>
-      {sortedColumnName === column.name && (
-        <Icon
-          name={sortingDirection === "asc" ? "arrow_up" : "arrow_down"}
-          c="text-secondary"
-          size={14}
-          style={{ display: "inline", marginLeft: 4 }}
-        />
-      )}
+      {isSorted &&
+        (isRefined ? (
+          <Icon
+            name={sortingDirection === "asc" ? "chevronup" : "chevrondown"}
+            c="text-secondary"
+            // the size of the chevrons beside the side nav's section headings
+            size={8}
+            style={{ display: "inline", marginLeft: 4 }}
+          />
+        ) : (
+          <Icon
+            name={sortingDirection === "asc" ? "arrow_up" : "arrow_down"}
+            c="text-secondary"
+            size={14}
+            style={{ display: "inline", marginLeft: 4 }}
+          />
+        ))}
     </button>
   );
 }

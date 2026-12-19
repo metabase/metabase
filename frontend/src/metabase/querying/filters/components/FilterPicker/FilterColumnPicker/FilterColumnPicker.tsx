@@ -58,6 +58,8 @@ export interface FilterColumnPickerProps {
   withCustomExpression?: boolean;
   withColumnGroupIcon?: boolean;
   withColumnItemIcon?: boolean;
+  /** PROTOTYPE: lists the table's segments beside its columns. */
+  withSegments?: boolean;
 }
 
 export const isSegmentListItem = (item: Item): item is SegmentListItem => {
@@ -86,6 +88,7 @@ export function FilterColumnPicker({
   withCustomExpression = true,
   withColumnGroupIcon = true,
   withColumnItemIcon = true,
+  withSegments = true,
 }: FilterColumnPickerProps) {
   const tc = useTranslateContent();
   const { locale } = useLocale();
@@ -99,6 +102,7 @@ export function FilterColumnPicker({
         stageIndexes,
         withColumnGroupIcon,
         withCustomExpression,
+        withSegments,
         isSearching,
         tc,
       }),
@@ -107,6 +111,7 @@ export function FilterColumnPicker({
       stageIndexes,
       withColumnGroupIcon,
       withCustomExpression,
+      withSegments,
       isSearching,
       tc,
     ],
@@ -185,6 +190,7 @@ function getSections({
   stageIndexes,
   withColumnGroupIcon,
   withCustomExpression,
+  withSegments,
   isSearching,
   tc,
 }: {
@@ -192,6 +198,7 @@ function getSections({
   stageIndexes: number[];
   withColumnGroupIcon: boolean;
   withCustomExpression: boolean;
+  withSegments: boolean;
   isSearching: boolean;
   tc: (content: string | null | undefined) => string | null | undefined;
 }): Section[] {
@@ -216,9 +223,10 @@ function getSections({
           longDisplayName: columnInfo.longDisplayName,
         };
       });
-      const segments = groupInfo.isSourceTable
-        ? Lib.availableSegments(query, stageIndex)
-        : [];
+      const segments =
+        withSegments && groupInfo.isSourceTable
+          ? Lib.availableSegments(query, stageIndex)
+          : [];
       const segmentItems = segments.map((segment) => {
         const segmentInfo = Lib.displayInfo(query, stageIndex, segment);
         return {

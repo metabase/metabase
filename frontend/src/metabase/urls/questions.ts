@@ -129,6 +129,17 @@ export function table({ id, name }: { id: TableId; name?: string | null }) {
   return appendSlug(`/table/${id}`, name ? slugg(name) : undefined);
 }
 
+// PROTOTYPE: the home page of a published table.
+export function publishedTable({
+  id,
+  name,
+}: {
+  id: TableId;
+  name?: string | null;
+}) {
+  return appendSlug(`/data/${id}`, name ? slugg(name) : undefined);
+}
+
 export function xrayModel(id: CardId) {
   return `/auto/dashboard/model/${id}`;
 }

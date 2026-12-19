@@ -21,6 +21,7 @@ export interface ListViewItemProps {
   titleColumn?: DatasetColumn | null;
   rightColumns?: DatasetColumn[];
   style?: CSSProperties;
+  isRefined?: boolean;
   onClick: () => void;
 }
 
@@ -36,11 +37,13 @@ export function ListViewItem({
   rightColumns,
   style,
   className,
+  isRefined,
   onClick,
 }: ListViewItemProps) {
   const imgSrc = (imageColumn && row[cols.indexOf(imageColumn)]) || null;
   return (
     <Box
+      data-list-row
       className={cx(styles.listItem, className, {
         [styles.withIcon]: !!(entityIcon || imageColumn),
       })}
@@ -87,6 +90,7 @@ export function ListViewItem({
             column={titleColumn}
             settings={settings}
             rawValue={row[cols.indexOf(titleColumn)]}
+            isRefined={isRefined}
           />
         )}
       </Flex>
@@ -101,6 +105,7 @@ export function ListViewItem({
             settings={settings}
             column={col}
             rawValue={rawValue}
+            isRefined={isRefined}
           />
         );
       })}
