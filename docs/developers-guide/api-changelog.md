@@ -198,6 +198,10 @@ summary: Breaking changes to the Metabase API, listed by release.
     It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
     `defineAction` definitions, and no longer returns the actions' YAML files.
 
+- `POST /api/upload/csv` now creates a saved question over the uploaded table instead of a model, and returns that
+  question's id. Clients that pass the returned id to endpoints that accept only models, such as
+  `POST /api/model-index`, must first turn the question into a model with `PUT /api/card/:id` and `"type": "model"`.
+
 ## Metabase 0.66.2
 
 - `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings

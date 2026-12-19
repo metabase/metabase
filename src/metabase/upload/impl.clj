@@ -591,7 +591,7 @@
 
   What it does:
   - throws an error if the user cannot upload to the given database and schema (see [[can-create-upload-error]] for reasons)
-  - throws an error if the user has write permissions to the given collection
+  - throws an error if the user lacks write permission on the given collection
   - detects the schema of the CSV file
   - inserts the data into a new table with a unique name, along with an extra auto-generated primary key column
   - syncs and scans the table
@@ -749,10 +749,10 @@
            args)))
 
 (defn- invalidate-cached-cards!
-  "Invalidate the model cache and result metadata for all models and questions where `:based_on_upload` resolves to the
-  given table."
+  "Refreshes the stored result metadata of the unarchived models and questions whose only source is `table`, and
+  invalidates the persisted cache of those models."
   [table]
-  ;; NOTE: It is important that this logic is kept in sync with `cards-based-on-upload`
+  ;; NOTE: For unarchived cards, this selection must match `cards-based-on-upload`.
   (when-let [models (->> (upload.db/unarchived-uploadable-cards-for-table (:id table))
                          (filter (comp #{(:id table)} based-on-upload/only-table-id))
                          seq)]
@@ -787,7 +787,9 @@
                 ;; Match colliding columns to existing fields by display name so reordering them between
                 ;; uploads doesn't write data to the wrong column. See [[match-column-names]] (GDGT-2233).
                 column-names       (match-column-names driver header name->field)
-                display-names      (for [h header] (normalize-display-name h))
+                display-names      (for [h header]
+                                     (warehouse-schema.humanization/name->human-readable-name
+                                      (normalize-display-name h)))
                 create-auto-pk?    (and
                                     auto-pk?
                                     (driver/create-auto-pk-with-append-csv? driver)

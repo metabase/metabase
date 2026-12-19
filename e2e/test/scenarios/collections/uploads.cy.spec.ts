@@ -17,7 +17,7 @@ type UploadMode = "append" | "replace";
 
 describe("CSV Uploading", { tags: ["@external", "@actions"] }, () => {
   beforeEach(() => {
-    cy.intercept("POST", "/api/dataset").as("dataset");
+    cy.intercept("POST", "/api/card/*/query").as("cardQuery");
   });
 
   it("Can upload a CSV file to an empty postgres schema", () => {
@@ -328,7 +328,7 @@ function uploadFileToCollection(testFile: TestFile) {
     cy.findByTestId("status-root-container")
       .findByText("Start exploring")
       .click();
-    cy.wait("@dataset");
+    cy.wait("@cardQuery");
 
     cy.url().should("include", "/question/");
     H.tableInteractive();

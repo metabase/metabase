@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
 import { useListCollectionItemsQuery } from "metabase/api";
 import type { OnFileUpload } from "metabase/common/collections/types";
@@ -125,12 +126,12 @@ export function ModelUploadModal({
             leftSection={<Icon name="upload" />}
             placeholder={t`Select a previous upload`}
             value={tableId ? String(tableId) : ""}
-            data={
-              uploadableCards.map((card) => ({
-                value: String(card.based_on_upload),
-                label: card.name,
-              })) ?? []
-            }
+            data={_.uniq(uploadableCards, false, (card) =>
+              String(card.based_on_upload),
+            ).map((card) => ({
+              value: String(card.based_on_upload),
+              label: card.name,
+            }))}
             onChange={(value) => setTableId(value ? Number(value) : null)}
           />
         )}

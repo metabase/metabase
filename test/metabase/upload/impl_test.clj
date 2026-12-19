@@ -1978,6 +1978,26 @@
                                    (t2/select-one-fn :result_metadata :model/Card :id question-id))))))))
             (io/delete-file file)))))))
 
+(deftest append-refreshes-upload-question-metadata-test
+  (testing "Appending a CSV with a new column adds the column to the stored metadata of the upload's question"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["name,age" "Luke,57"])}
+       (fn [card]
+         (let [stored-names (fn []
+                              (set (map (comp u/lower-case-en :name)
+                                        (t2/select-one-fn :result_metadata :model/Card :id (:id card)))))]
+           (is (= :question (:type card)))
+           (testing "Before the append the stored metadata has no city column"
+             (is (contains? (stored-names) "age"))
+             (is (not (contains? (stored-names) "city"))))
+           (is (= {:row-count 1}
+                  (update-csv! :metabase.upload/append {:file     (csv-file-with ["name,age,city" "Han,30,Hoth"])
+                                                        :table-id (:table_id card)})))
+           (testing "After the append the stored metadata has the city column"
+             (is (contains? (stored-names) "city")))))))))
+
 (deftest invalidate-cached-cards-statement-count-does-not-grow-with-cards-test
   (testing "refreshing the models of an appended table reads and writes them in as many statements for many as for few"
     (mt/test-driver :h2
@@ -2102,7 +2122,7 @@
                     file     (csv-file-with csv-rows)]
                 (testing "The new row is inserted with the values correctly reordered"
                   (is (= {:row-count 1} (update-csv! action {:file file, :table-id (:id table)})))
-                  (is (= (header-with-auto-pk ["name" "α"])
+                  (is (= (header-with-auto-pk ["Name" (u/upper-case-en "α")])
                          (column-display-names-for-table table)))
                   (is (= (set (updated-contents action
                                                 [["Obi-Wan Kenobi" nil]]
@@ -2127,8 +2147,7 @@
                     file     (csv-file-with csv-rows)]
                 (testing "The new row is inserted with the values correctly reordered"
                   (is (= {:row-count 1} (update-csv! action {:file file, :table-id (:id table)})))
-                  ;; It's a historic quirk that added columns don't get humanized display names
-                  (is (= (header-with-auto-pk [(u/upper-case-en "α") "ϐ"])
+                  (is (= (header-with-auto-pk [(u/upper-case-en "α") (u/upper-case-en "ϐ")])
                          (column-display-names-for-table table)))
                   (is (= (set (updated-contents action
                                                 [["Obi-Wan Kenobi" nil]]
@@ -2595,6 +2614,24 @@
                 (is (= (header-with-auto-pk [bespoke-name])
                        (column-display-names-for-table table))))
               (io/delete-file file))))))))
+
+(deftest upload-question-keeps-humanized-display-names-after-append-test
+  (testing "The upload's question shows humanized column names after an append with a lower-case header"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["name,age" "Luke,57"])}
+       (fn [card]
+         (is (= :question (:type card)))
+         (testing "Before the append"
+           (is (= (header-with-auto-pk ["Name" "Age"])
+                  (column-display-names-for-model (:database_id card) (:id card)))))
+         (is (= {:row-count 1}
+                (update-csv! :metabase.upload/append {:file     (csv-file-with ["name,age" "Han,30"])
+                                                      :table-id (:table_id card)})))
+         (testing "After the append"
+           (is (= (header-with-auto-pk ["Name" "Age"])
+                  (column-display-names-for-model (:database_id card) (:id card))))))))))
 
 (deftest append-with-really-long-names-that-duplicate-test
   (testing "Upload a CSV file with unique column names that get sanitized to the same string\n"

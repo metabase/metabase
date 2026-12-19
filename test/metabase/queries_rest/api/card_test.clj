@@ -5063,6 +5063,29 @@
      (fn [card]
        (mt/user-http-request :crowberto :get 200 (str "card/" (:id card)))))))
 
+(deftest ^:mb/driver-tests question-based-on-upload-requires-data-perms-test
+  (testing "GET /api/card/:id gives based_on_upload on a question only to users with data access to the upload table"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (mt/with-discard-model-updates! [:model/Database]
+        (mt/with-temp [:model/Collection {collection-id :id} {}
+                       :model/Database   {db-id :id}         {:engine driver/*driver* :dbms_version (:dbms_version (mt/db))}
+                       :model/Table      {table-id :id}      {:db_id db-id, :is_upload true}]
+          (database/update-databases! [{:id db-id :uploads_enabled true}])
+          (perms/grant-collection-read-permissions! (perms-group/all-users) collection-id)
+          (let [mp (lib-be/application-database-metadata-provider db-id)]
+            (mt/with-temp [:model/Card {question-id :id} {:collection_id collection-id
+                                                          :type          :question
+                                                          :dataset_query (lib/query mp (lib.metadata/table mp table-id))}]
+              (let [based-on-upload (fn [user]
+                                      (:based_on_upload (mt/user-http-request user :get 200 (str "card/" question-id))))]
+                (testing "an admin gets the table id"
+                  (is (= table-id (based-on-upload :crowberto))))
+                (testing "a user with data access gets the table id"
+                  (is (= table-id (based-on-upload :rasta))))
+                (testing "a user without data access gets nil"
+                  (mt/with-no-data-perms-for-all-users!
+                    (is (nil? (based-on-upload :rasta)))))))))))))
+
 (deftest save-mbql5-card-test
   (testing "POST /api/card"
     (testing "Should be able to save a Card with an MBQL 5 query (#39024)"

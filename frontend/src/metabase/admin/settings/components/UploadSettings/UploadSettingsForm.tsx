@@ -168,7 +168,7 @@ export function UploadSettingsFormView({
             key="db-link"
             to="/admin/databases"
           >{t`database`}</Link>
-        )} you choose and turned into models.`}
+        )} you choose, with a question saved over each uploaded table.`}
       />
       {isH2db && <H2PersistenceWarning isHosted={isHosted} />}
       <Group align="flex-start">

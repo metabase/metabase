@@ -276,12 +276,12 @@ describe("Add data modal", () => {
         .findByText("Start exploring")
         .click();
 
-      cy.log("Assert that we loaded the model created from CSV");
+      cy.log("Assert that we loaded the question created from CSV");
       cy.findByTestId("question-row-count")
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("head-crumbs-container")
+      cy.findByTestId("qb-header")
         .should("contain", "Our analytics")
         .and("contain", "Foo Bar");
 
@@ -359,12 +359,12 @@ describe("Add data modal", () => {
         .findByText("Start exploring")
         .click();
 
-      cy.log("Assert that we loaded the model created from CSV");
+      cy.log("Assert that we loaded the question created from CSV");
       cy.findByTestId("question-row-count")
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("head-crumbs-container")
+      cy.findByTestId("qb-header")
         .should("contain", "Second collection")
         .and("contain", "Foo Bar");
 

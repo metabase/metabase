@@ -120,7 +120,7 @@
         has-uploadable-table? (comp (uploadable-table-ids table-ids) :table_id)]
     (into {}
           (keep (fn [model]
-                  ;; NOTE: It is important that this logic is kept in sync with `invalidate-cached-cards!`
+                  ;; NOTE: For unarchived cards, this must match the selection of `invalidate-cached-cards!`.
                   ;; If not, it will mean that the user could modify the table via a given model's page without seeing it update.
                   (when-let [table-id (when (has-uploadable-table? model)
                                         (only-table-id model))]
