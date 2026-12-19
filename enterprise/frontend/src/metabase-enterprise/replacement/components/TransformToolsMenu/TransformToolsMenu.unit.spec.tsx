@@ -32,7 +32,7 @@ describe("TransformToolsMenu", () => {
 
     expect(
       screen.getByRole("menuitem", { name: /Migrate models/ }),
-    ).toBeEnabled();
+    ).not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("shows the models migration disabled in remote sync read-only mode", async () => {
@@ -42,6 +42,6 @@ describe("TransformToolsMenu", () => {
 
     expect(
       screen.getByRole("menuitem", { name: /Migrate models/ }),
-    ).toBeDisabled();
+    ).toHaveAttribute("aria-disabled", "true");
   });
 });
