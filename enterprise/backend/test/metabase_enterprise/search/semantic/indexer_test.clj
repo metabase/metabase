@@ -17,7 +17,8 @@
    [next.jdbc.result-set :as jdbc.rs])
   (:import (java.io Closeable)
            (java.sql Timestamp)
-           (java.time Duration Instant InstantSource)))
+           (java.time Duration Instant InstantSource)
+           (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -220,21 +221,16 @@
         step-ex        (volatile! nil)                      ; holds an exception to be thrown during the step function
         indexing-state (semantic.indexer/init-indexing-state metadata-row)
         call-counter   (atom {:idle 0 :step 0})
-        ;; A ceiling for each wait on the loop thread, which only a hung loop reaches.
-        ;; A loaded CI runner can take longer than 100 ms to start a thread.
+        ;; the ceiling for each wait on the loop thread, which only a hung loop reaches
         wait-ms        10000
-        step-called    (promise)
-        stepped-twice  (promise)
-        idle-called    (promise)]
+        two-steps      (CountDownLatch. 2)]
     (mt/with-dynamic-fn-redefs [semantic.indexer/on-indexing-idle (fn [_]
-                                                                    (deliver idle-called true)
                                                                     (swap! call-counter update :idle inc)
                                                                     (when (.isInterrupted (Thread/currentThread))
                                                                       (throw (InterruptedException.))))
                                 semantic.indexer/indexing-step    (fn [& _]
-                                                                    (deliver step-called true)
-                                                                    (when (= 2 (:step (swap! call-counter update :step inc)))
-                                                                      (deliver stepped-twice true))
+                                                                    (swap! call-counter update :step inc)
+                                                                    (.countDown two-steps)
                                                                     (when-some [ex @step-ex] (throw ex))
                                                                     (when (.isInterrupted (Thread/currentThread))
                                                                       (throw (InterruptedException.))))]
@@ -244,17 +240,14 @@
                                      index
                                      indexing-state)]
         (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
-          (is (not= :timeout (deref idle-called wait-ms :timeout)))
-          (is (not= :timeout (deref step-called wait-ms :timeout)))
+          (testing "called repeatedly"
+            (is (.await two-steps wait-ms TimeUnit/MILLISECONDS)
+                (str "calls " @call-counter ", alive " (.isAlive thread) ", threw " (some-> @caught-ex ex-message))))
           (testing "start time set"
             (is (inst? (:start-time @indexing-state))))
-          (testing "called repeatedly"
-            (is (not= :timeout (deref stepped-twice wait-ms :timeout))))
           (testing "called 1 to 1"
-            (let [{:keys [idle step]} @call-counter
-                  lower (dec idle)
-                  upper (inc idle)]
-              (is (<= lower step upper))))
+            (let [{:keys [idle step]} @call-counter]
+              (is (<= (dec idle) step (inc idle)))))
           (testing "exceptions are bubbled out of loop, will not loop forever"
             (let [ex (Exception. (str "Error: " (u/generate-nano-id)))]
               (vreset! step-ex ex)
