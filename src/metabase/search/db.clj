@@ -29,10 +29,7 @@
 (def ^:private SearchIndexRow
   "A row of the search index table: `search.spec/attr-columns` (with `:id`/`:created_at`/`:updated_at` renamed the
   way `metabase.search.appdb.index/document->entry` renames them), the base columns, and the extra columns the
-  active engine specialization adds, each value a Honey SQL 2 expression.
-  Each column refers to the expression schema with `:ref`, which compiles only the parts of it that values reach. A
-  bare keyword compiles all of it once per column: the argument checks then hold about 460 MB for this map, against
-  about 33 MB."
+  active engine specialization adds, each value a Honey SQL 2 expression."
   (into [:map {:closed true}]
         (for [column (into #{:display_data
                              :legacy_input
@@ -48,6 +45,7 @@
                              :updated_at
                              :with_native_query_vector}
                            (remove #{:id :created_at :updated_at} search.spec/attr-columns))]
+          ;; a bare keyword would compile the whole expression schema for every column; `:ref` compiles it lazily
           [column {:optional true} [:ref ::funnysql.schema/expr]])))
 
 (def ^:private boolean-columns
