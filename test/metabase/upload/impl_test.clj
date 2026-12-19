@@ -1165,7 +1165,8 @@
            {:schema-name schema-name, :auxiliary-sync-steps :synchronous}
            (fn [model]
              (with-upload-table! [new-table (card->table model)]
-               (is (=? {:display       :table
+               (is (=? {:type          :question
+                        :display       :table
                         :database_id   db-id
                         :dataset_query {:database db-id
                                         :stages   [{:source-table (:id new-table)}]
@@ -1174,7 +1175,7 @@
                         :name          #"(?i)example csv file(.*)"
                         :collection_id nil}
                        (t2/select-one :model/Card :table_id (:id new-table)))
-                   "A new model is created")
+                   "A new question is created")
                (is (=? {:name           #"(?i)example(.*)"
                         :schema         (re-pattern (str "(?i)" schema-name))
                         :is_upload      true
@@ -1970,10 +1971,14 @@
                     (is (some (fn [[_ row-name age]]
                                 (and (= "Luke Skywalker" row-name)
                                      (= 57 age)))
-                              (rows-for-model (:db_id table) model-id)))))))
+                              (rows-for-model (:db_id table) model-id))))
+                  (testing "The stored metadata of the question has the new column"
+                    (is (some #{"age"}
+                              (map (comp u/lower-case-en :name)
+                                   (t2/select-one-fn :result_metadata :model/Card :id question-id))))))))
             (io/delete-file file)))))))
 
-(deftest invalidate-cached-models-statement-count-does-not-grow-with-models-test
+(deftest invalidate-cached-cards-statement-count-does-not-grow-with-cards-test
   (testing "refreshing the models of an appended table reads and writes them in as many statements for many as for few"
     (mt/test-driver :h2
       (mt/with-dynamic-fn-redefs [queries/refresh-metadata (constantly [])]
@@ -1988,7 +1993,7 @@
                                                               :dataset_query (mbql mp table))))
                              (try
                                (t2/with-call-count [call-count]
-                                 (#'upload/invalidate-cached-models! table)
+                                 (#'upload/invalidate-cached-cards! table)
                                  (call-count))
                                (finally
                                  (t2/delete! :model/Card :table_id (:id table)))))))]

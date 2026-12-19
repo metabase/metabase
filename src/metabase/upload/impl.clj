@@ -595,14 +595,14 @@
   - detects the schema of the CSV file
   - inserts the data into a new table with a unique name, along with an extra auto-generated primary key column
   - syncs and scans the table
-  - creates a model which wraps the table
+  - creates a question which wraps the table
 
   Requires that current-user dynamic vars in [[metabase.api.common]] are bound as if by API middleware (this is
   needed for QP permissions checks).
-  Returns the newly created model. May throw validation, permimissions, or DB errors.
+  Returns the newly created question. May throw validation, permimissions, or DB errors.
 
   Args:
-  - `collection-id`: the ID of the collection to create the model in. `nil` means the root collection.
+  - `collection-id`: the ID of the collection to create the question in. `nil` means the root collection.
   - `filename`: the name of the file being uploaded.
   - `file`: the file being uploaded.
   - `db-id`: the ID of the database to upload to.
@@ -643,7 +643,7 @@
                                                           :display-name display-name})
             card              (first (queries.card/create-cards!
                                       [{:collection_id          collection-id
-                                        :type                   :model
+                                        :type                   :question
                                         :dataset_query          (lib-be/normalize-query
                                                                  {:database (:id database)
                                                                   :query    {:source-table (:id table)}
@@ -748,11 +748,12 @@
            (field->db-type driver field->new-type)
            args)))
 
-(defn- invalidate-cached-models!
-  "Invalidate the model cache and result metadata for all models where `:based_on_upload` resolves to the given table."
+(defn- invalidate-cached-cards!
+  "Invalidate the model cache and result metadata for all models and questions where `:based_on_upload` resolves to the
+  given table."
   [table]
-  ;; NOTE: It is important that this logic is kept in sync with `models-based-on-upload`
-  (when-let [models (->> (upload.db/unarchived-models-for-table (:id table))
+  ;; NOTE: It is important that this logic is kept in sync with `cards-based-on-upload`
+  (when-let [models (->> (upload.db/unarchived-uploadable-cards-for-table (:id table))
                          (filter (comp #{(:id table)} based-on-upload/only-table-id))
                          seq)]
     ;; Ideally we would do all the filtering in the query, but this would not allow us to leverage Lib.
@@ -834,7 +835,7 @@
             (when create-auto-pk?
               (let [auto-pk-field (table-id->auto-pk-column driver (:id table))]
                 (field/update-fields! [{:id (:id auto-pk-field) :display_name (:name auto-pk-field)}])))
-            (invalidate-cached-models! table)
+            (invalidate-cached-cards! table)
             (events/publish-event! (if replace-rows?
                                      :event/upload-replace
                                      :event/upload-append)
@@ -946,7 +947,7 @@
 (mi/define-batched-hydration-method based-on-upload
   :based_on_upload
   "Add based_on_upload=<table-id> to a card if:
-    - the card is a model
+    - the card is a model or a question
     - the query is a GUI query, and does not have any joins
     - the base table of the card is based on an upload
     - the user has permissions to upload to the table
@@ -956,8 +957,8 @@
   Excluding checking the users write permissions for the card, `:based_on_upload` reflects the user's
   ability to upload to the underlying table through the card."
   [cards]
-  (let [id->table-id (based-on-upload/models-based-on-upload (into []
-                                                                   (comp (filter #(= (:type %) :model))
-                                                                         (map #(select-keys % based-on-upload/based-on-upload-input-keys)))
-                                                                   cards))]
+  (let [id->table-id (based-on-upload/cards-based-on-upload (into []
+                                                                  (comp (filter (comp based-on-upload/uploadable-card-types :type))
+                                                                        (map #(select-keys % based-on-upload/based-on-upload-input-keys)))
+                                                                  cards))]
     (map #(m/assoc-some % :based_on_upload (id->table-id (:id %))) cards)))

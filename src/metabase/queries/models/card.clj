@@ -2977,10 +2977,10 @@
 (defmethod collection-items/spec :model/Card [_model]
   {"card"    {:rank    5
               :items   queries.db/collection-question-items
-              :hydrate queries.collection-items/hydrate}
+              :hydrate queries.collection-items/hydrate-uploadable}
    "dataset" {:rank    3
               :items   queries.db/collection-model-items
-              :hydrate queries.collection-items/hydrate-models}
+              :hydrate queries.collection-items/hydrate-uploadable}
    "metric"  {:rank    4
               :items   queries.db/collection-metric-items
               :hydrate queries.collection-items/hydrate}})

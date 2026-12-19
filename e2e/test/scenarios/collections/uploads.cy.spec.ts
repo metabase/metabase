@@ -330,7 +330,7 @@ function uploadFileToCollection(testFile: TestFile) {
       .click();
     cy.wait("@dataset");
 
-    cy.url().should("include", "/model/");
+    cy.url().should("include", "/question/");
     H.tableInteractive();
   }
 }
@@ -377,12 +377,12 @@ function uploadToExisting({
   cy.intercept("POST", "/api/table/*/append-csv").as("appendCSV");
   cy.intercept("POST", "/api/table/*/replace-csv").as("replaceCSV");
 
-  // assumes we're already looking at an uploadable model page
+  // assumes we're already looking at an uploadable question or model page
   cy.findByTestId("qb-header").icon("upload").click();
 
   const uploadOptions = {
-    append: "Append data to this model",
-    replace: "Replace all data in this model",
+    append: "Append data",
+    replace: "Replace all data",
   };
 
   const uploadEndpoints = {

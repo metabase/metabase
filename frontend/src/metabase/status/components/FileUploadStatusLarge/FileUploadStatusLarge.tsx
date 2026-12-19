@@ -51,8 +51,8 @@ const FileUploadLarge = ({
     items: uploads.map((upload) => ({
       id: upload.id,
       title: getName(upload),
-      icon: "model",
-      href: upload.modelId ? `/model/${upload.modelId}` : undefined,
+      icon: "table2",
+      href: upload.cardId ? `/question/${upload.cardId}` : undefined,
       description: Description({ upload }),
       isInProgress: isUploadInProgress(upload),
       isCompleted: isUploadCompleted(upload),
@@ -77,7 +77,7 @@ const FileUploadLarge = ({
 
 const getName = (upload: FileUpload) => {
   if (upload.status === "complete") {
-    return <Link to={`/model/${upload.modelId}`}>{upload.name}</Link>;
+    return <Link to={`/question/${upload.cardId}`}>{upload.name}</Link>;
   }
   return upload.name;
 };
@@ -115,7 +115,7 @@ const getLoadingMessage = (time: number) => {
 };
 
 const Description = ({ upload }: { upload: FileUpload }) => {
-  if (upload.status === "complete" && upload.modelId) {
+  if (upload.status === "complete" && upload.cardId) {
     return t`Start exploring`;
   }
 

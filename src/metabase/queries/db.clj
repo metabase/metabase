@@ -703,8 +703,7 @@
                        [:u.last_name :last_edit_last_name]
                        [:r.timestamp :last_edit_timestamp]
                        [:mr.status :moderated_status]]
-                (#{:question :model} card-type) (conj :c.database_id)
-                (= :model card-type)            (conj :c.table_id :t.is_upload :c.query_type))
+                (#{:question :model} card-type) (conj :c.database_id :c.table_id :t.is_upload :c.query_type))
    :from      [[(t2/table-name :model/Card) :c]]
    :left-join (cond-> [[(t2/table-name :model/Revision) :r] [:and
                                                              [:= :r.model_id :c.id]
@@ -715,7 +714,7 @@
                                                                       [:= :mr.most_recent true]
                                                                       [:= :mr.moderated_item_type [:literal "card"]]]
                        [(t2/table-name :model/User) :u] [:= :u.id :r.user_id]]
-                (= :model card-type) (conj [(t2/table-name :model/Table) :t] [:= :t.id :c.table_id]))
+                (#{:question :model} card-type) (conj [(t2/table-name :model/Table) :t] [:= :t.id :c.table_id]))
    :where     [:and
                (collections.listing/visible-items-clause :c.collection_id archived? {:root-namespace nil})
                (if (collection/is-trash? collection)

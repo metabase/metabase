@@ -40,7 +40,7 @@ export type CollectionOrTableIdProps =
       uploadMode: UploadMode.append | UploadMode.replace;
       collectionId?: never;
       tableId: TableId;
-      modelId?: CardId;
+      cardId?: CardId;
     };
 
 export type MoveCollectionDestination = Pick<Collection, "id"> & {

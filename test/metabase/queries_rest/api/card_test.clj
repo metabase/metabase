@@ -5016,6 +5016,9 @@
             (mt/with-temp [:model/Card {card-id :id :as card} card-defaults]
               (testing "\nCards based on uploads have based_on_upload=<table-id> if they meet all the criteria"
                 (is (= table-id (:based_on_upload (request card)))))
+              (testing "\nQuestions based on uploads have based_on_upload=<table-id> too"
+                (mt/with-temp [:model/Card question (assoc card-defaults :type :question)]
+                  (is (= table-id (:based_on_upload (request question))))))
               (testing "If one of the criteria for appends is not met, based_on_upload should be nil."
                 (testing "\nIf the card is based on another card, which is based on the table, based_on_upload should be nil"
                   (mt/with-temp [:model/Card card' (assoc card-defaults
@@ -5043,8 +5046,8 @@
                   (mt/with-temp-copy-of-db
                     (mt/with-no-data-perms-for-all-users!
                       (is (nil? (:based_on_upload (mt/user-http-request :rasta :get 200 (str "card/" card-id))))))))
-                (testing "\nIf the card is not a model, based_on_upload should be nil"
-                  (mt/with-temp [:model/Card card' (assoc card-defaults :type :question)]
+                (testing "\nIf the card is a metric, based_on_upload should be nil"
+                  (mt/with-temp [:model/Card card' (assoc card-defaults :type :metric)]
                     (is (nil? (:based_on_upload (request card'))))))
                 (testing "\nIf the card is a native query, based_on_upload should be nil"
                   (mt/with-temp [:model/Card card' (assoc card-defaults

@@ -58,11 +58,11 @@ const uploadedModel = createMockCollectionItem({
   based_on_upload: 123,
 });
 
-const uploadedModel2 = createMockCollectionItem({
+const uploadedQuestion = createMockCollectionItem({
   id: 4,
-  name: "my second uploaded model",
+  name: "my uploaded question",
   collection: secondCollection,
-  model: "dataset",
+  model: "card",
   based_on_upload: 124,
 });
 
@@ -181,7 +181,7 @@ describe("CollectionContent file uploads", () => {
     });
     setupCollectionItemsEndpoint({
       collection: thirdCollection,
-      collectionItems: [uploadedModel, uploadedModel2],
+      collectionItems: [uploadedModel, uploadedQuestion],
     });
     setupCollectionItemsEndpoint({
       collection: multipleModelsCollection,
@@ -237,10 +237,10 @@ describe("CollectionContent file uploads", () => {
 
     expect(
       await screen.findByRole("link", { name: /Start exploring/ }),
-    ).toHaveAttribute("href", "/model/3");
+    ).toHaveAttribute("href", "/question/3");
   });
 
-  it("Should allow new model creation when an appendable model exists", async () => {
+  it("Should allow new question creation when an appendable upload exists", async () => {
     jest.useFakeTimers({ advanceTimers: true });
     fetchMock.post("path:/api/upload/csv", "3", { delay: 1000 });
 
@@ -255,7 +255,9 @@ describe("CollectionContent file uploads", () => {
       await screen.findByText("Select upload destination"),
     ).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Create model" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Create question" }),
+    );
 
     act(() => {
       jest.advanceTimersByTime(500);
@@ -271,7 +273,7 @@ describe("CollectionContent file uploads", () => {
 
     expect(
       await screen.findByRole("link", { name: /Start exploring/ }),
-    ).toHaveAttribute("href", "/model/3");
+    ).toHaveAttribute("href", "/question/3");
   });
 
   it("Should default to appending to a single selectable model", async () => {
@@ -289,14 +291,14 @@ describe("CollectionContent file uploads", () => {
       await screen.findByText("Select upload destination"),
     ).toBeInTheDocument();
 
-    await userEvent.click(screen.getByText("Append to a model"));
+    await userEvent.click(screen.getByText("Append to a previous upload"));
     const submitButton = await screen.findByRole("button", {
-      name: "Append to model",
+      name: "Append data",
     });
 
     // only appendable model should be pre-selected
     expect(
-      await screen.findByRole("combobox", { name: "Select a model" }),
+      await screen.findByRole("combobox", { name: "Select a previous upload" }),
     ).toHaveValue("my uploaded model");
 
     await waitFor(() => expect(submitButton).toBeEnabled());
@@ -316,10 +318,10 @@ describe("CollectionContent file uploads", () => {
 
     expect(
       await screen.findByRole("link", { name: /Start exploring/ }),
-    ).toHaveAttribute("href", "/model/3");
+    ).toHaveAttribute("href", "/question/3");
   });
 
-  it("Should allow selecting from appendable models", async () => {
+  it("Should allow selecting from appendable models and questions", async () => {
     jest.useFakeTimers({ advanceTimers: true });
     fetchMock.post("path:/api/table/123/append-csv", "3", { delay: 1000 });
 
@@ -334,16 +336,20 @@ describe("CollectionContent file uploads", () => {
       await screen.findByText("Select upload destination"),
     ).toBeInTheDocument();
 
-    await userEvent.click(screen.getByText("Append to a model"));
+    await userEvent.click(screen.getByText("Append to a previous upload"));
     const submitButton = await screen.findByRole("button", {
-      name: "Append to model",
+      name: "Append data",
     });
 
-    await userEvent.click(await screen.findByPlaceholderText("Select a model"));
     await userEvent.click(
-      await within(await screen.findByRole("listbox")).findByText(
-        "my uploaded model",
-      ),
+      await screen.findByPlaceholderText("Select a previous upload"),
+    );
+    const listbox = await screen.findByRole("listbox");
+    expect(
+      await within(listbox).findByText("my uploaded question"),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      await within(listbox).findByText("my uploaded model"),
     );
 
     await waitFor(() => expect(submitButton).toBeEnabled());
@@ -363,7 +369,7 @@ describe("CollectionContent file uploads", () => {
 
     expect(
       await screen.findByRole("link", { name: /Start exploring/ }),
-    ).toHaveAttribute("href", "/model/3");
+    ).toHaveAttribute("href", "/question/3");
     await screen.findByText("Data added to Fancy Table");
   });
 
@@ -384,11 +390,11 @@ describe("CollectionContent file uploads", () => {
     );
 
     await userEvent.click(
-      await screen.findByRole("radio", { name: /Append to a model/ }),
+      await screen.findByRole("radio", { name: /Append to a previous upload/ }),
     );
 
     const modelSelect = await screen.findByRole("combobox", {
-      name: "Select a model",
+      name: "Select a previous upload",
     });
     await waitFor(() =>
       expect(modelSelect).toHaveValue("Star Wars Characters"),
@@ -400,12 +406,10 @@ describe("CollectionContent file uploads", () => {
     );
 
     expect(
-      screen.getByRole("combobox", { name: "Select a model" }),
+      screen.getByRole("combobox", { name: "Select a previous upload" }),
     ).toHaveValue("Cat Breeds");
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Append to model" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Append data" }));
 
     expect(
       await screen.findByText("Data added to cat_breeds_20240201"),
@@ -433,12 +437,16 @@ describe("CollectionContent file uploads", () => {
     expect(
       await screen.findByText("Select upload destination"),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByText("Replace data in a model"));
+    await userEvent.click(
+      screen.getByText("Replace data in a previous upload"),
+    );
     const submitButton = await screen.findByRole("button", {
-      name: "Replace model data",
+      name: "Replace data",
     });
 
-    await userEvent.click(await screen.findByPlaceholderText("Select a model"));
+    await userEvent.click(
+      await screen.findByPlaceholderText("Select a previous upload"),
+    );
     await userEvent.click(
       await within(await screen.findByRole("listbox")).findByText(
         "my uploaded model",
@@ -462,7 +470,7 @@ describe("CollectionContent file uploads", () => {
 
     expect(
       await screen.findByRole("link", { name: /Start exploring/ }),
-    ).toHaveAttribute("href", "/model/3");
+    ).toHaveAttribute("href", "/question/3");
     await screen.findByText("Data replaced in Fancy Table");
   });
 
@@ -612,7 +620,7 @@ describe("CollectionContent file uploads", () => {
 
       expect(
         await screen.findByRole("link", { name: /Start exploring/ }),
-      ).toHaveAttribute("href", "/model/3");
+      ).toHaveAttribute("href", "/question/3");
     });
   });
 });
