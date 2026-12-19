@@ -7,6 +7,7 @@ import {
   getSafeSandboxDomNode,
   isDomNode,
 } from "./distortions-dom-read";
+import { PluginNodes } from "./plugin-nodes";
 
 /**
  * Custom-viz Near Membrane distortion callback.
@@ -20,16 +21,17 @@ import {
  */
 export function makeDistortionCallback(pluginId: CustomVizPluginId) {
   const sharedDistortion = makeSandboxDistortionCallback(`plugin ${pluginId}`);
+  const pluginNodes = new PluginNodes();
 
   return function distortionCallback(value: object): object {
     if (isDomNode(value)) {
-      return getSafeSandboxDomNode(value, pluginId);
+      return getSafeSandboxDomNode(value, pluginId, pluginNodes);
     }
 
     if (value === ACTIVE_ELEMENT_GETTER) {
       return activeElementDistortion(pluginId);
     }
 
-    return sharedDistortion(value);
+    return pluginNodes.distort(value, sharedDistortion(value));
   };
 }
