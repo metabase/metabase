@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.engine :as search.engine]
@@ -68,6 +69,41 @@
             (finally
               (deliver release true)
               @holder)))))))
+
+(deftest ^:synchronized a-worktree-without-an-index-does-not-wait-for-the-slot-lock-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "slot-lock-test-branch"}]
+      (doseq [[description state] {"fresh"      {worktree-id {:active nil, :pending nil, :next-sync-at Long/MAX_VALUE}}
+                                   "stale"      {worktree-id {:active nil, :pending nil, :next-sync-at nil}}
+                                   "not loaded" {}}]
+        (testing (format "checking for a worktree's index, when it has none and its state is %s, reads the database without waiting behind a writer"
+                         description)
+          (let [handle  (search.index/indexes-handle)
+                release (promise)
+                held    (promise)]
+            (mc/with-bindings {handle state}
+              (let [holder (future (mc/with-slot-lock handle
+                                     (deliver held true)
+                                     @release))]
+                @held
+                (try
+                  (doseq [[check-name check] {"tracks-a-table?"    search.index/tracks-a-table?
+                                              "has-active-table?" search.index/has-active-table?}]
+                    (testing check-name
+                      (is (false? (deref (future (mdb/with-worktree-scope worktree-id
+                                                   (check)))
+                                         5000 ::waited)))))
+                  (finally
+                    (deliver release true)
+                    @holder))))))))))
+
+(deftest ^:synchronized finding-an-untracked-index-makes-the-state-fresh-test
+  (testing "when the lock-free read finds an index that was not tracked, the sync leaves a fresh state behind"
+    (search.index/ensure-ready!)
+    (let [handle (search.index/indexes-handle)]
+      (mc/with-bindings {handle {}}
+        (is (true? (search.index/tracks-a-table?)))
+        (is (< (System/nanoTime) (or (get-in @handle [mdb/default-worktree-id :next-sync-at]) 0)))))))
 
 (deftest ^:synchronized one-stale-read-waits-for-the-slot-lock-test
   (testing "when a sync is due while a writer holds the slot lock, one reader waits to sync and the others read on"

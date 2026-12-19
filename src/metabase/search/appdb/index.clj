@@ -17,6 +17,7 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
    [metabase.search.spec :as search.spec]
+   [metabase.search.worktree :as search.worktree]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -97,20 +98,25 @@
 
 (declare exists?)
 
-(defn- sync-tracking-atoms!
+(defn- database-indexes
+  "The index tables of the worktree whose indexes this thread uses that the database metadata names, by status.
+  A table missing from the database is keyed `:<status>/not-found`."
+  []
+  ;; read only the metadata of that worktree, also for a thread that works in every worktree
+  (u/for-map [[status table-name] (mdb/with-worktree-scope (index-worktree-id)
+                                    (search-index-metadata/indexes :appdb (search.spec/index-version-hash)))]
+    (if (exists? table-name)
+      [status (keyword table-name)]
+      ;; For debugging, make it clear why we are not tracking the given metadata.
+      [(keyword (name status) "not-found") (keyword table-name)])))
+
+(defn sync-tracking-atoms!
   "Sync the tracked index tables of the worktree this thread works in with the current database metadata state.
   Returns the new state."
   []
   ;; Locks the indexes so the reset! doesn't lose data written to the db by a different thread between the read and write
   (mc/with-slot-lock indexes-component
-    (let [indexes (into {}
-                        ;; read only the metadata of the worktree whose slot this updates
-                        (for [[status table-name] (mdb/with-worktree-scope (index-worktree-id)
-                                                    (search-index-metadata/indexes :appdb (search.spec/index-version-hash)))]
-                          (if (exists? table-name)
-                            [status (keyword table-name)]
-                            ;; For debugging, make it clear why we are not tracking the given metadata.
-                            [(keyword (name status) "not-found") (keyword table-name)])))]
+    (let [indexes (database-indexes)]
       (log/debugf "Sync tracked index tables: %s" indexes)
       (track-tables! indexes))))
 
@@ -175,6 +181,33 @@
   (sync-tracking-atoms-if-stale!)
   (:pending (tracked)))
 
+(defn tracks-a-table?
+  "Whether there is an active or pending index table of the worktree this thread works in.
+  When none is tracked, this reads the database first, since another node may have built one since the last sync."
+  []
+  (let [{:keys [active pending]} (tracked)]
+    (boolean (or (when (or active pending)
+                   (or (active-table) (pending-table)))
+                 ;; Nothing is tracked, maybe because the state is stale or not loaded yet. Every worktree's writers share
+                 ;; the slot lock and most worktrees have no index, so read without it, and sync only when the read finds a
+                 ;; table. A test's temporary index stands in for the real ones.
+                 (when-let [{:keys [active pending]} (when-not *mocking-tables* (database-indexes))]
+                   (when (or active pending)
+                     (sync-tracking-atoms!)
+                     ;; the state is fresh now, so the reads that follow need not sync it again
+                     (let [{:keys [active pending]} (swap-tracked! #(assoc % :next-sync-at (+ (now) sync-tracking-period)))]
+                       (or active pending))))))))
+
+(defn has-active-table?
+  "Whether there is an active index table of the worktree this thread works in.
+  When none is tracked, this reads the database first, since another node may have activated one since the last sync."
+  []
+  (boolean (or (when (:active (tracked))
+                 (active-table))
+               ;; as in [[tracks-a-table?]], without the slot lock unless there is one
+               (when (and (not *mocking-tables*) (:active (database-indexes)))
+                 (:active (sync-tracking-atoms!))))))
+
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"
   ([]
@@ -197,29 +230,35 @@
   "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
   `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
   [index-state cause]
-  (when config/is-prod?
-    (log/warn "Triggering a late initialization of the appdb search index.")
-    (future
-      (try
-        ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds hold only the
-        ;; default worktree's rows, as in [[metabase.search.core/init-index!]].
-        (mdb/with-default-worktree-scope
-          (search.engine/init! :search.engine/appdb {:force-reset? false}))
-        (catch Exception e
-          (log/error e "The late initialization of the appdb search index failed")))))
-  (throw (ex-info "Search Index not found."
-                  {:search/index-not-found? true
-                   :search-engine           :search.engine/appdb
-                   :db-type                 (mdb/db-type)
-                   :version                 (search.spec/index-version-hash)
-                   :lang_code               (i18n/site-locale-string)
-                   :forced-init?            config/is-prod?
-                   :index-state-before      index-state
-                   :index-state-after       (tracked)
-                   ;; the same worktree as the tracking state, also for a thread that works in every worktree
-                   :index-metadata          (mdb/with-worktree-scope (index-worktree-id)
-                                              (search.db/index-metadata-for-engine :appdb))}
-                  cause)))
+  (let [forced-init? (when config/is-prod?
+                       (if (mdb/non-default-worktree?)
+                         ;; A worktree's index becomes active only once it is complete, which a late initialization
+                         ;; does not wait for. No build starts while one runs, or soon after one failed.
+                         (some? (search.worktree/request-index-build!))
+                         (do
+                           (log/warn "Triggering a late initialization of the appdb search index.")
+                           (future
+                             (try
+                               ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds
+                               ;; hold only the default worktree's rows, as in [[metabase.search.core/init-index!]].
+                               (mdb/with-default-worktree-scope
+                                 (search.engine/init! :search.engine/appdb {:force-reset? false}))
+                               (catch Exception e
+                                 (log/error e "The late initialization of the appdb search index failed"))))
+                           true)))]
+    (throw (ex-info "Search Index not found."
+                    {:search/index-not-found? true
+                     :search-engine           :search.engine/appdb
+                     :db-type                 (mdb/db-type)
+                     :version                 (search.spec/index-version-hash)
+                     :lang_code               (i18n/site-locale-string)
+                     :forced-init?            (boolean forced-init?)
+                     :index-state-before      index-state
+                     :index-state-after       (tracked)
+                     ;; the same worktree as the tracking state, also for a thread that works in every worktree
+                     :index-metadata          (mdb/with-worktree-scope (index-worktree-id)
+                                                (search.db/index-metadata-for-engine :appdb))}
+                    cause))))
 
 (defn- synced-active-table!
   "The active table after a sync of the tracking state. Throws [[index-not-found!]] with `cause` when there is none."
@@ -390,6 +429,28 @@
                   (log/infof "New pending index %s" pending)
                   pending))))))))
 
+(defn discard-pending!
+  "Drop the pending index of the worktree whose indexes this thread uses, and its metadata, so that the next
+  [[maybe-create-pending!]] creates an empty one. Also drops the metadata of a pending index whose table is missing,
+  which would otherwise keep [[maybe-create-pending!]] from creating one until it expires."
+  []
+  (with-index-worktree-scope
+    (mc/with-slot-lock indexes-component
+      (let [state (if *mocking-tables* (tracked) (sync-tracking-atoms!))]
+        ;; as a crash between inserting a pending index's metadata and creating its table leaves it
+        (when-let [orphan (:pending/not-found state)]
+          (log/warnf "Discarding the metadata of pending index %s, whose table is missing" orphan)
+          (search-index-metadata/delete-non-active-index! :appdb (search.spec/index-version-hash) orphan)
+          (swap-tracked! #(dissoc % :pending/not-found))))
+      (when-let [table-name (:pending (tracked))]
+        (log/infof "Discarding pending index %s" table-name)
+        (when-not *mocking-tables*
+          (search-index-metadata/delete-non-active-index! :appdb (search.spec/index-version-hash) table-name))
+        (swap-tracked! #(assoc % :pending nil))
+        ;; Without its metadata, a sweep outside the caller's transaction drops it, as [[delete-obsolete-tables!]] does.
+        (when-not (ddl-commits-caller-transaction?)
+          (drop-table! table-name))))))
+
 (defn- analyze-table!
   "Refresh the table's statistics so size estimates are accurate as soon as it becomes active.
   Best-effort: a failure here must never block activation."
@@ -536,6 +597,7 @@
   ;; An activation between the two reads leaves the entries out of the table it made active, until they change again
   ;; or the next reindex.
   (let [reindexing? (some? reindex-table)
+        commit?     (and reindexing? (not search.ingestion/*force-sync*))
         do-writes   (fn []
                       (let [entries (map document->entry documents)
                             updated (if reindexing?
@@ -550,10 +612,10 @@
                                         (or active-updated pending-updated)))]
                         (when updated
                           (u/prog1 (->> entries (map :model) frequencies)
-                            (when reindexing?
+                            (when commit?
                               (search.db/commit!))
                             (log/trace "indexed documents for " <>)))))]
-    (if reindexing?
+    (if commit?
       ;; New connection used for performing the updates which commit periodically without impacting any outer transactions.
       (t2/with-connection [_conn (mdb/data-source)]
         (do-writes))
@@ -564,15 +626,24 @@
    Context should be :search/updating or :search/reindexing to help control how to manage the updates"
   [context document-reducible]
   (tracing/with-span :search "search.appdb.index-docs" {:search/context (name context)}
-    (let [reindexing?   (and (= :search/reindexing context) (not search.ingestion/*force-sync*))
+    (let [worktree-build? (and (= :search/reindexing context) (mdb/non-default-worktree?))
+          reindexing?     (and (= :search/reindexing context) (not search.ingestion/*force-sync*))
           ;; Capture the destination table ONCE for the whole reindex: the pending table when a rebuild is
           ;; staging one, otherwise the active table (initial creation populates the freshly-activated table
           ;; directly, with no pending). Resolving this per batch is unsafe -- a concurrent TTL resync of the
           ;; tracked tables can transiently blank :pending, which would otherwise flip the write target to the
           ;; live active table mid-rebuild and silently drop documents from the index we are about to activate.
-          reindex-table (when reindexing? (or (pending-table) (active-table)))]
+          reindex-table   (cond
+                            worktree-build? (or (pending-table)
+                                                (throw (ex-info "Missing pending worktree search index"
+                                                                {:worktree-id (mdb/worktree-id)})))
+                            reindexing?     (or (pending-table) (active-table)))]
       (transduce (comp (partition-all insert-batch-size)
-                       (map (partial batch-update! reindex-table)))
+                       (map (fn [batch]
+                              (or (batch-update! reindex-table batch)
+                                  (when worktree-build?
+                                    (throw (ex-info "Failed to populate worktree search index"
+                                                    {:table reindex-table})))))))
                  (partial merge-with +)
                  document-reducible))))
 
