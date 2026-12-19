@@ -7,7 +7,7 @@ import { useDocsUrl } from "metabase/common/hooks";
 import { Button, Group, Icon, Paper, Stack, Text, Title } from "metabase/ui";
 
 export const DatabaseRoutingStepContent = () => {
-  const { url: docsUrl } = useDocsUrl("databases/database-routing", {
+  const { url: docsUrl } = useDocsUrl("permissions/database-routing", {
     utm: { utm_content: "embedding-hub" },
   });
 
