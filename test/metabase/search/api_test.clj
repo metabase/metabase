@@ -11,6 +11,7 @@
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.open-api :as open-api]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
@@ -33,6 +34,7 @@
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
@@ -2985,28 +2987,38 @@
             (search/reindex! {:async? false :in-place? true})
             (is (=? expected (search-request-data :rasta :q description :search_engine "appdb")))))))))
 
-(deftest search-in-worktree-test
-  (when config/ee-available?
-    (worktree.tu/with-worktree [worktree-id]
-      (mt/with-model-cleanup [:model/Card]
-        (let [search-term "Worktree search endpoint card"
-              opts        (worktree.tu/worktree-request-options worktree-id)
-              mp          (mt/metadata-provider)
-              card        {:name                   search-term
-                           :display                "table"
-                           :visualization_settings {}
-                           :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
-              main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
-              wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
-              found       (fn [& args]
-                            (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
-                                 :data
-                                 (filter (comp #{search-term} :name))
-                                 (into #{} (map :id))))]
-          (testing "search in worktree finds its content and not main app's"
-            (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
-          (testing "search in main app finds its content and not worktree's"
-            (is (= #{main-id} (found :q search-term :models "card")))))))))
+(deftest ^:synchronized search-in-worktree-test
+  (when (and config/ee-available? (search/supports-index?))
+    (worktree.tu/with-committed-worktree [worktree-id]
+      (mt/with-additional-premium-features #{:remote-sync}
+        (mdb/with-worktree-scope worktree-id
+          (remote-sync/ensure-built-ins!)
+          (search/build-worktree-index!))
+        (try
+          (search.tu/with-sync-search-indexing
+            (mt/with-model-cleanup [:model/Card]
+              (let [search-term "Worktree search endpoint card"
+                    opts        (worktree.tu/worktree-request-options worktree-id)
+                    mp          (mt/metadata-provider)
+                    card        {:name                   search-term
+                                 :display                "table"
+                                 :visualization_settings {}
+                                 :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+                    main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
+                    wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
+                    found       (fn [& args]
+                                  (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
+                                       :data
+                                       (filter (comp #{search-term} :name))
+                                       (into #{} (map :id))))]
+                (testing "search in worktree finds its content and not main app's"
+                  (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
+                (testing "search in main app finds its content and not worktree's"
+                  (is (= #{main-id} (found :q search-term :models "card")))))))
+          (finally
+            ;; The fixture's temporary index tables have no metadata, so no sweep finds the worktree's.
+            (mdb/with-worktree-scope worktree-id
+              (some-> (search.index/active-table) search.db/drop-search-index-table-if-exists!))))))))
 
 (deftest ^:synchronized segment-created-by-filter-test
   (testing "Segments are filtered by their creator"
