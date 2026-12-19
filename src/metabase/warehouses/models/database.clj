@@ -744,8 +744,10 @@
 
 (defmethod serdes/load-one! "Database"
   [ingested maybe-local]
-  (assert-not-h2! ingested)
-  (assert-sqlite-not-hosted! ingested)
+  (let [resulting (cond-> ingested
+                    (nil? (:engine ingested)) (assoc :engine (:engine maybe-local)))]
+    (assert-not-h2! resulting)
+    (assert-sqlite-not-hosted! resulting))
   (serdes/default-load-one! (cond-> ingested
                               (:details ingested)            (update :details driver/sanitize-db-details)
                               (:write_data_details ingested) (update :write_data_details driver/sanitize-db-details))
