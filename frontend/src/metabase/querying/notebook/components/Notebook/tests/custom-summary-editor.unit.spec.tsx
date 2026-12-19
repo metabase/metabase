@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { act, screen, waitFor, within } from "__support__/ui";
+import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -83,6 +83,35 @@ describe("Notebook > custom summary editor", () => {
     );
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should keep the step removal that the dialog asks about when a New summary click is still waiting for a double-click", async () => {
+    const { getUpdatedQuery } = setup();
+    await userEvent.click(
+      within(getSummarizeStep()).getAllByLabelText("add icon")[0],
+    );
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await typeFormula(input, "Count()");
+
+    // the removal opens the dialog while the pill click still waits for a double-click
+    jest.useFakeTimers();
+    fireEvent.click(within(getSummarizeStep()).getByText("New summary"), {
+      detail: 1,
+    });
+    fireEvent.click(
+      within(getSummarizeStep()).getByRole("img", { name: "Remove step" }),
+    );
+    act(() => jest.advanceTimersByTime(300));
+    jest.useRealTimers();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(Lib.aggregations(getUpdatedQuery(), 0)).toEqual([]),
+    );
+    expect(queryEditor()).not.toBeInTheDocument();
   });
 
   it("should not name a summary that had no custom name", async () => {
