@@ -206,13 +206,14 @@
                         #(ast/replace! % (ast/create "Count" {"this" (ast/create "Distinct" {"expressions" [(ast/this %)]})}))]]))
        "Select"   (when (ast/arg node "distinct")
                     [["drop-distinct" #(ast/set-arg! % "distinct" nil)]])
-       ;; A key read by a select-list item without a name is left alone: the database names that column, and its
-       ;; `MIN` gets another name.
+       ;; A key read by a select-list item that is neither a column nor aliased is left alone: the database names
+       ;; that column by its own rule (Postgres calls `EXTRACT(year FROM d)` `extract`), so its `MIN` would get
+       ;; another name.
        "Group"    (when (= "Select" (some-> (ast/parent node) type-name))
                     (for [[i key] (map-indexed vector (ast/expressions node))
                           :when (and (not= "Literal" (type-name key))
-                                     (not-any? #(str/blank? (projection-name %))
-                                               (key-projections (ast/parent node) key dialect)))]
+                                     (every? #(#{"Column" "Alias"} (type-name %))
+                                             (key-projections (ast/parent node) key dialect)))]
                       ["drop-group-key" #(drop-group-key! % i dialect)]))
        "Union"    [["union-flip" #(ast/set-arg! % "distinct" (not (ast/arg % "distinct")))]]
        nil))))
@@ -263,8 +264,9 @@
   number of one-edit mutations of the tree; and `:mutants`, at most `max-mutants` of them, each with `:id`,
   `:operator`, `:sql` and `:diff`, a [[unified-diff]] of `:original` against `:sql`. The mutations are taken
   round-robin across operators and rendered one at a time, until `max-mutants` render other than `:original`; a
-  mutation that renders as `:original` is left out. So the work is bounded by `max-mutants`, not by the size of the
-  query, unless many mutations render as `:original`. See [[metabase.sql-parsing.core/mutants]] for the operators and
+  mutation that renders as `:original` is left out. So the work grows with `max-mutants`, not with the number of
+  edits the query allows, unless many mutations render as `:original`; each render still copies and prints the whole
+  tree, so it grows with the size of the query too. See [[metabase.sql-parsing.core/mutants]] for the operators and
   the ids."
   [dialect sql max-mutants]
   (let [statements (ast/nonempty-statements (ast/parse sql dialect))

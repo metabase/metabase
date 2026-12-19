@@ -403,7 +403,14 @@
                            (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) true))))
               (is (= 2 @started)))
             (finally
-              (Thread/interrupted))))))))
+              (Thread/interrupted)))
+          (testing "while the mutants are made"
+            (try
+              (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [& _] (throw (InterruptedException. "interrupted")))]
+                (is (thrown? InterruptedException
+                             (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) true)))))
+              (finally
+                (Thread/interrupted)))))))))
 
 (deftest adhoc-run-instance-subject-test
   (testing "a test whose transform is not in the archive runs against this instance's transform"

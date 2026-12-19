@@ -567,12 +567,13 @@
   `NOT`, a conjunct of a `WHERE` or `HAVING` (each conjunct of a chain of `AND`s once), or the whole `WHERE`, flips
   `IS NULL`, drops a `COALESCE`, adds 1 to a number, flips a join between `LEFT` and inner, drops a conjunct of a
   join's `ON`, swaps an aggregate, drops a `DISTINCT`, drops a `GROUP BY` key (its column then reads `MIN` of
-  itself; not a key that a select-list item without a name reads), swaps `+` and `-` or `*` and `/`, or flips
+  itself; only when each select-list item that reads it is a column or has an alias), swaps `+` and `-` or `*` and `/`, or flips
   `UNION` and `UNION ALL`. Its `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree,
   with `.<k>` when one operator edits one node in more than one way (a dropped conjunct's `k` is its position), so
   the same SQL gives the same ids in the same order. The mutations are taken round-robin across operators and
   rendered one at a time until `max-mutants` of them render other than `:original`, so the work grows with
-  `max-mutants`, not with the query; a mutation that renders as `:original` is left out. `:diff` is a unified diff
+  `max-mutants`, not with the number of edits the query allows (each render still prints the whole query); a mutation
+  that renders as `:original` is left out. `:diff` is a unified diff
   of `:original` against the mutant's `:sql`, both rendered by one pretty printer, so it shows only the edit.
 
   Always made by the Java port of sqlglot, whatever the parser backend. Throws a parse error when `sql` does not

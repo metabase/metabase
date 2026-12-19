@@ -48,10 +48,14 @@
   (testing "dropping a GROUP BY key reads its column as MIN of itself, so the query stays valid"
     (is (= (str "SELECT\n  MIN(k) AS k,\n  j,\n  COUNT(*)\nFROM t\nGROUP BY\n  j")
            (:sql (mutant "SELECT k, j, COUNT(*) FROM t GROUP BY k, j" "drop-group-key@10.0")))))
-  (testing "a key read by a select-list item without a name is not dropped, since its MIN would get another name"
-    (is (= ["drop-group-key"]
-           (into [] (comp (map :operator) (filter #{"drop-group-key"}))
-                 (:mutants (sql-parsing/mutants "postgres" "SELECT a, b + 1 FROM t GROUP BY a, b + 1" 100)))))))
+  (testing "a key read by a select-list item that is neither a column nor aliased is not dropped, since the database
+            names that column and its MIN would get another name"
+    (are [sql ids] (= ids (into [] (comp (filter #(= "drop-group-key" (:operator %))) (map :id))
+                                (:mutants (sql-parsing/mutants "postgres" sql 100))))
+      "SELECT a, b + 1 FROM t GROUP BY a, b + 1"                                ["drop-group-key@10"]
+      ;; The parser names it `YEAR`; Postgres names it `extract`.
+      "SELECT EXTRACT(year FROM d), COUNT(*) FROM t GROUP BY EXTRACT(year FROM d)" []
+      "SELECT b + 1 AS c, COUNT(*) FROM t GROUP BY b + 1"                       ["drop-group-key@12"])))
 
 (deftest ^:parallel conjunct-chain-test
   (testing "a chain of ANDs drops each conjunct once, whatever the nesting of its ANDs"
