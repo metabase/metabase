@@ -1,7 +1,7 @@
 import { t } from "ttag";
 
 import { EmptyState } from "metabase/common/components/EmptyState";
-import { ActionIcon, Icon, Modal, Text, Tooltip } from "metabase/ui";
+import { Modal, Text } from "metabase/ui";
 
 import type { ActionParametersInputFormProps } from "./ActionParametersInputForm";
 import ActionParametersInputForm from "./ActionParametersInputForm";
@@ -12,7 +12,6 @@ interface ModalProps {
   showConfirmMessage?: boolean;
   showEmptyState: boolean;
   confirmMessage?: string;
-  onEdit?: () => void;
   onClose: () => void;
 }
 
@@ -25,7 +24,6 @@ function ActionParametersInputModal({
   showEmptyState,
   title,
   confirmMessage,
-  onEdit,
   onClose,
   ...formProps
 }: ActionParametersInputModalProps) {
@@ -36,20 +34,6 @@ function ActionParametersInputModal({
       title={title}
       size="lg"
       density="relaxed"
-      headerActions={
-        onEdit && (
-          <Tooltip label={t`Edit this action`}>
-            <ActionIcon
-              size="sm"
-              variant="subtle"
-              aria-label={t`Edit this action`}
-              onClick={onEdit}
-            >
-              <Icon name="pencil" />
-            </ActionIcon>
-          </Tooltip>
-        )
-      }
       onClose={onClose}
     >
       {showEmptyState ? (

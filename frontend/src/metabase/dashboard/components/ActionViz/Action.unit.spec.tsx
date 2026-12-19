@@ -2,12 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { type ComponentProps, useState } from "react";
 
-import {
-  setupActionEndpoints,
-  setupCardsEndpoints,
-  setupDatabasesEndpoints,
-  setupPrefetchDashcardValuesEndpoint,
-} from "__support__/server-mocks";
+import { setupPrefetchDashcardValuesEndpoint } from "__support__/server-mocks";
 import {
   createMockDashboardState,
   createMockStoreDashboard,
@@ -15,9 +10,7 @@ import {
 import { createMockEntitiesState } from "__support__/store";
 import {
   act,
-  fireEvent,
   getIcon,
-  queryIcon,
   renderWithProviders,
   screen,
   waitFor,
@@ -26,7 +19,6 @@ import {
 import { SET_PARAMETER_VALUE } from "metabase/dashboard/actions";
 import { getActionIsEnabledInDatabase } from "metabase/dashboard/utils";
 import { useSelector } from "metabase/redux";
-import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -146,16 +138,9 @@ async function setup({
 }: SetupOpts & {
   database?: Database;
 } = {}) {
-  const card = checkNotNull(dashcard.card);
-
   if (getActionIsEnabledInDatabase(dashcard)) {
     setupPrefetchDashcardValuesEndpoint(DASHBOARD_ID, DASHCARD_ID, {});
     fetchMock.post(ACTION_EXEC_MOCK_PATH, { "rows-updated": 1 });
-
-    // for ActionCreator modal (action edit modal)
-    setupDatabasesEndpoints([database]);
-    setupCardsEndpoints([card]);
-    setupActionEndpoints(ACTION);
   }
 
   renderWithProviders(
@@ -349,91 +334,6 @@ describe("Actions > ActionViz > Action", () => {
         },
       });
     });
-
-    it("should NOT allow to edit underlying action if a user can't write it", async () => {
-      await setup({
-        dashcard: createMockActionDashboardCard({
-          action: { ...ACTION, can_write: false },
-        }),
-      });
-
-      await userEvent.click(screen.getByText("Click me"));
-
-      expect(queryIcon("pencil")).not.toBeInTheDocument();
-    });
-
-    it("should allow to edit underlying action if a user has edit permissions", async () => {
-      await setup();
-
-      await userEvent.click(screen.getByText("Click me"));
-
-      const editActionEl = await screen.findByRole("button", {
-        name: "Edit this action",
-      });
-      expect(editActionEl).toBeInTheDocument();
-
-      await userEvent.click(editActionEl);
-
-      const editorModal = await screen.findByTestId("action-editor-modal");
-
-      await within(editorModal).findByText("My Awesome Action");
-
-      const cancelEditButton = within(editorModal).getByText("Cancel");
-      expect(cancelEditButton).toBeInTheDocument();
-
-      expect(within(editorModal).getByText("Update")).toBeInTheDocument();
-
-      await userEvent.click(cancelEditButton);
-
-      expect(
-        screen.getByTestId("action-parameters-input-modal"),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId("action-form")).toBeInTheDocument();
-      expect(screen.getByLabelText("Parameter 1")).toBeInTheDocument();
-    });
-
-    it("should open action form after action editing", async () => {
-      const updatedTitle = "Test action title";
-      await setup();
-
-      fetchMock.modifyRoute(`action-${ACTION.id}-put`, {
-        response: {
-          ...ACTION,
-          name: updatedTitle,
-        },
-      });
-
-      await userEvent.click(screen.getByText("Click me"));
-
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Edit this action" }),
-      );
-
-      // wait for action edit form to be loaded
-      const editorModal = await screen.findByTestId("action-editor-modal");
-
-      // edit action title
-      const actionTitleField =
-        await within(editorModal).findByTestId("editable-text");
-      await userEvent.type(actionTitleField, updatedTitle);
-      await userEvent.tab(); // blur field
-
-      await userEvent.click(within(editorModal).getByText("Update"));
-
-      expect(
-        fetchMock.callHistory.called(`path:/api/action/${ACTION.id}`),
-      ).toBe(true);
-
-      await waitFor(() => {
-        expect(screen.queryByTestId("action-creator")).not.toBeInTheDocument();
-      });
-
-      expect(
-        screen.getByTestId("action-parameters-input-modal"),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId("action-form")).toBeInTheDocument();
-      expect(screen.getByLabelText("Parameter 1")).toBeInTheDocument();
-    });
   });
 
   describe("Form actions", () => {
@@ -564,24 +464,6 @@ describe("Actions > ActionViz > Action", () => {
   });
 });
 
-const EDITABLE_ACTION = createMockQueryAction({
-  ...ACTION,
-  visualization_settings: {
-    fields: {
-      parameter_1: createMockFieldSettings({
-        id: "parameter_1",
-        fieldType: "string",
-        inputType: "string",
-      }),
-      parameter_2: createMockFieldSettings({
-        id: "parameter_2",
-        fieldType: "number",
-        inputType: "number",
-      }),
-    },
-  },
-});
-
 const QUESTION_DASHCARD_ID = 789;
 const QUESTION_CARD = createMockCard({ id: 999, name: "Scores" });
 
@@ -596,9 +478,7 @@ type StoreSetupOpts = {
 };
 
 /**
- * Renders the action from the dashboard state, like the dashboard does, so
- * edits made to the action in the execute modal reach the button through the
- * store.
+ * Renders the action from the dashboard state, like the dashboard does.
  */
 function StoreAction(
   props: Omit<ComponentProps<typeof Action>, "dashcard" | "dashboard">,
@@ -647,16 +527,6 @@ function setupWithStore({
     {},
     { name: "question-dashcard-query" },
   );
-  setupDatabasesEndpoints([DATABASE]);
-  setupCardsEndpoints([CARD]);
-  setupActionEndpoints(action);
-  // Echo the edited action back, like the API does
-  fetchMock.modifyRoute(`action-${action.id}-put`, {
-    response: (call: { options: RequestInit }) => {
-      const edits: unknown = JSON.parse(String(call.options.body));
-      return typeof edits === "object" ? { ...action, ...edits } : action;
-    },
-  });
 
   return renderWithProviders(
     <StoreAction
@@ -686,32 +556,6 @@ function setupWithStore({
   );
 }
 
-async function openActionEditor() {
-  const modal = await screen.findByTestId("action-parameters-input-modal");
-  await userEvent.click(
-    within(modal).getByRole("button", { name: "Edit this action" }),
-  );
-  return screen.findByTestId("action-editor-modal");
-}
-
-async function submitActionEditor(editorModal: HTMLElement) {
-  await userEvent.click(
-    within(editorModal).getByRole("button", { name: "Update" }),
-  );
-  await waitFor(() => {
-    expect(screen.queryByTestId("action-creator")).not.toBeInTheDocument();
-  });
-}
-
-async function findFormFieldEditor(editorModal: HTMLElement, label: string) {
-  await within(editorModal).findByLabelText(label);
-  return checkNotNull(
-    within(editorModal)
-      .getAllByTestId("form-field-container")
-      .find((container) => within(container).queryByLabelText(label)),
-  );
-}
-
 function getRequestParameters(requestBody: RequestInit["body"]): unknown {
   const body: unknown = JSON.parse(String(requestBody));
   return typeof body === "object" && body !== null && "parameters" in body
@@ -725,139 +569,6 @@ function getLastExecuteParameters() {
 }
 
 describe("Actions > ActionViz > Action (dashboard state)", () => {
-  it("shows the new action title and field placeholder in the execute modal after editing the action", async () => {
-    setupWithStore({ action: EDITABLE_ACTION });
-
-    await userEvent.click(await screen.findByText("Click me"));
-    const editorModal = await openActionEditor();
-
-    const titleField =
-      await within(editorModal).findByDisplayValue("My Awesome Action");
-    await userEvent.clear(titleField);
-    await userEvent.type(titleField, "New action name");
-    await userEvent.tab();
-
-    await userEvent.click(
-      within(
-        await findFormFieldEditor(editorModal, "Parameter 1"),
-      ).getByLabelText("Field settings"),
-    );
-    await userEvent.type(
-      await screen.findByLabelText("Placeholder text"),
-      "Test placeholder",
-    );
-
-    await submitActionEditor(editorModal);
-
-    const modal = screen.getByTestId("action-parameters-input-modal");
-    expect(
-      within(modal).getByRole("heading", { name: "New action name" }),
-    ).toBeInTheDocument();
-    expect(
-      within(modal).getByPlaceholderText("Test placeholder"),
-    ).toBeInTheDocument();
-  });
-
-  it("runs the action with the query parameters and field types edited in the execute modal", async () => {
-    const { store } = setupWithStore({ action: EDITABLE_ACTION });
-
-    await userEvent.click(await screen.findByText("Click me"));
-    let editorModal = await openActionEditor();
-
-    const titleField =
-      await within(editorModal).findByDisplayValue("My Awesome Action");
-    await userEvent.clear(titleField);
-    await userEvent.type(titleField, "New action name");
-    await userEvent.tab();
-    await submitActionEditor(editorModal);
-
-    editorModal = await openActionEditor();
-    fireEvent.change(
-      within(
-        await within(editorModal).findByTestId("mock-native-query-editor"),
-      ).getByRole("textbox"),
-      {
-        target: {
-          value:
-            "UPDATE many_data_types SET timestamp = {{ Timestamp }} WHERE id = {{ ID }}",
-        },
-      },
-    );
-
-    await userEvent.click(
-      within(await findFormFieldEditor(editorModal, "ID")).getByRole("radio", {
-        name: "Number",
-      }),
-    );
-    await userEvent.click(
-      within(await findFormFieldEditor(editorModal, "Timestamp")).getByRole(
-        "radio",
-        {
-          name: "Date",
-        },
-      ),
-    );
-    await submitActionEditor(editorModal);
-
-    const putBody: unknown = JSON.parse(
-      String(
-        fetchMock.callHistory.lastCall(`action-${ACTION.id}-put`)?.options.body,
-      ),
-    );
-    expect(putBody).toMatchObject({
-      dataset_query: {
-        stages: [
-          {
-            native:
-              "UPDATE many_data_types SET timestamp = {{ Timestamp }} WHERE id = {{ ID }}",
-            "template-tags": expect.arrayContaining([
-              expect.objectContaining({ name: "ID", type: "number" }),
-              expect.objectContaining({ name: "Timestamp", type: "date" }),
-            ]),
-          },
-        ],
-      },
-    });
-
-    const storedDashcard = store.getState().dashboard.dashcards[DASHCARD_ID];
-    const editedAction = checkNotNull(
-      "action" in storedDashcard ? storedDashcard.action : undefined,
-    );
-    const parameterId = (name: string) =>
-      checkNotNull(
-        editedAction.parameters?.find((parameter) => parameter.name === name),
-      ).id;
-
-    const modal = screen.getByTestId("action-parameters-input-modal");
-    expect(await within(modal).findByLabelText("Timestamp")).toHaveAttribute(
-      "type",
-      "date",
-    );
-    expect(within(modal).getByLabelText("ID")).toHaveAttribute(
-      "inputmode",
-      "decimal",
-    );
-    expect(
-      within(modal).queryByLabelText("Parameter 1"),
-    ).not.toBeInTheDocument();
-
-    fireEvent.change(within(modal).getByLabelText("Timestamp"), {
-      target: { value: "2020-02-02" },
-    });
-    await userEvent.type(within(modal).getByLabelText("ID"), "1");
-    await userEvent.click(
-      within(modal).getByRole("button", { name: "New action name" }),
-    );
-
-    expect(
-      await screen.findByText("New action name ran successfully"),
-    ).toBeInTheDocument();
-    expect(getLastExecuteParameters()).toEqual({
-      [parameterId("ID")]: 1,
-      [parameterId("Timestamp")]: "2020-02-02",
-    });
-  });
-
   it("closes the modal, shows a toast and reloads the dashboard cards after running a query action mapped to a dashboard filter (metabase#32974)", async () => {
     const idParameter = createMockActionParameter({
       id: "id-parameter",
