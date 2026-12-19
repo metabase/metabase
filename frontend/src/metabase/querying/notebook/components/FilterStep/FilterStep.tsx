@@ -130,6 +130,7 @@ export function FilterStep({
               readOnly={false}
               isActive
               hasRemoveButton
+              onOpen={stepEditor.closeDraft}
               onRemove={stepEditor.closeDraft}
             />
           )

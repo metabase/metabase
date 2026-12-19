@@ -93,7 +93,7 @@ describe("Notebook > custom filter editor", () => {
     expect(queryEditor()).not.toBeInTheDocument();
   });
 
-  it("should preview on Run, and apply only the edited filter once on Done", async () => {
+  it("should preview on Run, and apply only the edited filter once on Done, which closes the preview", async () => {
     const { query, onUpdateQuestion, getUpdatedQuery } = setup();
 
     const input = await openClause(
@@ -109,6 +109,7 @@ describe("Notebook > custom filter editor", () => {
     await userEvent.click(doneButton);
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
     expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
     const originalNames = getClauseNames(query);
     expect(getClauseNames(getUpdatedQuery())).toEqual({
@@ -331,6 +332,30 @@ describe("Notebook > new custom filter", () => {
       ...originalNames,
       filters: [...originalNames.filters, "Discount is greater than 0"],
     });
+  });
+
+  it("should close an empty new filter from its pill at once, and ask first when it has a formula", async () => {
+    const { onUpdateQuestion } = setup();
+    const openDraft = async () => {
+      await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+      await userEvent.click(await screen.findByText("Custom Expression"));
+      return screen.findByTestId("custom-expression-query-editor");
+    };
+    const clickDraftPill = () =>
+      userEvent.click(within(getFilterStep()).getByText("New filter"));
+
+    await openDraft();
+    await clickDraftPill();
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+
+    await typeFormula(await openDraft(), "[Discount] > 0");
+    await clickDraftPill();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 });
 

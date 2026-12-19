@@ -87,7 +87,8 @@ type UseFormulaDraftOptions = {
 
 /**
  * The formula that the user edits, and its Done step. With the default Run step, Run
- * checks the formula and shows it in the step preview. Only Done applies it, once.
+ * checks the formula and shows it in the step preview. Only Done applies it, once. A
+ * Done that closes the editor also closes the step preview.
  */
 export function useFormulaDraft({
   query,
@@ -286,10 +287,7 @@ export function useFormulaDraft({
       return;
     }
     if (isUnchangedClause) {
-      // a Run of an edit that the user has undone must not stay in the preview
-      if (getCurrentRun(source, lastRun) !== null) {
-        draftPreview?.commit();
-      }
+      draftPreview?.close();
       onClose();
       return;
     }
@@ -320,7 +318,7 @@ export function useFormulaDraft({
     setIsApplying(true);
     try {
       await onApply(draft, draftQuery);
-      draftPreview?.commit();
+      draftPreview?.close();
       onClose();
     } catch {
       // the draft stays open, so the user can try again

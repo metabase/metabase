@@ -334,6 +334,38 @@ describe("Notebook > custom column editor > unsent Ask AI prompt", () => {
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
+  it("asks before the pill of a new column drops its prompt or a pending answer, and ignores the answer after Discard", async () => {
+    const { answer, updateQuestion } = await setup();
+    const clickDraftPill = () =>
+      userEvent.click(
+        within(screen.getByTestId("step-expression-0-0")).getByText("Untitled"),
+      );
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: "Prompt for AI" }),
+      "add tax as well",
+    );
+
+    await clickDraftPill();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(getPromptInput()).toHaveValue("add tax as well");
+
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await clickDraftPill();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument(),
+    );
+    await answer({ status: "generated", expression: "[Price] * 1.1" });
+
+    expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument();
+    expect(getPreviewRequests()).toHaveLength(0);
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
   it("closes on Escape without asking when only an answered prompt is left, and keeps Run available", async () => {
     const { answer } = await setup();
     await sendPrompt("price after a 10% discount");

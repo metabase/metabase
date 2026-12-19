@@ -36,16 +36,19 @@ describe("Notebook > custom summary editor", () => {
     expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 
-  it("should apply only the edited summary once, and keep its custom name and the groupings", async () => {
+  it("should apply only the edited summary once, close its preview, and keep its custom name and the groupings", async () => {
     const { query, onUpdateQuestion, getUpdatedQuery } = setup();
 
     const input = await openClause(getSummarizeStep(), "Average order");
     expect(input).toHaveValue("Sum([Total]) / Count()");
 
     await typeFormula(input, "Sum([Subtotal]) / Count()");
-    await userEvent.click(await run());
+    const doneButton = await run();
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+    await userEvent.click(doneButton);
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
     expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
     const updatedQuery = getUpdatedQuery();
     expect(getClauseNames(updatedQuery)).toEqual(getClauseNames(query));
@@ -54,6 +57,32 @@ describe("Notebook > custom summary editor", () => {
 
     const reopenedInput = await openClause(getSummarizeStep(), "Average order");
     expect(reopenedInput).toHaveValue("Sum([Subtotal]) / Count()");
+  });
+
+  it("should ask before the New summary pill closes a draft with a formula, and keep the draft on Keep editing", async () => {
+    const { onUpdateQuestion } = setup();
+    const clickDraftPill = () =>
+      userEvent.click(within(getSummarizeStep()).getByText("New summary"));
+
+    await userEvent.click(
+      within(getSummarizeStep()).getAllByLabelText("add icon")[0],
+    );
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await typeFormula(input, "Count()");
+
+    await clickDraftPill();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("Count()");
+
+    await clickDraftPill();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 
   it("should not name a summary that had no custom name", async () => {

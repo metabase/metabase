@@ -288,7 +288,7 @@ describe("Notebook > custom column editor", () => {
     expect(getExpressionNames()).toEqual(["Subtotal + 2"]);
   });
 
-  it("should keep the preview of the applied column open after Done", async () => {
+  it("should close the preview of the applied column together with the editor on Done", async () => {
     setup();
 
     const input = await openNewColumn();
@@ -296,8 +296,64 @@ describe("Notebook > custom column editor", () => {
     await userEvent.click(await run());
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
-    expect(screen.getByTestId("preview-root")).toBeInTheDocument();
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
     expect(getDatasetRequestBodies()).toHaveLength(1);
+  });
+
+  it("should close the preview of an unchanged column on Done, also one opened before the editor, and keep the preview of another step", async () => {
+    const { onUpdateQuestion } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+    });
+    const getPreview = (step: HTMLElement) =>
+      within(step).queryByTestId("preview-root");
+    for (const step of [
+      screen.getByTestId("step-data-0-0"),
+      getExpressionStep(),
+    ]) {
+      await userEvent.click(within(step).getByTestId("step-preview-button"));
+      expect(
+        await within(step).findByTestId("preview-root"),
+      ).toBeInTheDocument();
+    }
+
+    await openColumn("Tax plus one");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(getPreview(getExpressionStep())).not.toBeInTheDocument();
+    expect(getPreview(screen.getByTestId("step-data-0-0"))).toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should close an empty untitled draft from its pill at once, and ask first when it has a formula", async () => {
+    const { onUpdateQuestion } = setup();
+    const getDraftPill = () =>
+      within(getExpressionStep()).getByRole("group", { name: "Untitled" });
+
+    await openNewColumn();
+    await userEvent.click(getDraftPill());
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+
+    const input = await openNewColumnInStep();
+    await typeFormula(input, "[Subtotal] + 1");
+    getDraftPill().focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(queryEditor()).toBeInTheDocument();
+
+    await userEvent.click(getDraftPill());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("[Subtotal] + 1");
+
+    await userEvent.click(getDraftPill());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 
   it("should show Done for an unchanged column and Run after an edit, and close it on Escape without asking", async () => {
