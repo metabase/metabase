@@ -942,6 +942,20 @@
         (testing "handles empty input"
           (is (= [] (#'semantic.index/filter-read-permitted []))))))))
 
+(deftest collection-id-filter-tables-test
+  (testing "A collection-scoped search keeps tables only with the :library feature, as the appdb engine does"
+    (mt/with-temp [:model/Collection {coll-id :id}  {}
+                   :model/Collection {child-id :id} {:location (str "/" coll-id "/")}]
+      (let [docs [{:id 1 :model "card"  :collection_id coll-id}
+                  {:id 2 :model "table" :collection_id coll-id}
+                  {:id 3 :model "table" :collection_id child-id}]
+            kept (fn []
+                   (map :id (#'semantic.index/apply-collection-id-filter {:filters {:collection-id coll-id}} docs)))]
+        (mt/with-premium-features #{:semantic-search :library}
+          (is (= [1 2 3] (kept))))
+        (mt/with-premium-features #{:semantic-search}
+          (is (= [1] (kept))))))))
+
 (deftest ^:synchronized analytics-cards-filter-test
   (testing "Cards in the audit app's collections are dropped in SQL, so they cannot take the slots under the results limit"
     (mt/with-premium-features #{:semantic-search :audit-app}
