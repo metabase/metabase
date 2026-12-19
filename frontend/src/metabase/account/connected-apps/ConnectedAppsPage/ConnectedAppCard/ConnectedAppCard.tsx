@@ -88,7 +88,7 @@ function AppAccess({ scopes }: { scopes: OAuthGrantScope[] }) {
   }
 
   return (
-    <List>
+    <List spacing="xs">
       {scopes.map(({ scope, description }) => (
         <List.Item key={scope}>{description}</List.Item>
       ))}

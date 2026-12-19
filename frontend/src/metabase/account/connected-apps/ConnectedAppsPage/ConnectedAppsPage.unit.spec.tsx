@@ -72,7 +72,7 @@ describe("ConnectedAppsPage", () => {
     setup();
 
     const cli = await getCard("Heron CLI");
-    expect(within(cli).getByText("Redirects to")).toBeInTheDocument();
+    expect(within(cli).getByText("Granted to")).toBeInTheDocument();
     expect(within(cli).getByText("An app on your device")).toBeInTheDocument();
     expect(within(cli).getByText("Access")).toBeInTheDocument();
     expect(

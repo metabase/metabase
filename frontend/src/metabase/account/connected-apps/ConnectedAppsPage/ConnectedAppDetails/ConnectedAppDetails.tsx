@@ -37,12 +37,12 @@ export function ConnectedAppDetails({
   );
 }
 
-/** The redirect row, or no row when none of the app's redirect URIs says where it goes. */
+/** The row naming where the app's access goes, or no row when none of its redirect URIs says where. */
 export function getRedirectDetails(
   redirectsTo: OAuthGrant["redirects_to"],
 ): ConnectedAppDetail[] {
   const targets = getRedirectTargets(redirectsTo);
-  return targets == null ? [] : [{ label: t`Redirects to`, value: targets }];
+  return targets == null ? [] : [{ label: t`Granted to`, value: targets }];
 }
 
 /** The day an app connected, in the viewer's timezone, as they remember approving it, not the report timezone's. */

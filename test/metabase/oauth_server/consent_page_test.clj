@@ -152,7 +152,7 @@
 (deftest consent-page-redirect-destination-test
   (testing "the destination host the code will be sent to is shown"
     (let [html (render-with-redirect-uri! "https://claude.ai/api/mcp/callback")]
-      (is (re-find #"Redirects to" html))
+      (is (re-find #"Authorizing grants access to" html))
       (is (re-find #"<strong>claude\.ai</strong>" html))))
   (testing "only the parsed host is shown as the destination — userinfo can't spoof the bold host"
     (let [html (render-with-redirect-uri! "https://evil.example@good.example/cb")]
@@ -162,7 +162,7 @@
     (doseq [redirect-uri ["http://127.0.0.1:8765/callback"
                           "http://localhost/callback"
                           "com.example.app:/oauth2redirect"]]
-      (is (re-find #"<p class=\"destination\">Redirects to an app on your device</p>"
+      (is (re-find #"<p class=\"destination\">Authorizing grants access to an app on your device</p>"
                    (render-with-redirect-uri! redirect-uri))
           redirect-uri)))
   (testing "a scheme through which a browser opens a website is shown by its scheme and host, not as an app"
@@ -174,10 +174,10 @@
                                   ["ftp://evil.example/cb"                         "ftp://evil.example"]
                                   ["cursor://anysphere.cursor-mcp/oauth/callback" "cursor://anysphere.cursor-mcp"]]]
       (is (str/includes? (render-with-redirect-uri! redirect-uri)
-                         (str "<p class=\"destination\">Redirects to <strong>" shown "</strong></p>"))
+                         (str "<p class=\"destination\">Authorizing grants access to <strong>" shown "</strong></p>"))
           redirect-uri)))
   (testing "no destination row when redirect_uri is absent"
-    (is (not (re-find #"Redirects to" (render-with-redirect-uri! nil))))))
+    (is (not (re-find #"Authorizing grants access to" (render-with-redirect-uri! nil))))))
 
 (deftest consent-page-full-access-warning-test
   (testing "a full-access scope shows an explicit warning that it grants complete account access"

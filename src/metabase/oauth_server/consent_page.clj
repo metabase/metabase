@@ -188,9 +188,9 @@
   (let [hosts (when (seq web-hosts)
                 [:strong (str/join ", " web-hosts)])]
     (cond
-      (and local-app? hosts) [:p.destination "Redirects to an app on your device and to " hosts]
-      local-app?             [:p.destination "Redirects to an app on your device"]
-      hosts                  [:p.destination "Redirects to " hosts])))
+      (and local-app? hosts) [:p.destination "Authorizing grants access to an app on your device and to " hosts]
+      local-app?             [:p.destination "Authorizing grants access to an app on your device"]
+      hosts                  [:p.destination "Authorizing grants access to " hosts])))
 
 (defn render-consent-page
   "Render a server-side HTML consent page for the OAuth authorization flow.
