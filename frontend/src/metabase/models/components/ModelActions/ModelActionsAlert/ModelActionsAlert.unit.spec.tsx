@@ -37,7 +37,7 @@ describe("ModelActionsAlert", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /An admin can move your model actions to data actions in/,
+        /An admin can convert your model actions to data actions in/,
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Data Studio" })).toHaveAttribute(
@@ -65,7 +65,7 @@ describe("ModelActionsAlert", () => {
 
     expect(
       screen.getByText(
-        "An admin can move your model actions to data actions in Data Studio.",
+        "An admin can convert your model actions to data actions in Data Studio.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
@@ -76,7 +76,7 @@ describe("ModelActionsAlert", () => {
 
     expect(
       screen.getByText(
-        "An admin can move your model actions to data actions in Data Studio.",
+        "An admin can convert your model actions to data actions in Data Studio.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();

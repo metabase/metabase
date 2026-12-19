@@ -52,7 +52,7 @@ export function MoveToDataActionsModal({
   return (
     <Modal
       density="relaxed"
-      title={t`Move this action to data actions?`}
+      title={t`Convert this action to a data action?`}
       opened={opened}
       onClose={onClose}
     >

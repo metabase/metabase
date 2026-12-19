@@ -20,11 +20,11 @@ export function PageHeader() {
       <Title
         order={2}
         mb="sm"
-      >{t`Move your model actions to data actions`}</Title>
+      >{t`Convert your model actions to data actions`}</Title>
       <Text maw="38rem" mb="xxl">
         {t`Data actions write to your database without a model, and live in folders of their own. We'll be gradually phasing out model actions in favor of data actions because they are easier to find, organize and reuse.`}
       </Text>
-      <Title order={4}>{t`Pick an action to move`}</Title>
+      <Title order={4}>{t`Pick an action to convert`}</Title>
     </Box>
   );
 }

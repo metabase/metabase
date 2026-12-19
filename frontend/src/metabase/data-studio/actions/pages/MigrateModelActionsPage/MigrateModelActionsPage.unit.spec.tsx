@@ -122,7 +122,7 @@ async function findMoveButton(name: string) {
 async function moveAction(name: string) {
   await userEvent.click(await findMoveButton(name));
   const modal = await screen.findByRole("dialog", {
-    name: "Move this action to data actions?",
+    name: "Convert this action to a data action?",
   });
   await userEvent.click(
     within(modal).getByRole("button", { name: /Convert to a data action/ }),
@@ -180,7 +180,7 @@ describe("MigrateModelActionsPage", () => {
     fireEvent.mouseEnter(button);
     expect(
       await screen.findByRole("tooltip", {
-        name: "This action's model isn't based on a table, so the action can't be moved to data actions.",
+        name: "This action's model isn't based on a table, so the action can't be converted to a data action.",
       }),
     ).toBeInTheDocument();
   });

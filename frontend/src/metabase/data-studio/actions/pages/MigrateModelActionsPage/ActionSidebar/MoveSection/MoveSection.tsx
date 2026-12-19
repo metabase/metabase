@@ -20,7 +20,7 @@ export function MoveSection({ action, card, onMove }: MoveSectionProps) {
     <>
       <Box>
         <Tooltip
-          label={t`This action's model isn't based on a table, so the action can't be moved to data actions.`}
+          label={t`This action's model isn't based on a table, so the action can't be converted to a data action.`}
           disabled={isMovable}
         >
           <Button
