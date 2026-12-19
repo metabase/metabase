@@ -422,6 +422,12 @@
   [collection]
   ((requiring-resolve 'metabase.collections.models.collection/shared-tenant-collection?) collection))
 
+(defn- data-actions-collection?
+  "Whether `collection`, a Collection or the root of a namespace, is in the data actions namespace."
+  [collection]
+  (= @(requiring-resolve 'metabase.collections.models.collection/data-actions-ns)
+     (some-> (:namespace collection) keyword)))
+
 (defn- ^:private collection-or-id->collection
   [collection-or-id]
   (if (map? collection-or-id)
@@ -462,9 +468,11 @@
 
       :read
       (when-not (or (shared-tenant-collection? collection)
-                    ;; Tenant groups access data apps through read grants on its resource collection.
+                    ;; Tenant groups access data apps through read grants on its resource collection,
                     (and (pos-int? (:id collection))
-                         (data-perms/collection-owned-by-data-app? (:id collection))))
+                         (data-perms/collection-owned-by-data-app? (:id collection)))
+                    ;; and run the actions an app lists through read grants on their data actions collections.
+                    (data-actions-collection? collection))
         (throw (ex-info (tru "Tenant groups cannot receive access to non-tenant collections.") {}))))))
 
 (mu/defn revoke-collection-permissions!

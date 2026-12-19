@@ -158,6 +158,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
+- `PUT /api/collection/graph` with the `data-actions` namespace accepts `read` for tenant groups, on a data actions
+  collection or on the namespace's root, so that a data app runs the actions there that it lists for tenant users.
+  Tenant groups still can't get `write` there, or access to any other collection outside the tenant namespaces.
+
 - `GET /api/ee/dependencies/graph/breaking` without `types` now returns every type of entity that an error can name as
   its cause, such as segments, measures and transforms, not only cards and tables. To keep the old result, pass
   `types` with `card` and `table`. `GET /api/ee/dependencies/counts` without `breaking-types` counts the same way.
