@@ -8,4 +8,5 @@
 
 (p/import-vars
  [metabase.indexed-entities.models.record-index
+  check-search-indexable-field
   value-for-pk])

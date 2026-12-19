@@ -64,7 +64,8 @@
   (let [model-type (keyword (:model instance))]
     (case model-type
       :table          (can-query? search-ctx (assoc instance :db_id (:database_id instance)))
-      :indexed-entity (indexed-entity-queryable? instance)
+      (:indexed-entity
+       :indexed-record) (indexed-entity-queryable? instance)
       (if (= :write (search.permissions/permission-level search-ctx))
         (can-write? search-ctx instance)
         (case model-type
@@ -376,11 +377,16 @@
                       [[model (:id row)] (merge (select-keys (meta row) checks) (select-keys row checks))]))))
         (group-by t2/model results)))
 
+(def ^:private indexed-models
+  "The search models of the indexed rows of models and tables, which a user sees only with native query access and
+  unrestricted data access to every Table of their Database."
+  #{"indexed-entity" "indexed-record"})
+
 (defn- indexed-entity-queryable-db-ids
   "The ids of the Databases of the indexed-entity `results` that the user of `search-ctx` can query natively, with
   unrestricted data access to every Table. Empty, not nil, when no result has a Database."
   [search-ctx results]
-  (let [db-ids (into [] (comp (filter #(= "indexed-entity" (:model %))) (keep :database_id) (distinct)) results)]
+  (let [db-ids (into [] (comp (filter #(indexed-models (:model %))) (keep :database_id) (distinct)) results)]
     (if (seq db-ids)
       (let [user   (perms/user-info (:current-user-id search-ctx))
             create (perms/every-table-in-database-permissions-for-user user :perms/create-queries db-ids)
@@ -406,7 +412,7 @@
           :let   [answer (get answers [(t2/model result) (:id result)])]]
       (-> (merge result (dissoc answer :can_read))
           (vary-meta merge (select-keys answer [:can_read]))
-          (cond-> (and queryable-db-ids (= "indexed-entity" (:model result)))
+          (cond-> (and queryable-db-ids (indexed-models (:model result)))
             (vary-meta assoc ::queryable-database? (contains? queryable-db-ids (:database_id result))))))))
 
 (defn check-result-permissions

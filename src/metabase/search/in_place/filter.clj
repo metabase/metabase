@@ -379,7 +379,8 @@
 ;; ------------------------------------------------------------------------------------------------;;
 
 (defn search-context->applicable-models
-  "Restrict in-place models to those supporting the requested registry filters."
+  "Restrict in-place models to those supporting the requested registry filters. The in-place engine does not search
+  the indexed records of tables."
   [search-context]
   (let [supported (supported-filter-models)
         values    (dissoc (search.filter/filter-values search-context) :archived :database-id)
@@ -387,7 +388,8 @@
                         (:models search-context))
         models    (if (and (:is-superuser? search-context) (seq (:enabled-transform-source-types search-context)))
                     models
-                    (disj models "transform"))]
+                    (disj models "transform"))
+        models    (disj models "indexed-record")]
     (reduce (fn [models k] (set/intersection models (get supported k #{}))) models (keys values))))
 
 (mu/defn build-filters :- :map

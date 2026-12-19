@@ -50,6 +50,13 @@
    model-index-properties
    {:required [:model-id :pk-ref :value-ref :creator-id]}))
 
+(mr/def ::field-index.create
+  "What a caller gives to create the RecordIndex of a Field: the Field, and its creator when a user turned it on."
+  (mu/map-of
+   model-index-properties
+   {:required [:field_id]
+    :optional [:creator_id]}))
+
 (def ^:private model-index-value-properties
   "The schema of each property of a RecordIndexValue."
   {:model_index_id ms/PositiveInt

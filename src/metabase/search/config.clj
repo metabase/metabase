@@ -87,7 +87,7 @@
 (def models-search-order
   "The order of this list influences the order of the results: items earlier in the
   list will be ranked higher."
-  (cond-> ["dashboard" "metric" "segment" "measure" "indexed-entity" "card" "dataset" "collection" "table" "action"
+  (cond-> ["dashboard" "metric" "segment" "measure" "indexed-entity" "indexed-record" "card" "dataset" "collection" "table" "action"
            "document" "exploration" "transform"]
     config/ee-available? (conj "data-app")
     true                 (conj "database")))
@@ -135,6 +135,7 @@
     :model/dataset        0.8
     :model/table          0.8
     :model/indexed-entity 0.5
+    :model/indexed-record 0.5
     :model/database       0.5
     :model/question       0}
    :entity-picker
@@ -209,7 +210,8 @@
     :model/database       0
     :model/action         0
     :model/exploration    0
-    :model/indexed-entity 0}})
+    :model/indexed-entity 0
+    :model/indexed-record 0}})
 
 (def known-rankers
   "Scorer keys the weights API accepts as overrides: the union across [[static-default-weights]] and every

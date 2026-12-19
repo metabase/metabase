@@ -157,11 +157,13 @@
   (is (= #{}
          (search.spec/search-models-to-update (t2/instance :model/Database {}))))
   (is (= #{["table" [:= 123 :this.db_id]]
-           ["database" [:= 123 :this.id]]}
+           ["database" [:= 123 :this.id]]
+           ["indexed-record" [:= 123 :table.db_id]]}
          (search.spec/search-models-to-update (t2/instance :model/Database {:id 123 :name "databass"}))))
   (is (= #{["measure" [:= 321 :this.table_id]]
            ["segment" [:= 321 :this.table_id]]
-           ["table" [:= 321 :this.id]]}
+           ["table" [:= 321 :this.id]]
+           ["indexed-record" [:= 321 :field.table_id]]}
          (search.spec/search-models-to-update (t2/instance :model/Table {:id 321 :name "turn-tables"})))))
 
 (deftest ^:parallel search-index-model-test

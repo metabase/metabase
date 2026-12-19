@@ -12,7 +12,11 @@
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.normalize :as mbql.normalize]
    ;; model-index pk/value refs are stored as legacy field refs; validated against the legacy schema
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.query-processor.core :as qp]
    [metabase.search.core :as search]
@@ -118,13 +122,83 @@
                  pk (assoc :filter [:= pk-ref pk]
                            :limit  1))}))
 
+(defn- field-type
+  "The effective type of `field`, or its base type."
+  [field]
+  ((some-fn :effective_type :base_type) field))
+
+(defn indexable-field-error
+  "Why search cannot index the rows of `table` by `field`, given the primary key Fields `pk-fields` of the table, or
+  nil when it can: the field must be an active top-level text Field of a Table that is not hidden, with exactly one
+  primary key, an integer."
+  [field table pk-fields]
+  (cond
+    (or (nil? field) (not (:active field)))
+    (tru "The field does not exist.")
+
+    (or (nil? table) (not (:active table)) (= :hidden (:data_layer table)))
+    (tru "The table of the field is not available.")
+
+    (not (isa? (field-type field) :type/Text))
+    (tru "Only text fields can be searched by.")
+
+    (or (:parent_id field) (seq (:nfc_path field)))
+    (tru "Nested fields cannot be searched by.")
+
+    (not= 1 (count pk-fields))
+    (tru "The table must have exactly one primary key.")
+
+    (not (isa? (field-type (first pk-fields)) :type/Integer))
+    (tru "The primary key of the table must be an integer.")))
+
+(mu/defn field-index-source :- [:map
+                                [:error    {:optional true} :string]
+                                [:field    {:optional true} :map]
+                                [:table    {:optional true} :map]
+                                [:pk-field {:optional true} :map]]
+  "The Field with `field-id`, its Table and the Table's primary key Field, or `:error` when search cannot index the rows
+  of the Table by the Field."
+  [field-id :- ::lib.schema.id/field]
+  (let [field     (indexed-entities.db/field field-id)
+        table     (some-> field :table_id indexed-entities.db/table)
+        pk-fields (if table (indexed-entities.db/primary-key-fields (:id table)) [])]
+    (if-let [error (indexable-field-error field table pk-fields)]
+      {:error error}
+      {:field field :table table :pk-field (first pk-fields)})))
+
+(mu/defn check-search-indexable-field :- :nil
+  "Throw a 400 unless search can index the rows of the Table of the Field with `field-id` by the Field."
+  [field-id :- ::lib.schema.id/field]
+  (when-let [error (:error (field-index-source field-id))]
+    (throw (ex-info error {:status-code 400}))))
+
+(defn- field-values-query
+  "The query selecting the `[pk value]` rows of `table` by its primary key Field `pk-field` and `field`."
+  [{:keys [field table pk-field]}]
+  (let [mp (lib-be/application-database-metadata-provider (:db_id table))]
+    (-> (lib/query mp (lib.metadata/table mp (:id table)))
+        (lib/with-fields [(lib.metadata/field mp (:id pk-field)) (lib.metadata/field mp (:id field))])
+        (lib/limit (inc max-indexed-values)))))
+
+(defn- source-query
+  "The query selecting the `[pk value]` rows to index for `model-index`, or `:error` when there is none."
+  [model-index]
+  (if-let [field-id (:field_id model-index)]
+    (let [{:keys [error] :as source} (field-index-source field-id)]
+      (if error
+        {:error error}
+        {:query (field-values-query source)}))
+    {:query (values-query model-index nil)}))
+
 (mu/defn ^:private fetch-values
   [model-index :- ::indexed-entities.schema/model-index]
   (try
-    [nil (->> (qp/process-query (values-query model-index nil))
-              :data :rows (filter valid-tuples?))]
+    (let [{:keys [error query]} (source-query model-index)]
+      (if error
+        [error []]
+        [nil (filter valid-tuples? (:rows (:data (qp/process-query query))))]))
     (catch Exception e
-      (log/warnf "Error fetching indexed values for model %s: %s" (:model_id model-index) (ex-message e))
+      (log/warnf "Error fetching indexed values for record index %s: %s" (:id model-index) (ex-message e))
       [(ex-message e) []])))
 
 (mu/defn value-for-pk :- [:maybe :string]
@@ -197,8 +271,7 @@
                    nil
                    (indexed-entities.db/model-index-values-reducible (:id model-index)))
         (catch Exception e
-          (log/errorf "Error saving model-index values for model-index: %d, model: %d: %s"
-                      (:id model-index) (:model_id model-index) (ex-message e))
+          (log/errorf "Error saving the values of record index %d: %s" (:id model-index) (ex-message e))
           (indexed-entities.db/mark-model-index-error! (:id model-index) (ex-message e)))))))
 
 (defn default-schedule
@@ -217,6 +290,19 @@
            :state      "initial"
            :creator_id creator-id})
         rows))
+
+(defn- prepare-field-indexes
+  "The RecordIndex rows of Fields that the `rows` of a call give: each with the default schedule and the initial state."
+  [rows]
+  (mapv #(assoc % :schedule (default-schedule) :state "initial") rows))
+
+(mu/defn create-field-indexes! :- [:sequential :map]
+  "Create the RecordIndex of the Field of each of `rows`, with the default schedule and the initial state, and return
+  the new instances in order, in one transaction, publishing their create event."
+  [rows :- [:sequential ::indexed-entities.schema/field-index.create]]
+  (app-db/create-batched! :model/RecordIndex rows
+                          {:before-create prepare-field-indexes
+                           :after-create  #(events/publish-event! :event/model-index-create (events/create-event %))}))
 
 (mu/defn create-model-indexes! :- [:sequential :map]
   "Create a RecordIndex from each of `rows`, with the default schedule and the initial state, and return the new
@@ -266,6 +352,27 @@
                    :model-name      :model.name
                    :pk-ref          :model_index.pk_ref
                    :model-index-id  :model_index.id}
+    :where        [:not= :model_index.model_id nil]
     :joins        {:model_index [:model/RecordIndex [:= :model_index.id :this.model_index_id]]
                    :model       [:model/Card [:= :model.id :model_index.model_id]]
-                   :collection  [:model/Collection [:= :collection.id :model.collection_id]]}}})
+                   :collection  [:model/Collection [:= :collection.id :model.collection_id]]}}
+
+   "indexed-record"
+   {:visibility   :app-user
+    :attrs        {:id            [:concat_ws ":" :model_index_id :model_pk]
+                   :collection-id false
+                   :creator-id    false
+                   :archived      false
+                   :database-id   :table.db_id
+                   :created-at    false
+                   :updated-at    false}
+    :search-terms [:name]
+    :render-terms {:table-id       :table.id
+                   :table-name     [:coalesce :table.display_name :table.name]
+                   :database-name  :database.name
+                   :model-index-id :record_index.id}
+    :where        [:not= :record_index.field_id nil]
+    :joins        {:record_index [:model/RecordIndex [:= :record_index.id :this.model_index_id]]
+                   :field        [:model/Field [:= :field.id :record_index.field_id]]
+                   :table        [:model/Table [:= :table.id :field.table_id]]
+                   :database     [:model/Database [:= :database.id :table.db_id]]}}})

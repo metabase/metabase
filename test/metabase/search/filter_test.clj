@@ -87,11 +87,11 @@
   (testing "We only search for certain models in the trash"
     (is (= #{"dashboard" "dataset" "document" "exploration" "segment" "measure" "collection" "action" "metric" "card"}
            (search.filter/search-context->applicable-models (with-all-models-and-regular-user {:archived? true})))))
-  (testing "Indexed entities and transforms (which are admin-only) are not visible for sandboxed users"
-    (is (= (disj search.config/all-models "indexed-entity" "transform")
+  (testing "Indexed entities, indexed records and transforms (which are admin-only) are not visible for sandboxed users"
+    (is (= (disj search.config/all-models "indexed-entity" "indexed-record" "transform")
            (search.filter/search-context->applicable-models (with-all-models-and-sandboxed-user {:archived? false})))))
-  (testing "Indexed entities and transforms (which are admin-only) are not visible for users routed to a destination database"
-    (is (= (disj search.config/all-models "indexed-entity" "transform")
+  (testing "Indexed entities, indexed records and transforms (which are admin-only) are not visible for users routed to a destination database"
+    (is (= (disj search.config/all-models "indexed-entity" "indexed-record" "transform")
            (search.filter/search-context->applicable-models (with-all-models-and-routed-user {:archived? false})))))
   (testing "All models including transforms are visible for superusers"
     (is (= search.config/all-models
@@ -99,8 +99,9 @@
   (doseq [active-filters (active-filter-combinations)]
     (testing (str "Consistent models included when filtering on " (vec active-filters))
       (let [search-ctx (with-all-models-and-regular-user (create-test-filter-context active-filters))]
-        (is (= (search.in-place.filter/search-context->applicable-models search-ctx)
-               (search.filter/search-context->applicable-models search-ctx)))))))
+        (testing "but for the indexed records of tables, which the in-place engine does not search"
+          (is (= (search.in-place.filter/search-context->applicable-models search-ctx)
+                 (disj (search.filter/search-context->applicable-models search-ctx) "indexed-record"))))))))
 
 (def kitchen-sink-filter-context
   {:archived?                      true
@@ -196,6 +197,7 @@
                            "database"
                            "action"
                            "indexed-entity"
+                           "indexed-record"
                            "metric"
                            "card"}
                    config/ee-available? (conj "data-app"))]

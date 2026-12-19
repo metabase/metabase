@@ -1382,7 +1382,10 @@
            app-db
            driver
            events
+           lib
+           lib.be
            lib.legacy-mbql
+           lib.metadata
            lib.schema
            models
            query-processor
@@ -1391,7 +1394,11 @@
            task
            util}
    :model-exports #{:model/RecordIndex :model/RecordIndexValue}
-   :model-imports #{:model/Card :model/Collection}}
+   :model-imports #{:model/Card
+                    :model/Collection
+                    :model/Database
+                    :model/Field
+                    :model/Table}}
 
   interestingness
   {:team "UX West"
@@ -3864,6 +3871,7 @@
            driver
            events
            funnysql
+           indexed-entities
            lib
            lib.metadata
            lib.schema

@@ -309,7 +309,7 @@
 
 (defmulti search-query-for-model
   "Build a HoneySQL query with all the data relevant to a given model, padded
-  with NULL fields to support UNION queries."
+  with NULL fields to support UNION queries, or nil for a model the in-place engine does not search."
   {:arglists '([model search-context])}
   (fn [model _] model))
 
@@ -623,6 +623,10 @@
       (sql.helpers/left-join [(t2/table-name :model/Card) :model] [:= :model-index.model_id :model.id])
       (sql.helpers/left-join [(t2/table-name :model/Collection) :collection] [:= :model.collection_id :collection.id])
       (add-model-index-permissions-clause search-ctx)))
+
+(defmethod search-query-for-model "indexed-record"
+  [_model _search-ctx]
+  nil)
 
 (defmethod search-query-for-model "measure"
   [model search-ctx]

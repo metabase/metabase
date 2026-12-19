@@ -135,7 +135,17 @@
                             values  (fn [] (t2/reducible-select :model/RecordIndexValue :model_index_id (:id index)))]
                         (doseq [[i n] (map-indexed vector names)]
                           (t2/insert! :model/RecordIndexValue {:model_index_id (:id index), :model_pk i, :name n}))
-                        (run! search/update! (values))))})
+                        (run! search/update! (values))))
+   "indexed-record" (fn [_collection names _row-attrs]
+                      (let [field-id (mt/id :venues :name)
+                            index    (or (t2/select-one :model/RecordIndex :field_id field-id)
+                                         (first (model-index/create-field-indexes! [{:field_id field-id}])))
+                            offset   (t2/count :model/RecordIndexValue :model_index_id (:id index))]
+                        (doseq [[i n] (map-indexed vector names)]
+                          (t2/insert! :model/RecordIndexValue {:model_index_id (:id index)
+                                                               :model_pk       (+ offset i)
+                                                               :name           n}))
+                        (run! search/update! (t2/reducible-select :model/RecordIndexValue :model_index_id (:id index)))))})
 
 (def ^:private archived-write-check-models
   "The search models whose archived results run a write check on their rows that rasta passes.
@@ -206,11 +216,12 @@
   (let [models (rasta-visible-models)]
     (mt/with-model-cleanup (->> models
                                 (map (comp :db-model search.config/model->db-model))
-                                (remove #{:model/RecordIndexValue}) ; no id; goes with its model's Card
+                                (remove #{:model/RecordIndexValue}) ; no id; goes with its model's Card or Field index
+                                (cons :model/RecordIndex)
                                 distinct)
       (mt/with-premium-features #{:data-apps}
-        (testing "in-place"
-          (search.tu/with-legacy-search (check-engine! models)))
+        (testing "in-place, which does not search the indexed records of tables"
+          (search.tu/with-legacy-search (check-engine! (remove #{"indexed-record"} models))))
         (when (search.engine/supported-engine? :search.engine/appdb)
           (testing "appdb"
             (check-engine! models)))))))

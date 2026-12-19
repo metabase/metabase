@@ -27,17 +27,17 @@
 (deftest ^:parallel ->applicable-models-test
   (testing "without optional filters"
     (testing "return :models as is"
-      (is (= search.config/all-models
+      (is (= (disj search.config/all-models "indexed-record")
              (search.filter/search-context->applicable-models
               default-search-ctx)))
       (is (= #{}
              (search.filter/search-context->applicable-models
               (assoc default-search-ctx :models #{}))))
-      (is (= search.config/all-models
+      (is (= (disj search.config/all-models "indexed-record")
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:archived? true}))))
-      (is (= (disj search.config/all-models "transform")
+      (is (= (disj search.config/all-models "transform" "indexed-record")
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:enabled-transform-source-types #{}})))))))

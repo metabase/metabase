@@ -378,7 +378,7 @@
   - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run
     as that user, so a `not-permitted` result means *they* can't see the item.
 
-  Not supported for `indexed-entity` (its id is compound)."
+  Not supported for `indexed-entity` and `indexed-record` (their ids are compound)."
   {:paging [:limit :offset]}
   [_route-params
    {expected-result-type :expected_result_type
@@ -392,8 +392,8 @@
   (api/check-superuser)
   (check-removed-parameters! (:query-params raw-request))
   (api/check-valid-page-params (request/limit) (request/offset))
-  (when (= "indexed-entity" expected-result-type)
-    (throw (ex-info (tru "Search debug is not supported for the indexed-entity model.") {:status-code 400})))
+  (when (#{"indexed-entity" "indexed-record"} expected-result-type)
+    (throw (ex-info (tru "Search debug is not supported for the {0} model." expected-result-type) {:status-code 400})))
   (letfn [(diagnose []
             (let [metabot? (and (= :metabot (:context query-params))
                                 (setting/registered? :metabot-search-vector-selection))

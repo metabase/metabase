@@ -4,13 +4,15 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
    [metabase.indexed-entities.db :as indexed-entities.db]
    [metabase.indexed-entities.models.record-index :as model-index]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.task.core :as task]
    [metabase.util :as u]
-   [metabase.util.log :as log])
+   [metabase.util.log :as log]
+   [metabase.util.quick-task :as quick-task])
   (:import
    (java.util TimeZone)
    (org.quartz ObjectAlreadyExistsException)))
@@ -22,25 +24,27 @@
 
 (defn- should-deindex?
   "Whether to unindex the the model indexing job.
-  Will deindex if the model or model_index do not exist, if the model is no longer a model, or if archived."
+  Will deindex if the model or record_index do not exist, if the model is no longer a model, or if archived."
   [model model-index]
   (or (nil? model) (nil? model-index)
       (not= (:type model) :model)
       (:archived model)))
 
 (defn- refresh-index!
-  "Refresh the index on a model. Note, if the index should be removed (no longer a model, archived,
-  etc, (see [[should-deindex?]])) will delete the indexing job, also when the index is gone."
+  "Refresh the index on a model or a Field. Note, if the index of a model should be removed (no longer a model,
+  archived, etc, (see [[should-deindex?]])) will delete the indexing job, also when the index is gone. The index of a
+  Field records an error instead, while its Field asks for it."
   [model-index-id]
   (let [model-index (indexed-entities.db/model-index model-index-id)
-        model       (when model-index
+        model       (when (:model_id model-index)
                       (indexed-entities.db/card (:model_id model-index)))]
     (cond
-      (nil? model-index)                (u/ignore-exceptions
-                                          (model-index/remove-indexing-job {:id model-index-id}))
+      (nil? model-index)                  (u/ignore-exceptions
+                                            (model-index/remove-indexing-job {:id model-index-id}))
+      (:field_id model-index)             (model-index/add-values! model-index)
       (should-deindex? model model-index) (u/ignore-exceptions
                                             (model-index/delete-model-indexes! [model-index-id]))
-      :else                             (model-index/add-values! model-index))))
+      :else                               (model-index/add-values! model-index))))
 
 (task/defjob ModelIndexRefresh
   "Refresh model indexed columns"
@@ -65,7 +69,7 @@
 
 (defn- refresh-trigger ^org.quartz.CronTrigger [model-index]
   (triggers/build
-   (triggers/with-description (format "Refresh index on model %d" (:model_id model-index)))
+   (triggers/with-description (format "Refresh record index %d" (:id model-index)))
    (triggers/with-identity (model-index/trigger-key (:id model-index)))
    (triggers/using-job-data {"model-index-id" (u/the-id model-index)})
    (triggers/for-job (jobs/key refresh-model-index-key))
@@ -115,11 +119,53 @@
     (catch Exception e
       (log/errorf "Error during model index trigger recreation: %s" (ex-message e)))))
 
+(defn- schedule-and-build!
+  "Schedule the indexing of the RecordIndexes `model-indexes` and build them once, on another thread once the current
+  transaction commits."
+  [model-indexes]
+  (app-db/do-after-commit
+   (fn []
+     (quick-task/submit-task!
+      (fn []
+        (run! add-indexing-job model-indexes)
+        (run! model-index/add-values! model-indexes))))))
+
+(defn reconcile-field-indexes!
+  "Give each Field among `field-ids` whose search_indexed is on a RecordIndex, made by the user with `user-id` when
+  there is one, and delete the RecordIndexes of the others, in the default worktree only, where the indexing jobs run.
+  The new RecordIndexes are scheduled and built once the current transaction commits."
+  [field-ids user-id]
+  (when (and (seq field-ids) (not (app-db/non-default-worktree?)))
+    (let [field-ids (vec (distinct field-ids))
+          on        (indexed-entities.db/search-indexed-field-ids field-ids)
+          existing  (indexed-entities.db/field-indexes field-ids)
+          indexed   (into #{} (map :field_id) existing)
+          stale     (into [] (comp (remove #(on (:field_id %))) (map :id)) existing)
+          missing   (into [] (remove indexed) (sort on))]
+      (when (seq stale)
+        (model-index/delete-model-indexes! stale))
+      (when (seq missing)
+        (schedule-and-build! (model-index/create-field-indexes!
+                              (mapv #(cond-> {:field_id %} user-id (assoc :creator_id user-id)) missing)))))))
+
+(defn- reconcile-all-field-indexes!
+  "Give every Field whose search_indexed is on a RecordIndex and delete the RecordIndexes of the other Fields."
+  []
+  (try
+    (app-db/with-default-worktree-scope
+      (reconcile-field-indexes! (into (vec (indexed-entities.db/all-search-indexed-field-ids))
+                                      (map :field_id)
+                                      (indexed-entities.db/all-field-indexes))
+                                nil))
+    (catch Exception e
+      (log/errorf "Error reconciling the record indexes of fields: %s" (ex-message e)))))
+
 (defn- job-init!
   []
   (task/add-job! refresh-job)
+  (reconcile-all-field-indexes!)
   (recreate-missing-triggers!))
 
-(defmethod task/init! ::RecordIndexValues
+(defmethod task/init! ::ModelIndexValues
   [_]
   (job-init!))

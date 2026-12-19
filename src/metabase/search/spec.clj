@@ -40,7 +40,8 @@
              "card"
              "dataset"
              ;; These can easily dwarf the cardinality of other entities, hence being dead last.
-             "indexed-entity"])))
+             "indexed-entity"
+             "indexed-record"])))
 
 (def ^:private SearchModel
   (into [:enum] search-models))

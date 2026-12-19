@@ -1124,6 +1124,39 @@
          :archived_directly true
          :collection_id (:collection_id m)))
 
+(deftest indexed-record-test
+  (mt/dataset airports
+    (mt/with-model-cleanup [:model/RecordIndex]
+      (let [index    (first (model-index/create-field-indexes! [{:field_id (mt/id :municipality :name)}]))
+            relevant (comp (filter (comp #{"indexed-record"} :model))
+                           (filter (comp #{(mt/id :municipality)} :table_id)))
+            search!  (fn [term user]
+                       (into #{} (comp relevant (map :name)) (:data (make-search-request user [:q term]))))]
+        (model-index/add-values! index)
+        (testing "search finds the rows of a Table by the indexed Field, with the primary key as the id"
+          (is (= #{"Dallas-Fort Worth" "Fort Lauderdale" "Fort Myers" "Fort Worth" "Fort Smith" "Fort Wayne"}
+                 (search! "fort" :crowberto)))
+          (is (=? [{:id            (mt/malli=? :int)
+                    :name          "Rome"
+                    :table_id      (mt/id :municipality)
+                    :table_name    (mt/malli=? :string)
+                    :database_id   (mt/id)
+                    :database_name (mt/malli=? :string)}]
+                  (into [] relevant (:data (make-search-request :crowberto [:q "rome"]))))))
+        (testing "a user sees them with native query access and unrestricted data access to the Database"
+          (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
+                                                         :create-queries :query-builder-and-native}}
+            (is (= #{"Rome"} (search! "rome" :rasta)))))
+        (testing "and not without native query access"
+          (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
+                                                         :create-queries :query-builder}}
+            (is (= #{} (search! "rome" :rasta)))))
+        (testing "and regardless of root collection access"
+          (mt/with-non-admin-groups-no-root-collection-perms
+            (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
+                                                           :create-queries :query-builder-and-native}}
+              (is (= #{"Rome"} (search! "rome" :rasta))))))))))
+
 (deftest archived-results-test
   (testing "Should return unarchived results by default"
     (with-search-items-in-root-collection "test"

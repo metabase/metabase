@@ -31,6 +31,41 @@
   (let [excluded (set ids)]
     (into [] (remove #(contains? excluded (:id %))) (t2/select :model/RecordIndex))))
 
+(mu/defn field-indexes
+  "The RecordIndexes of the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (mdb/select-batched #(t2/select :model/RecordIndex :field_id [:in %]) field-ids))
+
+(mu/defn all-field-indexes
+  "Every RecordIndex of a Field."
+  []
+  (t2/select :model/RecordIndex :field_id [:not= nil]))
+
+(mu/defn search-indexed-field-ids :- [:set ::lib.schema.id/field]
+  "The ids of the Fields among `field-ids` whose search_indexed is on."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (or (mdb/select-batched-set #(t2/select-pks-set :model/Field :id [:in %] :search_indexed true) field-ids) #{}))
+
+(mu/defn all-search-indexed-field-ids :- [:set ::lib.schema.id/field]
+  "The ids of every Field whose search_indexed is on."
+  []
+  (t2/select-pks-set :model/Field :search_indexed true))
+
+(mu/defn field
+  "The Field with `field-id`, or nil."
+  [field-id :- ::lib.schema.id/field]
+  (t2/select-one :model/Field :id field-id))
+
+(mu/defn table
+  "The Table with `table-id`, or nil."
+  [table-id :- ::lib.schema.id/table]
+  (t2/select-one :model/Table :id table-id))
+
+(mu/defn primary-key-fields
+  "The active primary key Fields of the Table with `table-id`."
+  [table-id :- ::lib.schema.id/table]
+  (t2/select :model/Field :table_id table-id :active true :semantic_type :type/PK))
+
 (mu/defn card
   "The Card with `card-id`, or nil."
   [card-id :- ::lib.schema.id/card]

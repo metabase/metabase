@@ -4,6 +4,7 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.indexed-entities.core :as indexed-entities]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -133,13 +134,15 @@
    [:data_sensitivity   {:optional true} [:maybe FieldDataSensitivity]]
    [:has_field_values   {:optional true} ::lib.schema.metadata/column.has-field-values]
    [:settings           {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
-   [:json_unfolding     {:optional true} :boolean]])
+   [:json_unfolding     {:optional true} :boolean]
+   [:search_indexed     {:optional true} :boolean]])
 
 (mu/defn- update-field!
   "Update the Field with `id` from `body`, returning what `PUT /api/field/:id` returns."
   [id :- ::lib.schema.id/field
    {coercion-strategy :coercion_strategy
     json-unfolding    :json_unfolding
+    search-indexed    :search_indexed
     :as body} :- UpdateFieldBody]
   (let [field          (api/write-check (warehouse-schema-rest.db/field id))
         effective-type (cond
@@ -160,6 +163,8 @@
                        :effective-type    effective-type
                        :response/keys     #{:base-type :coercion-strategy :effective-type}})))
     (check-can-point-at-field (:fk_target_field_id body) (:fk_target_field_id field))
+    (when search-indexed
+      (indexed-entities/check-search-indexable-field id))
     (schema.field-user-settings/upsert-field-user-settings!
      field
      (cond-> body

@@ -1025,13 +1025,19 @@
   "Per model, a select of only the columns its `mi/can-read?` reads, for models too costly to load in full."
   {:model/Card (into [:model/Card] queries/card-read-check-columns)})
 
+(def ^:private database-checked-search-models
+  "Search-models with no Collection or row read check of their own: an indexed record of a table, which search checks
+  by the data permissions of its Database."
+  #{"indexed-record"})
+
 (defn- filter-read-permitted
   "Returns the subset of `docs` the current user can read: the docs of [[collection-id-only-search-models]] by the
-  Collection id of their index rows, answered together, and the others by `:can_read` hydrated on their rows, loaded
-  per model."
+  Collection id of their index rows, answered together, the docs of [[database-checked-search-models]] all, and the
+  others by `:can_read` hydrated on their rows, loaded per model."
   [docs]
   (let [timer (u/start-timer)
         doc->t2-model (fn [doc] (:model (search/search-model-spec (:model doc))))
+        {database-docs true docs false} (group-by #(contains? database-checked-search-models (:model %)) docs)
         {fast-docs true slow-docs false} (group-by #(contains? collection-id-only-search-models (:model %)) docs)
         readable (when (seq fast-docs)
                    (collection/content-readable-collection-ids (map :collection_id fast-docs) {:root-namespace nil, :audit-rules? true}))
@@ -1045,7 +1051,7 @@
                             (comp (filter mi/can-read?) (map (juxt :id t2/model)))
                             slow-t2-instances)
         slow-filtered (filterv #(contains? slow-readable [(:id %) (doc->t2-model %)]) slow-docs)
-        result (into fast-filtered slow-filtered)
+        result (-> fast-filtered (into slow-filtered) (into database-docs))
         time-ms (u/since-ms timer)]
     (log/debug "Permission filtering" {:before-count (count docs)
                                        :after-count (count result)
