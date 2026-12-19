@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
@@ -14,11 +15,30 @@ export function ModelPersistenceAlert({
   triggeredFrom,
 }: ModelPersistenceAlertProps) {
   const canReplaceSources = useSelector(PLUGIN_REPLACEMENT.canReplaceSources);
-  const hasMigrateModelsLink = canReplaceSources && !isWithinIframe();
   const migrateModelsMessage =
     modelId != null
       ? t`An admin can convert this model to a transform in Data Studio.`
       : t`An admin can convert your models to transforms in Data Studio.`;
+  const migrateModelsSentence = match({
+    isReplacementEnabled: PLUGIN_REPLACEMENT.isEnabled,
+    hasMigrateModelsLink: canReplaceSources && !isWithinIframe(),
+  })
+    .with({ isReplacementEnabled: false }, () => null)
+    .with({ isReplacementEnabled: true, hasMigrateModelsLink: false }, () => (
+      <Box>{migrateModelsMessage}</Box>
+    ))
+    .with({ isReplacementEnabled: true, hasMigrateModelsLink: true }, () => (
+      <Link
+        to={Urls.transformMigrateModels({ modelId })}
+        variant="brand"
+        onClick={() =>
+          trackModelPersistenceAlertLinkClicked({ modelId, triggeredFrom })
+        }
+      >
+        {migrateModelsMessage}
+      </Link>
+    ))
+    .exhaustive();
 
   return (
     <Alert
@@ -29,23 +49,7 @@ export function ModelPersistenceAlert({
     >
       <Stack gap="md" align="flex-start">
         {t`Model persistence will stop working in a future release. Use transforms instead: a transform saves a query's results as a table in your database and refreshes it on a schedule.`}
-        {PLUGIN_REPLACEMENT.isEnabled &&
-          (hasMigrateModelsLink ? (
-            <Link
-              to={Urls.transformMigrateModels({ modelId })}
-              variant="brand"
-              onClick={() =>
-                trackModelPersistenceAlertLinkClicked({
-                  modelId,
-                  triggeredFrom,
-                })
-              }
-            >
-              {migrateModelsMessage}
-            </Link>
-          ) : (
-            <Box>{migrateModelsMessage}</Box>
-          ))}
+        {migrateModelsSentence}
       </Stack>
     </Alert>
   );
