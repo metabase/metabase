@@ -335,6 +335,21 @@
         (action/update-action! action-id {:model_id other-id} nil)
         (is (= other-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
 
+(deftest model-given-to-data-action-test
+  (testing "an action given a model must go in the model's collection, whoever writes it"
+    (mt/with-temp [:model/Collection {actions-coll :id} {:namespace "data-actions"}
+                   :model/Card       {model-id :id}     {:type :model :dataset_query (table-query :categories)}
+                   :model/Action     {action-id :id}    {:name          "Data action"
+                                                         :type          :query
+                                                         :model_id      nil
+                                                         :collection_id actions-coll}]
+      (doseq [writer [nil :import]]
+        (testing (str "writer " (pr-str writer))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A model's action goes in the model's collection"
+                                (action/update-actions! [{:id action-id :model_id model-id}] (when writer {:writer writer}))))
+          (is (= {:model_id nil :collection_id actions-coll}
+                 (t2/select-one [:model/Action :model_id :collection_id] :id action-id))))))))
+
 (deftest exclude-non-required-pks-from-create-implicit-action
   (one-off-dbs/with-blank-db
     (doseq [statement [;; H2 needs that 'guest' user for QP purposes. Set that up

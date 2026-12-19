@@ -862,7 +862,7 @@
      :action     action
      :changes    changes
      :model-id   (:model_id action)
-     :placement? (boolean (and (:model_id action) (changed-any? [:collection_id :type])))
+     :placement? (boolean (and (:model_id action) (changed-any? [:collection_id :type :model_id])))
      :placed?    (changed-any? [:collection_id :type :model_id :archived :public_uuid :parameters])}))
 
 (defn- check-update
@@ -872,7 +872,7 @@
   (let [model-card (get cards model-id)
         collection (when placed? (collection-of collections action))]
     (when (and model-id
-               (contains? changes :collection_id)
+               (some #(contains? changes %) [:collection_id :model_id])
                (not= (:collection_id action) (:collection_id model-card)))
       (throw (model-collection-error)))
     (when (and (implicit? action) model-id (contains? changes :type))
@@ -961,6 +961,7 @@
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has
   `:writer :cascade`:
 
+  - an Action of a model is in its model's Collection
   - an Action that moves or changes type fits the model Card and the Collection it goes to
   - an Action in a data app Collection is one a data app may hold"
   [contexts opts]
