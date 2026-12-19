@@ -242,7 +242,9 @@
         (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
           (testing "called repeatedly"
             (is (.await two-steps wait-ms TimeUnit/MILLISECONDS)
-                (format "calls %s, alive %s, threw %s" @call-counter (.isAlive thread) (some-> @caught-ex ex-message))))
+                (str "calls " @call-counter
+                     ", alive " (.isAlive thread)
+                     ", threw " (some-> @caught-ex ex-message))))
           (testing "start time set"
             (is (inst? (:start-time @indexing-state))))
           (testing "called 1 to 1"
