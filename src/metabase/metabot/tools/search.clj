@@ -391,37 +391,38 @@
           (.release permits))))))
 
 (defn- run-searches
-  "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
-  `search-fn` returns `{:ranked results, :engine engine}`.
-  Return a vector with one outcome per query, in order.
-  The outcome of a query that fails or cannot get a turn is `{:error e}`.
+  "Execute multiple searches in parallel, at most [[max-concurrent-searches]] at a time across every call.
+  Each of `searches` is a `[search-engine query]` pair, and `(search-fn query search-engine)` returns
+  `{:ranked results, :engine engine}`.
+  Return a vector with one outcome per search, in order.
+  The outcome of a search that fails or cannot get a turn is `{:error e}`.
   An interrupt stops the search: it throws `InterruptedException` with the interrupt flag set, and cancels the
   workers."
-  [telemetry-caller search-fn search-engine all-queries models]
-  (let [attempt (fn [query]
-                  (try
-                    (with-search-turn telemetry-caller query models #(search-fn query search-engine))
-                    (catch InterruptedException e
-                      (throw e))
-                    (catch Exception e
-                      {:error e})))
-        queries (vec all-queries)]
-    ;; Zero queries case is handled nicely by the >1 branch
-    (if (= 1 (count queries))
-      [(attempt (first queries))]
-      ;; A few workers take the call's queries in turn, so a call with many queries waits for at most that many turns
-      ;; at once. The turns are handed out in order of asking, so a later call's search gets the next free turn
+  [telemetry-caller search-fn searches models]
+  (let [attempt  (fn [[search-engine query]]
+                   (try
+                     (with-search-turn telemetry-caller query models #(search-fn query search-engine))
+                     (catch InterruptedException e
+                       (throw e))
+                     (catch Exception e
+                       {:error e})))
+        searches (vec searches)]
+    ;; Zero searches case is handled nicely by the >1 branch
+    (if (= 1 (count searches))
+      [(attempt (first searches))]
+      ;; A few workers take the call's searches in turn, so a call with many searches waits for at most that many
+      ;; turns at once. The turns are handed out in order of asking, so a later call's search gets the next free turn
       ;; instead of waiting for this call's whole backlog.
-      (let [results (object-array (count queries))
+      (let [results (object-array (count searches))
             next-i  (atom -1)
             work    (fn []
                       (loop []
                         (let [i (swap! next-i inc)]
-                          (when (< i (count queries))
-                            (aset results i (attempt (nth queries i)))
+                          (when (< i (count searches))
+                            (aset results i (attempt (nth searches i)))
                             (recur)))))]
         (let [workers (mapv (fn [_] (future (work)))
-                            (range (min max-concurrent-searches (count queries))))]
+                            (range (min max-concurrent-searches (count searches))))]
           (try
             (run! deref workers)
             (catch InterruptedException e
@@ -552,14 +553,23 @@
                             (log/infof "[METABOT-SEARCH] Query returned entity types: %s"
                                        (frequencies (map :model ranked)))
                             {:ranked ranked, :engine (:search-engine search-context)}))
-        ranked-fn*      (fn [search-engine queries]
-                          (let [searches (search.engine/disjunction search-engine queries)
-                                ;; An engine may fold the queries into one search; a failure is then charged to
-                                ;; every query that search held.
-                                covered  (if (= 1 (count searches)) [queries] (map vector queries))]
-                            (mapv #(assoc %1 :queries %2)
-                                  (run-searches telemetry-caller ranked-fn search-engine searches search-models)
-                                  covered)))
+        ;; Takes `[search-engine queries]` groups and returns, per group with queries, its outcomes. The searches of
+        ;; every group share one fan-out, so the groups run at the same time within the same turns, and a call costs
+        ;; about its slowest search rather than the sum of each group's.
+        ranked-groups   (fn [groups]
+                          (let [searches (for [[group [search-engine queries]] (map-indexed vector groups)
+                                               :when (seq queries)
+                                               :let  [folded  (search.engine/disjunction search-engine queries)
+                                                      ;; An engine may fold the queries into one search; a failure
+                                                      ;; is then charged to every query that search held.
+                                                      covered (if (= 1 (count folded)) [queries] (map vector queries))]
+                                               [search-string held] (map vector folded covered)]
+                                           {:group group, :search [search-engine search-string], :queries held})
+                                outcomes (run-searches telemetry-caller ranked-fn (map :search searches) search-models)]
+                            (->> (map vector searches outcomes)
+                                 (partition-by (comp :group first))
+                                 (mapv (partial mapv (fn [[{:keys [queries]} outcome]]
+                                                       (assoc outcome :queries queries)))))))
         ;; NOTE: if we add more semantic engines, e.g. 3rd party vector dbs, we'll need to make this more maintainable
         semantic?       #{:search.engine/semantic}
         semantic-engine (u/seek semantic? (search.engine/active-engines))
@@ -574,14 +584,13 @@
 
                           ;; Perform semantic and non-semantic search respectively, then fuse results.
                           semantic-engine
-                          (into []
-                                (keep (fn [[engine queries]] (when (seq queries) (ranked-fn* engine queries))))
-                                {semantic-engine phrases
-                                 fallback-engine terms})
+                          ;; The semantic group comes first: fusion breaks ties by the order of the groups.
+                          (ranked-groups [[semantic-engine phrases]
+                                          [fallback-engine terms]])
 
                           ;; Search for all the terms on equal footing, using the default engine.
                           :else
-                          [(ranked-fn* nil (distinct (concat terms phrases)))])
+                          (ranked-groups [[nil (distinct (concat terms phrases))]]))
         outcomes        (apply concat engine-outcomes)
         page-engines    (into #{} (keep :engine) outcomes)
         failed          (filter :error outcomes)
