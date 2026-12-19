@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import {
   setupActionsEndpoints,
   setupCardsEndpoints,
+  setupCollectionsEndpoints,
   setupDatabasesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
@@ -54,6 +55,7 @@ const setup = ({
   setupDatabasesEndpoints([actionsDatabase]);
   setupSearchEndpoints([collectionItem]);
   setupActionsEndpoints([]);
+  setupCollectionsEndpoints({ collections: [] });
   setupCardsEndpoints([modelCard]);
 
   const vizUpdateSpy = jest.fn();

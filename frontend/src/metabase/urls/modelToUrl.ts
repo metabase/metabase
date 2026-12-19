@@ -15,6 +15,7 @@ import { collection } from "./collections";
 import { dashboard } from "./dashboards";
 import { dataApp } from "./data-apps";
 import {
+  dataStudioAction,
   dataStudioGlossary,
   dataStudioPublishedTableMeasure,
 } from "./data-studio";
@@ -89,7 +90,7 @@ export function modelToUrl(item: UrlableModel): string {
       if (item.model_id != null) {
         return action({ id: item.model_id }, item.id);
       }
-      return NOT_FOUND_URL;
+      return dataStudioAction(item.id);
     case "segment":
       if (databaseId != null && item.table_id != null) {
         return tableRowsQuery(databaseId, item.table_id, undefined, item.id);

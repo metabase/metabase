@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupActionsEndpoints,
   setupCardsEndpoints,
+  setupCollectionsEndpoints,
   setupDatabasesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
@@ -30,6 +31,7 @@ import {
   createMockActionDashboardCard,
   createMockActionParameter,
   createMockCard,
+  createMockCollection,
   createMockCollectionItem,
   createMockDashboard,
   createMockDashboardCard,
@@ -81,6 +83,33 @@ const actions2 = [
 
 const implicitActions = createMockImplicitCUDActions(models[1].id, 123);
 
+const dataActionCollection = createMockCollection({
+  id: 50,
+  name: "Data Action Folder",
+  namespace: "data-actions",
+});
+
+const dataActions = [
+  createMockQueryAction({
+    id: 21,
+    name: "Data Action Root",
+    model_id: null,
+    parameters: [createActionParameter(4)],
+  }),
+  createMockQueryAction({
+    id: 22,
+    name: "Data Action In Folder",
+    model_id: null,
+    collection_id: dataActionCollection.id,
+  }),
+  createMockQueryAction({
+    id: 23,
+    name: "Data App Action",
+    model_id: null,
+    collection_id: 60,
+  }),
+];
+
 const dashcard = createMockDashboardCard();
 const actionDashcard = createMockActionDashboardCard({ id: 2 });
 const actionDashcardWithAction = createMockActionDashboardCard({
@@ -114,11 +143,14 @@ const setup = ({
 
   setupSearchEndpoints(searchItems);
   setupCardsEndpoints(models);
+  setupCollectionsEndpoints({ collections: [dataActionCollection] });
   setupActionsEndpoints(
-    [...actions1, ...actions2, ...implicitActions].map((action) => ({
-      ...action,
-      can_write: canWriteActions,
-    })),
+    [...actions1, ...actions2, ...implicitActions, ...dataActions].map(
+      (action) => ({
+        ...action,
+        can_write: canWriteActions,
+      }),
+    ),
   );
 
   renderWithProviders(
@@ -486,6 +518,31 @@ describe("ActionViz > ActionDashcardSettings", () => {
     expect(screen.getByText("Action Dos")).toBeInTheDocument();
   });
 
+  it("lists the data actions in their own section", async () => {
+    setup();
+
+    expect(await screen.findByText("Data actions")).toBeInTheDocument();
+    expect(screen.getByText("Data Action Root")).toBeInTheDocument();
+    expect(screen.getByText("Data Action In Folder")).toBeInTheDocument();
+    expect(screen.queryByText("Data App Action")).not.toBeInTheDocument();
+  });
+
+  it("shows the data action assigned to a dashcard as selected", async () => {
+    setup({
+      dashcard: createMockActionDashboardCard({
+        id: 4,
+        action: dataActions[0],
+      }),
+    });
+
+    expect(
+      await screen.findByTestId("action-item-Data Action Root"),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByText(/the values for 'Data Action Root'/i),
+    ).toBeInTheDocument();
+  });
+
   it("shows the action assigned to a dashcard", async () => {
     setup({
       dashcard: actionDashcardWithAction,
@@ -680,6 +737,7 @@ describe("ActionViz > ActionDashcardSettings > inline action edit", () => {
       ),
     );
     setupCardsEndpoints(models);
+    setupCollectionsEndpoints({ collections: [] });
     setupDatabasesEndpoints([
       createMockDatabase({ settings: { "database-enable-actions": true } }),
     ]);

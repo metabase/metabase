@@ -12,6 +12,7 @@ import { Box, Icon } from "metabase/ui";
 import {
   collection as collectionUrl,
   dashboard as dashboardUrl,
+  dataStudioActions,
 } from "metabase/urls";
 import type { SearchResult } from "metabase-types/api";
 
@@ -60,9 +61,16 @@ const getCardInfoText = (result: SearchResult): InfoTextData => {
 };
 
 const getActionInfoText = (result: SearchResult): InfoTextData => {
-  return {
-    label: result.model_name,
-  };
+  if (result.model_id != null) {
+    return { label: result.model_name };
+  }
+  const collectionId = result.collection.id;
+  return typeof collectionId === "number"
+    ? {
+        label: result.collection.name,
+        link: dataStudioActions({ expandedIds: [collectionId] }),
+      }
+    : { label: t`Data actions`, link: dataStudioActions() };
 };
 const getDatabaseInfoText = (): InfoTextData => {
   return {

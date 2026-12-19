@@ -36,4 +36,46 @@ describe("getInfoText", () => {
       }),
     ).toEqual({ label: "Collection" });
   });
+
+  it("names the model of an action of a model", () => {
+    expect(
+      getInfoText(
+        createMockSearchResult({
+          model: "action",
+          model_id: 1,
+          model_name: "Orders model",
+        }),
+        { isSyncedContentOfficial: false },
+      ),
+    ).toEqual({ label: "Orders model" });
+  });
+
+  it("links an action without a model to its data actions folder", () => {
+    expect(
+      getInfoText(
+        createMockSearchResult({
+          model: "action",
+          model_id: null,
+          collection: createMockCollection({ id: 5, name: "Folder" }),
+        }),
+        { isSyncedContentOfficial: false },
+      ),
+    ).toEqual({
+      label: "Folder",
+      link: "/data-studio/actions?expandedId=5",
+    });
+  });
+
+  it("links an action in the data actions root to the data actions page", () => {
+    expect(
+      getInfoText(
+        createMockSearchResult({
+          model: "action",
+          model_id: null,
+          collection: createMockCollection({ id: "root", name: "Root" }),
+        }),
+        { isSyncedContentOfficial: false },
+      ),
+    ).toEqual({ label: "Data actions", link: "/data-studio/actions" });
+  });
 });

@@ -1,6 +1,9 @@
-import { createMockQueryAction } from "metabase-types/api/mocks";
+import {
+  createMockCollection,
+  createMockQueryAction,
+} from "metabase-types/api/mocks";
 
-import { sortAndGroupActions } from "./utils";
+import { getDataActions, sortAndGroupActions } from "./utils";
 
 const testActions = [
   createMockQueryAction({ id: 2, name: "Bear Action", model_id: 1 }),
@@ -20,6 +23,46 @@ describe("Actions > ActionPicker", () => {
         2: [testActions[2], testActions[1]],
         3: [testActions[3]],
       });
+    });
+  });
+
+  describe("getDataActions", () => {
+    it("keeps the unarchived actions without a model in the root or a data actions collection, by name", () => {
+      const folder = createMockCollection({
+        id: 10,
+        namespace: "data-actions",
+      });
+      const inFolder = createMockQueryAction({
+        id: 1,
+        name: "b in folder",
+        model_id: null,
+        collection_id: 10,
+      });
+      const atRoot = createMockQueryAction({
+        id: 2,
+        name: "A at root",
+        model_id: null,
+        collection_id: null,
+      });
+      const actions = [
+        inFolder,
+        atRoot,
+        createMockQueryAction({ id: 3, name: "of a model", model_id: 7 }),
+        createMockQueryAction({
+          id: 4,
+          name: "in a data app",
+          model_id: null,
+          collection_id: 20,
+        }),
+        createMockQueryAction({
+          id: 5,
+          name: "archived",
+          model_id: null,
+          archived: true,
+        }),
+      ];
+
+      expect(getDataActions(actions, [folder])).toEqual([atRoot, inFolder]);
     });
   });
 });

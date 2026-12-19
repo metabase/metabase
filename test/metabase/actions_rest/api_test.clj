@@ -922,7 +922,7 @@
                                      (assoc (model-less-query-action nil) :model_id Integer/MAX_VALUE))))))))
 
 (deftest action-model-cannot-change-test
-  (testing "an action's model is set on create and can't be changed, added or removed"
+  (testing "an action's model is set on create and can't be changed or added"
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-model-cleanup [:model/Action]
         (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
@@ -931,13 +931,45 @@
                 of-model   (str "action/" action-id)]
             (is (= "An action's model can't be changed."
                    (mt/user-http-request :crowberto :put 400 model-less {:model_id model-id})))
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 of-model {:model_id nil})))
             (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 model-less)))
             (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 of-model)))
             (testing "sending the model it already has is fine"
               (is (=? {:name "Same model"}
                       (mt/user-http-request :crowberto :put 200 of-model {:name "Same model" :model_id model-id}))))))))))
+
+(deftest action-moves-from-model-to-data-actions-test
+  (testing "an action of a model loses its model when it moves to the data actions namespace"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {model-coll-id :id} {}
+                       :model/Collection {actions-coll-id :id} {:namespace "data-actions"}]
+          (mt/with-actions [_                          {:type          :model
+                                                        :collection_id model-coll-id
+                                                        :dataset_query (table-query :categories)}
+                            {query-id :action-id}      {:type :query}
+                            {implicit-id :action-id}   {:type :implicit :kind "row/update"}
+                            {root-query-id :action-id} {:type :query}]
+            (testing "a query action goes into a data actions collection"
+              (is (=? {:model_id nil :collection_id actions-coll-id}
+                      (mt/user-http-request :crowberto :put 200 (str "action/" query-id)
+                                            {:model_id nil :collection_id actions-coll-id}))))
+            (testing "a query action goes into the data actions root"
+              (is (=? {:model_id nil :collection_id nil}
+                      (mt/user-http-request :crowberto :put 200 (str "action/" root-query-id)
+                                            {:model_id nil :collection_id nil}))))
+            (testing "an action without a model can't stay in its model's collection"
+              (is (=? {:errors {:collection_id "An action without a model can only go in a data actions or data app collection."}}
+                      (mt/user-http-request :crowberto :put 400 (str "action/" implicit-id)
+                                            {:model_id nil :table_id (mt/id :categories)}))))
+            (testing "an implicit action needs the table it writes to"
+              (is (= "An implicit action needs a table."
+                     (mt/user-http-request :crowberto :put 400 (str "action/" implicit-id)
+                                           {:model_id nil :collection_id actions-coll-id})))
+              (is (=? {:model_id nil :collection_id actions-coll-id :table_id (mt/id :categories)}
+                      (mt/user-http-request :crowberto :put 200 (str "action/" implicit-id)
+                                            {:model_id      nil
+                                             :collection_id actions-coll-id
+                                             :table_id      (mt/id :categories)}))))))))))
 
 (deftest archiving-directly-test
   (testing "archiving an action through the API marks it as archived directly, and unarchiving clears that"

@@ -3,7 +3,11 @@ import type { MouseEvent } from "react";
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { useListActionsQuery, useSearchQuery } from "metabase/api";
+import {
+  useListActionsQuery,
+  useListCollectionsQuery,
+  useSearchQuery,
+} from "metabase/api";
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -24,18 +28,20 @@ import {
 import type { Card, WritebackAction } from "metabase-types/api";
 
 import S from "./ActionPicker.module.css";
-import { sortAndGroupActions } from "./utils";
+import { getDataActions, sortAndGroupActions } from "./utils";
 
 type ActionPickerModel = Pick<Card, "id" | "name" | "database_id">;
 
 export function ActionPicker({
   models,
   actions,
+  dataActions,
   onClick,
   currentAction,
 }: {
   models: ActionPickerModel[];
   actions: WritebackAction[];
+  dataActions: WritebackAction[];
   onClick: (action: WritebackAction) => void;
   currentAction?: WritebackAction;
 }) {
@@ -58,7 +64,14 @@ export function ActionPicker({
           currentAction={currentAction}
         />
       ))}
-      {!sortedModels.length && (
+      {dataActions.length > 0 && (
+        <DataActionPicker
+          actions={dataActions}
+          onClick={onClick}
+          currentAction={currentAction}
+        />
+      )}
+      {!sortedModels.length && !dataActions.length && (
         <EmptyState
           className={S.emptyState}
           message={t`No models found`}
@@ -67,6 +80,79 @@ export function ActionPicker({
         />
       )}
     </div>
+  );
+}
+
+function DataActionPicker({
+  onClick,
+  actions,
+  currentAction,
+}: {
+  onClick: (newValue: WritebackAction) => void;
+  actions: WritebackAction[];
+  currentAction?: WritebackAction;
+}) {
+  return (
+    <Box className={S.modelCollapseSection}>
+      <Box component="h4" px="lg" pt="md">{t`Data actions`}</Box>
+      <Box component="ul" px="lg" py="sm">
+        {actions.map((action) => (
+          <ActionItem
+            key={action.id}
+            action={action}
+            isSelected={currentAction?.id === action.id}
+            onClick={onClick}
+          />
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+function ActionItem({
+  action,
+  isSelected,
+  onClick,
+  onEdit,
+}: {
+  action: WritebackAction;
+  isSelected: boolean;
+  onClick: (action: WritebackAction) => void;
+  onEdit?: (action: WritebackAction) => void;
+}) {
+  return (
+    <Flex
+      component="li"
+      className={cx(CS.cursorPointer, S.itemBackground, {
+        [S.selected]: isSelected,
+      })}
+      justify="space-between"
+      align="center"
+      px="md"
+      py="xs"
+      mb={1}
+      bdrs="xxs"
+      c="core-brand"
+      fw="bold"
+      role="button"
+      aria-selected={isSelected}
+      onClick={() => onClick(action)}
+      data-testid={`action-item-${action.name}`}
+    >
+      <span>{action.name}</span>
+      {onEdit && action.can_write && (
+        <ActionIcon
+          variant="subtle"
+          onClick={(event: MouseEvent<HTMLButtonElement>) => {
+            // we have a click listener on the parent
+            event.stopPropagation();
+            onEdit(action);
+          }}
+        >
+          <Icon name="pencil" />
+        </ActionIcon>
+      )}
+    </Flex>
   );
 }
 
@@ -122,41 +208,16 @@ function ModelActionPicker({
         {actions.length ? (
           <Box component="ul" px="lg" py="sm">
             {actions.map((action) => (
-              <Flex
+              <ActionItem
                 key={action.id}
-                component="li"
-                className={cx(CS.cursorPointer, S.itemBackground, {
-                  [S.selected]: currentAction?.id === action.id,
-                })}
-                justify="space-between"
-                align="center"
-                px="md"
-                py="xs"
-                mb={1}
-                bdrs="xxs"
-                c="core-brand"
-                fw="bold"
-                role="button"
-                aria-selected={currentAction?.id === action.id}
-                onClick={() => onClick(action)}
-                data-testid={`action-item-${action.name}`}
-              >
-                <span>{action.name}</span>
-                {action.can_write && (
-                  <ActionIcon
-                    variant="subtle"
-                    onClick={(event: MouseEvent<HTMLButtonElement>) => {
-                      // we have a click listener on the parent
-                      event.stopPropagation();
-
-                      setEditingActionId(action.id);
-                      toggleIsActionCreatorVisible();
-                    }}
-                  >
-                    <Icon name="pencil" />
-                  </ActionIcon>
-                )}
-              </Flex>
+                action={action}
+                isSelected={currentAction?.id === action.id}
+                onClick={onClick}
+                onEdit={(action) => {
+                  setEditingActionId(action.id);
+                  toggleIsActionCreatorVisible();
+                }}
+              />
             ))}
             {newActionButton}
           </Box>
@@ -188,7 +249,10 @@ function ModelActionPicker({
 }
 
 function ActionPickerWithModels(
-  props: Omit<Parameters<typeof ActionPicker>[0], "models" | "actions">,
+  props: Omit<
+    Parameters<typeof ActionPicker>[0],
+    "models" | "actions" | "dataActions"
+  >,
 ) {
   const {
     data: searchResponse,
@@ -200,6 +264,11 @@ function ActionPickerWithModels(
     isLoading: isLoadingActions,
     error: actionsError,
   } = useListActionsQuery({});
+  const {
+    data: dataActionCollections = [],
+    isLoading: isLoadingCollections,
+    error: collectionsError,
+  } = useListCollectionsQuery({ namespace: "data-actions" });
   const models = (searchResponse?.data ?? []).flatMap((result) =>
     typeof result.id === "number"
       ? [
@@ -211,11 +280,17 @@ function ActionPickerWithModels(
         ]
       : [],
   );
-  const isLoading = isLoadingSearch || isLoadingActions;
-  const error = searchError || actionsError;
+  const dataActions = getDataActions(actions, dataActionCollections);
+  const isLoading = isLoadingSearch || isLoadingActions || isLoadingCollections;
+  const error = searchError || actionsError || collectionsError;
   return (
     <LoadingAndErrorWrapper loading={isLoading} error={error} noWrapper>
-      <ActionPicker {...props} models={models} actions={actions} />
+      <ActionPicker
+        {...props}
+        models={models}
+        actions={actions}
+        dataActions={dataActions}
+      />
     </LoadingAndErrorWrapper>
   );
 }

@@ -46,7 +46,7 @@ interface BaseUpdateActionRequest {
   archived?: boolean;
   collection_id?: CollectionId | null;
   description?: string | null;
-  model_id?: CardId;
+  model_id?: CardId | null;
   name?: string;
   parameter_mappings?: Record<ParameterId, ParameterTarget>;
   parameters?: WritebackParameter[];

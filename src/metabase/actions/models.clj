@@ -878,15 +878,15 @@
     (when (and (implicit? action) model-id (contains? changes :type))
       (check-model-card model-card)
       (check-query-supports-implicit-actions (get queries model-id)))
-    (when (contains? changes :collection_id)
+    (when (some #(contains? changes %) [:collection_id :model_id])
       (check-collection-content action collection))
     (when placed?
       (check-data-app-action action (collection-namespace collection)))))
 
 (defn- check-model-unchanged
-  "Throws a 400 when the update in `context` changes the model of its Action."
+  "Throws a 400 when the update in `context` gives its Action a model, the one change of model allowed being to none."
   [{:keys [changes]}]
-  (when (contains? changes :model_id)
+  (when (some? (:model_id changes))
     (throw (ex-info (tru "An action''s model can''t be changed.") {:status-code 400}))))
 
 (defn- detail-updates
@@ -1142,7 +1142,10 @@
     :search-terms [:name :description]
     :render-terms {:model-id   :model.id
                    :model-name :model.name}
-    :where        [:and [:= :collection.namespace nil] [:not= :this.model_id nil]]
+    :where        [:or
+                   [:and [:= :collection.namespace nil] [:not= :this.model_id nil]]
+                   [:and [:= :this.model_id nil]
+                    [:or [:= :this.collection_id nil] [:= :collection.namespace (name collection/data-actions-ns)]]]]
     :joins        {:model        [:model/Card [:= :model.id :this.model_id]]
                    :query_action [:model/QueryAction [:= :query_action.action_id :this.id]]
                    :collection   [:model/Collection [:= :collection.id :this.collection_id]]}}})

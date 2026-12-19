@@ -45,6 +45,13 @@ const actionSettingsPage = () =>
     /* webpackChunkName: "data-actions" */ "./pages/ActionSettingsPage"
   ).then(({ ActionSettingsPage }) => ({ Component: ActionSettingsPage }));
 
+const migrateModelActionsPage = () =>
+  import(
+    /* webpackChunkName: "data-actions" */ "./pages/MigrateModelActionsPage"
+  ).then(({ MigrateModelActionsPage }) => ({
+    Component: MigrateModelActionsPage,
+  }));
+
 const actionDependenciesPage = () =>
   import(
     /* webpackChunkName: "data-actions" */ "./pages/ActionDependenciesPage"
@@ -60,6 +67,9 @@ export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
         <Route index lazy={newActionPage} />
       </Route>
       <Route path="archived" lazy={archivedActionListPage} />
+      <Route path="tools" element={<IsAdmin />}>
+        <Route path="migrate-model-actions" lazy={migrateModelActionsPage} />
+      </Route>
       <Route path=":actionId" lazy={actionQueryPage} />
       <Route path=":actionId/edit" lazy={actionQueryPage} />
       <Route path=":actionId/fields" lazy={actionFieldsPage} />

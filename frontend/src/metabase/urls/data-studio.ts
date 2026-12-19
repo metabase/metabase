@@ -464,6 +464,17 @@ export function newDataStudioImplicitAction(tableId: TableId) {
   return `${newDataStudioAction()}?table=${tableId}`;
 }
 
+export type DataStudioMigrateModelActionsParams = {
+  actionId?: WritebackActionId;
+};
+
+export function dataStudioMigrateModelActions({
+  actionId,
+}: DataStudioMigrateModelActionsParams = {}) {
+  const url = `${dataStudioActions()}/tools/migrate-model-actions`;
+  return actionId != null ? `${url}?action-id=${actionId}` : url;
+}
+
 export function dataStudioArchivedActions() {
   return `${dataStudioActions()}/archived`;
 }

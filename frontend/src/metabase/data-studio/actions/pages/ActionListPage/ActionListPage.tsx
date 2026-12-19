@@ -44,6 +44,7 @@ export function ActionListPage() {
     error: databasesError,
   } = useActionDatabases();
   const isAdmin = useSelector(getUserIsAdmin);
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const canCreate = isAdmin && canCreateActions(databases);
   const {
     tree,
@@ -88,6 +89,15 @@ export function ActionListPage() {
             icon: "view_archive",
             to: Urls.dataStudioArchivedActions(),
           },
+          ...(isAdmin && !isRemoteSyncReadOnly
+            ? [
+                {
+                  label: t`Migrate model actions`,
+                  icon: "model" as const,
+                  to: Urls.dataStudioMigrateModelActions(),
+                },
+              ]
+            : []),
         ],
         permissionsCollection: rootCollection,
         onOpenModal: setCollectionModal,
