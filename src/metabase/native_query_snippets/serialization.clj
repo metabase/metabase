@@ -3,7 +3,8 @@
   (:require
    [metabase.lib.core :as lib]
    [metabase.native-query-snippets.db :as native-query-snippets.db]
-   [metabase.serialization.core :as serialization]))
+   [metabase.serialization.core :as serialization]
+   [metabase.util.malli.decoder :as mu.decoder]))
 
 (set! *warn-on-reflection* true)
 
@@ -23,7 +24,7 @@
     (when-let [tags (some->> template-tags (serialization/walk-import-template-tags visit'))]
       (if (serialization/collecting? visit)
         {:tags tags :renames {}}
-        (let [tags (lib/normalize :metabase.lib.schema.template-tag/template-tag-map tags)]
+        (let [tags ((mu.decoder/decoder :metabase.lib.schema.template-tag/template-tag-map) tags)]
           {:tags    tags
            :renames (serialization/card-template-tag-renames
                      (partial serialization/card-template-tag-import-rename card-entity-id)

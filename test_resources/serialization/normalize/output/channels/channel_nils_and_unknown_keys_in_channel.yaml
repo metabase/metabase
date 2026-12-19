@@ -1,4 +1,5 @@
-details: {}
+details:
+  channel: '#general'
 name: Denormalized 57
 type: channel/slack
 serdes/meta:

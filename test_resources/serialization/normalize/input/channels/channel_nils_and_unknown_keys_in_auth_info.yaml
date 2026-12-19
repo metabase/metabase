@@ -1,6 +1,10 @@
 details:
-  auth-info: null
+  auth-info:
+    token: abc
+    unexpected: true
+  auth-method: none
   unexpected: true
+  url: https://example.com
 name: Denormalized 55
 type: channel/http
 serdes/meta:

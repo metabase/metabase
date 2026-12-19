@@ -3725,7 +3725,6 @@
            dependencies
            driver
            events
-           lib
            lib.schema
            models
            permissions

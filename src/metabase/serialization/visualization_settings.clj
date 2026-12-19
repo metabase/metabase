@@ -4,12 +4,12 @@
   tables, timelines, dynamic goals, and visualizer column mappings."
   (:require
    [medley.core :as m]
-   [metabase.lib.core :as lib]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.serialization.mbql :as mbql]
    [metabase.serialization.resolve :as resolve]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.visualization-settings.dynamic-goals :as dynamic-goals]))
 
 (set! *warn-on-reflection* true)
@@ -335,7 +335,7 @@
                   (walk-import-timeline-events visit)
                   (walk-import-dynamic-goals visit))
       (not (resolve/collecting? visit))
-      (lib/normalize ::lib.schema.visualization/visualization-settings))))
+      ((mu.decoder/decoder ::lib.schema.visualization/visualization-settings)))))
 
 (defn export-visualization-settings
   "Each of the `:visualization_settings` of `xs` exported by [[walk-export-visualization-settings]], with the database

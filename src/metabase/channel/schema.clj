@@ -1,6 +1,7 @@
 (ns metabase.channel.schema
   "Malli schemas for the channel module."
   (:require
+   [malli.core :as mc]
    [metabase.channel.template.handlebars :as handlebars]
    [metabase.config.core :as config]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -173,12 +174,19 @@
     :optional [:name :details]}))
 
 (mr/def ::external-channel
-  "A Channel as serialization writes it, with portable references in place of ids."
+  "A Channel as serialization writes it, with portable references in place of ids. Its `:details` are those of its
+  `:type`, so decoding strips the keys that type does not declare rather than matching another type's details."
   [:schema {:registry lib.schema.id/external-registry}
-   (mu/map-of
-    properties
-    {:required [:name :type :details :active]
-     :optional [:description :serdes/meta]})])
+   (let [channel (fn [details-schema]
+                   (mu/map-of
+                    (assoc properties :details details-schema)
+                    {:required [:name :type :details :active]
+                     :optional [:description :serdes/meta]}))]
+     (-> [:multi {:dispatch #(let [channel-type (:type %)]
+                               (cond-> channel-type (string? channel-type) keyword))}]
+         (into (for [[channel-type details-schema] channel-type->details-schema]
+                 [channel-type (channel details-schema)]))
+         (conj [::mc/default (channel ::channel.details)])))])
 
 (mr/def ::bug-report.object
   "A JSON object of diagnostic information in a bug report, forwarded as it arrived."

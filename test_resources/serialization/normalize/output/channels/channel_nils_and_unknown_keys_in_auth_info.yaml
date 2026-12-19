@@ -1,4 +1,8 @@
-details: {}
+details:
+  auth-info:
+    token: abc
+  auth-method: none
+  url: https://example.com
 name: Denormalized 55
 type: channel/http
 serdes/meta:

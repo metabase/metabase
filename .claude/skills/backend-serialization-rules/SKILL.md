@@ -10,9 +10,9 @@ endpoints read or write it, and all of them follow from the spec of the model an
 
 - **Export** writes a row as YAML by the spec. It leaves out nil and the `:defaults` of boolean columns. Importing and
   exporting a file gives the same bytes.
-- **Import** cuts an entity to the keys its spec reads, decodes and checks it with the external schema, resolves
-  references and calls the write functions of the model. A column whose key the file lacks is
-  reset to the default of its schema, or to nil.
+- **Import** cuts an entity to the keys its spec reads, decodes it as the REST API decodes a request and checks it
+  with the external schema, resolves references and calls the write functions of the model. A column whose key the
+  file lacks is reset to the default of its schema, or to nil.
 - **Lint** reports every schema error and missing reference without writing. It must never throw on a malformed file.
 - **Normalize** rewrites a file as an export after its import would: decoded by the external schema, which fills in what
   an import sets and the file alone determines, without the `:defaults` and unknown keys.
@@ -36,6 +36,11 @@ endpoints read or write it, and all of them follow from the spec of the model an
 - Anything a file may hold in two forms gets a `:decode/normalize` that turns the older into the current one. A decoder
   returns a value of an unexpected type as it is, for the schema to report: `(cond-> x (string? x) keyword)`.
 - A schema called inside a decoder (`mr/validate`) does not see the registry, so it refuses references.
+- Import, lint and normalize decode an entity with `mu.decoder/decoder`, the decoder of REST API requests: it drops the
+  keys a closed map does not declare, at every level. Every `:import` transform, custom ones included, gets its value
+  decoded and checked this way, queries included, with no exceptions. So never strip an unknown key by hand: leave it
+  undeclared. A transform that normalizes what it resolved uses `mu.decoder/decoder` too, never `lib/normalize`, which
+  keeps undeclared keys.
 
 ## References
 
