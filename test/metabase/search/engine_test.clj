@@ -2,12 +2,14 @@
   (:require
    [clojure.test :refer :all]
    [environ.core :as env]
+   [metabase.search.api :as search.api]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    ;; Loaded for side effects: registers the engine implementations.
    [metabase.search.init]
    [metabase.search.settings :as search.settings]
    [metabase.search.task.search-index :as task.search-index]
+   [metabase.search.test-util :as search.tu]
    [metabase.startup.core :as startup]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -18,14 +20,15 @@
 
 (defmacro ^:private with-engines
   "Run `body` with the given engine configuration, bypassing the real capability checks and settings.
-  `supported` is the set of capable engines, `configured` the search-engine setting value, and `additional`
-  the additional-search-engines setting value."
-  [{:keys [supported configured additional]} & body]
+  `supported` is the set of capable engines, `configured` the search-engine setting value, `source` where that value
+  comes from, by default `MB_SEARCH_ENGINE`, and `additional` the additional-search-engines setting value."
+  [{:keys [supported configured source additional]} & body]
   ;; with-redefs is required: supported-engine? is a multimethod, which with-dynamic-fn-redefs cannot proxy.
-  `(with-redefs [search.engine/supported-engine?            ~supported
-                 search.engine/known-engine?                all-engines
-                 search.settings/configured-search-engine   (constantly ~configured)
-                 search.settings/additional-search-engines  (constantly ~additional)]
+  `(with-redefs [search.engine/supported-engine?                  ~supported
+                 search.engine/known-engine?                      all-engines
+                 search.settings/configured-search-engine         (constantly ~configured)
+                 search.settings/configured-search-engine-source  (constantly ~(or source :env))
+                 search.settings/additional-search-engines        (constantly ~additional)]
      ~@body))
 
 (deftest default-engine-resolution-test
@@ -236,6 +239,15 @@
               (mt/with-log-messages-for-level [messages :warn]
                 (search.engine/warn-in-place-configured!)
                 (messages))))))
+  (testing "an in-place value stored in the app DB, which no API can clear, warns with what overrides it"
+    (with-engines {:supported all-engines :configured :in-place :source :database}
+      (is (=? [{:level   :warn
+                :message (str "The in-place search engine is deprecated and will be removed in a future release. "
+                              "It is configured in the app database, where it can no longer be changed. Set "
+                              "MB_SEARCH_ENGINE to appdb, which overrides it, to use the app database index.")}]
+              (mt/with-log-messages-for-level [messages :warn]
+                (search.engine/warn-in-place-configured!)
+                (messages))))))
   (testing "configuring the in-place engine by its namespaced name warns too"
     (with-engines {:supported all-engines :configured :search.engine/in-place}
       (is (=? [{:level :warn, :message #"The in-place search engine is deprecated.*"}]
@@ -259,11 +271,24 @@
                    :metabase.search.core/check-for-deprecated-engine))))
 
 (deftest in-place-request-deprecation-warning-test
-  (testing "a search asking for the in-place engine warns once that it is deprecated"
-    ;; the warning is once per process, so forget an earlier one
-    (swap! @#'search.engine/warned-engine-values disj [:deprecated :request])
-    (is (=? [{:level :warn, :message #"The in-place search engine is deprecated.*search_engine parameter.*"}]
-            (mt/with-log-messages-for-level [messages :warn]
-              (dotimes [_ 2]
-                (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "in-place"))
-              (filterv #(re-find #"deprecated" (:message %)) (messages)))))))
+  (let [forget!   #(swap! @#'search.engine/warned-engine-values disj [:deprecated :request])
+        warnings  (fn [& requests]
+                    (mt/with-log-messages-for-level [messages :warn]
+                      (doseq [args requests]
+                        (apply mt/user-http-request :crowberto :get 200 "search" args))
+                      (filterv #(re-find #"in-place search engine is deprecated" (:message %)) (messages))))
+        cookie    {:request-options {:cookies {@#'search.api/engine-cookie-name {:value "in-place"}}}}]
+    ;; a search that asks for no engine is served by the appdb index
+    (search.tu/with-temp-index-table
+      ;; the warning is once per process, so each case forgets an earlier one
+      (testing "a search that asks for no engine does not warn"
+        (forget!)
+        (is (= [] (warnings [:q "x"]))))
+      (testing "a search asking for the in-place engine warns, once however many ask"
+        (forget!)
+        (is (=? [{:level :warn, :message #".*search_engine parameter.*"}]
+                (warnings [:q "x"] [:q "x" :search_engine "in-place"] [:q "x" :search_engine "in-place"]))))
+      (testing "a search that the engine cookie pins to in-place warns too"
+        (forget!)
+        (is (=? [{:level :warn}]
+                (warnings [cookie :q "x"])))))))
