@@ -1,13 +1,30 @@
 (ns metabase.sql-parsing.shadow-test
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.analytics-interface.core :as analytics]
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.shadow :as shadow]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u])
+  (:import
+   (java.util.concurrent ThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
+
+(def ^:private ^:dynamic ^ThreadPoolExecutor *executor*
+  "The thread pool the current test's shadow parsers compare on."
+  nil)
+
+(use-fixtures :each (fn [thunk]
+                      (binding [*executor* (#'shadow/executor)]
+                        (try
+                          (thunk)
+                          (finally
+                            ;; drain it, so no comparison writes to the next test's registry; an assertion here has
+                            ;; no test var to report under
+                            (.shutdown *executor*)
+                            (when-not (.awaitTermination *executor* 10 TimeUnit/SECONDS)
+                              (throw (ex-info "Shadow comparisons still running after ten seconds" {}))))))))
 
 (defn- stub-parser
   "A SqlParser whose every method calls `(f method-keyword args)`."
@@ -31,7 +48,8 @@
                      :or   {sample? (constantly true), log-difference! (fn [_]), record-difference! (fn [_])}}]
   (shadow/parser {:primary-backend :sqlglot, :primary primary
                   :shadow-backend :sqlglot-java, :shadow shadow
-                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!}))
+                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!
+                  :executor *executor*}))
 
 (defn- comparisons
   [system method outcome]
@@ -124,7 +142,11 @@
           ;; two running, 64 waiting
           (is (== 34 (comparisons system "referenced-tables" "dropped")))
           (finally
-            (deliver release true)))))))
+            (deliver release true)))
+        (testing "the 66 that found room run on the parser's pool"
+          (.shutdown *executor*)
+          (.awaitTermination *executor* 10 TimeUnit/SECONDS)
+          (is (== 66 (.getCompletedTaskCount *executor*))))))))
 
 (deftest comparison-that-throws-is-counted-test
   (mt/with-prometheus-system! [_ system]
