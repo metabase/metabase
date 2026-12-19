@@ -1209,3 +1209,29 @@
                            (remote-sync.tu/wait-for-task! task_id opts))))
                  (is (= "Renamed on feature" (:name (worktree-card worktree-id card))))
                  (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))
+
+(deftest worktree-pull-of-transforms-leaves-main-app-settings-test
+  (testing "worktree that pulls a branch with transforms syncs them without turning on transforms for main app"
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+            (mt/with-temp [:model/Transform transform {:name "Main transform"}]
+              (with-open [repo (remote-sync.tu/repository!)]
+                (protocol/create-branch! repo "feature" (protocol/version repo "main"))
+                (sync/push! repo "feature" nil {:force? true :message "Push transforms"}))
+              (mt/with-temporary-setting-values [git-sync-transforms false]
+                (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {:force true})]
+                  (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+                (is (some? (remote-sync.tu/entity-path! url "feature" transform)))
+                (let [worktree-id       (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                                   {:branch "feature"}))
+                      opts              (worktree.tu/worktree-request-options worktree-id)
+                      {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                  (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+                          (remote-sync.tu/wait-for-task! task_id opts)))
+                  (is (false? (remote-sync.settings/git-sync-transforms)))
+                  (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
+                  (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
+                  (is (mdb/with-worktree-scope worktree-id
+                        (t2/exists? :model/Transform :name "Main transform"))))))))))))
