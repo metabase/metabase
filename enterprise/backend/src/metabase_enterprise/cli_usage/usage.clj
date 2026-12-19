@@ -1,16 +1,16 @@
-(ns metabase-enterprise.agent-api.usage
-  "Enterprise implementation of Agent API (CLI) usage logging.
+(ns metabase-enterprise.cli-usage.usage
+  "Enterprise implementation of Metabase CLI usage logging.
 
-  Writes one lean `agent_api_call_log` row per direct Agent API HTTP call. Collection runs on
+  Writes one lean `agent_api_call_log` row per Metabase CLI call. Collection runs on
   every EE instance (`:feature :none`), mirroring `ai_usage_log`; the `ip_address` and
   `error_message` PII columns are populated only when `analytics-pii-retention-enabled` is on
   (itself `:audit-app`-gated). Every write is best-effort: a failure is logged and swallowed so
-  logging never fails the Agent API request and adds negligible latency."
+  logging never fails the CLI's request and adds negligible latency."
   (:require
-   [metabase.agent-api.models.agent-api-call-log :as agent-api-call-log]
    [metabase.analytics.core :as analytics]
    [metabase.analytics.settings :as analytics.settings]
-   [metabase.metabot.agent-api.usage :as agent-api.usage]
+   [metabase.cli-usage.models.agent-api-call-log :as agent-api-call-log]
+   [metabase.cli-usage.usage :as cli-usage]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.log :as log]))
@@ -26,7 +26,7 @@
   255)
 
 (defenterprise record-agent-api-call!
-  "EE: write one `agent_api_call_log` row per direct Agent API HTTP call. `client_name` is
+  "EE: write one `agent_api_call_log` row per Metabase CLI call. `client_name` is
   classified from the caller's self-reported User-Agent; `status` is success/error. `ip_address`
   and `error_message` are PII — stored only when `analytics-pii-retention-enabled` is on."
   :feature :none
@@ -41,7 +41,7 @@
       (agent-api-call-log/create-agent-api-call-logs!
        [(merge {:user_id       user-id
                 :tenant_id     tenant-id
-                :client_name   (agent-api.usage/detect-client user-agent)
+                :client_name   (cli-usage/detect-client user-agent)
                 :operation     (some-> operation (u/truncate operation-max-length))
                 :status        status
                 :duration_ms   duration-ms
@@ -49,4 +49,4 @@
                                  (some-> error-message (u/truncate error-message-max-length)))}
                pii)]))
     (catch Throwable e
-      (log/warn e "Failed to record Agent API call"))))
+      (log/warn e "Failed to record Metabase CLI call"))))

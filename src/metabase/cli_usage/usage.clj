@@ -1,5 +1,5 @@
-(ns metabase.metabot.agent-api.usage
-  "Agent API (CLI) usage logging.
+(ns metabase.cli-usage.usage
+  "Metabase CLI usage logging.
 
   [[wrap-record-cli-usage]] is the single write point: a Ring middleware in the main handler
   stack that records one `agent_api_call_log` row for every `/api/*` HTTP call whose
@@ -7,7 +7,7 @@
   Ring stack entirely, so it's never double-counted (those calls land in `mcp_tool_call_log`).
 
   The write is a `defenterprise` no-op in OSS — an OSS instance records nothing — with the real
-  insert in `metabase-enterprise.agent-api.usage`. Like `ai_usage_log`, collection runs on every
+  insert in `metabase-enterprise.cli-usage.usage`. Like `ai_usage_log`, collection runs on every
   EE instance (`:feature :none`); the `:audit-app` feature gates the surfaces that read these
   rows (the audit view + page), not the writing.
 
@@ -45,8 +45,8 @@
         "other")))
 
 (defenterprise record-agent-api-call!
-  "Write a lean `agent_api_call_log` row for one direct Agent API HTTP call. OSS no-op."
-  metabase-enterprise.agent-api.usage
+  "Write a lean `agent_api_call_log` row for one Metabase CLI call. OSS no-op."
+  metabase-enterprise.cli-usage.usage
   [_call-info]
   nil)
 

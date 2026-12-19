@@ -13,7 +13,6 @@
    [metabase.lib.core :as lib]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.mcp.db :as mcp.db]
-   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.scope :as mcp.scope]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
@@ -23,6 +22,7 @@
    [metabase.mcp.v2.skills :as skills]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.queries.core :as queries]
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
@@ -153,7 +153,7 @@
   "Whether a structured MBQL 5 query contains a by-name field reference without a base type."
   [query]
   (and (not (:type query))
-       (not (query-guards/native-query? query))
+       (not (native-sql/native-query? query))
        (match/match-one (:stages query)
          [(_tag :guard #{:field "field"})
           (opts :guard (and (map? opts)
@@ -267,7 +267,7 @@
                       nil
                       (:query (v2.queries/resolve-query-handle-for-save! session-id api/*current-user-id* query_handle))
                       {:strict? true})]
-        (when (query-guards/native-query? resolved)
+        (when (native-sql/native-query? resolved)
           (check-native-source-gates! token-scopes))
         resolved)
 
@@ -278,7 +278,7 @@
         ;; with `:native`), and that stored card is raw SQL a later run_saved_question executes. Gate on
         ;; the resolved query's shape, whole-tree (nested native too), so the `query` source can't be a
         ;; back door around the scope + kill switch the `native` source enforces.
-        (when (query-guards/native-query? resolved)
+        (when (native-sql/native-query? resolved)
           (check-native-source-gates! token-scopes))
         resolved)
 

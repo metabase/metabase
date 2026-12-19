@@ -1390,14 +1390,6 @@
 
 ;;; ---------------------------------------- Chart helpers ----------------------------------------
 
-(defn- with-recovery-hint
-  "Return `e` with the caller's recovery sentence appended to its message, or unchanged when
-  `recovery-hint` is absent or has nothing to say about this error."
-  [e recovery-hint]
-  (if-let [hint (when recovery-hint (recovery-hint (ex-data e)))]
-    (ex-info (str (ex-message e) "\n" hint) (ex-data e) e)
-    e))
-
 (def ^:private preprocessing-message-limit 300)
 
 (defn- preprocessing-rejection-message
@@ -1441,23 +1433,14 @@
   "Run `external-query` through the representations pipeline. See
   [[execute-representations-query*]] for the pipeline itself.
 
-  `opts` may carry `:recovery-hint`, a function from an agent error's `ex-data` to a sentence
-  string (or nil) telling the caller's agent how to recover; the sentence is appended to the
-  agent error's message. Omitting it leaves agent errors with the pipeline's bare statement.
-
-  `:preprocess-check?` checks the built query before returning it. Known query errors become
+  With `:preprocess-check?` in `opts`, it checks the built query before returning it. Known query errors become
   agent errors; other preprocessing failures are logged and ignored."
   ([external-query]
    (execute-representations-query external-query nil))
-  ([external-query {:keys [recovery-hint preprocess-check?]}]
-   (try
-     (u/prog1 (execute-representations-query* external-query)
-       (when preprocess-check?
-         (check-query-preprocessing! (get-in <> [:structured-output :query]))))
-     (catch clojure.lang.ExceptionInfo e
-       (throw (if (:agent-error? (ex-data e))
-                (with-recovery-hint e recovery-hint)
-                e))))))
+  ([external-query {:keys [preprocess-check?]}]
+   (u/prog1 (execute-representations-query* external-query)
+     (when preprocess-check?
+       (check-query-preprocessing! (get-in <> [:structured-output :query]))))))
 
 (defn- query-json->llm-content
   "Render the portable repr-form `query-json` map as the JSON code block embedded inside

@@ -19,13 +19,14 @@
 ;;; ──────────────────────────────────────────────────────────────────
 ;;
 ;; A scope that only an endpoint of the Agent API (removed in 0.67) declared is not registered here any more, for
-;; example `agent:query:execute`. A stored OAuth client or token can still hold such a name. It gives no access: no
+;; example `agent:query:execute`, and neither are the scopes of MCP v1, for example `agent:viz:mcp-ui:query`. A stored
+;; OAuth client or token can still hold such a name. It gives no access: no
 ;; endpoint or tool declares it, and it is not a wildcard. The OAuth server drops an unregistered scope that a
 ;; registration, an authorization request or a refresh names. A refresh without `scope` returns the stored scopes.
 ;;
 ;; Do not give one of those names to a new scope. A token that still holds the name would get the access of the new
-;; scope without a new consent. `metabase.mcp.v2.api-test/removed-agent-api-scopes-reach-nothing-test` lists the names
-;; and fails when an endpoint or the MCP surface accepts one.
+;; scope without a new consent. `metabase.mcp.v2.api-test/retired-scopes-reach-nothing-test` lists the names and fails
+;; when an endpoint or the MCP surface accepts one.
 
 ;; SQL
 (api-scope/defscope agent-sql-create "agent:sql:create"
@@ -46,8 +47,7 @@
 ;; Five scopes a human can actually read on a consent screen, replacing the per-entity leaves below
 ;; across the MCP surface. Those leaves stay declared: Metabot's own tools still gate on some of
 ;; them, and a token carrying one satisfies no other name, so they can never be renamed
-;; away. (MCP v1's UI resources still register the `agent:viz:mcp-ui:*` leaves too; that surface
-;; goes with v1's retirement.)
+;; away.
 ;;
 ;; The `agent:` prefix is deliberate — these gate Metabot too, not only MCP, so an
 ;; `mcp:` prefix would both misdescribe them and strand two prefixes side by side forever.
@@ -100,25 +100,15 @@
   (deferred-tru "Create charts and visualizations"))
 (api-scope/defscope agent-viz-edit "agent:viz:edit"
   (deferred-tru "Edit charts and visualizations"))
-(api-scope/defscope agent-viz-navigate "agent:viz:navigate"
-  (deferred-tru "Navigate to visualizations"))
-;; Kept explicit (master re-added them after GHY-4225): the v1 MCP UI resources still register these
-;; literal strings and they carry their own consent-screen descriptions. The v2 surface does not gate
-;; on them — see the note below.
-(api-scope/defscope agent-viz-mcp-ui-query "agent:viz:mcp-ui:query"
-  (deferred-tru "Render query visualizations in the MCP UI"))
-(api-scope/defscope agent-viz-mcp-ui-drill-through "agent:viz:mcp-ui:drill-through"
-  (deferred-tru "Render drill-through visualizations in the MCP UI"))
 ;; The v2 UI resources declare `agent:query:run`, not a viz scope of their own. The shell itself is
 ;; served to any token -- a host reads it alongside the tool call, and it carries no data; the scope
 ;; is what the UI credential a shell embeds costs. It is `agent:query:run` because rendering a chart
 ;; is what running a query looks like on screen, and `visualize_query`'s fresh-query path means a
 ;; viz-only grant would run a query the user thought they had declined. Client capability is gated
 ;; by the `:mcp-app-ui` extension, and the iframe executes under the user's own session, so a
-;; separate scope was not a data boundary. The `agent:viz:mcp-ui:*` leaves declared above stay
-;; exactly as they shipped in v0.62: this slice adds scopes and removes none, so every token minted
-;; against the old concrete strings keeps matching (grant-side matching is prefix-based, and the
-;; `agent:viz:*` wildcard covers them as well).
+;; separate scope was not a data boundary. The v0.62 per-shell scopes `agent:viz:mcp-ui:query` and
+;; `agent:viz:mcp-ui:drill-through` went out with the v1 resources they gated, and `agent:viz:navigate`
+;; with the v1 tool that declared it.
 
 ;; Alert
 ;; Gates the Metabot create-alert tool; v2's alert_write gates on `agent:delivery:write`.

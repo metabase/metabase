@@ -31,7 +31,6 @@
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.field-stats :as field-stats]
-   [metabase.metabot.tools.recovery-hints :as v1-hints]
    [metabase.metabot.tools.resources :as resources]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
@@ -507,7 +506,7 @@
           (testing "source-field is populated with ORDERS.PRODUCT_ID (102)"
             (is (= 102 (:source-field field-opts)))))))))
 
-(deftest ambiguous-field-recovery-hint-test
+(deftest ambiguous-field-agent-error-test
   (with-mp-and-stubs!
     (fn []
       (let [ambiguous-mp (lib.tu/mock-metadata-provider
@@ -520,14 +519,9 @@
                     (construct/execute-representations-query
                      (query-data {"lib/type" "mbql/query"
                                   "stages" [{"source-table" ["Sample" "PUBLIC" "ORDERS"]
-                                             "fields" [["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]}]})
-                     {:recovery-hint v1-hints/recovery-hint})
+                                             "fields" [["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]}]}))
                     (catch clojure.lang.ExceptionInfo e e))]
-            (is (=? {:error :ambiguous-field :agent-error? true} (ex-data e)))
-            (is (str/ends-with? (ex-message e)
-                                (str "The field name matches more than one column in this table, "
-                                     "so it cannot be referenced by name. "
-                                     "Tell the user about the ambiguous column name.")))))))))
+            (is (=? {:error :ambiguous-field :agent-error? true} (ex-data e)))))))))
 
 (deftest implicit-join-ambiguous-surfaces-agent-error-test
   (with-ambiguous-mp-and-stubs!
@@ -685,12 +679,8 @@
             (is (= "metabase://metric/76" (:source-table d)))
             (testing "the recovery sentence is the caller's, so the throw carries only the facts to build it"
               (is (= "`source-table:` does not accept URIs like `metabase://metric/76`." (ex-message e)))
-              (is (re-find #"aggregation" (v1-hints/recovery-hint d))
-                  "v1's table points at aggregation-clause recovery")
-              (is (re-find #"base_table_fully_qualified_name" (v1-hints/recovery-hint d))
-                  "v1's table names the attribute the LLM looks up on the metric")
               (is (re-find #"aggregation" (message/render (v2-hints/recovery-hint d)))
-                  "v2's table points at aggregation-clause recovery too, in its own vocabulary"))))))
+                  "v2's table points at aggregation-clause recovery"))))))
     (testing "question / model URI - hint points at `source-card:`"
       (doseq [t ["question" "model" "card"]]
         (try
@@ -703,11 +693,9 @@
             (let [d (ex-data e)]
               (is (= :uri-in-source-table (:error d)))
               (is (= t (:entity-type d)))
-              (is (re-find #"source-card" (v1-hints/recovery-hint d))
-                  (str "v1 hint for " t " points at source-card:"))
               (is (re-find #"source-card" (message/render (v2-hints/recovery-hint d)))
                   (str "v2 hint for " t " points at source-card:")))))))
-    (testing "table URI - hint points at portable FK form"
+    (testing "table URI - the MCP hint asks for the numeric table id"
       (try
         (construct/resolve-database-id-from-first-stage
          {"lib/type" "mbql/query"
@@ -718,7 +706,6 @@
           (let [d (ex-data e)]
             (is (= :uri-in-source-table (:error d)))
             (is (= "table" (:entity-type d)))
-            (is (re-find #"portable FK" (v1-hints/recovery-hint d)))
             (is (re-find #"numeric table id" (message/render (v2-hints/recovery-hint d))))))))))
 
 (deftest execute-representations-query-unknown-db-in-source-table-test
@@ -1547,17 +1534,6 @@
             (is (= 102 (get-in breakout-ref [1 :source-field]))
                 "the FK column from ORDERS to PRODUCTS is filled in, same as for a portable ref")))))))
 
-(deftest with-recovery-hint-preserves-original-as-cause-test
-  (testing (str "`with-recovery-hint` rebuilds the ex-info with the ORIGINAL exception as its\n"
-                "cause, so the throw-site stack trace survives — not the original's own cause,\n"
-                "which would drop the frame where the agent error was actually raised.")
-    (let [original (ex-info "boom" {:agent-error? true :error :unknown-database})
-          hinted   (#'construct/with-recovery-hint original (constantly "do the thing"))]
-      (testing "message carries the hint"
-        (is (= "boom\ndo the thing" (ex-message hinted))))
-      (testing "the original exception is the direct cause (not its cause, which is nil here)"
-        (is (identical? original (ex-cause hinted)))))))
-
 (defn- with-recording-query-check!
   "Run `f`, recording every `[model id]` pair passed to `api/query-check`. Returns the set of
   `:model/Table` ids that were checked."
@@ -1730,16 +1706,6 @@
               (is (= 999 (:table-id d)))
               (testing "the id renders without locale digit grouping"
                 (is (str/includes? (ex-message e) "999"))))))))))
-
-;;; ----- recovery-hint passthrough ---------------------------------------------------------
-
-(deftest with-recovery-hint-passthrough-test
-  (testing "an error is returned unchanged when there is no hint to add"
-    (let [original (ex-info "boom" {:agent-error? true :error :unknown-database})]
-      (testing "no recovery-hint function at all"
-        (is (identical? original (#'construct/with-recovery-hint original nil))))
-      (testing "a recovery-hint function with nothing to say about this error"
-        (is (identical? original (#'construct/with-recovery-hint original (constantly nil))))))))
 
 (deftest portable-dialect-still-resolves-on-v2-surface-test
   (testing "surface isolation: the identical portable query resolves under both surfaces"
@@ -2003,7 +1969,7 @@
   (testing (str "A consumer query that OMITS the join (bare breakout on CAMPAIGNS.NAME) is NOT "
                 "silently repaired: it errors :no-fk-path with an actionable message that explains "
                 "the explicit join. The `metabase://` metric-dimensions URI is surface-specific "
-                "vocabulary, so it lives in the v1 recovery-hint, not the base message (BOT-1612).")
+                "vocabulary, so it stays out of the base message (BOT-1612).")
     (with-joined-metric-mp-and-stubs!
       (fn []
         (try
@@ -2014,18 +1980,15 @@
              "stages"   [{"lib/type"     "mbql.stage/mbql"
                           "source-table" ["Sample" "PUBLIC" "ORDERS"]
                           "aggregation"  [["metric" {} metric-eid]]
-                          "breakout"     [["field" {} ["Sample" "PUBLIC" "CAMPAIGNS" "NAME"]]]}]})
-           {:recovery-hint v1-hints/recovery-hint})
+                          "breakout"     [["field" {} ["Sample" "PUBLIC" "CAMPAIGNS" "NAME"]]]}]}))
           (is false "expected throw")
           (catch clojure.lang.ExceptionInfo e
             (let [d (ex-data e)]
               (is (= :no-fk-path (:error d)))
               (is (:agent-error? d))
               (testing "base message is actionable and surface-neutral: explains the explicit join, no URI"
-                (is (str/includes? (ex-message e) "joins:")))
-              (testing "the v1 recovery-hint carries the `metabase://` metric-dimensions vocabulary"
-                (is (str/includes? (ex-message e) "metabase://metric"))
-                (is (str/includes? (v1-hints/recovery-hint d) "metabase://metric"))))))))))
+                (is (str/includes? (ex-message e) "joins:"))
+                (is (not (str/includes? (ex-message e) "metabase://")))))))))))
 
 (deftest metric-details-surfaced-artifacts-round-trip-test
   (testing (str "END-TO-END: the join AND the per-dimension reference that `metric-details` surfaces "
@@ -3373,12 +3336,11 @@
               (is (not (str/includes? (ex-message e) "source-table")))
               (is (not (str/includes? (ex-message e) "read_resource"))
                   "the shared pipeline's message stays surface-neutral; the lookup advice is each surface's own")
-              (testing "and the URI that Metabot's recovery step and the Agent API's hint send the agent to resolves"
-                (doseq [advice [(:text (test-util/tool-failure construct/construct-notebook-query-tool
-                                                               {:query (query [db-name "PUBLIC" "ORDERS" "QUANTITY"])}
-                                                               #{"read_resource"}))
-                                (v1-hints/recovery-hint (ex-data e))]
-                        :let   [uri (second (re-find #"`(metabase://[^`]+)`" advice))]]
+              (testing "and the URI that Metabot's recovery step sends the agent to resolves"
+                (let [advice (:text (test-util/tool-failure construct/construct-notebook-query-tool
+                                                            {:query (query [db-name "PUBLIC" "ORDERS" "QUANTITY"])}
+                                                            #{"read_resource"}))
+                      uri    (second (re-find #"`(metabase://[^`]+)`" advice))]
                   (is (str/starts-with? uri "metabase://question/"))
                   (is (str/includes? (:output (test-util/call-tool resources/read-resource-tool {:uris [uri]}))
                                      "TOTAL")
