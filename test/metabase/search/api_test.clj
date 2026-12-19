@@ -366,6 +366,24 @@
   [& args]
   (map clean-result (apply search-request-data-with identity args)))
 
+(deftest search-policy-lookups-test
+  (mt/with-test-user :rasta
+    (let [calls (atom #{})
+          check (fn [policy] #(do (swap! calls conj policy) false))]
+      (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (check :impersonation)
+                                  perms-util/sandboxed-user?    (check :sandbox)
+                                  perms-util/routed-user?       (check :routing)]
+        (#'search.api/params->search-context {:models ["card" "dashboard"]})
+        (is (empty? @calls))
+        (doseq [params [{}
+                        {:models []}
+                        {:models ["card" "indexed-entity"]}
+                        {:models ["card"], :calculate_available_models true}
+                        {:models ["card"], :expected_result_type       "dashboard"}]]
+          (reset! calls #{})
+          (#'search.api/params->search-context params)
+          (is (= #{:impersonation :routing :sandbox} @calls) (str params)))))))
+
 (deftest context-param-test
   (testing "context is an enum parameter that defaults to :api"
     (testing "a missing context is accepted and resolves to :api"
@@ -1096,6 +1114,12 @@
                 (is (= #{}
                        (into #{} (comp relevant-2 (map (juxt :name normalize)))
                              (search! "rom" :rasta))))))
+            (testing "Available models ignore the card filter but respect indexed entity visibility"
+              (let [params    [:q "fort" :models "card" :calculate_available_models true]
+                    available #(set (:available_models (make-search-request :crowberto params)))]
+                (is (contains? (available) "indexed-entity"))
+                (mt/with-dynamic-fn-redefs [perms-util/sandboxed-user? (constantly true)]
+                  (is (not (contains? (available) "indexed-entity"))))))
             (testing "Sandboxed, impersonated and routed users do not see indexed entities in search"
               (mt/with-dynamic-fn-redefs [perms-util/impersonated-user? (constantly true)]
                 (is (empty? (into #{} (comp relevant-1 (map :name)) (search! "fort")))))
