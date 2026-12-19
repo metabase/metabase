@@ -124,7 +124,9 @@
           ;; two running, 64 waiting
           (is (== 34 (comparisons system "referenced-tables" "dropped")))
           (finally
-            (deliver release true)))))))
+            (deliver release true)))
+        ;; the released comparisons would otherwise finish in the next test's registry
+        (wait-for-comparisons system "referenced-tables" 66)))))
 
 (deftest comparison-that-throws-is-counted-test
   (mt/with-prometheus-system! [_ system]
@@ -290,24 +292,28 @@
 
 (deftest metric-failure-answers-with-the-primary-test
   (testing "a metric that cannot be written does not replace the primary's value or exception"
-    (let [error  (protocol/call-failed-ex "ParseError: x")
-          parser (fn [primary shadow]
-                   (shadow-parser (stub-parser primary) (stub-parser shadow)))]
-      (mt/with-dynamic-fn-redefs [analytics/inc!       (fn [& _] (throw (RuntimeException. "error when updating metric")))
-                                  analytics/observe!   (fn [& _] (throw (RuntimeException. "error when updating metric")))
-                                  analytics/set-gauge! (fn [& _] (throw (RuntimeException. "error when updating metric")))]
-        (is (= [] (protocol/referenced-tables (parser (fn [_ _] []) (fn [_ _] [])) "postgres" "sql")))
-        (is (identical? error (try (protocol/referenced-tables (parser (fn [_ _] (throw error)) (fn [_ _] []))
-                                                               "postgres" "sql")
-                                   (catch Exception e e))))
-        (let [release (promise)
-              stuck   (parser (fn [_ _] []) (fn [_ _] @release []))]
-          (try
-            ;; past two threads and 64 waiting, so the comparison is dropped
-            (dotimes [_ 70]
-              (is (= [] (protocol/referenced-tables stuck "postgres" "sql"))))
-            (finally
-              (deliver release true))))))))
+    ;; the redefinitions only reach this thread: the comparisons record real metrics on the pool's threads
+    (mt/with-prometheus-system! [_ system]
+      (let [error  (protocol/call-failed-ex "ParseError: x")
+            parser (fn [primary shadow]
+                     (shadow-parser (stub-parser primary) (stub-parser shadow)))]
+        (mt/with-dynamic-fn-redefs [analytics/inc!       (fn [& _] (throw (RuntimeException. "error when updating metric")))
+                                    analytics/observe!   (fn [& _] (throw (RuntimeException. "error when updating metric")))
+                                    analytics/set-gauge! (fn [& _] (throw (RuntimeException. "error when updating metric")))]
+          (is (= [] (protocol/referenced-tables (parser (fn [_ _] []) (fn [_ _] [])) "postgres" "sql")))
+          (is (identical? error (try (protocol/referenced-tables (parser (fn [_ _] (throw error)) (fn [_ _] []))
+                                                                 "postgres" "sql")
+                                     (catch Exception e e))))
+          (let [release (promise)
+                stuck   (parser (fn [_ _] []) (fn [_ _] @release []))]
+            (try
+              ;; past two threads and 64 waiting, so the comparison is dropped
+              (dotimes [_ 70]
+                (is (= [] (protocol/referenced-tables stuck "postgres" "sql"))))
+              (finally
+                (deliver release true)))))
+        ;; one match, one primary-only error and the 66 released matches, finished before the next test's registry
+        (wait-for-comparisons system "referenced-tables" 68)))))
 
 (deftest in-flight-gauge-shows-a-stuck-shadow-test
   (mt/with-prometheus-system! [_ system]
