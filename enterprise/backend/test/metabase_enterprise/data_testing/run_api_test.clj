@@ -5,6 +5,7 @@
    [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -16,7 +17,11 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
+   [metabase.revisions.core :as revisions]
+   [metabase.revisions.models.revision :as revision]
+   [metabase.revisions.test-util :as revisions.tu]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
@@ -365,6 +370,89 @@
                     :expectations [{:type :empty :name "never reached" :sql "SELECT * FROM public.people_summary"}]}
                    (fn [_response run]
                      (is (=? {:status "error" :result nil} run)))))))))))
+
+(defn- latest-revision-id
+  "The id of the newest Revision of the `model` row `id`."
+  [model id]
+  (:id (revisions/latest-revision (name model) id)))
+
+(deftest run-names-what-it-tested-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Transform   {transform-id :id}                   {:source {:type :query :query (people-query)}
+                                                                              :target {:type     "table"
+                                                                                       :schema   "public"
+                                                                                       :name     "people_summary"
+                                                                                       :database (mt/id)}}
+                     :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "abc"
+                                                                                 :columns      [{:name "id" :cast_type "INTEGER"}
+                                                                                                {:name "name" :cast_type "VARCHAR"}]
+                                                                                 :fixture_rows [{"id" 1 "name" "abc"}]}]
+        (mt/with-model-cleanup [:model/TransformTest]
+          ;; Writes through the API, by a user, so that each records a Revision.
+          (mt/user-http-request :crowberto :put 200 (str "transform/" transform-id) {:name "People"})
+          (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/transform-test"
+                                                    {:transform_id transform-id
+                                                     :name         "no abc"
+                                                     :inputs       [{:table      {:schema "public" :name "people"}
+                                                                     :format     "fixture"
+                                                                     :fixture_id fixture-eid}]
+                                                     :expectations [{:type "empty"
+                                                                     :name "no abc"
+                                                                     :sql  "SELECT * FROM public.people_summary WHERE name = 'abc'"}]})
+                _             (t2/update! :model/TransformTest :id test-id {:created_at created-before-its-runs})
+                run-and-read! (fn []
+                                (mt/user-http-request :crowberto :post 200 (format "ee/transform-test/%d/run" test-id))
+                                (newest-run :transform test-id))
+                tested-revisions {:subject_revision_id (latest-revision-id :model/Transform transform-id)
+                                  :test_revision_id    (latest-revision-id :model/TransformTest test-id)}
+                {run-id :id :as run} (run-and-read!)
+                get-run       #(mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id))]
+            (testing "a failed run names the Revisions it tested, and nothing changed since"
+              (is (some? (:subject_revision_id tested-revisions)))
+              (is (some? (:test_revision_id tested-revisions)))
+              (is (=? (merge tested-revisions {:status "failed" :subject_changed false :test_changed false})
+                      run))
+              (testing "and keeps its hashes to itself"
+                (is (not-any? #(contains? run %) [:subject_definition_hash :test_definition_hash]))))
+            (testing "an edit of the subject's name changes nothing a run reads"
+              (mt/user-http-request :crowberto :put 200 (str "transform/" transform-id) {:name "Renamed"})
+              (is (=? (merge tested-revisions {:subject_changed false :test_changed false})
+                      (get-run))))
+            (testing "after the subject's query is edited, the run still names the Revision it tested, and the subject changed"
+              (mt/user-http-request :crowberto :put 200 (str "transform/" transform-id)
+                                    {:source {:type  "query"
+                                              :query (lib/native-query (mt/metadata-provider)
+                                                                       "SELECT id, name FROM public.people WHERE id > 0")}})
+              (is (not= (:subject_revision_id tested-revisions) (latest-revision-id :model/Transform transform-id)))
+              (is (=? (merge tested-revisions {:subject_changed true :test_changed false})
+                      (get-run))))
+            (testing "after the fixture the test names is edited, the test changed"
+              (mt/user-http-request :crowberto :put 200 (str "ee/test-fixture/" fixture-id) {:rows [{"id" 2 "name" "def"}]})
+              (is (=? (merge tested-revisions {:subject_changed true :test_changed true})
+                      (get-run))))
+            (testing "after an edit of the test made without a Revision, a run names no Revision of the test"
+              (t2/update! :model/TransformTest :id test-id
+                          {:expectations [{:type "empty" :name "no def" :sql "SELECT * FROM public.people_summary WHERE name = 'def'"}]})
+              (is (=? {:status              "failed"
+                       :subject_revision_id (latest-revision-id :model/Transform transform-id)
+                       :test_revision_id    nil
+                       :subject_changed     false
+                       :test_changed        false}
+                      (run-and-read!))))))))))
+
+(deftest run-recorded-before-runs-recorded-what-they-tested-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Transform     {transform-id :id} {}
+                   :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                            :created_at   #t "2026-01-01T10:00:00Z"}
+                   :model/DataTestRun   {run-id :id}       {:test_type  :transform
+                                                            :test_id    test-id
+                                                            :status     :failed
+                                                            :start_time #t "2026-02-01T10:00:00Z"}]
+      (testing "a run that recorded nothing of what it tested reads as not knowing whether it changed"
+        (is (=? {:subject_revision_id nil :test_revision_id nil :subject_changed nil :test_changed nil}
+                (mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id))))))))
 
 (deftest card-test-run-stores-what-its-caller-received-test
   (mt/test-driver :postgres
@@ -842,3 +930,112 @@
                 (testing "nor once their connection to the run's database is impersonated"
                   (mt/with-temp [:model/ConnectionImpersonation _ {:db_id (mt/id) :group_id group-id :attribute "role"}]
                     (is (=? hidden (get-run run-id)))))))))))))
+
+(defn- record-run!
+  "Insert a failed run of the `test-type` test `saved-test` as an admin's run records one, and return its id."
+  [test-type subject saved-test]
+  (let [tested (mt/with-current-user (mt/user->id :crowberto)
+                 (#'data-testing.runner/tested test-type subject saved-test
+                                               (data-testing.fixture/fixtures-by-entity-id [(:inputs saved-test)])))
+        run    (data-testing.db/insert-test-run! test-type (:id saved-test) (mt/user->id :crowberto) nil tested)]
+    (t2/update! :model/DataTestRun :id (:id run) {:status :failed})
+    (:id run)))
+
+(deftest run-hides-whether-a-fixture-changed-from-users-who-may-not-read-it-test
+  (data-testing.test-util/with-test-features #{:transforms-testing}
+    (mt/with-temp [:model/Card        {card-id :id}                      {:dataset_query (data-testing.test-util/table-query :venues)}
+                   :model/TestFixture {fixture-id :id fixture-eid :entity_id}
+                   {:columns      [{:name "id" :cast_type "INTEGER"}]
+                    :fixture_rows [{"id" 1}]}
+                   :model/CardTest    {test-id :id :as card-test}        {:card_id      card-id
+                                                                          :created_at   created-before-its-runs
+                                                                          :inputs       [{:table      {:schema "PUBLIC" :name "VENUES"}
+                                                                                          :format     "fixture"
+                                                                                          :fixture_id fixture-eid}]
+                                                                          :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+      (let [run-id  (record-run! :card (t2/select-one :model/Card :id card-id) card-test)
+            get-run (fn [user] (mt/user-http-request user :get 200 (str "ee/data-test-run/" run-id)))]
+        (testing "the user reads the test and may not read its fixture"
+          (mt/user-http-request :rasta :get 200 (str "ee/card-test/" test-id))
+          (mt/user-http-request :rasta :get 403 (str "ee/test-fixture/" fixture-id)))
+        (testing "before the fixture changes, a user who may read fixtures is told that the test is unchanged"
+          (is (=? {:test_changed false} (get-run :crowberto))))
+        (testing "a user who may not read fixtures is told nothing, before the change as after it, so that the answer
+                  itself does not change"
+          (is (=? {:test_changed nil} (get-run :rasta))))
+        (t2/update! :model/TestFixture :id fixture-id {:fixture_rows [{"id" 2}]})
+        (testing "once the fixture changes, a user who may read fixtures is told that the test changed"
+          (is (=? {:test_changed true} (get-run :crowberto))))
+        (testing "a user who may not read fixtures is still told nothing"
+          (is (=? {:test_changed nil} (get-run :rasta))))))))
+
+(deftest run-hides-the-revision-of-a-subject-the-user-may-not-read-test
+  (data-testing.test-util/with-test-features #{:transforms-testing}
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection {open-id :id}   {}
+                     :model/Collection {closed-id :id} {}
+                     :model/Card       {a-id :id :as a} {:collection_id closed-id :dataset_query (mt/native-query {:query "SELECT 'a'"})}
+                     :model/Card       {b-id :id}       {:collection_id open-id :dataset_query (mt/native-query {:query "SELECT 'b'"})}
+                     :model/CardTest   {test-id :id :as card-test}
+                     {:card_id a-id :created_at created-before-its-runs :inputs []
+                      :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) open-id)
+        (revisions.tu/push-revision! {:object a :entity :model/Card :id a-id :user-id (mt/user->id :crowberto) :is-creation? true})
+        (let [run-id          (record-run! :card a card-test)
+              a-revision-id   (latest-revision-id :model/Card a-id)
+              get-run         (fn [user] (mt/user-http-request user :get 200 (str "ee/data-test-run/" run-id)))
+              card-status     (fn [user] (:status (mt/user-http-request-full-response user :get (str "card/" a-id))))]
+          (testing "the run records the Revision of the card it tested"
+            (is (some? a-revision-id))
+            (is (= a-revision-id (:subject_revision_id (get-run :crowberto)))))
+          (t2/update! :model/CardTest :id test-id {:card_id b-id})
+          (testing "the user may not read the card the Revision belongs to, and an admin may"
+            (is (= 403 (card-status :rasta)))
+            (is (= 200 (card-status :crowberto))))
+          (testing "an admin is told the Revision that the run tested"
+            (is (= a-revision-id (:subject_revision_id (get-run :crowberto)))))
+          (testing "a user who may not read the Revision is not told its id, or whether the subject changed"
+            (is (=? {:subject_revision_id nil :subject_changed nil} (get-run :rasta)))))))))
+
+(deftest run-of-a-subject-stored-in-legacy-mbql-names-its-revision-and-reads-unchanged-test
+  (data-testing.test-util/with-test-features #{:transforms-testing}
+    (let [filtered     (fn [] {:database (mt/id)
+                               :type     "query"
+                               :query    {:source-table (mt/id :venues)
+                                          :filter       [:= [:field (mt/id :venues :price) nil] 1]}})
+          ;; a read gives the aggregation and its ref in the order-by one new uuid each
+          sorted-count (fn [] {:database (mt/id)
+                               :type     "query"
+                               :query    {:source-table (mt/id :venues)
+                                          :aggregation  [[:count]]
+                                          :breakout     [[:field (mt/id :venues :price) nil]]
+                                          :order-by     [[:desc [:aggregation 0]]]}})
+          detail-of   (fn [legacy-query]
+                        (mt/with-temp [:model/Card     {card-id :id}  {:dataset_query (lib/filter (data-testing.test-util/table-query :venues)
+                                                                                                  (lib/= (lib.metadata/field (mt/metadata-provider)
+                                                                                                                             (mt/id :venues :price))
+                                                                                                         1))}
+                                       :model/CardTest card-test
+                                       {:card_id card-id :created_at created-before-its-runs :inputs []
+                                        :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+                          (when legacy-query
+                            (t2/update! (t2/table-name :model/Card) {:id card-id} {:dataset_query (json/encode (legacy-query))}))
+                          (let [snapshot (cond-> (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+                                           legacy-query (assoc :dataset_query (legacy-query)))]
+                            (t2/insert! :model/Revision {:model "Card" :model_id card-id :user_id (mt/user->id :crowberto)
+                                                         :object snapshot :is_creation true}))
+                          (let [run-id (record-run! :card (t2/select-one :model/Card :id card-id) card-test)]
+                            {:revision-id (latest-revision-id :model/Card card-id)
+                             :detail      (mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id))})))]
+      (testing "a card stored in MBQL 5 records its Revision and reads as unchanged"
+        (let [{:keys [revision-id detail]} (detail-of nil)]
+          (is (some? revision-id))
+          (is (=? {:subject_revision_id revision-id :subject_changed false} detail))))
+      (testing "a card stored in legacy MBQL records its Revision and reads as unchanged"
+        (let [{:keys [revision-id detail]} (detail-of filtered)]
+          (is (some? revision-id))
+          (is (=? {:subject_revision_id revision-id :subject_changed false} detail))))
+      (testing "so does a legacy card sorted by its count, whose order-by refers to the aggregation"
+        (let [{:keys [revision-id detail]} (detail-of sorted-count)]
+          (is (some? revision-id))
+          (is (=? {:subject_revision_id revision-id :subject_changed false} detail)))))))

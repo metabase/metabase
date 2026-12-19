@@ -5,8 +5,10 @@
    [medley.core :as m]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.expectations.report :as expectations.report]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase.driver :as driver]
@@ -16,14 +18,19 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
    [metabase.query-processor :as qp]
+   [metabase.revisions.core :as revisions]
+   [metabase.revisions.models.revision :as revision]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.settings :as sql-tools.settings]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [next.jdbc]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)))
+
+(set! *warn-on-reflection* true)
 
 (defn- with-people-transform
   "Call `f` with the schema and name of the people table and a transform selecting `id, name` from it into
@@ -831,3 +838,312 @@
                      :card card
                      {:inputs       [(data-testing.test-util/people-rows-input "ID")]
                       :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]})))))))))
+
+;;; ------------------------------------------------ What a run tested -----------------------------------------------
+
+(defn- record-revision!
+  "Record a Revision of the `model` row `id` as it is now, as a user's edit records one, and return its id."
+  [model id]
+  (revision/create-revisions! [(revision/revision-row {:id      id
+                                                       :entity  model
+                                                       :user-id (mt/user->id :crowberto)
+                                                       :object  (t2/select-one model :id id)})])
+  (:id (revisions/latest-revision (name model) id)))
+
+(deftest run-names-the-revisions-it-tested-of-every-test-type-test
+  (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                    {:keys [action-id]} {}]
+    ;; Each test sets every definition key that its type has, so that each goes through a Revision's snapshot and back.
+    (let [definition {:inputs       [(data-testing.test-util/people-rows-input "id")]
+                      :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]
+                      :now          #t "2026-10-13T00:00:00Z"}]
+      (mt/with-temp [:model/Transform     {transform-id :id} (data-testing.test-util/id-transform :people)
+                     :model/Card          {card-id :id}      {:dataset_query (data-testing.test-util/table-query :people)}
+                     :model/Segment       {segment-id :id}   (data-testing.test-util/from-google-segment)
+                     :model/Measure       {measure-id :id}   (data-testing.test-util/from-google-measure)
+                     :model/TransformTest {transform-test :id} (assoc definition :transform_id transform-id)
+                     :model/CardTest      {card-test :id}      (assoc definition :card_id card-id)
+                     :model/SegmentTest   {segment-test :id}   (assoc definition :segment_id segment-id)
+                     :model/MeasureTest   {measure-test :id}   (assoc definition :measure_id measure-id)
+                     :model/ActionTest    {action-test :id}    (-> definition
+                                                                   (dissoc :now)
+                                                                   (assoc :action_id action-id
+                                                                          :parameters {"id" 1 "name" "Wood"}))]
+        (doseq [[test-type test-id] [[:transform transform-test]
+                                     [:card card-test]
+                                     [:segment segment-test]
+                                     [:measure measure-test]
+                                     [:action action-test]]]
+          (testing test-type
+            (let [{test-model :model :keys [subject subject-model subject-key]} (data-testing.test-type/spec test-type)
+                  saved-test       #(t2/select-one test-model :id test-id)
+                  tested           #(#'data-testing.runner/tested test-type (subject (saved-test)) (saved-test) {})
+                  ;; Actions have no Revisions.
+                  subject-revision (when-not (= :action test-type)
+                                     (record-revision! subject-model (get (saved-test) subject-key)))
+                  test-revision    (record-revision! test-model test-id)]
+              (testing "a run names the newest Revisions of its subject and its test, which are what it reads"
+                (is (some? test-revision))
+                (is (= (some? subject-revision) (not= :action test-type)))
+                (is (=? {:subject_revision_id subject-revision :test_revision_id test-revision}
+                        (tested))))
+              (testing "after an edit of the test made without a Revision, a run names no Revision of the test"
+                (let [before (tested)]
+                  (t2/update! test-model :id test-id {:expectations [{:type :empty :name "other" :sql "SELECT 2 WHERE 1 = 0"}]})
+                  (is (=? {:subject_revision_id     subject-revision
+                           :test_revision_id        nil
+                           :subject_definition_hash (:subject_definition_hash before)}
+                          (tested)))
+                  (is (not= (:test_definition_hash before) (:test_definition_hash (tested)))))))))))))
+
+(defn- run-detail [run-id]
+  (mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id)))
+
+(defn- newest-run [test-type test-id]
+  (t2/select-one [:model/DataTestRun :id :status :test_definition_hash]
+                 :test_type test-type :test_id test-id {:order-by [[:id :desc]]}))
+
+(defn- start-card-run!
+  "Run `card-test` over `card` as an admin with a stand-in plan `plan-fn` and a run body that throws, and return the
+  status code and error code that the caller would get."
+  [card card-test plan-fn]
+  (try
+    (with-redefs [data-testing.runner/validated-plan plan-fn
+                  driver/do-with-test-connection     (fn [& _] (throw (ex-info "stub body" {})))]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (data-testing.errors/refusing "card-test" #(data-testing.runner/run-test! :card card card-test))))
+    (catch Exception e
+      {:status (or (:status-code (ex-data e)) 500) :error-code (:error-code (ex-data e))})))
+
+(def ^:private stub-plan
+  {:driver :h2 :database {:id 1} :input->table {} :input->query {} :output-table nil :labels {}
+   :expectation->query {} :compiled nil :writes? false})
+
+(deftest run-records-the-fixture-rows-it-loaded-when-the-fixture-is-edited-as-it-starts-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Card        {card-id :id}                           {:dataset_query (data-testing.test-util/table-query :people)}
+                   :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "abc"
+                                                                               :columns      [{:name "id" :cast_type "INTEGER"}]
+                                                                               :fixture_rows [{"id" 1}]}
+                   :model/CardTest    {test-id :id}                           {:card_id      card-id
+                                                                               :created_at   #t "2025-01-01T00:00:00Z"
+                                                                               :inputs       [{:table      {:schema "public" :name "people"}
+                                                                                               :format     "fixture"
+                                                                                               :fixture_id fixture-eid}]
+                                                                               :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+      (try
+        (let [card      (t2/select-one :model/Card :id card-id)
+              card-test (t2/select-one :model/CardTest :id test-id)
+              loaded    (atom nil)
+              plan      (fn [edit?]
+                          ;; as `validated-plan` does: the rows of the fixtures the runner read for the run
+                          (fn [_ _ definition _ {:keys [fixtures]}]
+                            (reset! loaded (mapv :rows (data-testing.fixture/resolve-inputs (:inputs definition)
+                                                                                            (some-> fixtures deref))))
+                            (when edit?
+                              (t2/update! :model/TestFixture :id fixture-id {:fixture_rows [{"id" 2}]}))
+                            stub-plan))
+              hash-of   (fn [rows]
+                          (:test_definition_hash
+                           (data-testing.runner/definition-hashes
+                             :card card card-test
+                             {fixture-eid (assoc (get (data-testing.fixture/fixtures-by-entity-id [(:inputs card-test)]) fixture-eid)
+                                                 :rows rows)})))]
+          (testing "no edit as the run starts: the hash is of the rows the run loaded, and the test is unchanged"
+            (start-card-run! card card-test (plan false))
+            (let [{run-id :id stored :test_definition_hash} (newest-run :card test-id)]
+              (is (= [[{"id" 1}]] @loaded))
+              (is (= (hash-of [{"id" 1}]) stored))
+              (is (false? (:test_changed (run-detail run-id))))))
+          (testing "an edit of the fixture after the run loaded it"
+            (start-card-run! card card-test (plan true))
+            (let [{run-id :id stored :test_definition_hash} (newest-run :card test-id)]
+              (testing "premise: the run loaded the rows before the edit"
+                (is (= [[{"id" 1}]] @loaded))
+                (is (not= (hash-of [{"id" 1}]) (hash-of [{"id" 2}]))))
+              (is (= (hash-of [{"id" 1}]) stored))
+              (is (true? (:test_changed (run-detail run-id)))))))
+        (finally
+          (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))
+
+(deftest a-failure-computing-what-a-run-tested-does-not-stop-the-run-from-being-recorded-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Card     {card-id :id} {:dataset_query (data-testing.test-util/table-query :people)}
+                   :model/CardTest {test-id :id} {:card_id      card-id
+                                                  :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                  :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+      (try
+        (let [card              (t2/select-one :model/Card :id card-id)
+              card-test         (t2/select-one :model/CardTest :id test-id)
+              privilege-plan    (fn [& _]
+                                  (throw (data-testing.errors/ex ::data-testing.errors/privilege-check-failed
+                                                                 "the privilege query failed"
+                                                                 {:database-id (mt/id)})))
+              failing-revisions (fn [& _] (throw (RuntimeException. "the Revision lookup failed")))
+              runs!             (fn [] (t2/count :model/DataTestRun :test_type "card" :test_id test-id))
+              start!            (fn [plan-fn lookup-fails?]
+                                  (let [before (runs!)
+                                        resp   (if lookup-fails?
+                                                 (mt/with-dynamic-fn-redefs [revisions/latest-revision failing-revisions]
+                                                   (start-card-run! card card-test plan-fn))
+                                                 (start-card-run! card card-test plan-fn))]
+                                    {:response resp :new-runs (- (runs!) before)}))]
+          (testing "a run whose Revision lookups work is recorded"
+            (is (=? {:response {:status 500} :new-runs 1} (start! (constantly stub-plan) false))))
+          (testing "a run whose Revision lookup fails is still recorded"
+            (is (=? {:new-runs 1} (start! (constantly stub-plan) true))))
+          (testing "a refused privilege check whose Revision lookups work is the typed refusal, recorded as an error run"
+            (is (=? {:response {:status 422 :error-code "card-test.privilege-check-failed"} :new-runs 1}
+                    (start! privilege-plan false)))
+            (is (= :error (:status (newest-run :card test-id)))))
+          (testing "a refused privilege check whose Revision lookup fails is still the typed refusal, recorded as an error run"
+            (is (=? {:response {:status 422 :error-code "card-test.privilege-check-failed"} :new-runs 1}
+                    (start! privilege-plan true)))
+            (is (= :error (:status (newest-run :card test-id))))))
+        (finally
+          (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))
+
+(deftest repointing-a-test-to-another-subject-changes-the-test-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Card     {card-id :id}  {:dataset_query (data-testing.test-util/table-query :people)}
+                   :model/Card     {other-id :id} {:dataset_query (data-testing.test-util/table-query :people)}
+                   :model/CardTest {test-id :id}  {:card_id      card-id
+                                                   :created_at   #t "2026-01-01T10:00:00Z"
+                                                   :inputs       [(data-testing.test-util/people-rows-input "id")]
+                                                   :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+      (let [saved-test #(t2/select-one :model/CardTest :id test-id)
+            hashes     (fn [id]
+                         (data-testing.runner/definition-hashes :card (t2/select-one :model/Card :id id) (saved-test) {}))
+            tested     (#'data-testing.runner/tested :card (t2/select-one :model/Card :id card-id) (saved-test) {})]
+        (mt/with-temp [:model/DataTestRun {run-id :id} (merge {:test_type  :card
+                                                               :test_id    test-id
+                                                               :status     :failed
+                                                               :start_time #t "2026-02-01T10:00:00Z"}
+                                                              tested)]
+          (testing "a run read right after it was recorded has not changed"
+            (is (=? {:subject_changed false :test_changed false} (run-detail run-id))))
+          (t2/update! :model/CardTest :id test-id {:card_id other-id})
+          (testing "premise: the two cards have the same definition, so only the subject id differs"
+            (is (= (:subject_definition_hash (hashes card-id)) (:subject_definition_hash (hashes other-id)))))
+          (testing "the test hash changes, and the run detail reports the test as changed"
+            (is (not= (:test_definition_hash tested) (:test_definition_hash (hashes other-id))))
+            (is (true? (:test_changed (run-detail run-id))))))))))
+
+(defn- check-type!
+  "Record a run of the `test-type` test `test-id` as the runner records one, then apply each edit of `edits`
+  (`[label f expect-changed?]`) to its subject, in order, and check the run detail after each."
+  [test-type test-id edits]
+  (let [{test-model :model :keys [subject]} (data-testing.test-type/spec test-type)
+        saved-test (t2/select-one test-model :id test-id)
+        tested     (#'data-testing.runner/tested test-type (subject saved-test) saved-test
+                                                 (data-testing.fixture/fixtures-by-entity-id [(:inputs saved-test)]))]
+    (mt/with-temp [:model/DataTestRun {run-id :id} (merge {:test_type  test-type
+                                                           :test_id    test-id
+                                                           :status     :failed
+                                                           :start_time #t "2026-02-01T10:00:00Z"}
+                                                          tested)]
+      (testing "premise: the run recorded its hashes"
+        (is (string? (:subject_definition_hash tested))))
+      (testing "a run read right after it was recorded has not changed"
+        (is (=? {:subject_changed false :test_changed false} (run-detail run-id))))
+      (doseq [[label f expect-changed?] edits]
+        (testing label
+          (f)
+          (is (=? {:subject_changed expect-changed? :test_changed false} (run-detail run-id))))))))
+
+(deftest every-type-flags-an-edit-of-what-its-run-reads-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {:keys [action-id]} {}]
+      (let [mp         (mt/metadata-provider)
+            definition {:inputs       [(data-testing.test-util/people-rows-input "id")]
+                        :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]
+                        :created_at   #t "2026-01-01T10:00:00Z"}]
+        (mt/with-temp [:model/Transform     {transform-id :id}   (data-testing.test-util/id-transform :people)
+                       :model/Card          {card-id :id}        {:dataset_query (data-testing.test-util/table-query :people)}
+                       :model/Segment       {segment-id :id}     (data-testing.test-util/from-google-segment)
+                       :model/Measure       {measure-id :id}     (data-testing.test-util/from-google-measure)
+                       :model/TransformTest {transform-test :id} (assoc definition :transform_id transform-id)
+                       :model/CardTest      {card-test :id}      (assoc definition :card_id card-id)
+                       :model/SegmentTest   {segment-test :id}   (assoc definition :segment_id segment-id)
+                       :model/MeasureTest   {measure-test :id}   (assoc definition :measure_id measure-id)
+                       :model/ActionTest    {action-test :id}    (assoc definition :action_id action-id
+                                                                        :parameters {"id" 1 "name" "Wood"})]
+          (testing :transform
+            (check-type! :transform transform-test
+                         [["a rename changes nothing a run reads"
+                           #(t2/update! :model/Transform :id transform-id {:name "Renamed"}) false]
+                          ["an edit of the target changes the subject"
+                           #(t2/update! :model/Transform :id transform-id
+                                        {:target (assoc (:target (t2/select-one :model/Transform :id transform-id))
+                                                        :name "other_target")}) true]]))
+          (testing :card
+            (check-type! :card card-test
+                         [["a rename changes nothing a run reads"
+                           #(t2/update! :model/Card :id card-id {:name "Renamed"}) false]
+                          ["an edit of the query changes the subject"
+                           #(t2/update! :model/Card :id card-id {:dataset_query (data-testing.test-util/table-query :venues)}) true]]))
+          (testing :segment
+            (check-type! :segment segment-test
+                         [["a rename changes nothing a run reads"
+                           #(t2/update! :model/Segment :id segment-id {:name "Renamed"}) false]
+                          ["an edit of the definition changes the subject"
+                           #(t2/update! :model/Segment :id segment-id
+                                        {:definition (:definition (data-testing.test-util/segment-on (mt/id :people) "x"))}) true]]))
+          (testing :measure
+            (check-type! :measure measure-test
+                         [["a rename changes nothing a run reads"
+                           #(t2/update! :model/Measure :id measure-id {:name "Renamed"}) false]
+                          ["an edit of the definition changes the subject"
+                           #(t2/update! :model/Measure :id measure-id
+                                        {:definition (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                                                         (lib/aggregate (lib/count)))}) true]]))
+          (testing :action
+            (check-type! :action action-test
+                         [["a rename changes nothing a run reads"
+                           #(t2/update! :model/Action :id action-id {:name "Renamed"}) false]
+                          ["an edit of the parameters changes the subject"
+                           #(t2/update! :model/Action :id action-id
+                                        {:parameters [{:id "other" :slug "other" :type :string/=}]}) true]])))))))
+
+(deftest run-names-a-revision-whose-snapshot-lacks-a-key-the-test-holds-as-nil-test
+  (testing "a Revision whose snapshot has no key that the test holds as nil is still what the run read"
+    (mt/with-temp [:model/Transform     {transform-id :id} (data-testing.test-util/id-transform :people)
+                   :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                            :now          nil
+                                                            :inputs       []
+                                                            :expectations [{:type :empty :name "none" :sql "SELECT 1"}]}]
+      (let [saved-test  (t2/select-one :model/TransformTest :id test-id)
+            revision-id (:id (t2/insert-returning-instance!
+                              :model/Revision
+                              {:model       "TransformTest"
+                               :model_id    test-id
+                               :user_id     (mt/user->id :crowberto)
+                               :object      (dissoc (revisions/snapshot :model/TransformTest saved-test) :now)
+                               :is_creation true}))]
+        (testing "premise: the test holds `now` as nil, and the stored snapshot has no `now`"
+          (is (=? {:now nil} saved-test))
+          (is (not (contains? (t2/select-one-fn :object :model/Revision :id revision-id) :now))))
+        (is (= revision-id
+               (:test_revision_id (#'data-testing.runner/tested :transform
+                                                                (t2/select-one :model/Transform :id transform-id)
+                                                                saved-test
+                                                                {}))))))))
+
+(deftest a-legacy-transform-source-with-an-aggregation-ref-hashes-the-same-on-every-read-test
+  (testing "a transform source stored in legacy MBQL, whose order-by refers to its aggregation, reads anew each time
+            and still compares the same"
+    (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :venues)]
+      (t2/update! (t2/table-name :model/Transform) {:id transform-id}
+                  {:source (json/encode {:type  "query"
+                                         :query {:database (mt/id)
+                                                 :type     "query"
+                                                 :query    {:source-table (mt/id :venues)
+                                                            :aggregation  [[:count]]
+                                                            :breakout     [[:field (mt/id :venues :price) nil]]
+                                                            :order-by     [[:desc [:aggregation 0]]]}}})})
+      (let [read-source #(:source (t2/select-one :model/Transform :id transform-id))
+            [one two]   [(read-source) (read-source)]]
+        (testing "premise: two reads differ in their uuids"
+          (is (not= one two)))
+        (is (= (revisions/comparable-definition one) (revisions/comparable-definition two)))))))

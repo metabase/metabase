@@ -1,0 +1,54 @@
+## Record what each data test run tested: the Revisions of its subject and its test, and hashes of their definitions.
+
+databaseChangeLog:
+  - changeSet:
+      id: tbkgzl
+      author: escherize
+      comment: Add data_test_run.subject_revision_id
+      changes:
+        - addColumn:
+            tableName: data_test_run
+            columns:
+              - column:
+                  name: subject_revision_id
+                  type: int
+                  remarks: The Revision of the subject that the run tested, or null when no Revision describes it. No foreign key, since old Revisions are pruned
+
+  - changeSet:
+      id: ru3zg2
+      author: escherize
+      comment: Add data_test_run.test_revision_id
+      changes:
+        - addColumn:
+            tableName: data_test_run
+            columns:
+              - column:
+                  name: test_revision_id
+                  type: int
+                  remarks: The Revision of the test that the run tested, or null when no Revision describes it. No foreign key, since old Revisions are pruned
+
+  - changeSet:
+      id: gr99j5
+      author: escherize
+      comment: Add data_test_run.subject_definition_hash
+      changes:
+        - addColumn:
+            tableName: data_test_run
+            columns:
+              - column:
+                  name: subject_definition_hash
+                  type: varchar(64)
+                  remarks: SHA-256 in hex of what the run read of its subject, or null for a run recorded before the column existed
+
+  - changeSet:
+      id: 6l9n50
+      author: escherize
+      comment: Add data_test_run.test_definition_hash
+      changes:
+        - addColumn:
+            tableName: data_test_run
+            columns:
+              - column:
+                  name: test_definition_hash
+                  type: varchar(64)
+                  remarks: SHA-256 in hex of what the run read of its test and the fixtures it names, or null for a run recorded before the column existed
