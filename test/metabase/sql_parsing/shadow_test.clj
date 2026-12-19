@@ -40,11 +40,12 @@
       0))
 
 (defn- wait-until
-  "Wait until `(done?)` is true, for at most ten seconds."
+  "Wait until `(done?)` is true, for at most ten seconds. Returns whether it became true."
   [done?]
   (let [deadline (u/deadline-in 10000)]
     (while (and (not (done?)) (not (u/deadline-passed? deadline)))
-      (Thread/sleep 10))))
+      (Thread/sleep 10))
+    (boolean (done?))))
 
 (defn- wait-for-comparisons
   "Wait until `n` comparisons of `method` have finished, whatever their outcome."
@@ -52,6 +53,13 @@
   (wait-until #(<= n (reduce + (map (fn [outcome] (comparisons system method outcome))
                                     ["match" "mismatch" "error-type-mismatch" "primary-only-error"
                                      "shadow-only-error"])))))
+
+(defn- drained?
+  "Wait until `n` comparisons of `method` have finished and the last one has written the in-flight gauge, so none can
+  write to the next test's registry. Returns whether that happened in time."
+  [system method n]
+  (and (wait-for-comparisons system method n)
+       (wait-until #(= 0.0 (mt/metric-value system :metabase-sql-parsing/shadow-in-flight {:parser "sqlglot-java"})))))
 
 (defn- call-every-method
   [parser]
@@ -126,7 +134,7 @@
           (finally
             (deliver release true)))
         ;; the released comparisons would otherwise finish in the next test's registry
-        (wait-for-comparisons system "referenced-tables" 66)))))
+        (is (drained? system "referenced-tables" 66))))))
 
 (deftest comparison-that-throws-is-counted-test
   (mt/with-prometheus-system! [_ system]
@@ -313,7 +321,7 @@
               (finally
                 (deliver release true)))))
         ;; one match, one primary-only error and the 66 released matches, finished before the next test's registry
-        (wait-for-comparisons system "referenced-tables" 68)))))
+        (is (drained? system "referenced-tables" 68))))))
 
 (deftest in-flight-gauge-shows-a-stuck-shadow-test
   (mt/with-prometheus-system! [_ system]
