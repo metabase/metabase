@@ -118,7 +118,7 @@ export function transformMigrateModels({
   modelId,
 }: TransformMigrateModelsParams = {}) {
   const url = `${TRANSFORMS_ROOT_URL}/tools/migrate-models`;
-  return modelId != null ? `${url}?modelId=${modelId}` : url;
+  return modelId != null ? `${url}?model-id=${modelId}` : url;
 }
 
 export function transformJobList() {

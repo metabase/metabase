@@ -206,8 +206,8 @@ describe("MigrateModelsPage", () => {
     });
   });
 
-  it("opens the model in the modelId URL parameter", async () => {
-    setup({ initialRoute: `/?modelId=${TARGET_MODEL.id}` });
+  it("opens the model in the model-id URL parameter", async () => {
+    setup({ initialRoute: `/?model-id=${TARGET_MODEL.id}` });
 
     expect(
       await within(

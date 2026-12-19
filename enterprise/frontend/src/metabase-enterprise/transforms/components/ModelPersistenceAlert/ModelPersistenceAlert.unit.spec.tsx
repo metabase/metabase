@@ -58,7 +58,7 @@ describe("ModelPersistenceAlert", () => {
       screen.getByRole("link", { name: "Convert this model to a transform" }),
     ).toHaveAttribute(
       "href",
-      "/data-studio/transforms/tools/migrate-models?modelId=10",
+      "/data-studio/transforms/tools/migrate-models?model-id=10",
     );
   });
 

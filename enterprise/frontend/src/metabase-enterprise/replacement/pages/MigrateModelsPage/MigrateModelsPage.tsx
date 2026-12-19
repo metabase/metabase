@@ -8,13 +8,13 @@ import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { ListErrorState } from "metabase/common/components/ListErrorState";
 import { useLocation } from "metabase/router";
 import { Card, Flex, Stack } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import type { CardId } from "metabase-types/api";
 
 import S from "./MigrateModelsPage.module.css";
 import { ModelSidebar } from "./ModelSidebar";
 import { ModelTable } from "./ModelTable";
 import { PageHeader } from "./PageHeader";
+import { getParsedParams } from "./utils";
 
 export function MigrateModelsPage() {
   const location = useLocation();
@@ -25,10 +25,9 @@ export function MigrateModelsPage() {
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
-  const [selectedCardId, setSelectedCardId] = useState<CardId | undefined>(() =>
-    Urls.extractEntityId(
-      new URLSearchParams(location.search).get("modelId") ?? undefined,
-    ),
+  const { modelId } = getParsedParams(location);
+  const [selectedCardId, setSelectedCardId] = useState<CardId | undefined>(
+    modelId,
   );
   const searchResults = data?.data ?? [];
   const selectedSearchResult = searchResults.find(
