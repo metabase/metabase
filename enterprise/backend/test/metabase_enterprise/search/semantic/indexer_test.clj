@@ -220,9 +220,12 @@
         step-ex        (volatile! nil)                      ; holds an exception to be thrown during the step function
         indexing-state (semantic.indexer/init-indexing-state metadata-row)
         call-counter   (atom {:idle 0 :step 0})
+        ;; A ceiling for each wait on the loop thread, which only a hung loop reaches.
+        ;; A loaded CI runner can take longer than 100 ms to start a thread.
+        wait-ms        10000
         wait-for-calls (fn []
                          (let [ocalls   @call-counter
-                               max-wait (u/deadline-in 100)]
+                               max-wait (u/deadline-in wait-ms)]
                            (loop []
                              (cond
                                (not= ocalls @call-counter) true
@@ -247,8 +250,8 @@
                                      index
                                      indexing-state)]
         (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
-          (is (not= :timeout (deref idle-called 100 :timeout)))
-          (is (not= :timeout (deref step-called 100 :timeout)))
+          (is (not= :timeout (deref idle-called wait-ms :timeout)))
+          (is (not= :timeout (deref step-called wait-ms :timeout)))
           (testing "start time set"
             (is (inst? (:start-time @indexing-state))))
           (testing "called repeatedly"
@@ -261,7 +264,7 @@
           (testing "exceptions are bubbled out of loop, will not loop forever"
             (let [ex (Exception. (str "Error: " (u/generate-nano-id)))]
               (vreset! step-ex ex)
-              (is (.join thread (Duration/ofSeconds 1)) "loop exits")
+              (is (.join thread (Duration/ofMillis wait-ms)) "loop exits")
               (is (= (ex-message ex) (ex-message @caught-ex)))))))
       (testing "loop interruptible"
         (with-open [loop-thread
@@ -271,7 +274,7 @@
                                        indexing-state)]
           (let [{:keys [^Thread thread]} @loop-thread]
             (.interrupt thread)
-            (is (.join thread (Duration/ofSeconds 1)))))))))
+            (is (.join thread (Duration/ofMillis wait-ms)))))))))
 
 (deftest indexing-loop-exit-test
   (let [pgvector       (semantic.env/get-pgvector-datasource!)
