@@ -10,6 +10,7 @@ import {
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import {
+  fireEvent,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -18,7 +19,7 @@ import {
 } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { WritebackAction } from "metabase-types/api";
+import type { Card, WritebackAction } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -70,7 +71,11 @@ function createActionSearchResult(
   });
 }
 
-function setup() {
+type SetupOpts = {
+  model?: Card;
+};
+
+function setup({ model = MODEL }: SetupOpts = {}) {
   setupSearchEndpoints([
     createActionSearchResult(QUERY_ACTION, MODEL.id),
     createActionSearchResult(IMPLICIT_ACTION, MODEL.id),
@@ -85,7 +90,7 @@ function setup() {
   setupActionEndpoints(IMPLICIT_ACTION);
   setupConvertActionEndpoint(QUERY_ACTION);
   setupConvertActionEndpoint(IMPLICIT_ACTION);
-  setupCardEndpoints(MODEL);
+  setupCardEndpoints(model);
   setupCollectionByIdEndpoint({ collections: [ROOT_COLLECTION] });
   mockGetBoundingClientRect();
 
@@ -104,16 +109,18 @@ function setup() {
   );
 }
 
-async function moveAction(name: string) {
+async function findMoveButton(name: string) {
   await userEvent.click(
     await screen.findByRole("row", { name: new RegExp(name) }),
   );
   const sidebar = await screen.findByTestId("model-action-sidebar");
-  await userEvent.click(
-    await within(sidebar).findByRole("button", {
-      name: /Move to data actions/,
-    }),
-  );
+  return within(sidebar).findByRole("button", {
+    name: /Move to data actions/,
+  });
+}
+
+async function moveAction(name: string) {
+  await userEvent.click(await findMoveButton(name));
   const modal = await screen.findByRole("dialog", {
     name: "Move this action to data actions?",
   });
@@ -163,5 +170,24 @@ describe("MigrateModelActionsPage", () => {
     expect(await getConvertBody(IMPLICIT_ACTION.id)).toEqual({
       collection_id: null,
     });
+  });
+
+  it("disables moving an implicit action whose model has no table", async () => {
+    setup({ model: createMockCard({ ...MODEL, table_id: undefined }) });
+
+    const button = await findMoveButton("Update order");
+    expect(button).toBeDisabled();
+    fireEvent.mouseEnter(button);
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "This action's model isn't based on a table, so the action can't be moved to data actions.",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("allows moving a query action whose model has no table", async () => {
+    setup({ model: createMockCard({ ...MODEL, table_id: undefined }) });
+
+    expect(await findMoveButton("Refund order")).toBeEnabled();
   });
 });

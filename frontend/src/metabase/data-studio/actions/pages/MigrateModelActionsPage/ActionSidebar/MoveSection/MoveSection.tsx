@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { t } from "ttag";
 
-import { Box, Button, Icon } from "metabase/ui";
+import { Box, Button, Icon, Tooltip } from "metabase/ui";
 import type { Card, WritebackAction } from "metabase-types/api";
 
 import { MoveToDataActionsModal } from "./MoveToDataActionsModal";
@@ -14,17 +14,24 @@ type MoveSectionProps = {
 
 export function MoveSection({ action, card, onMove }: MoveSectionProps) {
   const [opened, setOpened] = useState(false);
+  const isMovable = action.type !== "implicit" || card.table_id != null;
 
   return (
     <>
       <Box>
-        <Button
-          variant="filled"
-          leftSection={<Icon name="bolt" />}
-          onClick={() => setOpened(true)}
+        <Tooltip
+          label={t`This action's model isn't based on a table, so the action can't be moved to data actions.`}
+          disabled={isMovable}
         >
-          {t`Move to data actions`}
-        </Button>
+          <Button
+            variant="filled"
+            leftSection={<Icon name="bolt" />}
+            disabled={!isMovable}
+            onClick={() => setOpened(true)}
+          >
+            {t`Move to data actions`}
+          </Button>
+        </Tooltip>
       </Box>
       <MoveToDataActionsModal
         action={action}
