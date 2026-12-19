@@ -35,8 +35,7 @@
 
 (deftest set-reads-answer-nil-for-no-rows-test
   (testing "no matching row answers nil, as Toucan's set selects do"
-    (is (nil? (queries.db/archived-document-ids #{Integer/MAX_VALUE})))
-    (is (nil? (queries.db/implicit-action-ids-for-models [Integer/MAX_VALUE]))))
+    (is (nil? (queries.db/archived-document-ids #{Integer/MAX_VALUE}))))
   (testing "no ids answers an empty set"
     (is (= #{} (queries.db/archived-document-ids #{})))
     (is (= #{} (queries.db/card-notification-ids-for-cards [])))))

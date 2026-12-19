@@ -10,7 +10,6 @@ implicit:
   unexpected: true
 made_public_by_id:
   unexpected: true
-model_id:
   unexpected: true
 name:
   unexpected: true

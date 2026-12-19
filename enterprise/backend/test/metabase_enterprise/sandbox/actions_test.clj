@@ -3,6 +3,10 @@
    [clojure.test :refer :all]
    [metabase-enterprise.test :as met]
    [metabase.actions.test-util :as actions.tu]
+   [metabase.collections.models.collection :as collection]
+   [metabase.permissions.models.permissions :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]))
 
 (def ^:private sandboxed-message
@@ -16,7 +20,10 @@
   (mt/with-actions-enabled
     (mt/with-actions [{query-action-id :action-id}    {}
                       {implicit-action-id :action-id} {:type :implicit :kind "row/update"}]
-      (f query-action-id implicit-action-id))))
+      (perms.test-util/with-restored-perms!
+        (perms/grant-collection-read-permissions! (perms-group/all-users)
+                                                  (assoc collection/root-collection :namespace "data-actions"))
+        (f query-action-id implicit-action-id)))))
 
 (deftest unsandboxed-users-run-actions-test
   (testing "Without a sandbox a non-admin runs query and implicit actions"

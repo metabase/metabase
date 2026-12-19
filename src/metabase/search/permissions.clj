@@ -1,6 +1,7 @@
 (ns metabase.search.permissions
   (:require
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.data-apps.core :as data-apps]
    [metabase.permissions.core :as perms]
    [metabase.search.config :as search.config :refer [SearchContext]]
@@ -39,14 +40,9 @@
   [{:keys [archived?]} :- [:map [:archived? {:optional true} [:maybe :boolean]]]]
   (if archived? :write :read))
 
-(mu/defn permitted-collections-clause
-  "Collection predicate for the user in `search-ctx`.
-  The clause requires write access for archived content.
-  The model expression identifies the search model of each row.
-  The clause excludes analytics cards outside [[search.config/analytics-card-contexts]]."
-  [{:keys [context] :as search-ctx} :- SearchContext
-   collection-id-col :- :keyword
-   model-expr        :- [:or :keyword vector?]]
+(defn- default-namespace-clause
+  "Collection predicate for the user in `search-ctx` over the rows of the default namespace and its root."
+  [{:keys [context] :as search-ctx} collection-id-col model-expr]
   [:and
    (perms/visible-collections-filter-clause
     collection-id-col
@@ -61,6 +57,43 @@
    ;; to different namespaces via parameters.
    (perms/namespace-clause :collection.namespace nil true)
    (analytics-cards-clause context model-expr)])
+
+(defn- data-actions-clause
+  "Collection predicate for the user in `search-ctx` over the action rows, which are in the data actions namespace and
+  its root."
+  [search-ctx collection-id-col]
+  [:and
+   (perms/visible-collections-filter-clause
+    collection-id-col
+    (user-info search-ctx)
+    {:include-archived-items    :all
+     :include-trash-collection? true
+     :permission-level          (permission-level search-ctx)
+     :root-namespace            collection/data-actions-ns})
+   [:or
+    [:= collection-id-col nil]
+    [:= :collection.namespace (name collection/data-actions-ns)]]])
+
+(mu/defn permitted-collections-clause
+  "Collection predicate for the user in `search-ctx`.
+  The clause requires write access for archived content.
+  The model expression identifies the search model of each row: an action row is checked in the data actions namespace,
+  any other in the default one.
+  The clause excludes analytics cards outside [[search.config/analytics-card-contexts]]."
+  [search-ctx        :- SearchContext
+   collection-id-col :- :keyword
+   model-expr        :- [:or :keyword vector?]]
+  (cond
+    (= model-expr [:literal "action"])
+    (data-actions-clause search-ctx collection-id-col)
+
+    (keyword? model-expr)
+    [:or
+     [:and [:not= model-expr "action"] (default-namespace-clause search-ctx collection-id-col model-expr)]
+     [:and [:= model-expr "action"] (data-actions-clause search-ctx collection-id-col)]]
+
+    :else
+    (default-namespace-clause search-ctx collection-id-col model-expr)))
 
 (mu/defn permitted-tables-clause
   "The WHERE clause keeping the Tables the user of `search-ctx` can query, by `table-id-col`."

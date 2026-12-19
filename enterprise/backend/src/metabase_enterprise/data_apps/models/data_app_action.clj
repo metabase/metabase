@@ -29,11 +29,10 @@
 
 (defn- data-action?
   "Whether `action`, an Action with the namespace of its Collection, is in the data actions namespace: in one of its
-  Collections, or, with neither a model nor a Collection, in its root."
-  [{:keys [model_id collection_id collection_namespace]}]
-  (and (nil? model_id)
-       (or (nil? collection_id)
-           (= collections/data-actions-ns (keyword collection_namespace)))))
+  Collections, or, without a Collection, in its root."
+  [{:keys [collection_id collection_namespace]}]
+  (or (nil? collection_id)
+      (= collections/data-actions-ns (keyword collection_namespace))))
 
 (mu/defn- check-data-actions
   "Throw a 400 unless each Action of `action-ids` is in the data actions namespace. An Action that does not exist is left

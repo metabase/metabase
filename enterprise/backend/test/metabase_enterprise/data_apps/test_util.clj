@@ -4,7 +4,6 @@
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-studio.db :as data-studio.db]
-   [metabase.actions.models :as actions.models]
    [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]
    [metabase.events.core :as events]
@@ -179,8 +178,7 @@
 
 (defn do-with-sources!
   "Call `f` with what a data app uses from outside its collection, a venues metric in the Library and an implicit action
-  on venues that belongs to no model, and with what it can't, a venues model and an action on it, as
-  `{:metric-id :action-id :model-id :model-action-id}`."
+  on venues, and with what it can't, a venues model, as `{:metric-id :action-id :model-id}`."
   [f]
   (do-with-library!
    (fn [{:keys [metrics-id]}]
@@ -203,9 +201,7 @@
                                                                    :kind      "row/update"
                                                                    :table_id  (mt/id :venues)})
                                 action-id)
-             :model-id        model-id
-             :model-action-id (:id (first (actions.models/create-actions! [{:name "Create venue" :type :implicit :kind :row/create
-                                                                            :model_id model-id}])))}))))))
+             :model-id        model-id}))))))
 
 (defn venues-query
   "A query of the VENUES table, which a card in a data app's collection may read once it is published."

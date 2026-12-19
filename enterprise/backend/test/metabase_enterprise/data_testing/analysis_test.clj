@@ -18,7 +18,6 @@
    [metabase.actions.models :as actions.models]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
-   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
@@ -296,33 +295,6 @@
   "The count of writes that the AnalysisFindingStatus of the entity `entity-type` `id` has not been analyzed since."
   [entity-type id]
   (t2/select-one-fn :stale :model/AnalysisFindingStatus :entity_type entity-type :entity_id id))
-
-(deftest ^:synchronized model-moved-database-implicit-action-analysis-test
-  (testing "when a model moves to another database, the analysis of the tests of its implicit actions is marked stale"
-    (mt/with-premium-features #{:dependencies :transforms-testing}
-      (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-temp [:model/Database {other-db :id}         {:engine :h2 :default_schema "PUBLIC" :details {}}
-                       :model/Table    {other-categories :id} {:db_id other-db :schema "PUBLIC" :name "CATEGORIES"
-                                                               :active true}]
-          (mt/with-actions [{model-id :id}      {:type          :model
-                                                 :dataset_query (dt.tu/table-query :categories)}
-                            {:keys [action-id]} {:type :implicit :kind "row/create"}]
-            (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
-                                                            :name         "implicit action test"
-                                                            :inputs       [(dt.tu/categories-input)]
-                                                            :expectations []}]
-              (mt/with-model-cleanup cleanup-models
-                (run-jobs!)
-                (testing "premise: the analysis job analyzed the test"
-                  (is (zero? (analysis-stale :action-test test-id))))
-                (let [mp (lib-be/application-database-metadata-provider other-db)]
-                  (card/update-cards! [{:id            model-id
-                                        :dataset_query (lib/query mp (lib.metadata/table mp other-categories))}]))
-                (is (pos? (analysis-stale :action-test test-id)))
-                (testing "and the analysis job analyzes it"
-                  (run-jobs!)
-                  (is (zero? (analysis-stale :action-test test-id)))
-                  (is (some? (finding :action-test test-id))))))))))))
 
 (deftest ^:synchronized own-edit-test
   (testing "an edit of a broken test's inputs that adds no edge re-analyzes it"

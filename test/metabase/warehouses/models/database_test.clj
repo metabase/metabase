@@ -154,7 +154,7 @@
 (deftest delete-database-deletes-query-actions-test
   (testing "deleting a Database deletes the query Actions that run against it, including the ones without a model"
     (mt/with-temp [:model/Database    {db-id :id}     {}
-                   :model/Action      {action-id :id} {:type :query :name "No model" :model_id nil}
+                   :model/Action      {action-id :id} {:type :query :name "No model"}
                    :model/QueryAction _               {:action_id     action-id
                                                        :dataset_query {:database db-id
                                                                        :type     :native

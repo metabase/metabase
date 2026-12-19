@@ -1,6 +1,5 @@
 import { type UnknownAction, createReducer } from "@reduxjs/toolkit";
 
-import { actionApi } from "metabase/api";
 import { combineReducers } from "metabase/redux";
 import { CARD_UPDATED } from "metabase/redux/cards";
 import { SET_PARAMETER_VALUES, initialize } from "metabase/redux/dashboard";
@@ -194,21 +193,7 @@ const dashcards = createReducer(
             Object.assign(dashcard.card, card);
           }
         });
-      })
-      .addMatcher(
-        actionApi.endpoints.updateAction.matchFulfilled,
-        (state, { payload: action }) => {
-          Object.values(state).forEach((dashcard) => {
-            if (!("action" in dashcard) || dashcard.action?.id !== action.id) {
-              return;
-            }
-            Object.assign(dashcard.action, action, {
-              database_enabled_actions:
-                dashcard.action.database_enabled_actions || false,
-            });
-          });
-        },
-      );
+      });
   },
 );
 

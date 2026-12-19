@@ -1,39 +1,19 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import {
   setupActionsEndpoints,
-  setupCardsEndpoints,
-  setupDatabasesEndpoints,
-  setupSearchEndpoints,
+  setupCollectionsEndpoints,
 } from "__support__/server-mocks";
-import {
-  createMockDashboardState,
-  createMockState,
-  createMockStoreDashboard,
-} from "__support__/state";
-import {
-  renderWithProviders,
-  screen,
-  waitFor,
-  waitForLoaderToBeRemoved,
-  within,
-} from "__support__/ui";
-import { useSelector } from "metabase/redux";
-import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type {
-  ActionDashboardCard,
-  WritebackParameter,
-} from "metabase-types/api";
+import { createMockState } from "__support__/state";
+import { renderWithProviders, screen, within } from "__support__/ui";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import type { WritebackParameter } from "metabase-types/api";
 import {
   createMockActionDashboardCard,
   createMockActionParameter,
-  createMockCard,
-  createMockCollectionItem,
+  createMockCollection,
   createMockDashboard,
   createMockDashboardCard,
-  createMockDatabase,
   createMockFieldSettings,
   createMockImplicitCUDActions,
   createMockParameter,
@@ -53,33 +33,52 @@ const actionParameter1 = createActionParameter(1);
 const actionParameter2 = createActionParameter(2);
 const actionParameterRequired = createActionParameter(3, { required: true });
 
-const models = [
-  createMockCard({ id: 1, name: "Model Uno", type: "model" }),
-  createMockCard({ id: 2, name: "Model Deux", type: "model" }),
+const collections = [
+  createMockCollection({
+    ...ROOT_COLLECTION,
+    name: "Data actions",
+    namespace: "data-actions",
+  }),
+  createMockCollection({
+    id: 1,
+    name: "Collection Uno",
+    namespace: "data-actions",
+  }),
+  createMockCollection({
+    id: 2,
+    name: "Collection Deux",
+    namespace: "data-actions",
+  }),
 ];
 
 const actions1 = [
-  createMockQueryAction({ id: 1, name: "Action Uno", model_id: models[0].id }),
-  createMockQueryAction({ id: 2, name: "Action Dos", model_id: models[0].id }),
-  createMockQueryAction({ id: 3, name: "Action Tres", model_id: models[0].id }),
+  createMockQueryAction({ id: 1, name: "Action Uno", collection_id: 1 }),
+  createMockQueryAction({ id: 2, name: "Action Dos", collection_id: 1 }),
+  createMockQueryAction({ id: 3, name: "Action Tres", collection_id: 1 }),
 ];
 
 const actions2 = [
-  createMockQueryAction({ id: 11, name: "Action Un", model_id: models[1].id }),
-  createMockQueryAction({
-    id: 12,
-    name: "Action Deux",
-    model_id: models[1].id,
-  }),
+  createMockQueryAction({ id: 11, name: "Action Un", collection_id: 2 }),
+  createMockQueryAction({ id: 12, name: "Action Deux", collection_id: 2 }),
   createMockQueryAction({
     id: 13,
     name: "Action Trois",
-    model_id: models[1].id,
+    collection_id: 2,
     parameters: [actionParameter1, actionParameter2],
   }),
 ];
 
-const implicitActions = createMockImplicitCUDActions(models[1].id, 123);
+const rootAction = createMockQueryAction({
+  id: 31,
+  name: "Action Root",
+  collection_id: null,
+});
+
+const implicitActions = createMockImplicitCUDActions(1, 123).map((action) => ({
+  ...action,
+  model_id: null,
+  collection_id: 2,
+}));
 
 const dashcard = createMockDashboardCard();
 const actionDashcard = createMockActionDashboardCard({ id: 2 });
@@ -107,18 +106,16 @@ const setup = ({
   canWriteActions = true,
   ...options
 }: SetupOpts = {}) => {
-  const searchItems = models.map((model) =>
-    createMockCollectionItem({ ...model, model: "dataset" }),
-  );
   const closeSpy = jest.fn();
 
-  setupSearchEndpoints(searchItems);
-  setupCardsEndpoints(models);
+  setupCollectionsEndpoints({ collections });
   setupActionsEndpoints(
-    [...actions1, ...actions2, ...implicitActions].map((action) => ({
-      ...action,
-      can_write: canWriteActions,
-    })),
+    [...actions1, ...actions2, rootAction, ...implicitActions].map(
+      (action) => ({
+        ...action,
+        can_write: canWriteActions,
+      }),
+    ),
   );
 
   renderWithProviders(
@@ -464,26 +461,37 @@ describe("ActionViz > ActionDashcardSettings", () => {
     expect(screen.getByText(/Select an action/i)).toBeInTheDocument();
   });
 
-  it("loads the model list", async () => {
+  it("loads the data actions collection list", async () => {
     setup();
 
     expect(screen.getByText("Action Library")).toBeInTheDocument();
-    await screen.findByText("Model Uno");
-    await screen.findByText("Model Deux");
+    await screen.findByText("Data actions");
+    await screen.findByText("Collection Uno");
+    await screen.findByText("Collection Deux");
   });
 
-  it("shows actions within their respective models", async () => {
+  it("shows actions within their respective collections", async () => {
     setup();
 
-    const modelExpander = await screen.findByText("Model Uno");
+    const collectionExpander = await screen.findByText("Collection Uno");
 
     expect(screen.queryByText("Action Uno")).not.toBeInTheDocument();
 
-    await userEvent.click(modelExpander);
+    await userEvent.click(collectionExpander);
 
     await screen.findByText("Action Uno");
-    expect(screen.getByText("Action Uno")).toBeInTheDocument();
     expect(screen.getByText("Action Dos")).toBeInTheDocument();
+    expect(screen.queryByText("Action Un")).not.toBeInTheDocument();
+    expect(screen.queryByText("Action Root")).not.toBeInTheDocument();
+  });
+
+  it("shows actions without a collection in the data actions root", async () => {
+    setup();
+
+    await userEvent.click(await screen.findByText("Data actions"));
+
+    expect(await screen.findByText("Action Root")).toBeInTheDocument();
+    expect(screen.queryByText("Action Uno")).not.toBeInTheDocument();
   });
 
   it("shows the action assigned to a dashcard", async () => {
@@ -514,52 +522,6 @@ describe("ActionViz > ActionDashcardSettings", () => {
     });
     expect(screen.getByText("Action Parameter 1")).toBeInTheDocument();
     expect(screen.getByText("Action Parameter 2")).toBeInTheDocument();
-  });
-
-  it("supports inline edit for implit and query actions", async () => {
-    setup({
-      dashcard: actionDashcardWithAction,
-    });
-
-    await waitForLoaderToBeRemoved();
-    await waitFor(() => {
-      expect(
-        screen.getByTestId(`action-item-${actions2[0].name}`),
-      ).toBeInTheDocument();
-    });
-
-    const queryAction = screen.getByTestId(`action-item-${actions2[0].name}`);
-    const implicitAction = screen.getByTestId(
-      `action-item-${implicitActions[0].name}`,
-    );
-
-    expect(queryAction).toBeInTheDocument();
-    expect(implicitAction).toBeInTheDocument();
-
-    expect(
-      within(queryAction).getByRole("button", { name: "pencil icon" }),
-    ).toBeInTheDocument();
-    expect(
-      within(implicitAction).getByRole("button", { name: "pencil icon" }),
-    ).toBeInTheDocument();
-  });
-
-  it("doesn't offer creating or editing actions to non-admins", async () => {
-    setup({
-      dashcard: actionDashcardWithAction,
-      isAdmin: false,
-      canWriteActions: false,
-    });
-
-    await waitForLoaderToBeRemoved();
-    const queryAction = await screen.findByTestId(
-      `action-item-${actions2[0].name}`,
-    );
-
-    expect(
-      within(queryAction).queryByRole("button", { name: "pencil icon" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Create new action")).not.toBeInTheDocument();
   });
 
   it("can close the modal with the done button", async () => {
@@ -622,121 +584,3 @@ function dashcardFactory({
 
   return () => dashcard;
 }
-
-describe("ActionViz > ActionDashcardSettings > inline action edit", () => {
-  const newScoreParameter = createMockActionParameter({
-    id: "new-score",
-    name: "New Score",
-    slug: "new_score",
-    type: "number/=",
-    target: ["variable", ["template-tag", "new_score"]],
-  });
-  const updateScoreAction = createMockQueryAction({
-    id: 21,
-    name: "Update Score",
-    model_id: models[1].id,
-    database_id: 1,
-    can_write: true,
-    dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
-      query: "UPDATE scores SET score = {{new_score}}",
-    }),
-    parameters: [newScoreParameter],
-    visualization_settings: {
-      fields: {
-        [newScoreParameter.id]: createMockFieldSettings({
-          id: newScoreParameter.id,
-          fieldType: "number",
-          inputType: "number",
-          required: true,
-          hidden: false,
-        }),
-      },
-    },
-  });
-  const dashcardWithUpdateScore = createMockActionDashboardCard({
-    id: 5,
-    action: updateScoreAction,
-    parameter_mappings: [],
-  });
-
-  function StoreActionDashcardSettings() {
-    // The store only holds the action dashcard this test put there
-    const storeDashcard = useSelector(
-      (state) => state.dashboard.dashcards[dashcardWithUpdateScore.id],
-    ) as ActionDashboardCard;
-    return (
-      <ActionDashcardSettings
-        dashboard={dashboard}
-        dashcard={storeDashcard}
-        onClose={jest.fn()}
-      />
-    );
-  }
-
-  function setupInlineEdit() {
-    setupSearchEndpoints(
-      models.map((model) =>
-        createMockCollectionItem({ ...model, model: "dataset" }),
-      ),
-    );
-    setupCardsEndpoints(models);
-    setupDatabasesEndpoints([
-      createMockDatabase({ settings: { "database-enable-actions": true } }),
-    ]);
-    setupActionsEndpoints([updateScoreAction]);
-    // Echo the edited action back, like the API does
-    fetchMock.modifyRoute(`action-${updateScoreAction.id}-put`, {
-      response: (call: { options: RequestInit }) => {
-        const edits: unknown = JSON.parse(String(call.options.body));
-        return typeof edits === "object"
-          ? { ...updateScoreAction, ...edits }
-          : updateScoreAction;
-      },
-    });
-
-    renderWithProviders(<StoreActionDashcardSettings />, {
-      storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: true }),
-        dashboard: createMockDashboardState({
-          dashboardId: dashboard.id,
-          dashboards: {
-            [dashboard.id]: createMockStoreDashboard({
-              id: dashboard.id,
-              dashcards: [dashcardWithUpdateScore.id],
-            }),
-          },
-          dashcards: { [dashcardWithUpdateScore.id]: dashcardWithUpdateScore },
-        }),
-      }),
-    });
-  }
-
-  it("shows the updated action on the mapping form after hiding a required field", async () => {
-    setupInlineEdit();
-
-    const actionItem = await screen.findByTestId(
-      `action-item-${updateScoreAction.name}`,
-    );
-    expect(screen.queryByText("New Score: required")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
-
-    await userEvent.click(
-      within(actionItem).getByRole("button", { name: "pencil icon" }),
-    );
-    const actionCreator = await screen.findByTestId("action-creator");
-    await userEvent.click(
-      await within(actionCreator).findByRole("checkbox", {
-        name: "Show field",
-      }),
-    );
-    await userEvent.click(
-      within(actionCreator).getByRole("button", { name: "Update" }),
-    );
-
-    await waitFor(() => {
-      expect(screen.queryByTestId("action-creator")).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("New Score: required")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
-  });
-});

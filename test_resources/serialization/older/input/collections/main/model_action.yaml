@@ -1,0 +1,14 @@
+# An action of a model, which an import no longer loads.
+name: Older model action
+entity_id: older_model_action_00
+creator_id: user@example.com
+model_id: model_000000000000000
+type: implicit
+implicit:
+- kind: row/create
+  table_id:
+  - Fixture Database
+  - null
+  - EVENTS
+serdes/meta:
+- {id: older_model_action_00, label: older, model: Action}

@@ -80,9 +80,8 @@
   collection holds."
   [entities _ctx]
   (subject-storage-paths entities :model/Action :action_id
-                         [:collection_id :model_id]
-                         {:collection_id [:model/Collection :collection_id]
-                          :model_id      [:model/Card :model_id]}
+                         [:collection_id]
+                         {:collection_id [:model/Collection :collection_id]}
                          merge))
 
 (defn action-test-import-dependencies

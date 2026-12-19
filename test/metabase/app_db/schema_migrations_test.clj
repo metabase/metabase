@@ -6199,11 +6199,11 @@
 
 (defn- insert-w29onf-fixture!
   "Insert, by table name, what the tests of w29onf convert: a Database with ORDERS and PEOPLE and a foreign key from
-  ORDERS to PEOPLE. Returns a map: `:dimensions` and `:mappings`, the fixture's dimension list as the old columns hold
-  it; `:created-at`, a Field id; and `:insert-metric!`, a function of `card-schema` and an optional map `more` that
-  inserts a Metric on ORDERS with that `card_schema`, the fixture's list, and the columns of `more`, which win. The
-  JSON that the migration reads is written by hand: the app DB of a migration test has no tables of the test data, so
-  Lib cannot build the query."
+ORDERS to PEOPLE. Returns a map: `:dimensions` and `:mappings`, the fixture's dimension list as the old columns hold
+it; `:created-at`, a Field id; and `:insert-metric!`, a function of `card-schema` and an optional map `more` that
+inserts a Metric on ORDERS with that `card_schema`, the fixture's list, and the columns of `more`, which win. The
+JSON that the migration reads is written by hand: the app DB of a migration test has no tables of the test data, so
+Lib cannot build the query."
   []
   (let [user-id       (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                            :last_name   "User"
@@ -6289,7 +6289,7 @@
 
 (deftest convert-metric-dimensions-to-curated-dimensions-test
   (testing "w29onf converts a Metric's dimension list in the old columns to curated_dimensions, one batch after
-            another, and leaves the old columns"
+          another, and leaves the old columns"
     (impl/test-migrations ["w29onf" "w29onf"] [migrate!]
       (let [{:keys [dimensions mappings insert-metric!]} (insert-w29onf-fixture!)
             current-id (insert-metric! 24)
@@ -6332,7 +6332,7 @@
 
 (deftest convert-metric-dimensions-rows-it-cannot-convert-test
   (testing "w29onf leaves SQL NULL, not the JSON `null`, in a row it cannot convert, logs its Card id, and converts the
-            other rows of its batch"
+          other rows of its batch"
     (impl/test-migrations ["w29onf" "w29onf"] [migrate!]
       (let [{:keys [dimensions insert-metric!]} (insert-w29onf-fixture!)
             good-id (insert-metric! 24)
@@ -6345,7 +6345,7 @@
 
 (deftest convert-metric-dimensions-field-id-above-integer-range-test
   (testing "w29onf is not stopped by a mapping target whose Field id is above the INTEGER range, and converts the other
-            row of its batch"
+          row of its batch"
     (impl/test-migrations ["w29onf" "w29onf"] [_migrate!]
       (let [{:keys [dimensions mappings insert-metric!]} (insert-w29onf-fixture!)
             good-id (insert-metric! 24)
@@ -6369,7 +6369,7 @@
 
 (deftest rename-report-card-dimension-columns-for-downgrade-test
   (testing "pbtzi0..rq7d2k rename dimensions, dimension_mappings and card_schema with their values, and the rollback
-            renames them back"
+          renames them back"
     (impl/test-migrations ["pbtzi0" "rq7d2k"] [migrate!]
       (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                           :last_name   "User"
@@ -6436,7 +6436,7 @@
 
 (deftest rename-measure-dimension-columns-for-downgrade-test
   (testing "hv7qe3 and nd4xk9 rename dimensions and dimension_mappings with their values, and the rollback renames them
-            back"
+          back"
     (impl/test-migrations ["hv7qe3" "nd4xk9"] [migrate!]
       (let [user-id    (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                             :last_name   "User"
@@ -6525,7 +6525,7 @@
 
 (deftest worktree-view-flags-test
   (testing "f5e0ld and ajv6hr: a worktree reads show_in_getting_started and json_unfolding as stored or as it set them,
-            and the rollback brings back the views that read both as true on MySQL and MariaDB"
+          and the rollback brings back the views that read both as true on MySQL and MariaDB"
     (impl/test-migrations ["f5e0ld" "ajv6hr"] [migrate!]
       (let [mysql?    (= :mysql (mdb/db-type))
             db-id     (t2/insert-returning-pk! :metabase_database {:name       "Flags DB"
@@ -6589,3 +6589,237 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
+
+(defn- seed-model-actions!
+  "Inserts models with actions in collections with access rows, as the migrations of model actions find them, and
+  returns their ids and what the tests compare against, by name."
+  []
+  (let [user-id      (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                          :last_name   "User"
+                                                          :email       "user@example.com"
+                                                          :password    "superstrong"
+                                                          :entity_id   (u/generate-nano-id)
+                                                          :date_joined [:now]})
+        db-id        (t2/insert-returning-pk! :metabase_database {:name       "Actions DB"
+                                                                  :engine     "h2"
+                                                                  :details    "{}"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]})
+        table-id     (t2/insert-returning-pk! :metabase_table {:active     true
+                                                               :db_id      db-id
+                                                               :name       "customers"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]})
+        group!       (fn [group-name]
+                       (t2/insert-returning-pk! :permissions_group {:name      group-name
+                                                                    :entity_id (u/generate-nano-id)}))
+        writers      (group! "Writers")
+        readers      (group! "Readers")
+        root-group   (group! "Root readers")
+        coll-eid     "abcdefghijklmnopqrstu"
+        coll-id      (t2/insert-returning-pk! :collection {:name      "Models"
+                                                           :slug      "models"
+                                                           :entity_id coll-eid
+                                                           :location  "/"})
+        other-id     (t2/insert-returning-pk! :collection {:name      "No actions"
+                                                           :slug      "no_actions"
+                                                           :entity_id (u/generate-nano-id)
+                                                           :location  "/"})
+        _            (t2/insert! :permissions
+                                 [{:object        (format "/collection/%d/" coll-id)
+                                   :group_id      writers
+                                   :perm_type     "perms/collection-access"
+                                   :perm_value    "read-and-write"
+                                   :collection_id coll-id}
+                                  {:object        (format "/collection/%d/read/" coll-id)
+                                   :group_id      readers
+                                   :perm_type     "perms/collection-access"
+                                   :perm_value    "read"
+                                   :collection_id coll-id}
+                                  {:object        (format "/collection/%d/read/" other-id)
+                                   :group_id      readers
+                                   :perm_type     "perms/collection-access"
+                                   :perm_value    "read"
+                                   :collection_id other-id}
+                                  {:object "/collection/root/" :group_id root-group}
+                                  {:object "/collection/namespace/data-actions/root/read/" :group_id readers}])
+        model!       (fn [collection-id table-id & {:keys [archived]}]
+                       (t2/insert-returning-pk! :report_card {:name                   "Model"
+                                                              :entity_id              (u/generate-nano-id)
+                                                              :type                   "model"
+                                                              :display                "table"
+                                                              :dataset_query          "{}"
+                                                              :visualization_settings "{}"
+                                                              :creator_id             user-id
+                                                              :database_id            db-id
+                                                              :table_id               table-id
+                                                              :collection_id          collection-id
+                                                              :archived               (boolean archived)
+                                                              :created_at             [:now]
+                                                              :updated_at             [:now]}))
+        action!      (fn [action-type model-id & {:keys [archived archived-directly]}]
+                       (let [action-id (t2/insert-returning-pk! :action {:name              "Action"
+                                                                         :entity_id         (u/generate-nano-id)
+                                                                         :type              action-type
+                                                                         :model_id          model-id
+                                                                         :collection_id     (t2/select-one-fn
+                                                                                             :collection_id
+                                                                                             :report_card :id model-id)
+                                                                         :archived          (boolean archived)
+                                                                         :archived_directly (boolean archived-directly)
+                                                                         :created_at        [:now]
+                                                                         :updated_at        [:now]})]
+                         (if (= "implicit" action-type)
+                           (t2/insert! :implicit_action {:action_id action-id :kind "row/create"})
+                           (t2/insert! :query_action {:action_id     action-id
+                                                      :database_id   db-id
+                                                      :dataset_query "{}"}))
+                         action-id))
+        table-model    (model! coll-id table-id)
+        root-model     (model! nil table-id)
+        native-model   (model! coll-id nil)
+        archived-model (model! coll-id table-id :archived true)
+        implicit       (action! "implicit" table-model)
+        query          (action! "query" table-model)
+        in-root        (action! "implicit" root-model :archived true :archived-directly true)
+        on-native      (action! "implicit" native-model)
+        query-native   (action! "query" native-model)
+        with-model     (action! "query" archived-model :archived true)
+        deleted-model  (model! coll-id table-id)
+        orphan         (action! "query" deleted-model)
+        model-of       {implicit table-model, query table-model, in-root root-model, on-native native-model,
+                        query-native native-model, with-model archived-model}
+        action-ids     (vec (keys model-of))
+        stored         (fn [ks] (t2/select-pk->fn #(select-keys % ks) :action :id [:in action-ids]))
+        before         (stored [:collection_id :archived :archived_directly])
+        boundary       (with-open [conn (.getConnection (mdb/data-source))]
+                         (liquibase/with-liquibase [liquibase conn]
+                           (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+    (t2/insert! :dependency {:from_entity_type "action" :from_entity_id implicit
+                             :to_entity_type   "card"   :to_entity_id   table-model})
+    {:table-id      table-id
+     :writers       writers
+     :readers       readers
+     :root-group    root-group
+     :coll-eid      coll-eid
+     :implicit      implicit
+     :query         query
+     :in-root       in-root
+     :on-native     on-native
+     :query-native  query-native
+     :with-model    with-model
+     :deleted-model deleted-model
+     :orphan        orphan
+     :table-model   table-model
+     :root-model    root-model
+     :model-of      model-of
+     :action-ids    action-ids
+     :stored        stored
+     :before        before
+     :boundary      boundary}))
+
+(defn- migrated-model-action-collections
+  "The collections that the migration of model actions makes for the collection with entity id `coll-eid`."
+  [coll-eid]
+  {:top   (t2/select-one :collection :entity_id "migratedmodelactions_")
+   :child (t2/select-one :collection :entity_id (str "z" (subs coll-eid 1)))
+   :root  (t2/select-one :collection :entity_id "migratedmodelactsroot")})
+
+(deftest migrate-model-actions-to-data-actions-test
+  (testing "rvszuz..0ze4dd move the actions of models to data actions collections with the read access of the
+            collections of their models, and keep their models in model_id_for_downgrade"
+    (impl/test-migrations ["rvszuz" "0ze4dd"] [migrate!]
+      (let [{:keys [table-id writers readers root-group coll-eid implicit query in-root on-native query-native with-model
+                    deleted-model orphan model-of action-ids]}
+            (seed-model-actions!)]
+        (migrate!)
+        (let [{:keys [top child root]} (migrated-model-action-collections coll-eid)
+              location                 (format "/%d/" (:id top))
+              access   (fn [collection-id]
+                         (t2/select-fn-set (juxt :group_id :object :perm_value) :permissions
+                                           :collection_id collection-id))]
+          (testing "the collections"
+            (is (=? {:name "Migrated model actions" :namespace "data-actions" :location "/"} top))
+            (is (=? {:name "Models" :slug "models" :namespace "data-actions" :location location} child))
+            (is (=? {:name "Our analytics" :namespace "data-actions" :location location} root))
+            (is (= 2 (t2/count :collection :location location)))
+            (is (not (t2/exists? :collection :namespace "data-actions" :name "No actions"))))
+          (testing "the actions"
+            (is (= model-of (t2/select-pk->fn :model_id_for_downgrade :action :id [:in action-ids])))
+            (is (not (contains? (t2/select-one :action :id implicit) :model_id)))
+            (is (= {implicit     (:id child)
+                    query        (:id child)
+                    on-native    (:id child)
+                    query-native (:id child)
+                    with-model   (:id child)
+                    in-root      (:id root)}
+                   (t2/select-pk->fn :collection_id :action :id [:in action-ids])))
+            (testing "an action archived with its model is now archived directly"
+              (is (= [true true] ((juxt :archived :archived_directly) (t2/select-one :action :id with-model)))))
+            (is (= table-id (t2/select-one-fn :table_id :implicit_action :action_id implicit)))
+            (is (= table-id (t2/select-one-fn :table_id :implicit_action :action_id in-root)))
+            (testing "an implicit action of a model without a table keeps no table"
+              (is (nil? (t2/select-one-fn :table_id :implicit_action :action_id on-native)))))
+          (testing "deleting a former model leaves its action alone"
+            (t2/delete! :report_card :id deleted-model)
+            (is (=? {:model_id_for_downgrade deleted-model :collection_id (:id child)}
+                    (t2/select-one :action :id orphan))))
+          (testing "the implicit action depends on the table"
+            (is (= #{["table" table-id]}
+                   (t2/select-fn-set (juxt :to_entity_type :to_entity_id) :dependency
+                                     :from_entity_type "action" :from_entity_id implicit))))
+          (testing "each collection gets read access for the groups with access to its source"
+            (is (= #{[writers (format "/collection/%d/read/" (:id child)) "read"]
+                     [readers (format "/collection/%d/read/" (:id child)) "read"]}
+                   (access (:id child))))
+            (is (= (into #{} (map (fn [group-id] [group-id (format "/collection/%d/read/" (:id root)) "read"]))
+                         (t2/select-fn-set :group_id :permissions
+                                           :object [:in ["/collection/root/" "/collection/root/read/"]]))
+                   (access (:id root))))
+            (is (contains? (access (:id root)) [root-group (format "/collection/%d/read/" (:id root)) "read"]))
+            (testing "Migrated model actions gets no access, not even the data actions root's"
+              (is (empty? (access (:id top))))))
+          (testing "the content view lists the actions"
+            (is (= (set action-ids)
+                   (t2/select-fn-set :entity_id :v_content :entity_type "action" :entity_id [:in action-ids])))))))))
+
+(deftest migrate-model-actions-to-data-actions-rollback-test
+  (testing "the rollback of rvszuz..0ze4dd puts the actions of models back with their models"
+    (impl/test-migrations ["rvszuz" "0ze4dd"] [migrate!]
+      (let [{:keys [coll-eid implicit in-root deleted-model orphan table-model root-model model-of action-ids stored before
+                    boundary]}
+            (seed-model-actions!)]
+        (migrate!)
+        (t2/delete! :report_card :id deleted-model)
+        (let [{:keys [top child root]} (migrated-model-action-collections coll-eid)
+              created                  (t2/insert-returning-pk! :action {:name          "Created since"
+                                                                         :entity_id     (u/generate-nano-id)
+                                                                         :type          "query"
+                                                                         :collection_id (:id child)
+                                                                         :created_at    [:now]
+                                                                         :updated_at    [:now]})]
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (testing "puts each action back with its model, in its model's collection"
+            (is (= model-of (t2/select-pk->fn :model_id :action :id [:in action-ids])))
+            (is (= before (stored [:collection_id :archived :archived_directly]))))
+          (testing "leaves an action whose model was deleted since without a model"
+            (is (=? {:model_id nil :collection_id nil} (t2/select-one :action :id orphan))))
+          (testing "moves an action created since in a migrated collection to the data actions root"
+            (is (=? {:collection_id nil :model_id nil} (t2/select-one :action :id created))))
+          (testing "takes the tables of the implicit actions of models away"
+            (is (every? nil? (t2/select-fn-vec :table_id :implicit_action :action_id [:in action-ids]))))
+          (testing "makes the implicit action depend on its model again"
+            (is (= #{["card" table-model]}
+                   (t2/select-fn-set (juxt :to_entity_type :to_entity_id) :dependency
+                                     :from_entity_type "action" :from_entity_id implicit))))
+          (testing "the content view lists the actions with their models"
+            (is (= model-of (t2/select-fn->fn :entity_id :action_model_id :v_content :entity_type "action"
+                                              :entity_id [:in action-ids]))))
+          (testing "deletes the migrated collections and their access"
+            (is (not (t2/exists? :collection :namespace "data-actions")))
+            (is (not (t2/exists? :permissions :collection_id [:in (map :id [top child root])]))))
+          (testing "brings back the foreign key, so deleting a model deletes its actions"
+            (t2/delete! :report_card :id root-model)
+            (is (not (t2/exists? :action :id in-root)))))))))

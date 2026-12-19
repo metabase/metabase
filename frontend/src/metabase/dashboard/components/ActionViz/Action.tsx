@@ -128,7 +128,6 @@ const ActionComponent = ({
       isSettings={isSettings}
       shouldDisplayButton={shouldDisplayButton}
       isEditingDashcard={isEditingDashcard}
-      canEditAction={dashcard.action?.can_write === true}
       onSubmit={onSubmit}
     />
   );

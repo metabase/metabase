@@ -67,7 +67,6 @@ const defaultProps: ActionFormProps = {
   isSettings: false,
   shouldDisplayButton: true,
   isEditingDashcard: false,
-  canEditAction: undefined,
   onSubmit: jest.fn().mockResolvedValue({ success: true }),
 };
 

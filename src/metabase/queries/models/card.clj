@@ -4,7 +4,6 @@
   (:require
    [clojure.set :as set]
    [medley.core :as m]
-   [metabase.actions.models :as actions.models]
    [metabase.activity-feed.recent-views.spec :as recent-views]
    [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
@@ -46,7 +45,6 @@
    [metabase.queries.dependencies :as queries.dependencies]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.models.parameter-card :as parameter-card]
-   [metabase.queries.models.query :as query]
    [metabase.queries.recent-views :as queries.recent-views]
    [metabase.queries.replacement :as queries.replacement]
    [metabase.queries.revisions :as queries.revisions]
@@ -1920,37 +1918,6 @@
                     "Newly Added:" added)
           added)))))
 
-(defn- implicit-actions-lost?
-  "Whether `changes` to the model `before` leave it with a query that supports no implicit Actions."
-  [before changes]
-  (and (:dataset_query changes)
-       (= (:type before) :model)
-       (not (query/supports-implicit-actions? (:dataset_query changes)))))
-
-(defn- turned-into-question?
-  "Whether `changes` turn the model `before` into a question."
-  [before changes]
-  (and (= (:type changes) :question)
-       (= (:type before) :model)))
-
-(defn- delete-model-actions!
-  "Deletes the Actions of the Cards whose models `before` and `changes` say lose them: the implicit Actions of those
-  whose query supports none now, all of those turned into questions."
-  [updates]
-  (let [implicit (into [] (keep (fn [{:keys [before changes]}]
-                                  (when (and (implicit-actions-lost? before changes)
-                                             (not (turned-into-question? before changes)))
-                                    (:id before))))
-                       updates)
-        all      (into [] (keep (fn [{:keys [before changes]}]
-                                  (when (turned-into-question? before changes) (:id before))))
-                       updates)]
-    (when (seq implicit)
-      (when-let [action-ids (seq (queries.db/implicit-action-ids-for-models implicit))]
-        (actions.models/delete-actions! (vec action-ids))))
-    (when (seq all)
-      (actions.models/delete-actions! (actions.models/action-ids-of-models all)))))
-
 (def ^:private alert-content-columns
   "The columns of a Card whose change can invalidate the alerts of the Card."
   [:display :visualization_settings :dataset_query])
@@ -1972,16 +1939,6 @@
                   updates)]
     (when (seq ids)
       (delete-notifications-of-cards! ids))))
-
-(defn- move-actions-of-cards!
-  "Moves the Actions of the models among `updates` whose Collection changed to the Collection of the model, with one
-  read and one statement for each Collection."
-  [updates after]
-  (actions.models/update-actions-for-models!
-   (into {}
-         (comp (filter #(contains? (:changes %) :collection_id))
-               (map (fn [{:keys [before]}] [(:id before) (:collection_id (get after (:id before)))])))
-         updates)))
 
 (defn- add-archived-directly
   "`entries`, update entries, with the `archived_directly` that a change of `archived` gives each unless the update gives
@@ -2012,8 +1969,8 @@
   (filterv #(and (contains? (:changes %) :archived) (:archived (:changes %))) entries))
 
 (defn- archive-effects!
-  "Deletes the Actions of the Cards that the update `entries` archive, the alerts of those archived on their own, and
-  resets the parameters that take their values from them."
+  "Deletes the alerts of the Cards that the update `entries` archive on their own, and resets the parameters that take
+  their values from them."
   [entries]
   (when-let [archiving (not-empty (archived-entries entries))]
     (let [ids      (mapv (comp :id :before) archiving)
@@ -2022,7 +1979,6 @@
                          archiving)]
       (when (seq directly)
         (delete-notifications-of-cards! directly))
-      (actions.models/delete-actions! (actions.models/action-ids-of-models ids))
       (reset-values-sources! (queries.db/parameter-cards-for-cards ids)
                              (fn [param-cards _parameters] (set (map :parameter_id param-cards)))))))
 
@@ -2253,8 +2209,8 @@
 (def ^:private derived-from-columns
   "The columns of a Card whose change makes the hooks of the model derive other columns, so that the row an update leaves
   is read again: the query gives the Database, Table, source Card and query type, the type the display, the metadata
-  and the settings the origin in a Metabot conversation, embedding the first publication, the Collection what the
-  Actions of a model follow."
+  and the settings the origin in a Metabot conversation, embedding the first publication, and a move is read back for
+  the update event."
   #{:display :visualization_settings :dataset_query :collection_id :type :result_metadata :enable_embedding :public_uuid})
 
 (defn- assoc-dashboard-collections
@@ -2342,14 +2298,13 @@
 
 (defn- write-card-changes!
   "Writes the changes of `entries`, after what a Card that `writer` changes needs: the verification of the Cards whose
-  query changes, the cached results and the Actions that follow."
+  query changes and the cached results."
   [entries writer actor following?]
   (let [field-ids (into #{} (mapcat #(newly-referenced-field-ids (:before %) (:changes %))) entries)]
     (when (contains? #{nil :revert} writer)
       (unverify-changed-cards! entries actor))
     (when following?
       (invalidate-cached-results-of-changed-cards! entries))
-    (delete-model-actions! entries)
     (queries.db/update-cards! (mapv columns-to-write entries))
     (sync-field-values! field-ids)))
 
@@ -2363,11 +2318,10 @@
     (queries.db/cards-by-ids (mapv (comp :id :before) entries))))
 
 (defn- keep-dependents-in-step!
-  "Updates what depends on the Cards of `entries`, which `after` holds as they are after their writes: their Actions and
-  alerts, the parameters that take their values from them and the values sources that their metadata invalidates."
+  "Updates what depends on the Cards of `entries`, which `after` holds as they are after their writes: their alerts, the
+  parameters that take their values from them and the values sources that their metadata invalidates."
   [entries after stopping writer actor]
   (delete-alerts-of-changed-cards! entries after)
-  (move-actions-of-cards! entries after)
   (archive-effects! entries)
   (when (not= :import writer)
     (notify-stopped-alerts! entries after stopping actor))
@@ -2498,7 +2452,6 @@
   [card-ids]
   (reset-values-sources-of-deleted-cards! card-ids)
   (delete-card-tests-for-cards! card-ids)
-  (actions.models/delete-actions! (actions.models/action-ids-of-models card-ids))
   (parameter-card/delete-parameter-cards-for-objects! "card" card-ids card-ids)
   (moderation-review/delete-moderation-reviews! (moderation-review/moderation-review-ids-of-cards card-ids))
   (revision/delete-revisions-for-entities! "Card" card-ids)
@@ -2531,8 +2484,8 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   ;; Cards are deleted by id in bounded statements, bypassing their row-level delete hook and delete capture, so
   ;; their search documents are enumerated first.
-  ;; The database cascade then removes rows that hang off those cards, such as their remaining actions and model
-  ;; indexes, which Toucan never sees.
+  ;; The database cascade then removes rows that hang off those cards, such as their model indexes, which Toucan never
+  ;; sees.
   (let [{:keys [gone cascading]}
         (reduce (fn [{:keys [gone cascading]} batch]
                   (let [ids    (mapv :id batch)

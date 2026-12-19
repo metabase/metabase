@@ -394,9 +394,6 @@
                   (try
                     (let [row (rsg/spec-gen-assoc-relations sm-db (assoc visit-opts :visit-val (:spec-gen attrs)))
                           row (cond-> row
-                                (and (= :model/Action (:model schema-opts)) (:model_id row))
-                                (assoc :collection_id (t2/select-one-fn :collection_id :model/Card :id (:model_id row)))
-
                                 (= :model/NativeQuerySnippet (:model schema-opts))
                                 (assoc :template_tags (#'native-query-snippet/snippet-template-tags
                                                        row (#'native-query-snippet/name->id [row]))))]

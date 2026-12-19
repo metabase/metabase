@@ -204,8 +204,7 @@
   (testing "deleting a card enqueues exactly one re-derivation message, covering every model it feeds"
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-temp [:model/Card {id :id} {}]
-        (is (= [#{["action" [:= id :this.model_id]]
-                  ["card" [:= id :this.id]]
+        (is (= [#{["card" [:= id :this.id]]
                   ["dataset" [:= id :this.id]]
                   ["indexed-entity" [:= id :model_index.model_id]]
                   ["metric" [:= id :this.id]]}]
@@ -429,29 +428,8 @@
 
 ;;; Database cascades
 
-(deftest purge-cascaded-action-on-model-delete-test
-  (testing "deleting a model card purges the index entries for actions the database cascade removed with it"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-model-cleanup [:model/Action :model/Card]
-        (let [card-row         {:creator_id             (mt/user->id :rasta)
-                                :database_id            (mt/id)
-                                :display                :table
-                                :visualization_settings {}
-                                :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              action-row       {:type          :query
-                                :creator_id    (mt/user->id :rasta)
-                                :database_id   (mt/id)
-                                :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              [{card-id :id}]   (queries.card/create-cards! [(assoc card-row :name "Temp Action Model", :type :model)])
-              [{action-id :id}] (action/create-actions! [(assoc action-row :name "Temp Cascaded Action", :model_id card-id)])]
-          (is (= 1 (indexed-count "action" action-id)))
-          ;; action.model_id carries ON DELETE CASCADE, so this removes the action with no toucan statement.
-          (delete-cards-by-hand! [card-id])
-          (is (false? (t2/exists? :model/Action :id action-id)))
-          (is (= 0 (indexed-count "action" action-id))))))))
-
 (deftest purge-cards-on-database-delete-test
-  (testing "deleting a database purges the cards it deletes in bulk, and the actions that cascade with them"
+  (testing "deleting a database purges the cards and the actions it deletes"
     (search.tu/with-appdb-search-if-available-without-fallback
       (mt/with-temp [:model/Database {db-id :id} {}]
         (mt/with-model-cleanup [:model/Action :model/Card]
@@ -462,7 +440,6 @@
                                                                 :dataset_query (lib/native-query mp "SELECT 1")
                                                                 :name "Db Delete Model", :type :model, :database_id db-id}])
                 [{action-id :id}] (action/create-actions! [{:name          "Db Delete Action"
-                                                            :model_id      card-id
                                                             :type          :query
                                                             :creator_id    (mt/user->id :rasta)
                                                             :database_id   db-id
@@ -473,16 +450,6 @@
             (is (false? (t2/exists? :model/Card :id card-id)))
             (is (= 0 (indexed-count "dataset" card-id)))
             (is (= 0 (indexed-count "action" action-id)))))))))
-
-(deftest database-delete-reconciles-despite-a-failed-purge-test
-  (testing "when purging a deleted database's cards throws, its cascaded documents are still reconciled"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Database {db-id :id}     {}
-                     :model/Card     {card-id :id}   {:name "Db Failed Purge Model", :type :model, :database_id db-id}
-                     :model/Action   {action-id :id} {:name "Db Failed Purge Action", :model_id card-id, :type :query}]
-        (mt/with-dynamic-fn-redefs [search/delete! (fn [_model _ids] (throw (ex-info "purge failed" {})))]
-          (database/delete-databases! [db-id]))
-        (is (= 0 (indexed-count "action" action-id)))))))
 
 (deftest database-delete-tombstones-later-chunks-despite-an-earlier-failure-test
   (testing "one tombstone chunk throwing does not cost the chunks after it"
@@ -557,69 +524,6 @@
         (testing "at the ceiling, the batch is not enumerated"
           (is (= {"action" #{1 2}} (search/add-cascading-documents {"action" #{1 2}} [::instance]))))))))
 
-(deftest unrelated-cascade-documents-are-not-purged-test
-  (testing "deleting one model card purges its action and leaves another card's action alone"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-model-cleanup [:model/Action :model/Card]
-        (let [card-row                       {:creator_id             (mt/user->id :rasta)
-                                              :database_id            (mt/id)
-                                              :display                :table
-                                              :visualization_settings {}
-                                              :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              action-row                     {:type          :query
-                                              :creator_id    (mt/user->id :rasta)
-                                              :database_id   (mt/id)
-                                              :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              [{keep-card :id} {drop-card :id}] (queries.card/create-cards! [(assoc card-row :name "Kept Action Model", :type :model)
-                                                                             (assoc card-row :name "Dropped Action Model", :type :model)])
-              [{keep-action :id} {drop-action :id}] (action/create-actions! [(assoc action-row :name "Surviving Action", :model_id keep-card)
-                                                                             (assoc action-row :name "Doomed Action", :model_id drop-card)])]
-          (delete-cards-by-hand! [drop-card])
-          (is (= 0 (indexed-count "action" drop-action)))
-          (is (= 1 (indexed-count "action" keep-action))))))))
-
-(deftest cascading-documents-only-covers-unpurgeable-selectors-test
-  (testing "only search-models ingestion cannot purge on its own are enumerated"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card   {card-id :id} {:name "Selector Shape Card", :type :model}
-                     :model/Action {_ :id}       {:name "Shape Probe Action", :model_id card-id, :type :query}]
-        (let [cascading (cascading-documents-of card-id)]
-          (testing "card/dataset/metric resolve from a :this.id selector, so ingestion already handles them"
-            (is (empty? (select-keys cascading ["card" "dataset" "metric"]))))
-          (testing "action is reached through :this.model_id, so its documents are enumerated up front"
-            (is (contains? cascading "action"))))))))
-
-(deftest moved-document-is-not-purged-test
-  (testing "a document that stops matching the selector without being deleted keeps its index entry"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-model-cleanup [:model/Action :model/Card]
-        (let [card-row                      {:creator_id             (mt/user->id :rasta)
-                                             :database_id            (mt/id)
-                                             :display                :table
-                                             :visualization_settings {}
-                                             :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              action-row                    {:type          :query
-                                             :creator_id    (mt/user->id :rasta)
-                                             :database_id   (mt/id)
-                                             :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              [{from-card :id} {to-card :id}] (queries.card/create-cards! [(assoc card-row :name "From Model", :type :model)
-                                                                           (assoc card-row :name "To Model", :type :model)])
-              [{action-id :id}]             (action/create-actions! [(assoc action-row :name "Reparented Action", :model_id from-card)])
-              cascading (cascading-documents-of from-card)
-              indexed   #(str (t2/select-one-fn :legacy_input (search.index/active-table)
-                                                :model "action" :model_id (str action-id)))]
-          (is (contains? cascading "action"))
-          (is (str/includes? (indexed) "From Model"))
-          ;; Raw query, not t2/update!: a database-level SET NULL fires no toucan hook, so this has to leave the
-          ;; action outside the captured selector without any re-indexing of its own.
-          (t2/query {:update (t2/table-name :model/Action), :set {:model_id to-card}, :where [:= :id action-id]})
-          (search/reconcile-cascading-documents! cascading)
-          (testing "the document survived the reconcile"
-            (is (= 1 (indexed-count "action" action-id))))
-          (testing "and the relationship that moved was re-derived, not left stale"
-            (is (str/includes? (indexed) "To Model"))
-            (is (not (str/includes? (indexed) "From Model")))))))))
-
 (deftest reconcile-only-queues-its-check-test
   (testing "reconciling queues one check per search-model, and runs no query on the committing thread"
     (search.tu/with-appdb-search-if-available-without-fallback
@@ -633,51 +537,17 @@
                   #(search/reconcile-cascading-documents! {"action" #{1}, "indexed-entity" #{"1:1"}})))))
         (is (zero? @checked))))))
 
-(deftest reconcile-chunks-statements-test
-  (testing "a reconcile checks and re-derives its ids in bounded chunks, so it cannot build an unbounded query"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card   {card-id :id} {:name "Chunking Model", :type :model}
-                     :model/Action {_a1 :id}     {:name "Chunk Action 1", :model_id card-id, :type :query}
-                     :model/Action {_a2 :id}     {:name "Chunk Action 2", :model_id card-id, :type :query}
-                     :model/Action {_a3 :id}     {:name "Chunk Action 3", :model_id card-id, :type :query}]
-        (let [cascading        (cascading-documents-of card-id)
-              checks           (atom [])
-              runs             (atom [])
-              existing-doc-ids (mt/original-fn #'search.ingestion/existing-doc-ids)
-              ingest-updates!  (mt/original-fn #'search.ingestion/ingest-updates!)]
-          (is (= 3 (count (get cascading "action"))))
-          (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids (fn [search-model ids]
-                                                                          (swap! checks conj (count ids))
-                                                                          (existing-doc-ids search-model ids))
-                                      search.ingestion/ingest-updates!  (fn [messages]
-                                                                          (swap! runs conj messages)
-                                                                          (ingest-updates! messages))]
-            ;; A value var, not a function: with-dynamic-fn-redefs has nothing to intercept.
-            (with-redefs-fn {#'search.ingestion/reconcile-batch-size 2}
-              #(search/reconcile-cascading-documents! cascading)))
-          (testing "three surviving documents split across two checks and two re-index statements"
-            (is (= {:checks [2 1], :runs [2 1]}
-                   {:checks (sort > @checks)
-                    :runs   (sort > (map (fn [[[_model [_in _id-expr ids]]]] (count ids)) @runs))}))))))))
-
 (deftest reconcile-reindex-failure-keeps-tombstones-test
   (testing "a reconcile whose re-index throws still removes the documents that stopped resolving"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-model-cleanup [:model/Action :model/Card]
-        (let [card-row                         {:creator_id             (mt/user->id :rasta)
-                                                :database_id            (mt/id)
-                                                :display                :table
-                                                :visualization_settings {}
-                                                :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              action-row                       {:type          :query
+      (mt/with-model-cleanup [:model/Action]
+        (let [action-row                       {:type          :query
                                                 :creator_id    (mt/user->id :rasta)
                                                 :database_id   (mt/id)
                                                 :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              [{card-id :id}]                  (queries.card/create-cards! [(assoc card-row :name "Failing Reindex Model", :type :model)])
-              [{alive-id :id} {gone-id :id}]   (action/create-actions! [(assoc action-row :name "Surviving Action", :model_id card-id)
-                                                                        (assoc action-row :name "Deleted Action", :model_id card-id)])
-              cascading                        (cascading-documents-of card-id)]
-          ;; A raw delete, so the action's document is left for the reconcile to purge.
+              [{alive-id :id} {gone-id :id}]   (action/create-actions! [(assoc action-row :name "Surviving Action")
+                                                                        (assoc action-row :name "Deleted Action")])
+              cascading                        {"action" #{alive-id gone-id}}]
           (t2/query {:delete-from (t2/table-name :model/Action), :where [:= :id gone-id]})
           (mt/with-dynamic-fn-redefs [search.ingestion/ingest-updates! (fn [_messages]
                                                                          (throw (ex-info "reindex failed" {})))]
@@ -690,8 +560,7 @@
 (deftest reconcile-check-failure-keeps-earlier-tombstones-test
   (testing "a survivor check that throws for a later chunk keeps the tombstones of the chunks before it"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card   {card-id :id} {:name "Failing Check Model", :type :model}
-                     :model/Action {gone-id :id} {:name "Deleted Action", :model_id card-id, :type :query}]
+      (mt/with-temp [:model/Action {gone-id :id} {:name "Deleted Action", :type :query}]
         (let [unchecked-id     Long/MAX_VALUE
               existing-doc-ids (mt/original-fn #'search.ingestion/existing-doc-ids)]
           ;; A raw delete, so the action's document is left for the reconcile to purge.
@@ -708,23 +577,13 @@
                                       {:search-model "action", :ids (sorted-set gone-id unchecked-id)})))))
           (is (= 0 (indexed-count "action" gone-id))))))))
 
-(deftest cascade-enumeration-ceiling-test
-  (testing "a fan-out past the ceiling is skipped rather than materialized"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card   {card-id :id} {:name "Ceiling Model", :type :model}
-                     :model/Action {_a :id}      {:name "Ceiling Action", :model_id card-id, :type :query}]
-        (is (contains? (cascading-documents-of card-id) "action"))
-        ;; A value var, not a function: with-dynamic-fn-redefs has nothing to intercept.
-        (with-redefs [search.ingestion/max-enumerated-documents 0]
-          (is (nil? (cascading-documents-of card-id))))))))
-
 (deftest cascade-enumeration-asks-for-one-past-the-ceiling-test
   (testing "the enumeration query asks the database for at most one id past the ceiling"
     (let [queries (atom [])]
       (mt/with-dynamic-fn-redefs [mdb/streaming-reducible-query (fn [query] (swap! queries conj query) [])]
         ;; A value var, not a function: with-dynamic-fn-redefs has nothing to intercept.
         (with-redefs [search.ingestion/max-enumerated-documents 2]
-          (search.ingestion/doc-ids "action" [:= 1 :this.model_id])))
+          (search.ingestion/doc-ids "action" [:= 1 :this.collection_id])))
       (is (=? [{:limit 3}] @queries)))))
 
 (deftest cascade-enumeration-counts-documents-not-rows-test
@@ -748,20 +607,13 @@
 (deftest reconcile-leaves-unenumerable-survivors-alone-test
   (testing "when the surviving documents cannot be enumerated, reconcile purges none of them"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-model-cleanup [:model/Action :model/Card]
-        (let [card-row         {:creator_id             (mt/user->id :rasta)
-                                :database_id            (mt/id)
-                                :display                :table
-                                :visualization_settings {}
-                                :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              action-row       {:type          :query
-                                :creator_id    (mt/user->id :rasta)
-                                :database_id   (mt/id)
-                                :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}
-              [{card-id :id}]   (queries.card/create-cards! [(assoc card-row :name "Unenumerable Model", :type :model)])
-              [{action-id :id}] (action/create-actions! [(assoc action-row :name "Live Action", :model_id card-id)])
-              cascading         (cascading-documents-of card-id)]
-          (is (contains? cascading "action"))
+      (mt/with-model-cleanup [:model/Action]
+        (let [[{action-id :id}] (action/create-actions! [{:type          :query
+                                                          :name          "Live Action"
+                                                          :creator_id    (mt/user->id :rasta)
+                                                          :database_id   (mt/id)
+                                                          :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}])
+              cascading         {"action" #{action-id}}]
           ;; A value var, not a function: with-dynamic-fn-redefs has nothing to intercept.
           (with-redefs [search.ingestion/max-enumerated-documents 0]
             (search/reconcile-cascading-documents! cascading))
@@ -850,8 +702,7 @@
 (deftest cascade-enumeration-interrupt-is-restored-test
   (testing "an interrupt while enumerating one search-model's cascades skips it and keeps the thread interrupted"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card   {card-id :id} {:name "Interrupted Enumeration Model", :type :model}
-                     :model/Action _             {:name "Unenumerated Action", :model_id card-id, :type :query}]
+      (mt/with-temp [:model/Card {card-id :id} {:name "Interrupted Enumeration Model", :type :model}]
         (is (= {:result nil, :interrupted? true}
                (mt/with-dynamic-fn-redefs [search.ingestion/doc-ids (fn [_search-model _where-clause]
                                                                       (throw (InterruptedException. "interrupted")))]
@@ -889,22 +740,11 @@
         (is (false? (t2/exists? :model/Card :id id)))))))
 
 (deftest one-search-model-failure-keeps-the-others-test
-  (testing "an enumeration failure for one search-model leaves the others enumerated"
-    (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card   {card-id :id} {:name "Partial Enumeration Model", :type :model}
-                     :model/Action {_ :id}       {:name "Still Enumerated Action", :model_id card-id, :type :query}]
-        (let [doc-ids (mt/original-fn #'search.ingestion/doc-ids)]
-          (mt/with-dynamic-fn-redefs [search.ingestion/doc-ids (fn [search-model where-clause]
-                                                                 (if (= "indexed-entity" search-model)
-                                                                   (throw (ex-info "enumeration failed" {}))
-                                                                   (doc-ids search-model where-clause)))]
-            (is (contains? (cascading-documents-of card-id) "action")))))))
   (testing "a reconcile failure for one search-model leaves the others reconciled, and still reaches the caller"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card   {card-id :id}   {:name "Partial Reconcile Model", :type :model}
-                     :model/Action {action-id :id} {:name "Purged Action", :model_id card-id, :type :query}]
+      (mt/with-temp [:model/Action {action-id :id} {:name "Purged Action", :type :query}]
         (let [cascading        (array-map "indexed-entity" #{"0:0"}
-                                          "action"         (get (cascading-documents-of card-id) "action"))
+                                          "action"         #{action-id})
               existing-doc-ids (mt/original-fn #'search.ingestion/existing-doc-ids)]
           ;; A raw delete, so the action's document is left for the reconcile to purge.
           (t2/query {:delete-from (t2/table-name :model/Action), :where [:= :id action-id]})

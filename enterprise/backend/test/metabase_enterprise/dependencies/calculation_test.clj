@@ -843,15 +843,6 @@
              (calculate-deps :action (actions/select-action :id action-id)))))))
 
 (deftest upstream-deps-implicit-action-test
-  (let [mp (mt/metadata-provider)]
-    (mt/with-temp [:model/Card {model-id :id} {:type          :model
-                                               :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
-                   :model/Action {action-id :id} {:type :implicit, :name "Create venue", :model_id model-id}
-                   :model/ImplicitAction _ {:action_id action-id, :kind "row/create"}]
-      (is (= {:card #{model-id}}
-             (calculate-deps :action (actions/select-action :id action-id)))))))
-
-(deftest upstream-deps-implicit-action-without-model-test
   (mt/with-temp [:model/Action {action-id :id} {:type :implicit, :name "Create venue"}
                  :model/ImplicitAction _ {:action_id action-id, :kind "row/create", :table_id (mt/id :venues)}]
     (is (= {:table #{(mt/id :venues)}}

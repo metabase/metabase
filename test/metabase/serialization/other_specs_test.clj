@@ -2,7 +2,6 @@
   (:require
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -16,8 +15,7 @@
 
 (deftest action-round-trip-test
   (testing "a query Action exports its query child, and re-imports it over itself"
-    (mt/with-temp [:model/Card        {model-id :id} {:type :model :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}
-                   :model/Action      action         {:type :query :model_id model-id :name "action"}
+    (mt/with-temp [:model/Action      action         {:type :query :name "action"}
                    :model/QueryAction _              {:action_id     (:id action)
                                                       :database_id   (mt/id)
                                                       :dataset_query {:database (mt/id)

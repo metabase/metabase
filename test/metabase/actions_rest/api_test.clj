@@ -9,7 +9,6 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
@@ -48,7 +47,6 @@
   [:map
    [:id                     ms/PositiveInt]
    [:type                   [:= "query"]]
-   [:model_id               ms/PositiveInt]
    [:database_id            ::lib.schema.id/database]
    [:dataset_query          [:map
                              [:database ::lib.schema.id/database]
@@ -66,17 +64,16 @@
    [:creator                DefaultUser]])
 
 (defn- all-actions-default
-  [card-id]
+  []
   [{:name          "Query example"
     :description   "A simple update query action"
     :type          "query"
-    :model_id      card-id
     :dataset_query (lib/native-query (mt/metadata-provider) "update users set name = 'foo' where id = {{x}}")
-    :database_id   (t2/select-one-fn :database_id :model/Card :id card-id)
+    :database_id   (mt/id)
     :parameters    [{:id "x" :type "number"}]}
    {:name       "Implicit example"
     :type       "implicit"
-    :model_id   card-id
+    :table_id   (mt/id :users)
     :kind       "row/create"
     :parameters [{:id "nonexistent" :special "shouldbeignored", :type "number"}
                  {:id "id" :special "hello", :type "number"}]}])
@@ -86,10 +83,9 @@
   (mt/with-actions-enabled
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-actions-test-data-tables #{"users"}
-        (mt/with-actions [{card-id :id} {:type :model :dataset_query (mt/mbql-query users)}
+        (mt/with-actions [_ {:type :model :dataset_query (mt/mbql-query users)}
                           action-1 {:name                   "Query example"
                                     :type                   :query
-                                    :model_id               card-id
                                     :dataset_query          (update (mt/native-query {:query "update venues set name = 'foo' where id = {{x}}"})
                                                                     :type name)
                                     :database_id            (mt/id)
@@ -97,30 +93,16 @@
                                     :visualization_settings {:position "top"}}
                           action-2 {:name       "Implicit example"
                                     :type       :implicit
-                                    :model_id   card-id
                                     :kind       "row/create"
                                     :parameters [{:id "x" :type "number"}]}
                           archived {:name                   "Archived example"
                                     :type                   :query
-                                    :model_id               card-id
                                     :dataset_query          (update (mt/native-query {:query "update venues set name = 'foo' where id = {{x}}"})
                                                                     :type name)
                                     :database_id            (mt/id)
                                     :parameters             [{:id "x" :type "number"}]
                                     :visualization_settings {:position "top"}
                                     :archived               true}]
-          (let [response (mt/user-http-request :crowberto :get 200 (str "action?model-id=" card-id))]
-            (is (= (map :action-id [action-1 action-2])
-                   (map :id response)))
-            (doseq [action response
-                    :when (= (:type action) "query")]
-              (testing "Should return a query action deserialized (#23201)"
-                (is (malli= ExpectedGetQueryActionAPIResponse
-                            action)))))
-          (testing "Should not be allowed to list actions without permission on the model"
-            (is (= "You don't have permissions to do that."
-                   (mt/user-http-request :rasta :get 403 (str "action?model-id=" card-id)))
-                "Should not be able to list actions without read permission on the model"))
           (testing "Can list all actions"
             (let [response (mt/user-http-request :crowberto :get 200 "action")
                   action-ids (into #{} (map :id) response)]
@@ -133,7 +115,7 @@
                               action))))
               (testing "Does not have archived actions"
                 (is (not (contains? action-ids (:id archived)))))
-              (testing "Does not return actions on models without permissions"
+              (testing "Does not return actions without permissions on their collection"
                 (let [rasta-list (mt/user-http-request :rasta :get 200 "action")]
                   (is (empty? (set/intersection (into #{} (map :action-id) [action-1 action-2])
                                                 (into #{} (map :id) rasta-list)))))))))))))
@@ -151,83 +133,6 @@
             (is (= "You don't have permissions to do that."
                    (mt/user-http-request :rasta :get 403 (format "action/%d" action-id))))))))))
 
-(deftest action-model-db-disagree-test
-  (let [cross-db-action (fn cross-db-action [model-id other-db-id]
-                          {:type        :query
-                           :model_id    model-id            ;; model against one-db
-                           :database_id other-db-id         ;; action against test-data
-                           :name        "cross db action"
-                           :dataset_query
-                           {:native
-                            {:query         "update people
-                                             set source = {{source}}
-                                             where id = {{id}}",
-                             :template-tags {:source {:id           "source",
-                                                      :name         "source",
-                                                      :display-name "Source",
-                                                      :type         "text"},
-                                             :id     {:id           "id",
-                                                      :name         "id",
-                                                      :display-name "Id",
-                                                      :type         "number"}}},
-                            :database other-db-id
-                            :type     "native"}
-                           :parameters  [{:id     "id"
-                                          :slug   "id"
-                                          :type   :number
-                                          :target [:variable
-                                                   [:template-tag "id"]]}
-                                         {:id       "source"
-                                          :slug     "source"
-                                          :type     :text
-                                          :required false
-                                          :target   [:variable
-                                                     [:template-tag "source"]]}]})]
-    (testing "when action's database and model's database disagree"
-      (testing "Both dbs are checked for actions enabled at creation"
-        (mt/dataset test-data
-          (let [test-data-id (mt/id)]
-            (mt/dataset time-test-data
-              (mt/with-actions-enabled
-                (is (not= (mt/id) test-data-id))
-                (mt/with-temp [:model/Card model {:type          :model
-                                                  :dataset_query (mt/native-query {:query "select * from checkins limit 1"})}]
-                  (let [action   (cross-db-action (:id model) test-data-id)
-                        response (mt/user-http-request :crowberto :post 400 "action" action)]
-                    (testing "Checks both databases for actions enabled"
-                      (is (= "Actions are not enabled."
-                             response))))))))))
-      (testing "When executing, both dbs are checked for enabled"
-        (mt/dataset test-data
-          (let [test-data-id (mt/id)]
-            (mt/with-actions-test-data-and-actions-enabled
-              (mt/with-actions [{model-id :id} {:type :model, :dataset_query (mt/mbql-query categories)}
-                                {action-on-other-id :action-id} (cross-db-action model-id test-data-id)]
-                (is (= "Actions are not enabled."
-                       (mt/user-http-request :rasta
-                                             :post 400
-                                             (format "action/%s/execute" action-on-other-id)
-                                             ;; Twitter is the current value so effectively a no-op
-                                             {:parameters {:id 1 :source "Twitter"}})))))))
-        (testing "When actions are enabled on the other database"
-          (mt/dataset test-data
-            (let [test-data-id (mt/id)]
-              (mt/with-actions-enabled
-                (mt/with-temp [:model/Card model {:type          :model
-                                                  :dataset_query (mt/native-query {:query "select * from checkins limit 1"})
-                                                  :collection_id (:id (collection/user->personal-collection (mt/user->id :crowberto)))}]
-                  (let [action (cross-db-action (:id model) test-data-id)]
-                    (testing "Action creation should succeed when both databases have actions enabled"
-                      (is (= "You don't have permissions to do that." (mt/user-http-request :rasta :post 403 "action" action)))
-                      (is (=? {:name "cross db action"} (mt/user-http-request :crowberto :post 200 "action" action))))
-                    (testing "Action execution should succeed when both databases have actions enabled"
-                      (let [response (mt/user-http-request :crowberto :post "action" action)
-                            url      (format "action/%s/execute" (:id response))
-                            params   {:parameters {:id 1 :source "Twitter"}}]
-                        (is (=? "You don't have permissions to do that."
-                                (mt/user-http-request :rasta :post 403 url params)))
-                        (is (= {:rows-affected 1} (mt/user-http-request :crowberto :post 200 url params)))))))))))))))
-
 (defn- write-query
   "A native write query targeting `db-id`."
   [db-id]
@@ -237,20 +142,12 @@
 
 (defn- cross-db-native-action
   "A native query action whose declared `:database_id` and whose query's own `:database` disagree."
-  [model-id declared-db-id query-db-id]
+  [declared-db-id query-db-id]
   {:name          "cross db native action"
    :type          "query"
-   :model_id      model-id
    :database_id   declared-db-id
    :dataset_query (write-query query-db-id)
    :parameters    []})
-
-(defn- model-card-def
-  "A model Card on the current test database, in `user`'s personal collection."
-  [user]
-  {:type          :model
-   :dataset_query (mt/native-query {:query "select * from checkins limit 1"})
-   :collection_id (:id (collection/user->personal-collection (mt/user->id user)))})
 
 (defn- do-with-two-actions-enabled-dbs!
   "Runs `f` with two test databases that both have actions enabled, passing it `[model-db-id query-db-id]`."
@@ -283,21 +180,18 @@
           (mt/with-actions-enabled                         ;; actions enabled only on the model's DB (time-test-data)
             (let [model-db-id (mt/id)]
               (is (not= model-db-id target-db-id))
-              (mt/with-temp [:model/Card model {:type          :model
-                                                :dataset_query (mt/native-query {:query "select * from checkins limit 1"})}]
-                (let [;; declare :database_id as the model's own (enabled) DB to try to pass every enablement gate...
-                      ;; ...while the query points at target-db-id, whose actions are disabled.
-                      action {:type          :query
-                              :model_id      (:id model)
-                              :database_id   model-db-id
-                              :name          "sneaky cross db action"
-                              :dataset_query {:type     "native"
-                                              :database target-db-id
-                                              :native   {:query "update people set source = 'pwned' where id = 1"}}
-                              :parameters    []}]
-                  (testing "creating it is refused because actions are disabled on the query's real DB"
-                    (is (= "Actions are not enabled."
-                           (mt/user-http-request :crowberto :post 400 "action" action)))))))))))))
+              (let [;; declare :database_id as the model's own (enabled) DB to try to pass every enablement gate...
+                    ;; ...while the query points at target-db-id, whose actions are disabled.
+                    action {:type          :query
+                            :database_id   model-db-id
+                            :name          "sneaky cross db action"
+                            :dataset_query {:type     "native"
+                                            :database target-db-id
+                                            :native   {:query "update people set source = 'pwned' where id = 1"}}
+                            :parameters    []}]
+                (testing "creating it is refused because actions are disabled on the query's real DB"
+                  (is (= "Actions are not enabled."
+                         (mt/user-http-request :crowberto :post 400 "action" action))))))))))))
 
 (deftest action-query-db-differs-from-declared-db-execution-test
   (testing "a query action cannot execute against a database other than the one its query targets"
@@ -333,56 +227,53 @@
     (do-with-two-actions-enabled-dbs!
      (fn [model-db-id query-db-id]
        (mt/with-model-cleanup [:model/Action]
-         (mt/with-temp [:model/Card {model-id :id} (model-card-def :crowberto)]
-           (let [created (mt/user-http-request :crowberto :post 200 "action"
-                                               (cross-db-native-action model-id model-db-id model-db-id))]
+         (let [created (mt/user-http-request :crowberto :post 200 "action"
+                                             (cross-db-native-action model-db-id model-db-id))]
+           (is (=? {:database_id model-db-id}
+                   created))
+           (testing "the declared database_id is re-derived from the existing query, not written through"
              (is (=? {:database_id model-db-id}
-                     created))
-             (testing "the declared database_id is re-derived from the existing query, not written through"
-               (is (=? {:database_id model-db-id}
-                       (mt/user-http-request :crowberto :put 200 (str "action/" (:id created))
-                                             {:database_id query-db-id})))
-               (is (=? {:database_id model-db-id}
-                       (mt/user-http-request :crowberto :get 200 (str "action/" (:id created)))))))))))))
+                     (mt/user-http-request :crowberto :put 200 (str "action/" (:id created))
+                                           {:database_id query-db-id})))
+             (is (=? {:database_id model-db-id}
+                     (mt/user-http-request :crowberto :get 200 (str "action/" (:id created))))))))))))
 
 (deftest action-update-checks-actions-enabled-on-query-database-test
   (testing "PUT /api/action/:id checks actions-enabled on the database the updated query targets"
     (do-with-actions-enabled-on-model-db-only!
      (fn [model-db-id query-db-id]
        (mt/with-model-cleanup [:model/Action]
-         (mt/with-temp [:model/Card {model-id :id} (model-card-def :crowberto)]
-           (let [created (mt/user-http-request :crowberto :post 200 "action"
-                                               (cross-db-native-action model-id model-db-id model-db-id))]
-             (is (= "Actions are not enabled."
-                    (mt/user-http-request :crowberto :put 400 (str "action/" (:id created))
-                                          {:dataset_query (write-query query-db-id)}))))))))))
+         (let [created (mt/user-http-request :crowberto :post 200 "action"
+                                             (cross-db-native-action model-db-id model-db-id))]
+           (is (= "Actions are not enabled."
+                  (mt/user-http-request :crowberto :put 400 (str "action/" (:id created))
+                                        {:dataset_query (write-query query-db-id)})))))))))
 
 (deftest action-update-cannot-repoint-a-query-action-with-a-blanked-query-test
   (testing "PUT /api/action/:id can't repoint a query action whose query has no database"
     (do-with-actions-enabled-on-model-db-only!
      (fn [model-db-id other-db-id]
        (mt/with-model-cleanup [:model/Action]
-         (mt/with-temp [:model/Card {model-id :id} (model-card-def :crowberto)]
-           (let [created (mt/user-http-request :crowberto :post 200 "action"
-                                               (cross-db-native-action model-id model-db-id model-db-id))
-                 url     (str "action/" (:id created))]
-             (testing "blanking the query is refused and leaves the action on the database it was created against"
-               (is (=? {:specific-errors {:dataset_query some?}}
-                       (mt/user-http-request :crowberto :put 400 url {:dataset_query {}}))))
-             (testing "a database_id in the body is dropped"
-               (is (=? {:database_id model-db-id}
-                       (mt/user-http-request :crowberto :put 200 url {:database_id other-db-id}))))
+         (let [created (mt/user-http-request :crowberto :post 200 "action"
+                                             (cross-db-native-action model-db-id model-db-id))
+               url     (str "action/" (:id created))]
+           (testing "blanking the query is refused and leaves the action on the database it was created against"
+             (is (=? {:specific-errors {:dataset_query some?}}
+                     (mt/user-http-request :crowberto :put 400 url {:dataset_query {}}))))
+           (testing "a database_id in the body is dropped"
              (is (=? {:database_id model-db-id}
-                     (mt/user-http-request :crowberto :get 200 url))))))))))
+                     (mt/user-http-request :crowberto :put 200 url {:database_id other-db-id}))))
+           (is (=? {:database_id model-db-id}
+                   (mt/user-http-request :crowberto :get 200 url)))))))))
 
 (deftest unified-action-create-test
   (mt/test-helpers-set-global-values!
     (mt/with-actions-enabled
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-actions-test-data-tables #{"users" "categories"}
-          (mt/with-actions [{card-id :id} {:type :model :dataset_query (mt/mbql-query users)}
+          (mt/with-actions [_ {:type :model :dataset_query (mt/mbql-query users)}
                             {exiting-implicit-action-id :action-id} {:type :implicit :kind "row/update"}]
-            (doseq [initial-action (all-actions-default card-id)]
+            (doseq [initial-action (all-actions-default)]
               (let [update-fn      (fn [m]
                                      (cond-> (assoc m :name "New name")
                                        (= (:type initial-action) "implicit")
@@ -418,14 +309,7 @@
                   (testing "actions disabled"
                     (mt/with-actions-disabled
                       (is (= "Actions are not enabled."
-                             (mt/user-http-request :crowberto :post 400 "action" initial-action)))))
-                  (testing "an implicit action on a plain card instead of a model"
-                    (mt/with-temp [:model/Card {plain-card-id :id} {:dataset_query (mt/mbql-query users)}]
-                      (is (= "Actions must be made with models, not cards."
-                             (mt/user-http-request :crowberto :post 400 "action" {:name     "implicit on a card"
-                                                                                  :type     "implicit"
-                                                                                  :kind     "row/create"
-                                                                                  :model_id plain-card-id}))))))
+                             (mt/user-http-request :crowberto :post 400 "action" initial-action))))))
                 (let [created-action (mt/user-http-request :crowberto :post 200 "action" initial-action)
                       action-path    (str "action/" (:id created-action))]
                   (testing "Create"
@@ -453,17 +337,19 @@
                           (is (partial= (expected-fn updated-action)
                                         (mt/user-http-request :crowberto :get 200 action-path))))))
                     (testing "Get All"
-                      (is (partial= [{:id exiting-implicit-action-id, :type "implicit", :kind "row/update"}
-                                     (expected-fn updated-action)]
-                                    (mt/user-http-request :crowberto :get 200 (str "action?model-id=" card-id))))
-                      (testing "Should not be possible without permission"
-                        (is (= "You don't have permissions to do that."
-                               (mt/user-http-request :rasta :get 403 (str "action?model-id=" card-id)))))
-                      (testing "Should still work if actions are disabled"
-                        (mt/with-actions-disabled
-                          (is (partial= [{:id exiting-implicit-action-id, :type "implicit", :kind "row/update"}
-                                         (expected-fn updated-action)]
-                                        (mt/user-http-request :crowberto :get 200 (str "action?model-id=" card-id))))))))
+                      (let [listed (fn [user]
+                                     (filter #(#{exiting-implicit-action-id (:id created-action)} (:id %))
+                                             (mt/user-http-request user :get 200 "action")))]
+                        (is (partial= [{:id exiting-implicit-action-id, :type "implicit", :kind "row/update"}
+                                       (expected-fn updated-action)]
+                                      (listed :crowberto)))
+                        (testing "Should list nothing without permission"
+                          (is (empty? (listed :rasta))))
+                        (testing "Should still work if actions are disabled"
+                          (mt/with-actions-disabled
+                            (is (partial= [{:id exiting-implicit-action-id, :type "implicit", :kind "row/update"}
+                                           (expected-fn updated-action)]
+                                          (listed :crowberto))))))))
                   (testing "Delete"
                     (testing "Should not be possible without permission"
                       (is (= "You don't have permissions to do that."
@@ -471,116 +357,51 @@
                     (is (nil? (mt/user-http-request :crowberto :delete 204 action-path)))
                     (is (= "Not found." (mt/user-http-request :crowberto :get 404 action-path)))))))))))))
 
-(deftest implicit-actions-on-non-raw-model-test
-  (testing "Implicit actions are not supported on models that have clauses (aggregation, sort, breakout, ...)"
-    (mt/with-actions-enabled
-      (mt/with-temp [:model/Card {model-id :id} {:dataset_query (mt/mbql-query users {:aggregation [[:count]]})
-                                                 :type          :model}]
-        (is (= "Implicit actions are not supported for models with clauses."
-               (mt/user-http-request :crowberto :post 400 "action"
-                                     {:name       "Implicit example"
-                                      :type       "implicit"
-                                      :model_id   model-id
-                                      :kind       "row/create"
-                                      :parameters [{:type "number", :id "nonexistent" :special "shouldbeignored"}
-                                                   {:type "number", :id "id" :special "hello"}]})))))))
-
 (deftest snowplow-test
   (snowplow-test/with-fake-snowplow-collector
     (mt/with-actions-enabled
       (testing "Should send a snowplow event when"
-        (mt/with-temp
-          [:model/Card {card-id :id} {:type :model :dataset_query (mt/mbql-query users)}]
-          (doseq [{:keys [type parameters] :as action} (all-actions-default card-id)]
-            (let [new-action (mt/user-http-request :crowberto :post 200 "action" action)]
-              (testing (format "adding an action of type %s" type)
+        (doseq [{:keys [type parameters] :as action} (all-actions-default)]
+          (let [new-action (mt/user-http-request :crowberto :post 200 "action" action)]
+            (testing (format "adding an action of type %s" type)
+              (is (=? {:user-id (str (mt/user->id :crowberto))
+                       :data    {"action_id"      (:id new-action)
+                                 "event"          "action_created"
+                                 "num_parameters" (count parameters)
+                                 "type"           type}}
+                      (last (snowplow-test/pop-event-data-and-user-id!)))))
+            (testing (format "update an action of type %s" type)
+              (let [updated-action (mt/user-http-request :crowberto :put 200 (str "action/" (:id new-action)) {:name "new name"})]
                 (is (=? {:user-id (str (mt/user->id :crowberto))
-                         :data    {"action_id"      (:id new-action)
-                                   "event"          "action_created"
-                                   "num_parameters" (count parameters)
+                         :data    {"action_id"      (:id updated-action)
+                                   "event"          "action_updated"
                                    "type"           type}}
-                        (last (snowplow-test/pop-event-data-and-user-id!)))))
-              (testing (format "update an action of type %s" type)
-                (let [updated-action (mt/user-http-request :crowberto :put 200 (str "action/" (:id new-action)) {:name "new name"})]
-                  (is (=? {:user-id (str (mt/user->id :crowberto))
-                           :data    {"action_id"      (:id updated-action)
-                                     "event"          "action_updated"
-                                     "type"           type}}
-                          (last (snowplow-test/pop-event-data-and-user-id!))))))
-              (testing (format "delete an action of type %s" type)
-                (mt/user-http-request :crowberto :delete 204 (str "action/" (:id new-action)))
-                (is (=? {:user-id (str (mt/user->id :crowberto))
-                         :data    {"action_id"      (:id new-action)
-                                   "event"          "action_deleted"
-                                   "type"           type}}
-                        (last (snowplow-test/pop-event-data-and-user-id!))))))))))))
+                        (last (snowplow-test/pop-event-data-and-user-id!))))))
+            (testing (format "delete an action of type %s" type)
+              (mt/user-http-request :crowberto :delete 204 (str "action/" (:id new-action)))
+              (is (=? {:user-id (str (mt/user->id :crowberto))
+                       :data    {"action_id"      (:id new-action)
+                                 "event"          "action_deleted"
+                                 "type"           type}}
+                      (last (snowplow-test/pop-event-data-and-user-id!)))))))))))
 
 (deftest action-parameters-test
   (mt/with-actions-enabled
-    (mt/with-temp [:model/Card {card-id :id} {:type          :model
-                                              :dataset_query (mt/mbql-query venues)}]
-      (mt/with-model-cleanup [:model/Action]
-        (let [initial-action {:name          "Query example"
-                              :type          "query"
-                              :model_id      card-id
-                              :database_id   (mt/id)
-                              :dataset_query (update (mt/native-query {:query "update venues set name = 'foo' where id = {{x}}"})
-                                                     :type name)
-                              :parameters    [{:id "x" :type "number"}]}
-              _              (mt/user-http-request :crowberto :post 200 "action" initial-action)]
-          (testing "Validate POST"
-            (testing "Required fields"
-              (is (=? {:errors {:name "string"},
-                       :specific-errors {:name ["missing required key, received: nil"]}}
-                      (mt/user-http-request :crowberto :post 400 "action" {:type "query"})))
-              (is (= "An implicit action needs a table."
-                     (mt/user-http-request :crowberto :post 400 "action" {:type "implicit" :name "test"}))))))))))
-
-(deftest model-actions-cannot-be-archived-test
-  (testing "a model's action can't be archived, only deleted"
-    (mt/with-actions-enabled
-      (mt/with-actions-test-data-tables #{"users"}
-        (mt/with-actions [{:keys [action-id]} {:type :query}]
-          (let [path (str "action/" action-id)]
-            (is (= "A model's action can't be archived. Delete it instead."
-                   (mt/user-http-request :crowberto :put 400 path {:archived true})))
-            (is (false? (t2/select-one-fn :archived :model/Action :id action-id)))
-            (mt/user-http-request :crowberto :delete 204 path)
-            (is (not (t2/exists? :model/Action :id action-id)))))))))
-
-(deftest only-admins-write-model-actions-test
-  (testing "only admins can create, update, or delete an action of a model, whatever their permissions on the model"
-    (mt/with-actions-enabled
-      (mt/with-actions-test-data-tables #{"users"}
-        (mt/with-model-cleanup [:model/Action]
-          (mt/with-temp [:model/Card {model-id :id}
-                         {:type          :model
-                          :dataset_query (mt/mbql-query users)
-                          :collection_id (:id (collection/user->personal-collection (mt/user->id :rasta)))}]
-            (let [native-action   {:name          "native example"
-                                   :type          "query"
-                                   :model_id      model-id
-                                   :database_id   (mt/id)
-                                   :dataset_query (lib/native-query (mt/metadata-provider)
-                                                                    "update users set name = 'foo' where id = {{x}}")
-                                   :parameters    [{:id "x" :type "number"}]}
-                  implicit-action {:name       "implicit example"
-                                   :type       "implicit"
-                                   :model_id   model-id
-                                   :kind       "row/create"
-                                   :parameters [{:id "id" :type "number"}]}]
-              (is (= "You don't have permissions to do that."
-                     (mt/user-http-request :rasta :post 403 "action" native-action)))
-              (is (= "You don't have permissions to do that."
-                     (mt/user-http-request :rasta :post 403 "action" implicit-action)))
-              (let [path (str "action/" (:id (mt/user-http-request :crowberto :post 200 "action" native-action)))]
-                (is (=? {:can_write false} (mt/user-http-request :rasta :get 200 path)))
-                (is (= "You don't have permissions to do that."
-                       (mt/user-http-request :rasta :put 403 path {:name "Renamed"})))
-                (is (= "You don't have permissions to do that."
-                       (mt/user-http-request :rasta :delete 403 path)))
-                (is (=? {:name "Renamed"} (mt/user-http-request :crowberto :put 200 path {:name "Renamed"})))
-                (mt/user-http-request :crowberto :delete 204 path)))))))))
+    (mt/with-model-cleanup [:model/Action]
+      (let [initial-action {:name          "Query example"
+                            :type          "query"
+                            :database_id   (mt/id)
+                            :dataset_query (update (mt/native-query {:query "update venues set name = 'foo' where id = {{x}}"})
+                                                   :type name)
+                            :parameters    [{:id "x" :type "number"}]}
+            _              (mt/user-http-request :crowberto :post 200 "action" initial-action)]
+        (testing "Validate POST"
+          (testing "Required fields"
+            (is (=? {:errors {:name "string"},
+                     :specific-errors {:name ["missing required key, received: nil"]}}
+                    (mt/user-http-request :crowberto :post 400 "action" {:type "query"})))
+            (is (= "An implicit action needs a table."
+                   (mt/user-http-request :crowberto :post 400 "action" {:type "implicit" :name "test"})))))))))
 
 (defn- model-less-query-action
   "A POST body for a query action on the categories table with no model, in the Collection with `collection-id`."
@@ -609,10 +430,10 @@
                        :model/Collection {other-id :id} {:namespace "data-actions"}]
           (let [created (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action coll-id))
                 path    (str "action/" (:id created))]
-            (is (=? {:model_id nil :collection_id coll-id :database_id (mt/id)} created))
-            (is (=? {:name "Renamed" :model_id nil :collection_id other-id}
+            (is (=? {:collection_id coll-id :database_id (mt/id)} created))
+            (is (=? {:name "Renamed"  :collection_id other-id}
                     (mt/user-http-request :crowberto :put 200 path {:name "Renamed" :collection_id other-id})))
-            (is (=? {:name "Renamed" :model_id nil :collection_id nil}
+            (is (=? {:name "Renamed"  :collection_id nil}
                     (mt/user-http-request :crowberto :put 200 path {:collection_id nil})))
             (is (=? {:rows-affected 1}
                     (mt/user-http-request :crowberto :post 200 (str path "/execute")
@@ -674,12 +495,6 @@
           (is (=? {:name "Renamed"}
                   (mt/user-http-request :crowberto :put 200 path {:name "Renamed"}))))))))
 
-(defn- table-query
-  "A query of the test Table `table-key`."
-  [table-key]
-  (let [mp (mt/metadata-provider)]
-    (lib/query mp (lib.metadata/table mp (mt/id table-key)))))
-
 (deftest implicit-action-without-model-test
   (testing "an implicit action without a model writes to its table, and a reader of its collection who can query the table runs and prefills it"
     (mt/with-actions-test-data-tables #{"categories" "venues"}
@@ -693,8 +508,7 @@
                                                       :table_id (mt/id :categories) :collection_id coll-id}))
                     update   (create! "row/update")
                     path     (str "action/" (:id update))]
-                (is (=? {:model_id    nil
-                         :table_id    (mt/id :categories)
+                (is (=? {:table_id    (mt/id :categories)
                          :database_id (mt/id)
                          :parameters  [{:id "id"} {:id "name"}]}
                         update))
@@ -787,10 +601,10 @@
                 (is (not (contains? (listed-ids) (:id in-folder))))))))))))
 
 (deftest list-actions-by-type-test
-  (testing "GET /api/action?type= returns only actions of that type, alone or combined with model-id"
+  (testing "GET /api/action?type= returns only actions of that type"
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-model-cleanup [:model/Action]
-        (mt/with-actions [{model-id :id}           {:type :model :dataset_query (mt/mbql-query categories)}
+        (mt/with-actions [_                        {:type :model :dataset_query (mt/mbql-query categories)}
                           {query-id :action-id}    {}
                           {implicit-id :action-id} {:type :implicit :kind "row/update"}]
           (let [model-less (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))
@@ -806,10 +620,6 @@
               (let [ids (list-ids :type "implicit")]
                 (is (contains? ids implicit-id))
                 (is (not-any? #{query-id (:id model-less)} ids))))
-            (testing "type combines with model-id"
-              (is (= #{query-id} (list-ids :model-id model-id :type "query")))
-              (is (= #{implicit-id} (list-ids :model-id model-id :type "implicit")))
-              (is (= #{query-id implicit-id} (list-ids :model-id model-id))))
             (testing "a model-less query action is returned with its creator"
               (is (=? {:id      (:id model-less)
                        :creator {:id (mt/user->id :crowberto)}}
@@ -834,22 +644,6 @@
             (testing "a user who can only read the collection"
               (is (=? {:can_write false} (listed :rasta)))
               (is (=? {:can_write false} (mt/user-http-request :rasta :get 200 (str "action/" action-id)))))))))))
-
-(deftest attached-action-keeps-model-collection-test
-  (testing "an action with a model can't be moved out of the model's collection"
-    (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-temp [:model/Collection {coll-id :id}  {}
-                     :model/Collection {other-id :id} {}]
-        (mt/with-actions [_                   {:type :model :dataset_query (table-query :categories) :collection_id coll-id}
-                          {:keys [action-id]} {:public_uuid nil :made_public_by_id nil}]
-          (let [model-collection (t2/select-one-fn :collection_id :model/Action :id action-id)]
-            (is (= "A model's action goes in the model's collection."
-                   (mt/user-http-request :crowberto :put 400 (str "action/" action-id) {:collection_id other-id})))
-            (is (= model-collection (t2/select-one-fn :collection_id :model/Action :id action-id)))
-            (testing "sending the collection it already has is fine"
-              (is (=? {:collection_id model-collection}
-                      (mt/user-http-request :crowberto :put 200 (str "action/" action-id)
-                                            {:collection_id model-collection}))))))))))
 
 (deftest action-without-model-collection-guards-test
   (testing "an action without a model can only go in the data actions root or an existing, unarchived data actions collection"
@@ -899,45 +693,6 @@
                 (is (= "The action Good needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :put 400 (str "action/" action-id)
                                              {:table_id table-id})))))))))))
-
-(deftest implicit-action-of-model-on-native-question-checks-actions-enabled-test
-  (testing "an implicit action of a model built on a native question is refused while actions are off on its database"
-    (mt/with-actions-test-data
-      (mt/with-model-cleanup [:model/Action]
-        (let [mp (mt/metadata-provider)]
-          (mt/with-temp [:model/Card {question-id :id} {:dataset_query (lib/native-query mp "SELECT * FROM categories")}
-                         :model/Card {model-id :id}    {:type          :model
-                                                        :dataset_query (lib/query mp (lib.metadata/card mp question-id))}]
-            (is (= "Actions are not enabled."
-                   (mt/user-http-request :crowberto :post 400 "action"
-                                         {:name "Add" :type "implicit" :kind "row/create"
-                                          :model_id model-id})))))))))
-
-(deftest action-with-missing-model-test
-  (testing "creating an action on a model that does not exist is a 404"
-    (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-model-cleanup [:model/Action]
-        (is (= "Not found."
-               (mt/user-http-request :crowberto :post 404 "action"
-                                     (assoc (model-less-query-action nil) :model_id Integer/MAX_VALUE))))))))
-
-(deftest action-model-cannot-change-test
-  (testing "an action's model is set on create and can't be changed, added or removed"
-    (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-model-cleanup [:model/Action]
-        (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
-                          {:keys [action-id]} {:type :query}]
-          (let [model-less (str "action/" (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))))
-                of-model   (str "action/" action-id)]
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 model-less {:model_id model-id})))
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 of-model {:model_id nil})))
-            (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 model-less)))
-            (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 of-model)))
-            (testing "sending the model it already has is fine"
-              (is (=? {:name "Same model"}
-                      (mt/user-http-request :crowberto :put 200 of-model {:name "Same model" :model_id model-id}))))))))))
 
 (deftest archiving-directly-test
   (testing "archiving an action through the API marks it as archived directly, and unarchiving clears that"
@@ -1004,12 +759,12 @@
   (testing "GET /api/action/public"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (let [action-opts (assoc (shared-action-opts) :name "Test action")]
-        (mt/with-actions [{:keys [action-id model-id]} action-opts]
+        (mt/with-actions [{:keys [action-id]} action-opts]
           (testing "Test that it requires superuser"
             (is (= "You don't have permissions to do that."
                    (mt/user-http-request :rasta :get 403 "action/public"))))
           (testing "Test that superusers can fetch a list of publicly-accessible actions"
-            (is (= [{:name "Test action" :id action-id :public_uuid (:public_uuid action-opts) :model_id model-id}]
+            (is (= [{:name "Test action" :id action-id :public_uuid (:public_uuid action-opts)}]
                    (filter #(= (:id %) action-id) (mt/user-http-request :crowberto :get 200 "action/public"))))))
         (testing "We cannot fetch an archived action"
           (mt/with-actions [{} (assoc action-opts :archived true)]
@@ -1309,9 +1064,9 @@
         (testing "Can't fetch for create action"
           (is (= "Values can only be fetched for actions that require a Primary Key."
                  (mt/user-http-request :crowberto :post 400 (format "action/%d/execute/values" create-action-id) {:parameters {"id" 1}}))))
-        (testing "fetch for update action return name and id"
-          (is (= {:id 1 :name "Red Medicine"}
-                 (mt/user-http-request :crowberto :post 200 (format "action/%d/execute/values" update-action-id) {:parameters {"id" 1}}))))
+        (testing "fetch for update action returns the row"
+          (is (=? {:id 1 :name "Red Medicine"}
+                  (mt/user-http-request :crowberto :post 200 (format "action/%d/execute/values" update-action-id) {:parameters {"id" 1}}))))
         (testing "fetch for delete action returns the id only"
           (is (= {:id 1}
                  (mt/user-http-request :crowberto :post 200 (format "action/%d/execute/values" delete-action-id) {:parameters {"id" 1}}))))
@@ -1326,22 +1081,21 @@
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-enabled
       (mt/with-current-user (mt/user->id :crowberto)
-        (mt/with-actions [{_card-id :id}           {:dataset_query (mt/mbql-query checkins) :type :model}
+        (mt/with-actions [_                          {:dataset_query (mt/mbql-query checkins) :type :model}
                           {update-action :action-id} {:type :implicit
                                                       :kind "row/update"}]
           (testing "an error in SQL will be caught and parsed to a readable erorr message"
             (is (= {:message "Unable to update the record."
                     :errors {:user_id "This value does not exist in table \"users\"."}}
-                   (mt/user-http-request :rasta :post 400 (format "action/%d/execute" update-action)
+                   (mt/user-http-request :crowberto :post 400 (format "action/%d/execute" update-action)
                                          {:parameters {"id" 1 "user_id" 99999}})))))))))
 
 (deftest http-action-type-rejected-test
   (testing "HTTP actions no longer exist, so the API rejects their type"
     (mt/with-actions-enabled
-      (mt/with-temp [:model/Card {model-id :id} {:type :model :dataset_query (mt/mbql-query venues)}]
-        (is (contains? (:specific-errors (mt/user-http-request :crowberto :post 400 "action"
-                                                               {:name "HTTP" :type "http" :model_id model-id}))
-                       :type))))))
+      (is (contains? (:specific-errors (mt/user-http-request :crowberto :post 400 "action"
+                                                             {:name "HTTP" :type "http"}))
+                     :type)))))
 
 (deftest action-entity-id-test
   (mt/with-actions-test-data-and-actions-enabled

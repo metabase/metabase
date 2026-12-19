@@ -11,7 +11,6 @@
     (are [scope expected] (= expected (actions.scope/scope-type scope))
       {:dashcard-id 1, :dashboard-id 2, :collection-id 3, :card-id 4, :table-id 5, :database-id 6} :dashcard
       {:dashboard-id 1, :collection-id 2}                                                          :dashboard
-      {:model-id 1, :table-id 2, :database-id 3}                                                   :model
       {:table-id 1, :database-id 4}                                                                :table)))
 
 (deftest hydrate-test
@@ -63,32 +62,6 @@
                 :collection-id collection-id
                 :type          :dashboard}
                (actions.scope/hydrate-scope {:dashboard-id dashboard-id}))))
-      (testing "hydrate for MBQL card"
-        (is (= {:type          :model
-                :model-id       mbql-model-id
-                :collection-id collection-id
-                :table-id      table-id
-                :database-id   db-id}
-               (actions.scope/hydrate-scope {:model-id mbql-model-id}))))
-      (testing "hydrate for native card"
-        (is (= {:type          :model
-                :model-id       native-model-id
-                :collection-id collection-id
-                :database-id   db-id}
-               (actions.scope/hydrate-scope {:model-id native-model-id}))))
-      (testing "hydrate for MBQL model"
-        (is (= {:type          :model
-                :model-id      mbql-model-id
-                :collection-id collection-id
-                :table-id      table-id
-                :database-id   db-id}
-               (actions.scope/hydrate-scope {:model-id mbql-model-id}))))
-      (testing "hydrate for native model"
-        (is (= {:model-id      native-model-id
-                :collection-id collection-id
-                :database-id   db-id
-                :type          :model}
-               (actions.scope/hydrate-scope {:model-id native-model-id}))))
       (testing "hydrate for table"
         (is (= {:table-id    table-id
                 :database-id db-id
@@ -106,12 +79,6 @@
             :dashboard-id 1}
            (actions.scope/normalize-scope {:dashboard-id  1
                                            :collection-id 5})))
-    (is (= {:type     :model
-            :model-id 7}
-           (actions.scope/normalize-scope {:model-id      7
-                                           :table-id      4
-                                           :collection-id 5
-                                           :database-id   6})))
     (is (= {:type     :table
             :table-id 4}
            (actions.scope/normalize-scope {:table-id    4

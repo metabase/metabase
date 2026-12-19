@@ -186,15 +186,14 @@
   (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create action)]))))
 
 (defmulti ^:private create-action*!
-  {:arglists '([options-map model-id])}
-  (fn [options-map _model-id]
+  {:arglists '([options-map model])}
+  (fn [options-map _model]
     (:type options-map)))
 
 (defmethod create-action*! :query
-  [options-map model-id]
+  [options-map _model]
   (let [action-id (insert-action!
-                   (merge {:model_id model-id
-                           :name "Query Example"
+                   (merge {:name "Query Example"
                            :parameters [{:id "id"
                                          :slug "id"
                                          :type "number"
@@ -223,10 +222,10 @@
                                                                             :type         :text
                                                                             :required     false}}}}}
                           options-map))]
-    {:action-id action-id :model-id model-id}))
+    {:action-id action-id}))
 
 (defmethod create-action*! :implicit
-  [options-map model-id]
+  [options-map model]
   (let [action-id (insert-action! (merge
                                    {:type :implicit
                                     :name "Update Example"
@@ -234,16 +233,16 @@
                                     :public_uuid (str (random-uuid))
                                     :made_public_by_id (test.users/user->id :crowberto)
                                     :creator_id (test.users/user->id :crowberto)
-                                    :model_id model-id}
+                                    :table_id (lib/primary-source-table-id (:dataset_query model))}
                                    options-map))]
-    {:action-id action-id :model-id model-id}))
+    {:action-id action-id}))
 
 (defn create-action!
-  "Impl for [[with-action]]."
-  [options-map model-id]
+  "Impl for [[with-action]]: an Action in the data actions root, an implicit one writing to the source Table of `model`."
+  [options-map model]
   (let [options-map (merge options-map {:created_at (t/zoned-date-time)
                                         :updated_at (t/zoned-date-time)})]
-    (create-action*! options-map model-id)))
+    (create-action*! options-map model)))
 
 (defn do-with-actions! [model-def f]
   (initialize/initialize-if-needed! :web-server)
@@ -263,18 +262,16 @@
   "Execute `body` with newly created Actions.
   `binding-forms-and-options-maps` is a vector of even number of elements, binding and options-map,
   similar to a `let` form.
-  The first two elements of `binding-forms-and-options-maps` can describe the model, for this the
+  The first two elements of `binding-forms-and-options-maps` can describe a model, for this the
   first option-map should have `:type :model` `:dataset_query`. In this case
-  the first binding is bound to the model card created.
-  For actions, the binding form is bound to a map with :action-id and :model-id set to the ID of
-  the created action and model card respectively. The options-map overrides the defaults in
-  `do-with-action`.
+  the first binding is bound to the model card created, whose source Table the implicit actions write to.
+  For actions, the binding form is bound to a map with :action-id set to the ID of the created action, which is in
+  the data actions root. The options-map overrides the defaults in `do-with-action`.
 
   (with-actions [{model-card-id :id} {:type :model :dataset_query (mt/mbql-query types)}
                  {id :action-id} {}
-                 {:keys [action-id model-id]} {:type :implicit :name \"Temp Implicit Action\"}]
-    (assert (= model-card-id model-id))
-    (something model-card-id id action-id model-id))"
+                 {:keys [action-id]} {:type :implicit :name \"Temp Implicit Action\"}]
+    (something model-card-id id action-id))"
   {:style/indent 1, :arglists '([action-bindings & body]
                                 [[model-binding {:type :model, :as model} & action-bindings] & body])}
   [[_maybe-model-bindings maybe-model-def :as bindings] & body]
@@ -299,18 +296,18 @@
       (fn [~model]
         (let [~model-binding ~model
               ~@(mapcat (fn [[action-binding action]]
-                          [action-binding `(create-action! (merge {:type :query} ~action) (:id ~model))])
+                          [action-binding `(create-action! (merge {:type :query} ~action) ~model)])
                         (partition 2 action-bindings))]
           ~@body)))))
 
 (comment
   (with-actions [{id :action-id} {:type :implicit :kind "row/create"}
-                 {:keys [action-id model-id]} {}]
-    (something id action-id model-id))
+                 {:keys [action-id]} {}]
+    (something id action-id))
   (with-actions [{model-card-id :id} {:type :model, :dataset_query (data/mbql-query types)}
                  {id :action-id} {:type :implicit :kind "row/create"}
-                 {:keys [action-id model-id]} {}]
-    (something model-card-id id action-id model-id))
+                 {:keys [action-id]} {}]
+    (something model-card-id id action-id))
   nil)
 
 (defn do-with-actions-set!

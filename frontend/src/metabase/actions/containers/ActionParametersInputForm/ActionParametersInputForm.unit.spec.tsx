@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import _ from "underscore";
 
 import { setupPrefetchDashcardValuesEndpoint } from "__support__/server-mocks";
-import { getIcon, render, screen, waitFor } from "__support__/ui";
+import { render, screen, waitFor } from "__support__/ui";
 import {
   createMockActionParameter,
   createMockFieldSettings,
@@ -194,23 +194,6 @@ describe("Actions > ActionParametersInputForm", () => {
       expect(
         screen.getByText(/this action cannot be undone/i),
       ).toBeInTheDocument();
-    });
-
-    it("should render action edit action icon if onEdit is passed", async () => {
-      const onEditMock = jest.fn();
-
-      await setupModal({ onEdit: onEditMock });
-
-      const editActionTrigger = getIcon("pencil");
-      expect(editActionTrigger).toBeInTheDocument();
-
-      await userEvent.hover(editActionTrigger);
-
-      expect(await screen.findByText("Edit this action")).toBeInTheDocument();
-
-      await userEvent.click(editActionTrigger);
-
-      expect(onEditMock).toHaveBeenCalledTimes(1);
     });
   });
 });

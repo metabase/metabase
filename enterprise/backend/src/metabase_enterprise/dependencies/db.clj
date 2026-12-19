@@ -223,13 +223,6 @@
    [:map {:closed true}
     [:entity-type ::deps.dependency-types/dependency-types]]])
 
-(mu/defn action-root-namespace :- [:maybe [:= :data-actions]]
-  "The namespace of the root collection an action without a collection sits in: the data actions root for a
-  `model-less?` action, and the default root for an action of a model."
-  [model-less? :- :boolean]
-  (when model-less?
-    :data-actions))
-
 (mu/defn- item-query-join :- [:map {:closed true}
                               [:join        ::funnysql.schema/clause.left-join]
                               [:join-filter ::funnysql.schema/expr]]

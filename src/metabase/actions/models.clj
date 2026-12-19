@@ -23,7 +23,6 @@
    [metabase.parameters.core :as parameters]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.public-sharing.core :as public-sharing]
-   [metabase.queries.models.query :as query]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
@@ -96,28 +95,20 @@
   [action]
   (= :implicit (keyword (:type action))))
 
-(defn- check-model-card
-  "Throws a 400 unless `card`, the Card an implicit action is made on, is a model."
-  [card]
-  (when-not (= :model (some-> (:type card) keyword))
-    (throw (ex-info (tru "Actions must be made with models, not cards.")
-                    {:status-code 400}))))
+(defn- check-implicit-action-table
+  "Throws a 400 unless `implicit-action` has a Table."
+  [{table-id :table_id}]
+  (when (nil? table-id)
+    (throw (ex-info (tru "An implicit action needs a table.") {:status-code 400}))))
 
-(defn- check-query-supports-implicit-actions
-  "Throws a 400 unless `query`, the query of the model of an implicit action, supports implicit actions."
-  [query]
-  (when-not (query/supports-implicit-actions? query)
-    (throw (ex-info (tru "Implicit actions are not supported for models with clauses.")
-                    {:status-code 400}))))
-
-;; A data app's resource collection holds the copies of the actions the app runs, and actions without a model live in
-;; the data actions namespace.
+;; A data app's resource collection holds the copies of the actions the app runs, and other actions live in the data
+;; actions namespace.
 (defmethod collection/allowed-namespaces :model/Action
   [_]
   (conj collection/default-allowed-namespaces collection/data-apps-ns collection/data-actions-ns))
 
-(def ^:private model-less-namespaces
-  "The Collection namespaces an Action without a model may go in, besides the data actions root."
+(def ^:private action-namespaces
+  "The Collection namespaces an Action may go in, besides the data actions root."
   #{collection/data-actions-ns collection/data-apps-ns})
 
 (defn- collection-namespace
@@ -125,14 +116,13 @@
   [collection]
   (some-> collection :namespace keyword))
 
-(defn- check-model-less-collection
-  "Throws a 400 unless an Action without a model is in the data actions root or a data actions or data app Collection,
+(defn- check-action-collection-namespace
+  "Throws a 400 unless an Action is in the data actions root or a data actions or data app Collection,
   `collection-namespace` being the namespace of its Collection."
-  [{model-id :model_id, collection-id :collection_id} collection-namespace]
-  (when (and (nil? model-id)
-             collection-id
-             (not (contains? model-less-namespaces collection-namespace)))
-    (let [msg (tru "An action without a model can only go in a data actions or data app collection.")]
+  [{collection-id :collection_id} collection-namespace]
+  (when (and collection-id
+             (not (contains? action-namespaces collection-namespace)))
+    (let [msg (tru "An action can only go in a data actions or data app collection.")]
       (throw (ex-info msg {:status-code 400
                            :errors      {:collection_id msg}})))))
 
@@ -143,20 +133,7 @@
     (collection/check-collection-namespace :model/Action collection)
     (collection/check-allowed-content :action collection)
     (collection/check-collection-not-archived (:archived action) collection))
-  (check-model-less-collection action (collection-namespace collection)))
-
-(defn- model-collection-error
-  "The 400 for an action of a model put in a Collection other than its model's."
-  []
-  (ex-info (tru "A model''s action goes in the model''s collection.") {:status-code 400}))
-
-(defn- set-model-collection
-  "`action` with the `:collection_id` of `model-card`, its model; throws a 400 when it is given another Collection."
-  [{collection-id :collection_id, :as action} model-card]
-  (let [model-collection (:collection_id model-card)]
-    (when (and (some? collection-id) (not= collection-id model-collection))
-      (throw (model-collection-error)))
-    (assoc action :collection_id model-collection)))
+  (check-action-collection-namespace action (collection-namespace collection)))
 
 (defn- data-app-action-error
   "A 400 error for an action in a data app's collection, with `message`."
@@ -164,12 +141,12 @@
   (ex-info message {:status-code 400}))
 
 (defn- check-data-app-action
-  "Throws unless `action`, when it is in a data app's collection, is an implicit action on a table, of no model, that is
-  neither archived nor public and whose parameters take no values from a card; `collection-namespace` is the namespace
-  of its Collection."
+  "Throws unless `action`, when it is in a data app's collection, is an implicit action on a table that is neither
+  archived nor public and whose parameters take no values from a card; `collection-namespace` is the namespace of its
+  Collection."
   [{collection-id :collection_id, :as action} collection-namespace]
   (when (and (some? collection-id) (= collection/data-apps-ns collection-namespace))
-    (when (or (not= :implicit (keyword (:type action))) (:model_id action))
+    (when (not= :implicit (keyword (:type action)))
       (throw (data-app-action-error (tru "An action in a data app''s collection must be an implicit action on a table."))))
     (when (:archived action)
       (throw (data-app-action-error (tru "An action in a data app''s collection can''t be archived."))))
@@ -188,6 +165,10 @@
     (cond-> (public-sharing/add-public-uuid-prefix-if-changed action)
       (and (contains? changes :archived) (not (contains? changes :archived_directly)))
       (assoc :archived_directly (mi/archived-directly-clause :model/Action changes)))))
+
+(t2/define-after-select :model/Action
+  [action]
+  (dissoc action :model_id_for_downgrade))
 
 (defn- set-query-database
   "`query-action` with the `:database_id` its query names, when the query names one."
@@ -214,57 +195,31 @@
     (cond-> query-action
       (contains? changes :dataset_query) set-query-database)))
 
-(defn- check-implicit-action-table
-  "Throws a 400 unless `implicit-action` has a Table exactly when `action`, its Action, has no model, as an action of a
-  model writes to the table its model reads when it runs."
-  [{table-id :table_id} action]
-  (if (:model_id action)
-    (when (some? table-id)
-      (throw (ex-info (tru "An action of a model writes to the model''s table, so it can''t be given one.")
-                      {:status-code 400})))
-    (when (nil? table-id)
-      (throw (ex-info (tru "An implicit action needs a table.") {:status-code 400})))))
-
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
-(defn- model-less-root?
-  "Whether `action` has neither a model nor a Collection, which puts it in the root of the data actions namespace."
-  [{model-id :model_id, collection-id :collection_id}]
-  (and (nil? model-id) (nil? collection-id)))
+(defn- in-root?
+  "Whether `action` has no Collection, which puts it in the root of the data actions namespace."
+  [{collection-id :collection_id}]
+  (nil? collection-id))
 
 (defn- collection-writable-fn
   "A function from one of `actions` to whether the current user can write the Collection the Action goes in: its own
-  Collection or its model's; the root of the default namespace for an Action whose model is in no Collection; and
-  otherwise the root of the data actions namespace, which is read-only where synced content is read-only. Reads the
-  models and Collections of `actions` once, when first asked, and throws a 404 for a missing one."
+  Collection, or the root of the data actions namespace, which is read-only where synced content is read-only. Reads the
+  Collections of `actions` once, when first asked, and throws a 404 for a missing one."
   [actions]
   (let [loaded       (delay
-                       (let [model-ids   (into [] (comp (keep :model_id) (distinct)) actions)
-                             models      (if (seq model-ids) (actions.db/card-collection-ids model-ids) {})
-                             ids         (into [] (comp (keep #(if-let [model-id (:model_id %)]
-                                                                 (get models model-id)
-                                                                 (:collection_id %)))
-                                                        (distinct))
-                                               actions)
+                       (let [ids         (into [] (comp (keep :collection_id) (distinct)) actions)
                              collections (if (seq ids) (actions.db/collections-by-id ids) {})]
-                         {:models      models
-                          :collections collections
+                         {:collections collections
                           :writable    (into #{} (comp (filter mi/can-write?) (map :id))
                                              (t2/hydrate (vec (vals collections)) :can_write))}))
-        default-root (delay (collection/can-write-collection-or-root? nil {:root-namespace nil}))
         actions-root (delay (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns}))]
-    (fn [{model-id :model_id, own-collection-id :collection_id}]
-      (let [{:keys [models collections writable]} @loaded
-            collection-id (if model-id
-                            (do (api/check-404 (contains? models model-id))
-                                (get models model-id))
-                            own-collection-id)]
-        (when collection-id
-          (api/check-404 (contains? collections collection-id)))
-        (cond
-          collection-id (contains? writable collection-id)
-          model-id      @default-root
-          :else         @actions-root)))))
+    (fn [{collection-id :collection_id}]
+      (let [{:keys [collections writable]} @loaded]
+        (if collection-id
+          (do (api/check-404 (contains? collections collection-id))
+              (contains? writable collection-id))
+          @actions-root)))))
 
 (defn- collection-writable?
   "Whether the current user can write the Collection `action` goes in, as [[collection-writable-fn]] answers."
@@ -272,37 +227,36 @@
   ((collection-writable-fn [action]) action))
 
 (defn- check-can-read-keys
-  "Throws unless `action` has the columns its `:can_read` and `:can_write` hydrations read."
+  "Throws unless `action` has the column its `:can_read` and `:can_write` hydrations read."
   [action]
-  (api/check-500 (contains? action :collection_id) "No :collection_id is set for an Action.")
-  (api/check-500 (contains? action :model_id) "No :model_id is set for an Action."))
+  (api/check-500 (contains? action :collection_id) "No :collection_id is set for an Action."))
 
 (methodical/defmethod t2/batched-hydrate [:model/Action :can_read]
   "Whether the current user reads each of `actions`, as the content of its Collection, or of the data actions root for
-  an Action with neither a model nor a Collection."
+  an Action without a Collection."
   [_model _k actions]
   (run! #(when % (check-can-read-keys %)) actions)
   (let [rows          (remove nil? actions)
-        readable      (collection/content-readable-collection-ids (map :collection_id (remove model-less-root? rows))
+        readable      (collection/content-readable-collection-ids (map :collection_id (remove in-root? rows))
                                                                   {:root-namespace nil, :audit-rules? false})
         root-readable (delay (contains? (collection/content-readable-collection-ids
                                          [nil] {:root-namespace collection/data-actions-ns, :audit-rules? false})
                                         nil))]
     (for [action actions]
       (when action
-        (vary-meta action assoc :can_read (boolean (if (model-less-root? action)
+        (vary-meta action assoc :can_read (boolean (if (in-root? action)
                                                      @root-readable
                                                      (contains? readable (:collection_id action)))))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Action :can_write]
   "Whether the current user writes each of `actions`: a superuser, writing its Collection's content, or, for an Action
-  with neither a model nor a Collection, the data actions root unless synced content is read-only here."
+  without a Collection, the data actions root unless synced content is read-only here."
   [_model _k actions]
   (run! #(when % (check-can-read-keys %)) actions)
   (let [rows          (remove nil? actions)
         superuser?    (mi/superuser?)
         writable      (if superuser?
-                        (collection/content-writable-collection-ids (map :collection_id (remove model-less-root? rows))
+                        (collection/content-writable-collection-ids (map :collection_id (remove in-root? rows))
                                                                     {:root-namespace nil, :audit-rules? false})
                         #{})
         root-writable (delay (contains? (collection/content-writable-collection-ids
@@ -311,7 +265,7 @@
     (for [action actions]
       (when action
         (assoc action :can_write (boolean (and superuser?
-                                               (if (model-less-root? action)
+                                               (if (in-root? action)
                                                  @root-writable
                                                  (contains? writable (:collection_id action))))))))))
 
@@ -331,23 +285,17 @@
     (every? #(and (mi/can-write? %) (writable? (merge % changes))) actions)))
 ;;; ------------------------------------------- Request checks and CRUD fns ------------------------------------------
 
-(defn check-implicit-actions-supported
-  "Throws a 400 when `action` is implicit and its model's query does not support implicit actions."
-  [{model-id :model_id, :as action}]
-  (when (and (implicit? action) model-id)
-    (check-query-supports-implicit-actions (actions.db/card-query model-id))))
-
 (defn table-action-fields
-  "The fields of `table` that an implicit action without a model uses, those a new model on it returns, which leaves out
-  sensitive and retired fields."
+  "The fields of `table` that an implicit action uses, those a new model on it returns, which leaves out sensitive and
+  retired fields."
   [table]
   (remove #(#{:sensitive :retired} (keyword (:visibility_type %))) (:fields table)))
 
 (defn check-implicit-actions-table-pk
-  "Throws a 400 naming the first of `actions` that is an implicit action without a model whose Table lacks exactly one
-  usable primary key, which the API checks rather than a hook as a load can bring the table's fields after the action."
+  "Throws a 400 naming the first of `actions` that is an implicit action whose Table lacks exactly one usable primary
+  key, which the API checks rather than a hook as a load can bring the table's fields after the action."
   [actions]
-  (let [table-actions (filter #(and (implicit? %) (nil? (:model_id %)) (:table_id %)) actions)
+  (let [table-actions (filter #(and (implicit? %) (:table_id %)) actions)
         table-ids     (into [] (comp (map :table_id) (distinct)) table-actions)
         pk-counts     (into {}
                             (for [table (when (seq table-ids) (actions.db/tables-with-fields table-ids))]
@@ -357,13 +305,11 @@
                       {:status-code 400})))))
 
 (defn- action-database-ids
-  "The ids of the Databases `action` runs against: its query's, or for an implicit action its model's or its table's."
-  [{model-id :model_id, action-id :id, table-id :table_id, query :dataset_query, :as action}]
+  "The ids of the Databases `action` runs against: its query's, or for an implicit action its table's."
+  [{action-id :id, table-id :table_id, query :dataset_query, :as action}]
   (case (keyword (:type action))
-    :implicit [(if model-id
-                 (:database_id (actions.db/card-scope-columns model-id))
-                 (some-> (or table-id (some-> action-id actions.db/implicit-action-table-id))
-                         actions.db/table-database-id))]
+    :implicit [(some-> (or table-id (some-> action-id actions.db/implicit-action-table-id))
+                       actions.db/table-database-id)]
     :query    [(:database query)]
     []))
 
@@ -448,30 +394,6 @@
   (some-fn :nfc_path
            (comp #(isa? % :type/Structured) :effective_type)
            (comp #{:type/*} :effective_type)))
-
-(defn- model-implicit-parameters
-  "Returns a map of model Card id -> implicit parameters: the writable fields of each model's source Table that the model
-  returns, under the model's display names, skipping a Table whose column names clash once slugified."
-  [cards]
-  (let [card-id->table-id (into {}
-                                (for [card  cards
-                                      :let  [{:keys [table-id]} (query/query->database-and-table-ids (:dataset_query card))]
-                                      :when table-id]
-                                  [(:id card) table-id]))
-        table-by-id        (when (seq card-id->table-id)
-                             (m/index-by :id (actions.db/tables-with-fields (vec (distinct (vals card-id->table-id))))))]
-    (into {}
-          (for [card  cards
-                :let  [fields (:fields (get table-by-id (get card-id->table-id (:id card))))]
-                :when (and (seq fields) (unique-field-slugs? fields))
-                :let  [id->metadata (m/index-by :id (:result_metadata card))]]
-            [(:id card)
-             (->> fields
-                  (keep (fn [field]
-                          (when-let [metadata (id->metadata (:id field))]
-                            (assoc field :display_name (:display_name metadata)))))
-                  (remove unwritable-field?)
-                  (map field-implicit-parameter))]))))
 
 (defn- table-implicit-parameters
   "Returns a map of Table id -> implicit parameters: the writable fields a new model on each Table returns, skipping a
@@ -573,34 +495,27 @@
           (update-in [:visualization_settings :fields] enrich-viz-settings-fields implicit-params field-id->viz-field)))))
 
 (defn- enrich-actions-with-implicit-params
-  "Fills in implicit parameters for `actions` and adds the `:database_id` of implicit actions: an action of a model takes
-  them from its model, an action without one from its Table."
+  "Fills in implicit parameters for `actions` and adds the `:database_id` of implicit actions, from their Tables."
   [actions]
   (let [implicit         (filter #(= :implicit (:type %)) actions)
-        models           (when-let [model-ids (not-empty (into #{} (keep :model_id) implicit))]
-                           (actions.db/cards model-ids))
-        table-ids        (into #{} (comp (remove :model_id) (keep :table_id)) implicit)
-        model-id->params (model-implicit-parameters models)
+        table-ids        (into #{} (keep :table_id) implicit)
         table-id->params (table-implicit-parameters table-ids)
-        model-id->db-id  (into {} (map (juxt :id :database_id)) models)
         table-id->db-id  (into {} (map (juxt :id :db_id)) (when (seq table-ids) (actions.db/tables (vec table-ids))))
-        field-id->viz    (implicit-parameters->viz-fields (concat (vals model-id->params) (vals table-id->params)))]
-    (for [{model-id :model_id, table-id :table_id, :as action} actions]
+        field-id->viz    (implicit-parameters->viz-fields (vals table-id->params))]
+    (for [{table-id :table_id, :as action} actions]
       (if (= :implicit (:type action))
-        (if model-id
-          (enrich-implicit-action action (model-id->db-id model-id) (model-id->params model-id) field-id->viz)
-          (enrich-implicit-action action (table-id->db-id table-id) (table-id->params table-id) field-id->viz))
+        (enrich-implicit-action action (table-id->db-id table-id) (table-id->params table-id) field-id->viz)
         action))))
 
 (mu/defn adhoc-actions :- [:sequential ::actions.schema/action.create]
   "The `actions`, built without saving them: an implicit one with its parameters derived from its Table, and a query one
-  writing to the database of its query. Each has the `:collection_id` and `:model_id` its checks read, nil when not
-  given, and the `:fields` of its form settings keyed by parameter id strings, as a saved Action's are."
+  writing to the database of its query. Each has the `:collection_id` its checks read, nil when not given, and the
+  `:fields` of its form settings keyed by parameter id strings, as a saved Action's are."
   [actions :- [:sequential ::actions.schema/action.adhoc]]
   (mapv (partial t2/instance :model/Action)
         (enrich-actions-with-implicit-params
          (for [action actions
-               :let   [action (-> (merge {:collection_id nil, :model_id nil} action)
+               :let   [action (-> (merge {:collection_id nil} action)
                                   (m/update-existing :visualization_settings with-string-field-keys))]]
            (if (implicit? action)
              (merge {:visualization_settings {}} action)
@@ -632,14 +547,6 @@
     (select-action :id action-id :archived false)))
 
 ;;; ------------------------------------------------- Hydration ------------------------------------------------------
-
-(methodical/defmethod t2/batched-hydrate [:model/Action :model]
-  [_model k actions]
-  (mi/instances-with-hydrated-data
-   actions k
-   #(when-let [model-ids (seq (keep :model_id actions))]
-      (actions.db/cards-by-id model-ids))
-   :model_id))
 
 (defn- map-assoc-database-enable-actions
   "Adds a boolean field `:database-enabled-actions` to each action according to the `database-enable-actions` setting for
@@ -673,12 +580,6 @@
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
-(defn- placements-of
-  "A map of Card id to the id, type and Collection id of the models that `actions` are made on."
-  [actions]
-  (let [ids (into [] (comp (keep :model_id) (distinct)) actions)]
-    (if (seq ids) (actions.db/card-placements ids) {})))
-
 (defn- collections-of
   "A map of Collection id to its row for the content checks, for the Collections `actions` are in."
   [actions]
@@ -696,7 +597,7 @@
   "Throws unless each of the Actions with `action-ids` is of `action-type`, and returns a map of id to Action; one that
   does not exist is left to the foreign key of the details row."
   [action-ids action-type]
-  (let [actions (actions.db/action-types-and-models (vec (distinct action-ids)))]
+  (let [actions (actions.db/action-types (vec (distinct action-ids)))]
     (doseq [action-id action-ids
             :let      [action (get actions action-id)]
             :when     action]
@@ -731,30 +632,25 @@
 
 (mu/defn- create-implicit-actions! :- [:sequential (ms/InstanceOf :model/ImplicitAction)]
   "Insert the ImplicitAction `rows`, the details of Actions that are implicit actions, in a plain write that publishes
-  nothing, and return the inserted instances, an Action of a model taking no Table and an Action without a model
-  needing one."
+  nothing, and return the inserted instances, each needing a Table."
   [rows :- [:sequential ::actions.schema/implicit-action.create]]
   (if (empty? rows)
     []
-    (let [actions (check-detail-types (map :action_id rows) :implicit)]
-      (doseq [row rows]
-        (check-implicit-action-table row (get actions (:action_id row))))
+    (do
+      (check-detail-types (map :action_id rows) :implicit)
+      (run! check-implicit-action-table rows)
       (vec (actions.db/insert-implicit-actions! rows)))))
 
 (mu/defn- update-implicit-actions! :- [:sequential ::actions.schema/implicit-action.update]
   "Apply the changes in each of `rows`, the id of an implicit Action and the columns to change, with one statement per
-  distinct set of changes, in a plain write that publishes nothing, throwing for a Table given to an Action of a
-  model or missing for an Action without one, and return `rows`."
+  distinct set of changes, in a plain write that publishes nothing, throwing for a Table taken away, and return
+  `rows`."
   [rows :- [:sequential ::actions.schema/implicit-action.update]]
-  (let [with-table (filter #(contains? % :table_id) rows)
-        actions    (when (seq with-table)
-                     (actions.db/action-types-and-models (mapv :action_id with-table)))]
-    (doseq [row with-table]
-      (check-implicit-action-table row (get actions (:action_id row))))
-    (doseq [[changes group] (group-by #(dissoc % :action_id) rows)]
-      (when (seq changes)
-        (actions.db/update-implicit-actions! (mapv :action_id group) changes)))
-    (vec rows)))
+  (run! check-implicit-action-table (filter #(contains? % :table_id) rows))
+  (doseq [[changes group] (group-by #(dissoc % :action_id) rows)]
+    (when (seq changes)
+      (actions.db/update-implicit-actions! (mapv :action_id group) changes)))
+  (vec rows))
 
 (mu/defn- delete-implicit-actions!
   "Delete the ImplicitActions of the Actions with `action-ids`, in one statement of a plain write that publishes
@@ -798,16 +694,13 @@
     (update-implicit-actions! (rows-of :implicit))))
 
 (defn- check-action-creates
-  "Throw unless every one of `rows`, new Actions with the model `cards` and `collections` they read, satisfies these rules:
+  "Throw unless every one of `rows`, new Actions with the `collections` they read, satisfies these rules:
 
-  - an implicit Action of a model has a model Card that can hold implicit Actions
   - it fits the Collection it is in
   - an Action in a data app Collection is one a data app may hold"
-  [rows cards collections]
-  (doseq [{model-id :model_id, :as row} rows
-          :let                          [collection (collection-of collections row)]]
-    (when (and (implicit? row) model-id)
-      (check-model-card (get cards model-id)))
+  [rows collections]
+  (doseq [row  rows
+          :let [collection (collection-of collections row)]]
     (check-collection-content row collection)
     (check-data-app-action row (collection-namespace collection))))
 
@@ -826,11 +719,9 @@
 (defn- create-action-batch!
   "Checks and inserts the Actions of `batch`, up to one partition of the call, and returns the new ones."
   [batch writer]
-  (let [cards       (placements-of batch)
-        rows        (mapv #(cond-> % (:model_id %) (set-model-collection (get cards (:model_id %)))) batch)
-        collections (collections-of rows)]
-    (check-action-creates rows cards collections)
-    (insert-actions! rows writer)))
+  (let [collections (collections-of batch)]
+    (check-action-creates batch collections)
+    (insert-actions! batch writer)))
 
 (mu/defn create-actions! :- [:sequential (ms/InstanceOf :model/Action)]
   "Insert the Action `rows`, each with the QueryAction or ImplicitAction columns of its details, in one transaction,
@@ -861,33 +752,16 @@
     {:row        row
      :action     action
      :changes    changes
-     :model-id   (:model_id action)
-     :placement? (boolean (and (:model_id action) (changed-any? [:collection_id :type])))
-     :placed?    (changed-any? [:collection_id :type :model_id :archived :public_uuid :parameters])}))
+     :placed?    (changed-any? [:collection_id :type :archived :public_uuid :parameters])}))
 
 (defn- check-update
-  "Throws when the update in `context` puts its Action where it does not fit, with the models `cards`, their
-  `queries` and the `collections` read for it."
-  [{:keys [action changes model-id placed?]} cards queries collections]
-  (let [model-card (get cards model-id)
-        collection (when placed? (collection-of collections action))]
-    (when (and model-id
-               (contains? changes :collection_id)
-               (not= (:collection_id action) (:collection_id model-card)))
-      (throw (model-collection-error)))
-    (when (and (implicit? action) model-id (contains? changes :type))
-      (check-model-card model-card)
-      (check-query-supports-implicit-actions (get queries model-id)))
+  "Throws when the update in `context` puts its Action where it does not fit, with the `collections` read for it."
+  [{:keys [action changes placed?]} collections]
+  (let [collection (when placed? (collection-of collections action))]
     (when (contains? changes :collection_id)
       (check-collection-content action collection))
     (when placed?
       (check-data-app-action action (collection-namespace collection)))))
-
-(defn- check-model-unchanged
-  "Throws a 400 when the update in `context` changes the model of its Action."
-  [{:keys [changes]}]
-  (when (contains? changes :model_id)
-    (throw (ex-info (tru "An action''s model can''t be changed.") {:status-code 400}))))
 
 (defn- detail-updates
   "The writes of the details that `rows`, updates of the stored Actions `stored`, change as
@@ -954,21 +828,12 @@
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has
   `:writer :cascade`:
 
-  - an Action that moves or changes type fits the model Card and the Collection it goes to
-  - an Action in a data app Collection is one a data app may hold
-  - the model of an Action does not change, unless `opts` has a `:writer`"
+  - an Action that moves fits the Collection it goes to
+  - an Action in a data app Collection is one a data app may hold"
   [contexts opts]
   (when-not (= :cascade (:writer opts))
-    (let [cards       (placements-of (map :action (filter :placement? contexts)))
-          query-ids   (into [] (comp (filter #(and (implicit? (:action %)) (contains? (:changes %) :type)))
-                                     (keep :model-id)
-                                     (distinct))
-                            contexts)
-          queries     (if (seq query-ids) (actions.db/card-queries query-ids) {})
-          collections (collections-of (map :action (filter :placed? contexts)))]
-      (run! #(check-update % cards queries collections) contexts)))
-  (when (nil? (:writer opts))
-    (run! check-model-unchanged contexts)))
+    (let [collections (collections-of (map :action (filter :placed? contexts)))]
+      (run! #(check-update % collections) contexts))))
 
 (defn- write-action-updates!
   "Writes the `contexts` and details `updates` of the `stored` Actions, deletes the DashboardCards of those that are
@@ -1048,21 +913,6 @@
                                          ;; their suites.
                                          (delete-action-tests-for-actions! (mapv :id actions)))}))
 
-(mu/defn update-actions-for-models!
-  "Move the Actions of the model Cards, the keys of `model-id->collection-id`, to the Collection each maps to, nil for
-  the root, in one pass over all of them with one statement for each Collection."
-  [model-id->collection-id :- [:map-of ::lib.schema.id/card [:maybe ::lib.schema.id/collection]]]
-  (when (seq model-id->collection-id)
-    (update-actions! (mapv (fn [{:keys [id model_id]}] {:id id :collection_id (get model-id->collection-id model_id)})
-                           (actions.db/action-model-ids (vec (keys model-id->collection-id))))
-                     nil)
-    nil))
-
-(mu/defn action-ids-of-models :- [:sequential ::lib.schema.id/action]
-  "The ids of the Actions of the model Cards with `model-ids`."
-  [model-ids :- [:sequential ::lib.schema.id/card]]
-  (actions.db/action-ids-of-models model-ids))
-
 (mu/defn action-ids-of-tables :- [:sequential ::lib.schema.id/action]
   "The ids of the Actions that write to the Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
@@ -1073,11 +923,6 @@
   Actions that write to one of their Tables."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (actions.db/action-ids-of-databases database-ids))
-
-(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
-  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (actions.db/model-implicit-action-ids-of-databases database-ids))
 
 (defmethod database/delete-for-databases! :model/Action
   [_model databases]
@@ -1103,11 +948,10 @@
 (defmethod serialization/spec :model/Action [_]
   {:schema              ::actions.schema/external-action
    :copy                [:archived :archived_directly :description :entity_id :name :public_uuid :type]
-   :skip                [:public_uuid_prefix]
+   :skip                [:model_id_for_downgrade :public_uuid_prefix]
    :transform           {:creator_id             serialization/user-transform
                          :made_public_by_id      serialization/user-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
-                         :model_id               (serialization/fk-transform :model/Card)
                          :parameters             serialization/parameters-transform
                          :parameter_mappings     serialization/parameter-mappings-transform
                          :visualization_settings serialization/visualization-settings-transform}
@@ -1140,11 +984,11 @@
                    :created-at     true
                    :updated-at     true}
     :search-terms [:name :description]
-    :render-terms {:model-id   :model.id
-                   :model-name :model.name}
-    :where        [:and [:= :collection.namespace nil] [:not= :this.model_id nil]]
-    :joins        {:model        [:model/Card [:= :model.id :this.model_id]]
-                   :query_action [:model/QueryAction [:= :query_action.action_id :this.id]]
+    :render-terms {}
+    :where        [:or
+                   [:= :this.collection_id nil]
+                   [:= :collection.namespace (name collection/data-actions-ns)]]
+    :joins        {:query_action [:model/QueryAction [:= :query_action.action_id :this.id]]
                    :collection   [:model/Collection [:= :collection.id :this.collection_id]]}}})
 
 (defmethod dependencies/spec :model/Action [_model]
@@ -1154,7 +998,7 @@
    :hydrate      actions.dependencies/hydrate
    :dependencies actions.dependencies/dependencies
 
-   :dependency-columns  #{:model_id :type}
+   :dependency-columns  #{:type}
    :written-with-parts? true})
 
 (defmethod collection-items/spec :model/Action [_model]

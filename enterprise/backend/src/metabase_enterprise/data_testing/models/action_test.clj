@@ -214,12 +214,6 @@
   [id _user-id snapshot]
   (update-action-tests! [(assoc snapshot :id id)] {:writer :revert}))
 
-(defn- action-ids-of-databases
-  "The ids of the Actions that run against one of the Databases with `database-ids`."
-  [database-ids]
-  (vec (into (set (actions.models/action-ids-of-databases database-ids))
-             (actions.models/model-implicit-action-ids-of-databases database-ids))))
-
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
 (defmethod data-testing.models/saved-test-spec :model/ActionTest [_model]
@@ -230,7 +224,7 @@
    :database-id              :database_id
    :database-columns         #{}
    :database-columns-via     {:card #{:database_id}}
-   :subject-ids-of-databases action-ids-of-databases
+   :subject-ids-of-databases actions.models/action-ids-of-databases
    :validate-test            validate-test
    :refuses-archived?        true})
 

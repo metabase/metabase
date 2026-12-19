@@ -11,7 +11,6 @@
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
    [metabase.actions.models :as actions.models]
    [metabase.actions.schema :as actions.schema]
-   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]))
@@ -33,18 +32,14 @@
   (:id (first (actions.models/create-actions! [row]))))
 
 (defn- create-action-with-test!
-  "Create, in the current app DB, a model in `coll` on `db`, a query action of it named `Refund` with one parameter, and
-  a test of the action by `creator`. Returns the action's id."
+  "Create, in the current app DB, a query action on `db` in the data actions collection `coll` named `Refund` with one
+  parameter, and a test of the action by `creator`. Returns the action's id."
   [db coll creator]
-  (let [mp        (lib-be/application-database-metadata-provider (:id db))
-        model     (ts/create! :model/Card
-                              :name "Orders" :type :model :database_id (:id db) :collection_id (:id coll)
-                              :creator_id (:id creator) :dataset_query (lib/native-query mp "SELECT 1 AS ID"))
-        action-id (create-action!
+  (let [action-id (create-action!
                    (lib/normalize ::actions.schema/action.create
                                   {:type          :query
                                    :name          "Refund"
-                                   :model_id      (:id model)
+                                   :collection_id (:id coll)
                                    :database_id   (:id db)
                                    :creator_id    (:id creator)
                                    :parameters    [{:id "p-id" :slug "id" :type "number"
@@ -69,14 +64,14 @@
       (let [[action-eid test-eid]
             (ts/with-db source-db
               (let [db        (ts/create! :model/Database :name "my-db" :engine :postgres)
-                    coll      (ts/create! :model/Collection :name "Orders")
+                    coll      (ts/create! :model/Collection :name "Orders" :namespace "data-actions")
                     creator   (ts/create! :model/User :email "creator@example.com")
                     action-id (create-action-with-test! db coll creator)]
                 (storage/store! (seq (into [] (extract/extract {}))) (storage.files/file-writer dump-dir))
                 [(t2/select-one-fn :entity_id :model/Action :id action-id)
                  (t2/select-one-fn :entity_id :model/ActionTest :action_id action-id)]))]
         (testing "premise: the action's file is in its collection's directory"
-          (is (.isFile (io/file dump-dir "collections" "main" "orders" "refund.yaml"))))
+          (is (.isFile (io/file dump-dir "collections" "data_actions" "orders" "refund.yaml"))))
         (testing "the test's file is in the directory named like its action's file"
           (is (=? {:entity_id    test-eid
                    :action_id    action-eid
@@ -86,7 +81,7 @@
                    :expectations [{:type "empty"}]
                    :serdes/meta  [{:model "ActionTest"}]}
                   (yaml/parse-string
-                   (slurp (io/file dump-dir "collections" "main" "orders" "refund" "refunds_one_order.yaml"))))))
+                   (slurp (io/file dump-dir "collections" "data_actions" "orders" "refund" "refunds_one_order.yaml"))))))
         (ts/with-db dest-db
           (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))
           (testing "the imported test is the exported one, of the imported action"

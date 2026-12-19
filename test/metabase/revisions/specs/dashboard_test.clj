@@ -299,9 +299,8 @@
          :model/DashboardCard dashcard  {:dashboard_id (:id dashboard)}
          :model/DashboardTab  dashtab   {:dashboard_id (:id dashboard)}
          :model/Card          card      {:name "A Card" :type :model}
-         :model/Action               action    {:model_id (:id card)
-                                                :type     :implicit
-                                                :name     "An action"}]
+         :model/Action               action    {:type :implicit
+                                                :name "An action"}]
         (let [columns    (disj (set (revisions.spec/schema-keys :metabase.dashboards.schema/dashcard.revision))
                                :dashboard_id :id :series)
               update-col (fn [col value]

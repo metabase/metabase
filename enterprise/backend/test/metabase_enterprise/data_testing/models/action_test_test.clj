@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.models.action-test-test
-  "ActionTest model behavior: JSON columns, what deleting an action or its model does to the runs of its tests, and
+  "ActionTest model behavior: JSON columns, what deleting an action does to the runs of its tests, and
   the remote sync worktree each test belongs to."
   (:require
    [clojure.test :refer [deftest is testing]]
@@ -7,9 +7,7 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.actions.models :as actions.models]
    [metabase.app-db.core :as mdb]
-   [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
-   [metabase.queries.models.card :as queries.card]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -45,28 +43,6 @@
         (is (not (t2/exists? :model/ActionTest :id test-id))))
       (testing "no run names the deleted test"
         (is (nil? (t2/select-one-fn :test_id :model/DataTestRun :id run-id)))))))
-
-(deftest deleting-a-model-or-its-collection-clears-the-test-id-of-the-runs-of-its-actions-tests-test
-  (doseq [[description delete!] [["deleting the model, not archived"
-                                  (fn [_coll-id model-id] (queries.card/delete-cards! [model-id]))]
-                                 ["deleting the model's collection"
-                                  (fn [coll-id _model-id] (collection/delete-collections! [coll-id]))]]]
-    (testing description
-      (mt/with-temp [:model/Collection {coll-id :id} {}]
-        (mt/with-actions [{model-id :id}         {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                                  :collection_id coll-id}
-                          {first-action :action-id}  {}
-                          {second-action :action-id} {}]
-          (mt/with-temp [:model/ActionTest  {first-test :id}  {:action_id first-action}
-                         :model/ActionTest  {second-test :id} {:action_id second-action}
-                         :model/DataTestRun {first-run :id}   {:test_type :action, :test_id first-test}
-                         :model/DataTestRun {second-run :id}  {:test_type :action, :test_id second-test}]
-            (delete! coll-id model-id)
-            (testing "premise: both actions and their tests are gone"
-              (is (not (t2/exists? :model/Action :id [:in [first-action second-action]])))
-              (is (not (t2/exists? :model/ActionTest :id [:in [first-test second-test]]))))
-            (testing "no run names a deleted test"
-              (is (= [nil nil] (mapv #(t2/select-one-fn :test_id :model/DataTestRun :id %) [first-run second-run]))))))))))
 
 (deftest action-tests-belong-to-the-worktree-they-are-created-in-test
   (data-testing.test-util/with-test-features #{:transforms-testing :remote-sync}

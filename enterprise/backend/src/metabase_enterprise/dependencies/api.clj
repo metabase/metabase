@@ -57,7 +57,7 @@
    :sandbox        [:table :table_id]
    :segment        [:name :description :created_at :creator :creator_id :table :table_id]
    :measure        [:name :description :created_at :creator :creator_id :table :table_id]
-   :action         [:name :description :type :model_id :parameters :created_at :creator :creator_id
+   :action         [:name :description :type :parameters :created_at :creator :creator_id
                     :collection :collection_id]
    :data-app       [:slug :name :description :created_at]
    :transform-test [:name :description :created_at :creator :creator_id :last_run :transform_id :transform]
@@ -305,7 +305,7 @@
    :sandbox        [:id :table_id]
    :segment        [:id :name :description :created_at :creator_id :table_id]
    :measure        [:id :name :description :created_at :creator_id :table_id]
-   :action         [:id :name :description :type :model_id :parameters :created_at :creator_id :collection_id]
+   :action         [:id :name :description :type :parameters :created_at :creator_id :collection_id]
    :data-app       [:id :slug :name :description :created_at]
    :transform-test [:id :name :description :created_at :creator_id :transform_id]
    :card-test      [:id :name :description :created_at :creator_id :card_id]
@@ -432,15 +432,14 @@
     (map #(collection.root/hydrate-root-collection % root) entities)))
 
 (defn- subject-summary
-  "What a saved-test node of `entity-type` shows of its subject `subject`: its id and name; a card's `type`; an
-  action's `model_id`; the id, name, personal flag, type and namespace of its collection, when hydrated; and the id,
-  database id and schema of its table, when hydrated. Nil for a missing subject."
+  "What a saved-test node of `entity-type` shows of its subject `subject`: its id and name; a card's `type`; the id,
+  name, personal flag, type and namespace of its collection, when hydrated; and the id, database id and schema of its
+  table, when hydrated. Nil for a missing subject."
   [subject entity-type]
   ;; Nested hydration leaves a missing subject as `{:collection nil}`, not nil.
   (when (:id subject)
     (cond-> (select-keys subject (case entity-type
                                    :card-test   [:id :name :type]
-                                   :action-test [:id :name :model_id]
                                    [:id :name]))
       (:collection subject) (assoc :collection (select-keys (:collection subject)
                                                             [:id :name :is_personal :type :namespace]))
@@ -493,11 +492,9 @@
                  (t2/hydrate :creator :collection)
                  (hydrate-root-collections :snippets))
     (:segment :measure) (t2/hydrate entities :creator [:table [:db :json_access]])
-    :action (->> (t2/hydrate entities :creator [:collection :is_personal])
-                 (map #(collection.root/hydrate-root-collection
-                        %
-                        (collection.root/root-collection-with-ui-details
-                         (dependencies.db/action-root-namespace (nil? (:model_id %)))))))
+    :action (let [root (collection.root/root-collection-with-ui-details :data-actions)]
+              (map #(collection.root/hydrate-root-collection % root)
+                   (t2/hydrate entities :creator [:collection :is_personal])))
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))

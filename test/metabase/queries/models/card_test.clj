@@ -4,8 +4,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [metabase.actions.models :as actions.models]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.audit-app.impl :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
@@ -167,82 +167,6 @@
   "A query of all venues."
   []
   (table-query :venues))
-
-(deftest disable-implicit-actions-if-needed-test
-  (mt/with-actions-enabled
-    (testing "when updating a model to include any clauses will disable implicit actions if they exist\n"
-      (testing "happy paths\n"
-        (let [mp   (mt/metadata-provider)
-              base (lib/query
-                    mp
-                    (mt/mbql-query users))]
-          (doseq [[f & args] [[#'lib/limit 1]
-                              [#'lib/expression "id + 1" (lib/+ (lib.metadata/field mp (mt/id :users :id)) 1)]
-                              [#'lib/filter (lib/> (lib.metadata/field mp (mt/id :users :id)) 2)]
-                              [#'lib/breakout (-> (lib.metadata/field mp (mt/id :users :last_login))
-                                                  (lib/with-temporal-bucket :month))]
-                              [#'lib/aggregate (lib/count)]
-                              [#'lib/join (-> (lib/join-clause (lib.metadata/table mp (mt/id :checkins)))
-                                              (lib/with-join-fields :all)
-                                              (lib/with-join-alias "People"))]
-                              [#'lib/order-by (lib.metadata/field mp (mt/id :users :id))]
-                              [#'lib/with-fields [(lib.metadata/field mp (mt/id :users :id))]]]]
-            (testing (format "when applying %s to the query" (pr-str f))
-              (mt/with-actions [{model-id :id
-                                 query    :dataset_query}   {:type :model, :dataset_query base}
-                                {action-id-1 :action-id} {:type :implicit
-                                                          :kind "row/create"}
-                                {action-id-2 :action-id} {:type :implicit
-                                                          :kind "row/update"}]
-                ;; make sure we have thing exists to start with
-                (is (= 2 (t2/count :model/Action :id [:in [action-id-1 action-id-2]])))
-                (is (nil? (card/update-cards! [{:id model-id :dataset_query (apply f query args)}])))
-                ;; should be gone by now
-                (is (= 0 (t2/count :model/Action :id [:in [action-id-1 action-id-2]])))
-                (is (= 0 (t2/count :model/ImplicitAction :action_id [:in [action-id-1 action-id-2]])))
-                ;; call it twice to make we don't get delete error if no actions are found Returns either zero or one
-                ;; depending on the change because the query will possibly have different UUIDs
-                (is (nil? (card/update-cards! [{:id model-id :dataset_query (apply f query args)}])))))))))))
-
-(deftest disable-implicit-actions-if-needed-test-2
-  (mt/with-actions-enabled
-    (testing "unhappy paths\n"
-      (testing "should not attempt to delete if it's not a model"
-        (mt/with-temp [:model/Card {id :id} {:type          :question
-                                             :dataset_query (table-query :users)}]
-          (mt/with-dynamic-fn-redefs [queries.db/implicit-action-ids-for-models (fn [& _args]
-                                                                                  (throw (ex-info "Should not be called" {})))]
-            (is (nil? (card/update-cards! [{:id id :dataset_query (lib/limit (table-query :users) 1)}])))))))))
-
-(deftest disable-implicit-actions-if-needed-test-3
-  (mt/with-actions-enabled
-    (testing "unhappy paths\n"
-      (testing "only disable implicit actions, not query"
-        (mt/with-actions [{model-id :id}           {:type :model, :dataset_query (table-query :users)}
-                          {implicit-id :action-id} {:type :implicit}
-                          {query-id :action-id}    {:type :query}]
-          ;; make sure we have thing exists to start with
-          (is (= 2 (t2/count :model/Action :id [:in [implicit-id query-id]])))
-          (card/update-cards! [{:id model-id :dataset_query (lib/limit (table-query :users) 1)}])
-          (is (not (t2/exists? :model/Action :id implicit-id)))
-          (is (t2/exists? :model/Action :id query-id)))))))
-
-(deftest disable-implicit-actions-if-needed-test-4
-  (mt/with-actions-enabled
-    (testing "unhappy paths\n"
-      (testing "should not disable if change source table"
-        (mt/with-actions [{model-id :id}           {:type :model, :dataset_query (table-query :users)}
-                          {action-id-1 :action-id} {:type :implicit
-                                                    :kind "row/create"}
-                          {action-id-2 :action-id} {:type :implicit
-                                                    :kind "row/update"}]
-          ;; make sure we have thing exists to start with
-          (is (= 2 (t2/count :model/Action :id [:in [action-id-1 action-id-2]])))
-          ;; change source from users to categories
-          (card/update-cards! [{:id model-id :dataset_query (table-query :categories)}])
-          ;; actions still exists
-          (is (= 2 (t2/count :model/Action :id [:in [action-id-1 action-id-2]])))
-          (is (= 2 (t2/count :model/ImplicitAction :action_id [:in [action-id-1 action-id-2]]))))))))
 
 (deftest revert-with-unchanged-native-query-keeps-result-metadata-test
   (let [query    (lib/native-query (mt/metadata-provider) "SELECT 1 AS ONE")
@@ -825,130 +749,6 @@
                                                     :values_source_config {:card_id (:id card1)}}]}]
       (is (= #{[:model/Card (:id card1)]}
              (content-dependencies card2))))))
-
-(defn- action-events-during!
-  "The set of `[topic action-id archived?]` for the action events `thunk` publishes."
-  [thunk]
-  (let [published (atom #{})]
-    (with-redefs [events/publish-event! (fn [topic {:keys [changes]}]
-                                          (when (#{:event/action-create :event/action-update :event/action-delete} topic)
-                                            (doseq [{:keys [object previous-object]} changes
-                                                    :let [action (or object previous-object)]]
-                                              (swap! published conj [topic (:id action) (boolean (:archived action))]))))]
-      (thunk))
-    @published))
-
-(defn- action-event-users-during!
-  "The set of `:user-id`s of the action events `thunk` publishes."
-  [thunk]
-  (let [users (atom #{})]
-    (with-redefs [events/publish-event! (fn [topic {:keys [user-id]}]
-                                          (when (#{:event/action-create :event/action-update :event/action-delete} topic)
-                                            (swap! users conj user-id)))]
-      (thunk))
-    @users))
-
-(defn- do-with-model-actions!
-  "Runs `f` with `{:model-id :implicit :query :archived}`: a model with an implicit action, a query action, and an
-  already-archived query action."
-  [f]
-  (mt/with-temp [:model/Card   {model-id :id} {:type :model :dataset_query (mt/mbql-query venues)}
-                 :model/Action {implicit :id} {:type :implicit :name "Create" :model_id model-id}
-                 :model/Action {query :id}    {:type :query :name "Rename" :model_id model-id}
-                 :model/Action {archived :id} {:type :query :name "Old" :model_id model-id :archived true
-                                               :archived_directly true}]
-    ;; the implicit_action row is what marks an action implicit to the queries that retire them
-    (t2/insert! :model/ImplicitAction {:action_id implicit :kind "row/create"})
-    (f {:model-id model-id :implicit implicit :query query :archived archived})))
-
-(defn- update-model!
-  "Updates the model Card with `model-id` through [[card/update-cards!]]."
-  [model-id changes]
-  (mt/with-test-user :crowberto
-    (card/update-cards! [(assoc changes :id model-id)])))
-
-(defn- filtered-venues-query
-  "A venues query with a filter, which does not support implicit actions."
-  []
-  (let [mp (mt/metadata-provider)]
-    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-        (lib/filter (lib/> (lib.metadata/field mp (mt/id :venues :price)) 1)))))
-
-(deftest model-becoming-question-publishes-action-events-test
-  (testing "update-cards! announces the actions it deletes when a model becomes a question"
-    (do-with-model-actions!
-     (fn [{:keys [model-id implicit query archived]}]
-       (is (= #{[:event/action-delete implicit false]
-                [:event/action-delete query false]
-                [:event/action-delete archived true]}
-              (action-events-during! #(update-model! model-id {:type :question}))))))))
-
-(deftest model-query-without-implicit-support-publishes-action-events-test
-  (testing "GHY-4722: update-cards! announces the implicit actions it deletes when a model query no longer supports them"
-    (do-with-model-actions!
-     (fn [{:keys [model-id implicit]}]
-       (is (= #{[:event/action-delete implicit false]}
-              (action-events-during! #(update-model! model-id {:dataset_query (filtered-venues-query)}))))))))
-
-(deftest model-move-publishes-action-events-test
-  (testing "update-cards! announces the unarchived actions that move with a model to another collection"
-    (mt/with-temp [:model/Collection {coll-id :id} {}]
-      (do-with-model-actions!
-       (fn [{:keys [model-id implicit query archived]}]
-         (is (= #{[:event/action-update implicit false]
-                  [:event/action-update query false]
-                  [:event/action-update archived true]}
-                (action-events-during! #(update-model! model-id {:collection_id coll-id})))))))))
-
-(deftest question-move-publishes-action-events-test
-  (testing "update-cards! announces the actions that move with a question"
-    (mt/with-temp [:model/Collection {coll-id :id}     {}
-                   :model/Card       {question-id :id} {:type :question :dataset_query (mt/mbql-query venues)}
-                   :model/Action     {action-id :id}   {:type :query :name "On a question" :model_id question-id}]
-      (is (= #{[:event/action-update action-id false]}
-             (action-events-during! #(update-model! question-id {:collection_id coll-id})))))))
-
-(deftest model-archive-deletes-actions-test
-  (testing "archiving a model deletes its actions, and unarchiving it brings none back"
-    (do-with-model-actions!
-     (fn [{:keys [model-id implicit query archived]}]
-       (is (= #{[:event/action-delete implicit false]
-                [:event/action-delete query false]
-                [:event/action-delete archived true]}
-              (action-events-during! #(update-model! model-id {:archived true}))))
-       (is (not (t2/exists? :model/Action :model_id model-id)))
-       (update-model! model-id {:archived false})
-       (is (not (t2/exists? :model/Action :model_id model-id)))))))
-
-(deftest model-actions-follow-model-collection-test
-  (testing "the actions of a model are kept in the model's collection"
-    (mt/with-temp [:model/Collection {coll-1 :id} {}
-                   :model/Collection {coll-2 :id} {}
-                   :model/Card       {model-id :id} {:type :model :collection_id coll-1 :dataset_query (mt/mbql-query venues)}
-                   :model/Action     {action-id :id} {:type :query :name "Rename" :model_id model-id :collection_id coll-1}]
-      (let [action-collection #(t2/select-one-fn :collection_id :model/Action :id action-id)]
-        (testing "an inserted action takes its model's collection"
-          (is (= coll-1 (action-collection))))
-        (testing "moving the model moves its actions"
-          (card/update-cards! [{:id model-id :collection_id coll-2}])
-          (is (= coll-2 (action-collection)))
-          (card/update-cards! [{:id model-id :collection_id nil}])
-          (is (nil? (action-collection))))))))
-
-(deftest model-changes-outside-update-card-publish-no-user-action-events-test
-  (testing "GHY-4722: a serdes load writes models with t2 directly, and the action events it makes name no user, so nothing records them"
-    (testing "a model becoming a question"
-      (do-with-model-actions!
-       (fn [{:keys [model-id]}]
-         (is (= #{nil} (action-event-users-during! #(card/update-cards! [{:id model-id :type :question}])))))))
-    (testing "a model query that no longer supports implicit actions"
-      (do-with-model-actions!
-       (fn [{:keys [model-id]}]
-         (is (= #{nil} (action-event-users-during! #(card/update-cards! [{:id model-id :dataset_query (filtered-venues-query)}])))))))
-    (testing "a deleted model"
-      (do-with-model-actions!
-       (fn [{:keys [model-id]}]
-         (is (= #{nil} (action-event-users-during! #(card/delete-cards! [model-id])))))))))
 
 (deftest ^:parallel extract-result-metadata-non-model-test
   (testing "non-model Card extraction drops :result_metadata entirely"
@@ -2415,7 +2215,7 @@
         (mt/with-temp [:model/Collection {collection-id :id} {}]
           (let [card-id (-> notification :payload :card_id)
                 emails  (notification.tu/with-mock-inbox-email!
-                          (mt/with-dynamic-fn-redefs [actions.models/update-actions-for-models!
+                          (mt/with-dynamic-fn-redefs [mdb/do-after-commit
                                                       (fn [& _] (throw (ex-info "after-update failed" {})))]
                             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"after-update failed"
                                                   (mt/with-test-user :crowberto

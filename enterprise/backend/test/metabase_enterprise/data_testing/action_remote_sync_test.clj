@@ -25,15 +25,13 @@
 
 (deftest action-tests-follow-their-actions-test
   (mt/with-premium-features #{:remote-sync}
-    (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
-                   :model/Collection unsynced {:name "Unsynced" :location "/"}]
-      (mt/with-actions [_                       {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                                 :collection_id (:id synced)}
-                        {synced-action :action-id}   {}
-                        {archived-action :action-id} {:archived true}]
-        (mt/with-actions [_                         {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                                     :collection_id (:id unsynced)}
-                          {unsynced-action :action-id} {}]
+    (mt/with-temp [:model/Collection synced   {:name "Synced" :namespace "data-actions" :is_remote_synced true :location "/"}
+                   :model/Collection unsynced {:name "Unsynced" :namespace "data-actions" :location "/"}]
+      (mt/with-actions [_                       {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                        {synced-action :action-id}   {:collection_id (:id synced)}
+                        {archived-action :action-id} {:collection_id (:id synced) :archived true}]
+        (mt/with-actions [_                         {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                          {unsynced-action :action-id} {:collection_id (:id unsynced)}]
           (mt/with-temp [:model/ActionTest t-synced   {:action_id synced-action}
                          :model/ActionTest t-unsynced {:action_id unsynced-action}
                          :model/ActionTest t-archived {:action_id archived-action}]
@@ -71,10 +69,9 @@
 (deftest push-writes-action-tests-next-to-their-actions-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
-      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}]
-        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                               :collection_id (:id synced)}
-                          {:keys [action-id]} {:name "Refund"}]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :namespace "data-actions" :is_remote_synced true :location "/"}]
+        (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                          {:keys [action-id]} {:name "Refund" :collection_id (:id synced)}]
           (mt/with-temp [:model/ActionTest t {:action_id action-id :name "Refunds one order" :parameters {"id" 1}}]
             (is (=? {:status :success} (remote-sync.tu/push! url nil)))
             (testing "a test of a synced action is in the action's directory, under its own name"
@@ -87,24 +84,20 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/RemoteSyncTask]
-        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}]
-          (mt/with-actions [{model-id :id}      {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                                 :name "Synced model" :collection_id (:id synced)}
-                            {:keys [action-id]} {:name "Refund"}]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :namespace "data-actions" :is_remote_synced true :location "/"}]
+          (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                            {:keys [action-id]} {:name "Refund" :collection_id (:id synced)}]
             (mt/with-temp [:model/ActionTest t {:action_id action-id :name "Edited test"}]
               (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export"
                                                             {:branch "main" :message "Push"})]
                 (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
               (data-testing.models.action-test/update-action-tests! [{:id (:id t) :description "changed"}])
-              (testing "a changed action test is listed with its action, the action's model, and the model's collection"
+              (testing "a changed action test is listed with its action"
                 (is (=? {:id          (:id t)
                          :model       "actiontest"
                          :sync_status "update"
-                         :data        {:action {:id    action-id
-                                                :name  "Refund"
-                                                :model {:id         model-id
-                                                        :name       "Synced model"
-                                                        :collection {:id (:id synced) :name "Synced"}}}}}
+                         :data        {:action {:id   action-id
+                                                :name "Refund"}}}
                         (some #(when (= "actiontest" (:model %)) %)
                               (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))))))))))))
 
@@ -112,11 +105,10 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/ActionTest]
-        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :namespace "data-actions" :is_remote_synced true :location "/"}]
           (mt/with-actions [_                   {:type          :model
-                                                 :dataset_query (data-testing.test-util/table-query :categories)
-                                                 :collection_id (:id synced)}
-                            {:keys [action-id]} {:name "Refund"}]
+                                                 :dataset_query (data-testing.test-util/table-query :categories)}
+                            {:keys [action-id]} {:name "Refund" :collection_id (:id synced)}]
             (mt/with-temp [:model/ActionTest t {:action_id action-id :name "Refunds one order" :parameters {"id" 1}}]
               (let [{v1 :version} (remote-sync.tu/push! url nil)
                     t-path        (remote-sync.tu/entity-path! url "main" t)
@@ -169,16 +161,14 @@
 (deftest read-only-action-test-writes-test
   (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-model-cleanup [:model/ActionTest]
-      (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
-                     :model/Collection unsynced {:name "Unsynced" :location "/"}]
+      (mt/with-temp [:model/Collection synced   {:name "Synced" :namespace "data-actions" :is_remote_synced true :location "/"}
+                     :model/Collection unsynced {:name "Unsynced" :namespace "data-actions" :location "/"}]
         (mt/with-actions [_                          {:type          :model
-                                                      :dataset_query (data-testing.test-util/table-query :categories)
-                                                      :collection_id (:id synced)}
-                          {synced-action :action-id} {}]
+                                                      :dataset_query (data-testing.test-util/table-query :categories)}
+                          {synced-action :action-id} {:collection_id (:id synced)}]
           (mt/with-actions [_                         {:type          :model
-                                                       :dataset_query (data-testing.test-util/table-query :categories)
-                                                       :collection_id (:id unsynced)}
-                            {other-action :action-id} {}]
+                                                       :dataset_query (data-testing.test-util/table-query :categories)}
+                            {other-action :action-id} {:collection_id (:id unsynced)}]
             (mt/with-temp [:model/ActionTest t       {:action_id synced-action :name "Synced test"}
                            :model/ActionTest t-other {:action_id other-action :name "Unsynced test"}]
               (let [can-write?  #(mt/with-test-user :crowberto

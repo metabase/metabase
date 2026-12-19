@@ -29,11 +29,9 @@
       action-query)))
 
 (defn dependencies
-  "The dependencies of the hydrated `action`: the model or table of an implicit action, or what the query of a query
-  action reads."
-  [{action-type :type, model-id :model_id, table-id :table_id, :as action}]
+  "The dependencies of the hydrated `action`: the table of an implicit action, or what the query of a query action
+  reads."
+  [{action-type :type, table-id :table_id, :as action}]
   (case action-type
-    :implicit (if model-id
-                {:card #{model-id}}
-                {:table (if table-id #{table-id} #{})})
+    :implicit {:table (if table-id #{table-id} #{})}
     :query    (dependencies/query-dependencies action (action-query action))))

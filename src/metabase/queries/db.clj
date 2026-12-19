@@ -377,16 +377,6 @@
                                   :where  [:in :dcs.card_id %]})
                       card-ids))
 
-(mu/defn implicit-action-ids-for-models
-  "The IDs of the implicit Actions of the model Cards with `model-ids`."
-  [model-ids :- [:sequential ::lib.schema.id/card]]
-  (if (seq model-ids)
-    (mdb/select-batched-set #(t2/select-pks-set :model/Action {:select [(u/qualified-key (t2/table-name :model/Action) :id)]
-                                                               :from   [(t2/table-name :model/Action)]
-                                                               :join   [(t2/table-name :model/ImplicitAction) [:= (u/qualified-key (t2/table-name :model/Action) :id) (u/qualified-key (t2/table-name :model/ImplicitAction) :action_id)]]
-                                                               :where  [:in (u/qualified-key (t2/table-name :model/Action) :model_id) %]}) model-ids)
-    #{}))
-
 (mu/defn card-notification-ids-for-cards
   "The IDs of the card Notifications attached to the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]

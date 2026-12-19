@@ -331,7 +331,6 @@
           arg-maps  (u/one-or-many arg-map-or-maps)
           policy    (or policy
                         (cond
-                          (:model-id scope)                         :model-action
                           (= "data-grid.row" (namespace action-kw)) :data-editing
                           (= "data-editing" (namespace action-kw))  :data-editing
                           :else                                     :ad-hoc-invocation))

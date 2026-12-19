@@ -11,31 +11,24 @@
    [metabase.api.macros :as api.macros]
    [metabase.data-apps.core :as data-apps]
    [metabase.eid-translation.core :as eid-translation]
-   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.public-sharing.validation :as public-sharing.validation]
-   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
-  "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
-  `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions
-  of that type."
+  "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional `?type=<type>` to
+  limit to actions of that type."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [model-id archived]
+   {:keys [archived]
     action-type :type} :- [:map {:closed true}
-                           [:model-id {:optional true} [:maybe ::lib.schema.id/card]]
                            [:type     {:optional true} [:maybe ::actions.schema/type]]
                            [:archived {:default false} :boolean]]]
-  (when model-id
-    (api/read-check :model/Card model-id))
-  (let [action-ids (actions-rest.db/action-ids-visible-to-user
-                    {:type action-type, :model-id model-id, :archived archived})
+  (let [action-ids (actions-rest.db/action-ids-visible-to-user {:type action-type, :archived archived})
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
     (t2/hydrate (mi/readable actions) :creator :can_write)))
@@ -77,7 +70,6 @@
     action-type :type
     :as action} :- ::actions.schema/action.create-request]
   (api/create-check :model/Action action)
-  (actions/check-implicit-actions-supported action)
   (actions/check-implicit-actions-table-pk [action])
   (actions/check-action-databases-enabled action)
   (let [action-id (:id (first (actions.models/create-actions! [(assoc action :creator_id api/*current-user-id*)])))]
@@ -102,9 +94,7 @@
         existing-action (api/write-check :model/Action id)
         action          (api/updates-without-collection-when-archiving existing-action action)]
     (api/update-check existing-action action)
-    (api/check-400 (not (and (:archived action) (get action :model_id (:model_id existing-action))))
-                   (tru "A model''s action can''t be archived. Delete it instead."))
-    (when (some #(contains? action %) [:dataset_query :database_id :type :kind :model_id :table_id])
+    (when (some #(contains? action %) [:dataset_query :database_id :type :kind :table_id])
       (let [merged (merge (actions/select-action :id id) action)]
         (actions/check-implicit-actions-table-pk [merged])
         (actions/check-action-databases-enabled merged)))

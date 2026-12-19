@@ -17,13 +17,12 @@
    [toucan2.core :as t2]))
 
 (defn- action-database-joins
-  "The joins from `action` to the Database `db` of its query, or for an implicit action of its model Card or its table."
+  "The joins from `action` to the Database `db` of its query, or for an implicit action of its table."
   []
   [[(t2/table-name :model/QueryAction) :qa]    [:= :qa.action_id :action.id]
-   [(t2/table-name :model/Card) :card]         [:and [:= :card.id :action.model_id] [:= :action.type "implicit"]]
    [(t2/table-name :model/ImplicitAction) :ia] [:= :ia.action_id :action.id]
    [(t2/table-name :model/Table) :tbl]         [:= :tbl.id :ia.table_id]
-   [(t2/table-name :model/Database) :db]       [:= :db.id [:coalesce :qa.database_id :card.database_id :tbl.db_id]]])
+   [(t2/table-name :model/Database) :db]       [:= :db.id [:coalesce :qa.database_id :tbl.db_id]]])
 
 (mu/defn synced-action-details-clause :- [:fn vector?]
   "The clause over an action details table aliased `alias` selecting the details of the synced actions."
@@ -33,7 +32,7 @@
 
 (mu/defn synced-actions-clause :- [:fn vector?]
   "The clause over the Action table aliased `alias` selecting the actions remote sync syncs: those in synced
-  collections, and with the Library those in the root that belong to no model."
+  collections, and with the Library those in the root."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
   [:and
@@ -42,13 +41,10 @@
    [:or
     (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)
     (when (:library-synced? opts)
-      [:and
-       [:= (u/qualified-key alias :collection_id) nil]
-       [:= (u/qualified-key alias :model_id) nil]])]])
+      [:= (u/qualified-key alias :collection_id) nil])]])
 
 (mu/defn database-for-action
-  "The Database the Action with `action-id` runs against: its query's, or its model's or table's for an implicit action,
-  or nil."
+  "The Database the Action with `action-id` runs against: its query's, or its table's for an implicit action, or nil."
   [action-id :- ::lib.schema.id/action]
   (t2/select-one :model/Database {:select    [:db.*]
                                   :from      [[(t2/table-name :model/Action) :action]]
@@ -64,32 +60,6 @@
   "The Database id of each of the Tables with `table-ids`, by Table id."
   [table-ids :- [:set ::lib.schema.id/table]]
   (app-db/select-batched-map #(t2/select-pk->fn :db_id :model/Table :id [:in %]) table-ids))
-
-(mu/defn card-query
-  "The query of the Card with `card-id`, or nil."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select-one-fn :dataset_query :model/Card :id card-id))
-
-(mu/defn card
-  "The Card with `card-id`, or nil."
-  [card-id :- ::lib.schema.id/card]
-  (t2/select-one :model/Card :id card-id))
-
-(mu/defn cards
-  "The Cards with `card-ids`."
-  [card-ids :- [:set ::lib.schema.id/card]]
-  (app-db/select-batched #(t2/select :model/Card :id [:in %]) card-ids))
-
-(mu/defn cards-by-id
-  "A map of Card id to Card for the Cards with `card-ids`."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (app-db/select-batched-map #(t2/select-pk->fn identity :model/Card :id [:in %]) card-ids))
-
-(mu/defn card-collection-ids :- [:map-of ::lib.schema.id/card [:maybe ::lib.schema.id/collection]]
-  "The Collection id of each of the Cards with `card-ids` that exists, nil for the root, by Card id."
-  [card-ids :- [:sequential {:min 1} ::lib.schema.id/card]]
-  (app-db/select-batched-map #(t2/select-pk->fn :collection_id [:model/Card :id :collection_id] :id [:in %])
-                             card-ids))
 
 (mu/defn collections-by-id :- [:map-of ::lib.schema.id/collection (ms/InstanceOf :model/Collection)]
   "The Collections with `collection-ids` that exist, by id."
@@ -124,7 +94,7 @@
 
 (def action-columns
   "The columns that are common to all Action types."
-  [:archived :archived_directly :collection_id :created_at :creator_id :description :entity_id :made_public_by_id :model_id :name
+  [:archived :archived_directly :collection_id :created_at :creator_id :description :entity_id :made_public_by_id :name
    :parameter_mappings :parameters :public_uuid :public_uuid_prefix :type :updated_at :visualization_settings])
 
 (mu/defn insert-actions!
@@ -178,30 +148,10 @@
   [action-ids :- [:sequential ::lib.schema.id/action]]
   (app-db/select-batched-map #(t2/select-pk->fn identity :model/Action :id [:in %]) action-ids))
 
-(mu/defn action-types-and-models
-  "A map of id to the id, type and model Card id of the Actions with `action-ids`."
+(mu/defn action-types
+  "A map of id to the id and type of the Actions with `action-ids`."
   [action-ids :- [:sequential ::lib.schema.id/action]]
-  (app-db/select-batched-map #(t2/select-pk->fn identity [:model/Action :id :type :model_id] :id [:in %]) action-ids))
-
-(mu/defn card-placements
-  "A map of id to the id, type and Collection id of the Cards with `card-ids`."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (app-db/select-batched-map #(t2/select-pk->fn identity [:model/Card :id :type :collection_id] :id [:in %]) card-ids))
-
-(mu/defn card-queries
-  "A map of id to the query of the Cards with `card-ids`."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query :model/Card :id [:in %]) card-ids))
-
-(mu/defn action-ids-of-models
-  "The ids of the Actions of the Cards with `model-ids`."
-  [model-ids :- [:sequential ::lib.schema.id/card]]
-  (app-db/select-batched #(t2/select-pks-vec :model/Action :model_id [:in %]) model-ids))
-
-(mu/defn action-model-ids
-  "The `:id` and `:model_id` of the Actions of the Cards with `model-ids`."
-  [model-ids :- [:sequential ::lib.schema.id/card]]
-  (app-db/select-batched #(t2/select [:model/Action :id :model_id] :model_id [:in %]) model-ids))
+  (app-db/select-batched-map #(t2/select-pk->fn identity [:model/Action :id :type] :id [:in %]) action-ids))
 
 (mu/defn action-ids-of-databases :- [:vector ::lib.schema.id/action]
   "The ids of the query Actions whose query runs against one of the Databases with `database-ids` and of the implicit
@@ -213,17 +163,6 @@
                                                                 [:= :table.id (u/qualified-key (t2/table-name :model/ImplicitAction) :table_id)]]
                                                         :where [:in :table.db_id %]})
                                     database-ids))))
-
-(mu/defn model-implicit-action-ids-of-databases :- [:vector ::lib.schema.id/action]
-  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (let [action (t2/table-name :model/Action)]
-    (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
-                                                                      [:= :card.id (u/qualified-key action :model_id)]]
-                                                              :where [:and
-                                                                      [:= (u/qualified-key action :type) "implicit"]
-                                                                      [:in :card.database_id %]]})
-                           database-ids)))
 
 (mu/defn implicit-action-ids-of-tables
   "The ids of the Actions whose ImplicitAction writes to one of the Tables with `table-ids`."
@@ -241,20 +180,13 @@
   (app-db/select-batched #(t2/select :model/Action :collection_id [:in %]) collection-ids))
 
 (mu/defn restorable-action-ids-in-collections
-  "The ids of the Actions in the Collections with `collection-ids` that were archived along with them and whose model,
-  if any, is not archived."
+  "The ids of the Actions in the Collections with `collection-ids` that were archived along with them."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (into [] (map :id)
-        (app-db/select-batched #(t2/query {:select    [:action.id]
-                                           :from      [[(t2/table-name :model/Action) :action]]
-                                           :left-join [[(t2/table-name :model/Card) :model]
-                                                       [:= :model.id :action.model_id]]
-                                           :where     [:and
-                                                       [:in :action.collection_id %]
-                                                       [:= :action.archived true]
-                                                       [:= :action.archived_directly false]
-                                                       [:or [:= :action.model_id nil] [:= :model.archived false]]]})
-                               collection-ids)))
+  (app-db/select-batched #(t2/select-pks-vec :model/Action
+                                             :collection_id [:in %]
+                                             :archived true
+                                             :archived_directly false)
+                         collection-ids))
 
 (mu/defn query-actions
   "The QueryActions of the Actions with `action-ids`."
@@ -310,14 +242,6 @@
                                      :where     [:and [:in :action.id %] [:not= :db.id nil]]})
                          action-ids))
 
-(mu/defn card-scope-columns
-  "The query-relevant columns of the Card with `card-id`, plus its Collection id and display, or nil."
-  [card-id :- ::lib.schema.id/card]
-  ;; Spelled out rather than calling `metabase.queries.core/card-query-info`: `queries` loads `actions` (via
-  ;; `driver-api`), so requiring its API namespace back from here is a cyclic load.
-  (t2/select-one [:model/Card :id :entity_id :type :dataset_query :result_metadata :collection_id :database_id :display]
-                 :id card-id))
-
 (mu/defn dashboard-collection-id
   "The Collection id of the Dashboard with `dashboard-id`, or nil."
   [dashboard-id :- ::lib.schema.id/dashboard]
@@ -334,16 +258,12 @@
   (t2/exists? :model/Table :db_id database-id :is_writable nil))
 
 (mu/defn synced-action-items :- [:sequential ::actions.schema/action]
-  "The Actions with `ids`, with their model and its Collection, and their own Collection, with ancestors, as remote
-  sync lists them."
+  "The Actions with `ids`, with their Collection, with ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
-  (let [root         (collection.root/hydrated-root-collection)
-        actions-root (collection.root/hydrated-root-collection :data-actions)]
-    (-> (app-db/select-batched #(t2/select [:model/Action :id :name :type :model_id :collection_id] :id [:in %]) ids)
-        (t2/hydrate [:model [:collection :effective_ancestors]] [:collection :effective_ancestors])
-        (->> (mapv (fn [action]
-                     (-> (collection.root/hydrate-root-collection action (if (:model_id action) root actions-root))
-                         (update :model #(some-> % (collection.root/hydrate-root-collection root))))))))))
+  (let [actions-root (collection.root/hydrated-root-collection :data-actions)]
+    (-> (app-db/select-batched #(t2/select [:model/Action :id :name :type :collection_id] :id [:in %]) ids)
+        (t2/hydrate [:collection :effective_ancestors])
+        (->> (mapv #(collection.root/hydrate-root-collection % actions-root))))))
 
 (mu/defn query-action-queries :- [:map-of ::lib.schema.id/action :map]
   "The `:dataset_query` of the QueryActions of the Actions with `action-ids`, keyed by Action id."
@@ -358,37 +278,26 @@
                              action-ids))
 
 (mu/defn dependency-action-items :- :map
-  "The query of the Actions the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`: those of a
-  model in the collections the user reads, and those without one in the data actions collections the user reads,
-  without those in personal collections unless `:include-personal-collections?`, located by their collection or the
-  root they sit in."
+  "The query of the Actions the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`: those in the
+  data actions collections the user reads, without those in personal collections unless
+  `:include-personal-collections?`, located by their collection or the data actions root."
   [{:keys [include-archived include-personal-collections?] :as opts}
    :- :metabase.dependencies.items/items-opts]
   (let [location [:coalesce
                   :collection.name
-                  [:case
-                   [:= :action.model_id nil]
-                   (:name (collection.root/root-collection-with-ui-details :data-actions))
-                   :else
-                   (:name (collection.root/root-collection-with-ui-details nil))]]]
+                  (:name (collection.root/root-collection-with-ui-details :data-actions))]]
     {:select    [[:action.id :entity_id] [:action.name :name] [location :location]]
      :from      [[(t2/table-name :model/Action) :action]]
      :left-join [[(t2/table-name :model/Collection) :collection] [:= :action.collection_id :collection.id]]
      :where     (into [:and]
                       (remove nil?)
-                      [[:or
-                        [:and
-                         [:not= :action.model_id nil]
-                         (collections.listing/visible-in-collections-clause :action opts include-archived nil)]
-                        [:and
-                         [:= :action.model_id nil]
-                         (collections.listing/visible-in-collections-clause :action opts include-archived :data-actions)]]
+                      [(collections.listing/visible-in-collections-clause :action opts include-archived :data-actions)
                        (collections.listing/archived-clause :action include-archived)
                        (when-not include-personal-collections?
                          (collections.listing/outside-personal-collections-clause :action :collection))])}))
 
 (mu/defn collection-action-items :- [:maybe :map]
-  "The query of the actions without a model in `collection` that the collection items listing of `opts` holds, nil when
+  "The query of the actions in `collection` that the collection items listing of `opts` holds, nil when
   `collection` is not in the namespace of data actions or data apps or `opts` restrict the items to those created by a user,
   which actions do not record, and none of them when `opts` restrict the items to the pinned ones, which no action is."
   [collection                                       :- :map
@@ -401,5 +310,4 @@
      :where  [:and
               (collections.listing/poison-when-pinned-clause pinned-state)
               [:= :action.collection_id (:id collection)]
-              [:= :action.model_id nil]
               [:= :action.archived (boolean archived?)]]}))

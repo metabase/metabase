@@ -6,10 +6,13 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.collections.models.collection :as collection]
    [metabase.dashboards-rest.api-test]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.permissions.models.permissions :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
@@ -70,6 +73,8 @@
         (mt/with-actions [{:keys [action-id model-id]} {}]
           (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
                          :model/DashboardCard _ {:action_id action-id :card_id model-id :dashboard_id dashboard-id}]
+            (perms/grant-collection-read-permissions! (perms-group/all-users)
+                                                      (assoc collection/root-collection :namespace "data-actions"))
             (doseq [[user can-write?] [[:crowberto true] [:rasta false]]]
               (testing user
                 (is (partial= {:dashcards [{:action {:id action-id :can_write can-write?}}]}
@@ -432,43 +437,25 @@
                                :crowberto :post 400
                                path {:parameters {"name" 1}})))))))))))
 
-(deftest dashcard-implicit-action-only-expose-and-allow-model-fields
-  (mt/test-drivers (mt/normal-drivers-with-feature :actions)
-    (mt/with-actions-test-data-tables #{"venues" "categories"}
-      (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [{card-id :id} {:type :model :dataset_query (mt/mbql-query venues {:fields [$id $name]})}
-                          {:keys [action-id]} {:type :implicit :kind "row/update"}]
-          (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
-                         :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
-                                                                 :action_id action-id
-                                                                 :card_id card-id}]
-            (testing "Dashcard should only have id and name params"
-              (is (partial= {:dashcards [{:action {:parameters [{:id "id"} {:id "name"}]}}]}
-                            (mt/user-http-request :crowberto :get 200 (format "dashboard/%s" dashboard-id)))))
-            (let [execute-path (format "dashboard/%s/dashcard/%s/execute" dashboard-id dashcard-id)
-                  values-path  (format "dashboard/%s/dashcard/%s/execute/values" dashboard-id dashcard-id)]
-              (testing "Prefetch should limit to id and name"
-                (let [values (mt/user-http-request :crowberto :post 200 values-path {:parameters {"id" 1}})]
-                  (is (= {:id 1 :name "Red Medicine"} values))))
-              (testing "Update should only allow name"
-                (is (= {:rows-updated 1}
-                       (mt/user-http-request :crowberto :post 200 execute-path {:parameters {"id" 1 "name" "Blueberries"}})))
-                (is (partial= {:message "No destination parameter found for #{\"price\"}. Found: #{\"id\" \"name\"}"}
-                              (mt/user-http-request :crowberto :post 400 execute-path {:parameters {"id" 1 "name" "Blueberries" "price" 1234}})))))))))))
-
 (deftest dashcard-implicit-action-only-expose-unhidden-fields
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-test-data-tables #{"venues" "categories"}
       (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [{card-id :id} {:type :model, :dataset_query (mt/mbql-query venues {:fields [$id $name $price]})}
+        (mt/with-actions [{card-id :id} {:type :model, :dataset_query (mt/mbql-query venues)}
                           {:keys [action-id]} {:type :implicit
                                                :kind "row/update"
-                                               :visualization_settings {:fields {"id"    {:id     "id"
-                                                                                          :hidden false}
-                                                                                 "name"  {:id     "name"
-                                                                                          :hidden false}
-                                                                                 "price" {:id     "price"
-                                                                                          :hidden true}}}}]
+                                               :visualization_settings {:fields {"id"          {:id     "id"
+                                                                                                :hidden false}
+                                                                                 "name"        {:id     "name"
+                                                                                                :hidden false}
+                                                                                 "category_id" {:id     "category_id"
+                                                                                                :hidden true}
+                                                                                 "latitude"    {:id     "latitude"
+                                                                                                :hidden true}
+                                                                                 "longitude"   {:id     "longitude"
+                                                                                                :hidden true}
+                                                                                 "price"       {:id     "price"
+                                                                                                :hidden true}}}}]
           (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
                          :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
                                                                  :action_id action-id

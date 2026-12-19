@@ -187,7 +187,7 @@
 (def ^:private unswapped-keys
   "The keys that [[swapped-files]] leaves alone besides [[fixed-keys]]: names, the places of entities, references that
   would make a cycle, and columns that a model sets from others."
-  {:model/Action            #{:type :model_id :query :http :implicit :archived :archived_directly}
+  {:model/Action            #{:type :query :http :implicit :archived :archived_directly}
    :model/Card              #{:type :dashboard_id :document_id :source_card_id :dataset_query :parameters
                               :visualization_settings :result_metadata :archived :archived_directly}
    :model/Collection        #{:slug :is_remote_synced :archived :archived_directly}

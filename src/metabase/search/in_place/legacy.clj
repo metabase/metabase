@@ -129,10 +129,9 @@
    ;; returned for Database and Table
    :initial_sync_status :text
    :database_name       :text
-   ;; returned for Action
+   ;; returned for indexed-entity
    :model_id            :integer
    :model_name          :text
-   ;; returned for indexed-entity
    :pk_ref              :text
    :model_index_id      :integer
    ;; returned for Card and Action
@@ -347,11 +346,9 @@
 
 (defmethod columns-for-model "action"
   [_]
-  (conj default-columns :model_id
+  (conj default-columns
         :creator_id
         [:action.collection_id       :collection_id]
-        [:model.id                   :model_id]
-        [:model.name                 :model_name]
         [:query_action.database_id   :database_id]
         [:query_action.dataset_query :dataset_query]))
 
@@ -524,11 +521,8 @@
 (defmethod search-query-for-model "action"
   [model search-ctx]
   (-> (base-query-for-model model search-ctx)
-      (sql.helpers/left-join [(t2/table-name :model/Card) :model]
-                             [:= :model.id :action.model_id])
       (sql.helpers/left-join [(t2/table-name :model/QueryAction) :query_action]
                              [:= :query_action.action_id :action.id])
-      (sql.helpers/where [:not= :action.model_id nil])
       (add-collection-join-and-where-clauses model search-ctx)))
 
 (defmethod search-query-for-model "card"
