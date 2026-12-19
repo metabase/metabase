@@ -73,9 +73,10 @@ function createActionSearchResult(
 
 type SetupOpts = {
   model?: Card;
+  queryAction?: WritebackAction;
 };
 
-function setup({ model = MODEL }: SetupOpts = {}) {
+function setup({ model = MODEL, queryAction = QUERY_ACTION }: SetupOpts = {}) {
   setupSearchEndpoints([
     createActionSearchResult(QUERY_ACTION, MODEL.id),
     createActionSearchResult(IMPLICIT_ACTION, MODEL.id),
@@ -86,7 +87,7 @@ function setup({ model = MODEL }: SetupOpts = {}) {
       model_id: null,
     }),
   ]);
-  setupActionEndpoints(QUERY_ACTION);
+  setupActionEndpoints(queryAction);
   setupActionEndpoints(IMPLICIT_ACTION);
   setupConvertActionEndpoint(QUERY_ACTION);
   setupConvertActionEndpoint(IMPLICIT_ACTION);
@@ -119,11 +120,15 @@ async function findMoveButton(name: string) {
   });
 }
 
-async function moveAction(name: string) {
+async function openConvertModal(name: string) {
   await userEvent.click(await findMoveButton(name));
-  const modal = await screen.findByRole("dialog", {
+  return screen.findByRole("dialog", {
     name: "Convert this action to a data action?",
   });
+}
+
+async function moveAction(name: string) {
+  const modal = await openConvertModal(name);
   await userEvent.click(
     within(modal).getByRole("button", { name: /Convert to a data action/ }),
   );
@@ -189,5 +194,23 @@ describe("MigrateModelActionsPage", () => {
     setup({ model: createMockCard({ ...MODEL, table_id: undefined }) });
 
     expect(await findMoveButton("Refund order")).toBeEnabled();
+  });
+
+  it("says that a public action's link keeps working", async () => {
+    setup({ queryAction: { ...QUERY_ACTION, public_uuid: "public-uuid" } });
+
+    const modal = await openConvertModal("Refund order");
+    expect(
+      within(modal).getByText("The action's public link keeps working."),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing about a public link for an action without one", async () => {
+    setup();
+
+    const modal = await openConvertModal("Refund order");
+    expect(
+      within(modal).queryByText("The action's public link keeps working."),
+    ).not.toBeInTheDocument();
   });
 });

@@ -115,7 +115,14 @@ function MoveToDataActionsForm({
             <Text>{card.name}</Text>
           </Input.Wrapper>
           <Alert variant="light" icon={<Icon name="info" />}>
-            {t`Anyone who can view this folder and has access to the action's database can run this action.`}
+            <Stack gap="sm">
+              <Text>
+                {t`Anyone who can view this folder and has access to the action's database can run this action.`}
+              </Text>
+              {action.public_uuid != null && (
+                <Text>{t`The action's public link keeps working.`}</Text>
+              )}
+            </Stack>
           </Alert>
         </Stack>
         <Modal.Footer>
