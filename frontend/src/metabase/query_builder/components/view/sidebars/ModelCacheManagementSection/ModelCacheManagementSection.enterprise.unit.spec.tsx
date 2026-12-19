@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
@@ -6,6 +7,7 @@ import { setupModelPersistenceEndpoints } from "__support__/server-mocks/persist
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import type * as Analytics from "metabase/analytics";
 import { reinitialize } from "metabase/plugins";
 import Question from "metabase-lib/v1/Question";
 import type { ModelCacheState } from "metabase-types/api";
@@ -24,6 +26,11 @@ import { ModelCacheManagementSection } from "./ModelCacheManagementSection";
 
 const ALERT_TEXT = /Model persistence will stop working in a future release/;
 const MODEL_ID = 1;
+const MODEL_MESSAGE =
+  "An admin can convert this model to a transform in Data Studio.";
+
+const { trackSimpleEvent } =
+  jest.requireMock<typeof Analytics>("metabase/analytics");
 
 const metadata = createMockMetadata({
   databases: [createSampleDatabase()],
@@ -82,6 +89,7 @@ function setup({
 describe("ModelCacheManagementSection", () => {
   afterEach(() => {
     reinitialize();
+    jest.mocked(trackSimpleEvent).mockClear();
   });
 
   it.each(["creating", "refreshing", "persisted", "error"] as const)(
@@ -116,12 +124,23 @@ describe("ModelCacheManagementSection", () => {
   it("links admins to model on migrate models page", async () => {
     setup({ hasReplacementFeature: true });
     expect(
-      await screen.findByRole("link", {
-        name: "An admin can convert this model to a transform in Data Studio.",
-      }),
+      await screen.findByRole("link", { name: MODEL_MESSAGE }),
     ).toHaveAttribute(
       "href",
       `/data-studio/transforms/tools/migrate-models?model-id=${MODEL_ID}`,
     );
+  });
+
+  it("tracks link click from model sidebar", async () => {
+    setup({ hasReplacementFeature: true });
+    await userEvent.click(
+      await screen.findByRole("link", { name: MODEL_MESSAGE }),
+    );
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "model_persistence_alert_link_clicked",
+      target_id: MODEL_ID,
+      triggered_from: "model_sidebar",
+    });
   });
 });
