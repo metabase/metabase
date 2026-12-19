@@ -79,6 +79,12 @@ For module-scoped runs — useful when validating a branch's blast radius — pa
 
 Once again, do not use `clj -X:dev:test` directly — its progress-bar output is hard to parse.
 
+## Running Metabase Evals
+
+When asked to verify a Metabot, MCP, CLI, or search behavior change, use the installed `run-metabase-evals` skill
+or read its [guide in the evals repo](https://github.com/metabase/evals/blob/main/skills/run-metabase-evals/SKILL.md).
+If the task includes an eval handoff, use its named cases, evaluator revision, and target PR or product commit.
+
 ## Module Boundaries
 
 The linter config at `.clj-kondo/config/modules/config.edn` records each module's `:api`, `:uses`,
