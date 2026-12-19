@@ -11,7 +11,13 @@ export const cardOverrides = {
       shadow: "xs",
     },
     classNames: {
+      root: CardStyles.root,
       section: CardStyles.section,
     },
+    // Mantine sets --card-padding inline from `padding`, so a class can't override it
+    vars: (theme, { variant }) => ({
+      root:
+        variant === "outlined" ? { "--card-padding": theme.spacing.xl } : {},
+    }),
   }),
 };
