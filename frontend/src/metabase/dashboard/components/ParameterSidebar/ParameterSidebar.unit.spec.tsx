@@ -8,8 +8,12 @@ import { waitForRequestsToSettle } from "__support__/utils";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { createMockUiParameter } from "metabase-lib/v1/parameters/mock";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
-import type { DashboardSubscription } from "metabase-types/api";
+import type {
+  DashboardParameterMapping,
+  DashboardSubscription,
+} from "metabase-types/api";
 import {
+  createMockCard,
   createMockDashboard,
   createMockDashboardCard,
   createMockDashboardSubscription,
@@ -112,6 +116,60 @@ async function clickRemove() {
 }
 
 describe("ParameterSidebar", () => {
+  it("counts fully connected question cards on the selected tab", () => {
+    setupSubscriptionsEndpoint([]);
+    const parameter = createMockUiParameter({
+      id: "period",
+      type: "date/range",
+      sectionId: "date",
+    });
+    const mapping: Omit<DashboardParameterMapping, "card_id"> = {
+      parameter_id: parameter.id,
+      target: ["variable", ["template-tag", "period"]],
+    };
+    const dashboard = createMockDashboard({
+      dashcards: [
+        createMockDashboardCard({
+          id: 1,
+          dashboard_tab_id: 10,
+          card_id: 1,
+          card: createMockCard({ id: 1 }),
+          parameter_mappings: [{ ...mapping, card_id: 1 }],
+        }),
+        createMockDashboardCard({
+          id: 2,
+          dashboard_tab_id: 10,
+          card_id: 2,
+          card: createMockCard({ id: 2 }),
+          series: [createMockCard({ id: 3 })],
+          parameter_mappings: [{ ...mapping, card_id: 2 }],
+        }),
+        createMockDashboardCard({
+          id: 4,
+          dashboard_tab_id: 20,
+          card_id: 4,
+          card: createMockCard({ id: 4 }),
+          parameter_mappings: [{ ...mapping, card_id: 4 }],
+        }),
+      ],
+    });
+
+    renderWithProviders(
+      <MockDashboardContext
+        dashboard={dashboard}
+        selectedTabId={10}
+        parameters={[parameter]}
+        editingParameter={parameter}
+      >
+        <ParameterSidebar />
+      </MockDashboardContext>,
+    );
+
+    expect(
+      screen.getByText("1 of 2 question cards fully connected"),
+    ).toBeInTheDocument();
+  });
+
   it("should not update the label if the slug is duplicated with another parameter", async () => {
     setup({
       initialParameter: createMockUiParameter({

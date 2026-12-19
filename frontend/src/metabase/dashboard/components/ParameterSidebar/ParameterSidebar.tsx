@@ -8,7 +8,8 @@ import { Sidebar } from "metabase/common/components/Sidebar";
 import { hasMapping } from "metabase/parameters/utils/dashboards";
 import { canUseLinkedFilters } from "metabase/parameters/utils/linked-filters";
 import { useSelector } from "metabase/redux";
-import { Tabs } from "metabase/ui";
+import { Tabs, Text } from "metabase/ui";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { slugify } from "metabase/utils/formatting";
 import { isFilterParameter } from "metabase-lib/v1/parameters/utils/parameter-type";
 import { parameterHasNoDisplayValue } from "metabase-lib/v1/parameters/utils/parameter-values";
@@ -35,6 +36,7 @@ export const ParameterSidebar = (): JSX.Element | null => {
     dashboard,
     parameters,
     editingParameter,
+    selectedTabId,
     closeSidebar,
     removeParameter,
     setParameterName,
@@ -236,6 +238,26 @@ export const ParameterSidebar = (): JSX.Element | null => {
     parameter.required && parameterHasNoDisplayValue(parameter.default);
   const parameterHasMapping = hasMapping(parameter, dashboard);
 
+  const questionCards = isFilterParameter(parameter)
+    ? dashboard.dashcards
+        .filter(isQuestionDashCard)
+        .filter(
+          (card) =>
+            selectedTabId == null || card.dashboard_tab_id === selectedTabId,
+        )
+    : [];
+  const questionCardCount = questionCards.length;
+  const connectedQuestionCardCount = questionCards.filter((dashcard) =>
+    [dashcard.card, ...(dashcard.series ?? [])].every((card) =>
+      dashcard.parameter_mappings?.some(
+        (mapping) =>
+          mapping.parameter_id === parameter.id &&
+          mapping.card_id === card.id &&
+          mapping.target != null,
+      ),
+    ),
+  ).length;
+
   return (
     <Sidebar
       onClose={closeSidebar}
@@ -264,6 +286,17 @@ export const ParameterSidebar = (): JSX.Element | null => {
         )}
 
         <Tabs.Panel pr="lg" pl="lg" value="settings" key="settings">
+          {questionCardCount > 0 && (
+            <Text size="sm" c="text-secondary" mt="md">
+              {c(
+                "Number of question cards on the current dashboard tab with all series connected to the filter.",
+              ).ngettext(
+                msgid`${connectedQuestionCardCount} of ${questionCardCount} question card fully connected`,
+                `${connectedQuestionCardCount} of ${questionCardCount} question cards fully connected`,
+                questionCardCount,
+              )}
+            </Text>
+          )}
           <ParameterSettings
             editingParameterInlineDashcard={editingParameterInlineDashcard}
             parameter={parameter}
