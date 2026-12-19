@@ -89,7 +89,7 @@ export function FormulaDraftPopover({
     closeModal();
   };
 
-  // the Back button is outside the editor, so Escape on it reaches only this handler
+  // Back sits outside the editor, so this handles the Escape that nothing else consumed
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const isUnhandledEscape =
       event.key === "Escape" &&

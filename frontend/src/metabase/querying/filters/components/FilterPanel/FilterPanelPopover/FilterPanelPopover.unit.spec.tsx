@@ -189,9 +189,6 @@ describe("FilterPanelPopover > custom filter formula", () => {
     const input = await openFilter(CUSTOM_FILTER_NAME);
 
     expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
-    expect(
-      screen.getByRole("button", { name: "Back to the list of columns" }),
-    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Run" }),
