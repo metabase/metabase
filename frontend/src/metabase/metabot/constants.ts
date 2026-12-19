@@ -198,6 +198,10 @@ export const TOOL_MESSAGES = {
             count,
           ),
   },
+  read_task_logs: {
+    active: () => t`Reading the task logs`,
+    done: () => t`Read the task logs`,
+  },
   run_dashboard_card: {
     active: () => t`Running a dashboard card`,
     done: () => t`Ran a dashboard card`,

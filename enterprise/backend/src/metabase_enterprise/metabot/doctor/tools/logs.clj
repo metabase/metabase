@@ -1,10 +1,12 @@
 (ns metabase-enterprise.metabot.doctor.tools.logs
-  "The doctor tool that reads the recent logs of this Metabase node: `read_logs`. It reads the in-memory log buffer of
-  [[metabase.logger.core]], filters it here on the server, and returns at most [[max-entries]] events.
+  "The doctor tools that read logs:
+  - `read_logs` reads the recent logs of this Metabase node from the in-memory log buffer of [[metabase.logger.core]].
+    It filters them here on the server, and returns at most [[max-entries]] events.
+  - `read_task_logs` reads the log lines that one task history row keeps, from any node, with the same limits.
 
-  Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
-  hold data of the instance, for example a table name, a query, a setting value or a driver error. A driver error can
-  quote a password.
+  Their output holds log messages and the stack traces of their exceptions, as the buffer or the task history row
+  keeps them. A log message can hold data of the instance, for example a table name, a query, a setting value or a
+  driver error. A driver error can quote a password.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -13,6 +15,7 @@
    [metabase.config.core :as config]
    [metabase.logger.core :as logger]
    [metabase.metabot.tools.core :as tools]
+   [metabase.task-history.core :as task-history]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
   (:import
@@ -162,17 +165,34 @@
     (= 1 match-count)            "1 event matches."
     :else                        (str match-count " events match, oldest first.")))
 
+(defn- filtered-lines
+  "The lines for the events of `events` (newest first) that match all filters of `args`: the filters, how many events
+  match, and the newest of them, oldest first."
+  [events args]
+  (let [active  (filters args)
+        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
+        shown   (shown-events matches)]
+    (concat [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
+             (match-count-line (count matches) (count shown))]
+            shown)))
+
 (defn- logs-text
   "The events of the log buffer `snapshot` that match all filters of `args`, with what the buffer covers, as text for
   the model. `snapshot` is what [[logger/buffer-snapshot]] gives."
   [{:keys [events], :as snapshot} args]
-  (let [active  (filters args)
-        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
-        shown   (shown-events matches)]
-    (str/join "\n" (concat (coverage-lines snapshot)
-                           [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
-                            (match-count-line (count matches) (count shown))]
-                           shown))))
+  (str/join "\n" (concat (coverage-lines snapshot) (filtered-lines events args))))
+
+(def ^:private namespace-arg
+  "The `namespace` argument of the log tools."
+  [:namespace {:optional true}
+   [:maybe [:string {:description (str "Only events of this namespace and of the namespaces under it, for example "
+                                       "'metabase.sync'. It compares whole name parts: 'metabase.task' does not "
+                                       "match 'metabase.task-history'.")}]]])
+
+(def ^:private text-arg
+  "The `text` argument of the log tools."
+  [:text {:optional true}
+   [:maybe [:string {:description "Only events whose message or stack trace holds this text, in any case."}]]])
 
 (defrecord ReadLogsTool []
   tools/Tool
@@ -200,14 +220,8 @@
                     [:maybe [:int {:min         1
                                    :max         1440
                                    :description "Only events of the last N minutes, for example 30."}]]]
-                   [:namespace {:optional true}
-                    [:maybe [:string {:description (str "Only events of this namespace and of the namespaces "
-                                                        "under it, for example 'metabase.sync'. It compares whole "
-                                                        "name parts: 'metabase.task' does not match "
-                                                        "'metabase.task-history'.")}]]]
-                   [:text {:optional true}
-                    [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
-                                                        "in any case.")}]]]
+                   namespace-arg
+                   text-arg
                    [:database_id {:optional true}
                     [:maybe [:int {:min 1, :description (str "Only events whose log context has this id as db-id or "
                                                              "as destination-db-id: the events of a connection test, "
@@ -225,3 +239,97 @@
 (def read-logs-tool
   "The `read_logs` tool."
   (->ReadLogsTool))
+
+;;; ------------------------------------------------ read_task_logs -------------------------------------------------
+
+(def ^:private task-log-levels
+  "The levels that `read_task_logs` filters at, from the least severe. A row keeps lines at INFO, WARN, ERROR and
+  FATAL, and no DEBUG line. Level error also shows FATAL lines."
+  ["info" "warn" "error"])
+
+(defn- task-events
+  "The kept log lines of `logs`, the logs of a task history row, as events of the log buffer: newest first, with each
+  level as a Log4j `Level`. The truncation entry is not a log line, so it is not an event."
+  [logs]
+  ;; a row keeps its lines oldest first
+  (->> (remove :trunc logs)
+       reverse
+       (map (fn [entry] (update entry :level #(Level/toLevel ^String (name %)))))))
+
+(defn- dropped-lines-line
+  "The line that tells how many older log lines the row with the truncation entry `trunc` does not keep, at each level,
+  or nil when it keeps all its lines."
+  [{:keys [levels]}]
+  (when (seq levels)
+    (str (reduce + (vals levels)) " older log lines of this task are not kept ("
+         (str/join ", " (for [[level n] (sort-by (comp - val) levels)]
+                          (str n " " (u/upper-case-en (name level)))))
+         ").")))
+
+(defn- not-ended-line
+  "The line that tells that a task history row with `status` has no log lines because its task did not end, or nil when
+  the task ended. A task stores its log lines only when it ends."
+  [status]
+  (when-let [reason (case status
+                      :started "This task has not ended, so it has no log lines yet."
+                      :unknown "This task did not end: the node that ran it stopped. So it has no log lines."
+                      nil)]
+    (str reason " Read the rows of its steps that ended, or call read_logs.")))
+
+(defn- task-header-lines
+  "The lines that tell which task the task history row `row` is, and which log lines it covers."
+  [{:keys [id task db_id status started_at ended_at logs]}]
+  (let [node (some :process_uuid logs)]
+    (concat
+     [(str "Task " id ": " task (when db_id (str " of database " db_id)) ", " (name status)
+           ", started " (doctor.common/format-time started_at)
+           ", ended " (doctor.common/format-time ended_at) ".")
+      (str "A task keeps the last " task-history/max-captured-log-lines " log lines at level INFO and above that it "
+           "logged while it ran, on the node that ran it" (when node (str " (process " node ")")) ". It stores "
+           "them when it ends. A line below the level of its namespace at that time was not logged, so it is not "
+           "kept. A sync operation also keeps the lines of its steps.")]
+     (remove nil? (cons (not-ended-line status) (map (comp dropped-lines-line :trunc) logs))))))
+
+(defn- task-logs-text
+  "The log lines of the task history row `row` that match all filters of `args`, with what the row covers, as text for
+  the model."
+  [row args]
+  (str/join "\n" (concat (task-header-lines row) (filtered-lines (task-events (:logs row)) args))))
+
+(defn- task-logs-output
+  "The output of `read_task_logs` for the task history row with `task-id` and the filters `args`."
+  [task-id args]
+  (if-let [row (task-history/task-history-with-logs task-id)]
+    (task-logs-text row args)
+    (str "There is no task " task-id ". Call database_status, task_history or notification_task_history for task "
+         "ids.")))
+
+(defrecord ReadTaskLogsTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "read_task_logs"
+     :description (str "Read the log lines that one task kept, by its task id from database_status or the id of a "
+                       "row of task_history or notification_task_history. A task keeps "
+                       "the lines that it logged while it ran, on the node that ran it, so they also cover other "
+                       "nodes and older runs than read_logs. A sync operation keeps the lines of its steps too, "
+                       "also of a step that failed for one table while the sync says success. A task stores its "
+                       "lines when it ends, so a task that is still running (status started) or that its node left "
+                       "(status unknown) has none. It returns the newest events that match all filters, oldest "
+                       "first: at most " max-entries " events (a log line with its stack trace) and about "
+                       max-output-chars " characters, in the format of read_logs.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}
+                   [:task_id [:int {:min         1
+                                    :description (str "The task id from database_status, or the id of a row of "
+                                                      "task_history or notification_task_history.")}]]
+                   [:level {:optional true}
+                    [:maybe (into [:enum {:description "Only events at this level or more severe. The default is warn."}]
+                                  task-log-levels)]]
+                   namespace-arg
+                   text-arg]})
+  (handle [_ {:keys [task_id] :as args} _ctx]
+    (doctor.common/tool-output (task-logs-output task_id (update args :level #(or % "warn"))))))
+
+(def read-task-logs-tool
+  "The `read_task_logs` tool."
+  (->ReadTaskLogsTool))
