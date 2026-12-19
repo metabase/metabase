@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupCollectionByIdEndpoint,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
   setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import {
@@ -31,6 +32,7 @@ jest.mock("metabase/utils/constants", () => ({
 
 type SetupOpts = {
   searchResults?: SearchResult[];
+  searchErrorMessage?: string;
   forceEntitySelect?: boolean;
   searchText?: string;
   hasFooter?: boolean;
@@ -45,12 +47,16 @@ const TEST_SEARCH_RESULTS = [1, 2, 3].map((id, index) =>
 );
 const setup = async ({
   searchResults = TEST_SEARCH_RESULTS,
+  searchErrorMessage,
   forceEntitySelect = false,
   searchText = "test",
   hasFooter = false,
 }: SetupOpts = {}) => {
   setupUserRecipientsEndpoint({ users: [createMockUser()] });
   setupSearchEndpoints(searchResults);
+  if (searchErrorMessage !== undefined) {
+    setupSearchErrorEndpoint({ message: searchErrorMessage });
+  }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection()],
   });
@@ -99,6 +105,17 @@ describe("SearchResults", () => {
     await setup({ searchResults: [] });
 
     expect(screen.getByText("Didn't find anything")).toBeInTheDocument();
+  });
+
+  it("should display the error when the search fails, rather than the empty state", async () => {
+    await setup({
+      searchErrorMessage: "Search is unavailable in this worktree.",
+    });
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Didn't find anything")).not.toBeInTheDocument();
   });
 
   it("should display results when results are found", async () => {
