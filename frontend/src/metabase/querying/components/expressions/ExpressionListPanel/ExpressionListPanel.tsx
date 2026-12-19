@@ -27,6 +27,7 @@ import { ExpressionList } from "./ExpressionList";
 import S from "./ExpressionListPanel.module.css";
 import { FunctionDetail } from "./FunctionDetail";
 import { PanelHeader } from "./PanelHeader";
+import { getSnippetTabLabel } from "./content";
 import {
   type ExpressionListDatabase,
   type ExpressionListTab,
@@ -36,6 +37,7 @@ import {
 } from "./utils";
 
 type ExpressionListPanelProps = {
+  expressionMode: Lib.ExpressionMode;
   database: ExpressionListDatabase;
   reportTimezone?: string;
   initialFunctionName?: Lib.DefinedClauseName;
@@ -44,6 +46,7 @@ type ExpressionListPanelProps = {
 };
 
 export function ExpressionListPanel({
+  expressionMode,
   database,
   reportTimezone,
   initialFunctionName,
@@ -55,15 +58,15 @@ export function ExpressionListPanel({
   const [openFunctionName, setOpenFunctionName] = useState(initialFunctionName);
 
   const sections = useMemo(
-    () => getExpressionListSections({ tab, database, search }),
-    [tab, database, search],
+    () => getExpressionListSections({ expressionMode, tab, database, search }),
+    [expressionMode, tab, database, search],
   );
   const tabs = useMemo(
     () => [
       { value: "functions" as const, label: t`Functions` },
-      { value: "snippets" as const, label: t`Snippets` },
+      { value: "snippets" as const, label: getSnippetTabLabel(expressionMode) },
     ],
-    [],
+    [expressionMode],
   );
 
   const isDetailOpen = openFunctionName !== undefined;
