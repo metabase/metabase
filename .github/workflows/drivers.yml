@@ -547,7 +547,7 @@ jobs:
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'
       - name: Cleanup python-runner
-        if: always()
+        if: ${{ always() && matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
@@ -970,7 +970,7 @@ jobs:
         if: failure()
         run: docker logs postgres
       - name: Cleanup python-runner
-        if: always()
+        if: ${{ always() && matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
