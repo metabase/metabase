@@ -5,7 +5,9 @@
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.shadow :as shadow]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u])
+  (:import
+   (java.util.concurrent ExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -27,11 +29,19 @@
     (transpile-sql [_ sql from-dialect to-dialect] (f :transpile-sql [sql from-dialect to-dialect]))))
 
 (defn- shadow-parser
-  [primary shadow & {:keys [sample? log-difference! record-difference!]
+  [primary shadow & {:keys [sample? log-difference! record-difference! executor]
                      :or   {sample? (constantly true), log-difference! (fn [_]), record-difference! (fn [_])}}]
   (shadow/parser {:primary-backend :sqlglot, :primary primary
                   :shadow-backend :sqlglot-java, :shadow shadow
-                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!}))
+                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!
+                  :executor executor}))
+
+(defn- drained?
+  "Shut `executor` down and wait for its comparisons, their metrics included, so none lands in the next test's
+  registry. Returns whether they finished within ten seconds."
+  [^ExecutorService executor]
+  (.shutdown executor)
+  (.awaitTermination executor 10 TimeUnit/SECONDS))
 
 (defn- comparisons
   [system method outcome]
@@ -40,12 +50,11 @@
       0))
 
 (defn- wait-until
-  "Wait until `(done?)` is true, for at most ten seconds. Returns whether it became true."
+  "Wait until `(done?)` is true, for at most ten seconds."
   [done?]
   (let [deadline (u/deadline-in 10000)]
     (while (and (not (done?)) (not (u/deadline-passed? deadline)))
-      (Thread/sleep 10))
-    (boolean (done?))))
+      (Thread/sleep 10))))
 
 (defn- wait-for-comparisons
   "Wait until `n` comparisons of `method` have finished, whatever their outcome."
@@ -53,13 +62,6 @@
   (wait-until #(<= n (reduce + (map (fn [outcome] (comparisons system method outcome))
                                     ["match" "mismatch" "error-type-mismatch" "primary-only-error"
                                      "shadow-only-error"])))))
-
-(defn- drained?
-  "Wait until `n` comparisons of `method` have finished and the last one has written the in-flight gauge, so none can
-  write to the next test's registry. Returns whether that happened in time."
-  [system method n]
-  (and (wait-for-comparisons system method n)
-       (wait-until #(= 0.0 (mt/metric-value system :metabase-sql-parsing/shadow-in-flight {:parser "sqlglot-java"})))))
 
 (defn- call-every-method
   [parser]
@@ -123,9 +125,11 @@
 (deftest slow-shadow-drops-comparisons-test
   (testing "a shadow parser that does not return never delays the caller; comparisons past the queue are dropped"
     (mt/with-prometheus-system! [_ system]
-      (let [release (promise)
-            parser  (shadow-parser (stub-parser (fn [_ _] []))
-                                   (stub-parser (fn [_ _] @release [])))]
+      (let [release  (promise)
+            executor (#'shadow/executor)
+            parser   (shadow-parser (stub-parser (fn [_ _] []))
+                                    (stub-parser (fn [_ _] @release []))
+                                    :executor executor)]
         (try
           (dotimes [_ 100]
             (is (= [] (protocol/referenced-tables parser "postgres" "sql"))))
@@ -133,8 +137,7 @@
           (is (== 34 (comparisons system "referenced-tables" "dropped")))
           (finally
             (deliver release true)))
-        ;; the released comparisons would otherwise finish in the next test's registry
-        (is (drained? system "referenced-tables" 66))))))
+        (is (drained? executor))))))
 
 (deftest comparison-that-throws-is-counted-test
   (mt/with-prometheus-system! [_ system]
@@ -300,28 +303,27 @@
 
 (deftest metric-failure-answers-with-the-primary-test
   (testing "a metric that cannot be written does not replace the primary's value or exception"
-    ;; the redefinitions only reach this thread: the comparisons record real metrics on the pool's threads
-    (mt/with-prometheus-system! [_ system]
-      (let [error  (protocol/call-failed-ex "ParseError: x")
-            parser (fn [primary shadow]
-                     (shadow-parser (stub-parser primary) (stub-parser shadow)))]
-        (mt/with-dynamic-fn-redefs [analytics/inc!       (fn [& _] (throw (RuntimeException. "error when updating metric")))
-                                    analytics/observe!   (fn [& _] (throw (RuntimeException. "error when updating metric")))
-                                    analytics/set-gauge! (fn [& _] (throw (RuntimeException. "error when updating metric")))]
-          (is (= [] (protocol/referenced-tables (parser (fn [_ _] []) (fn [_ _] [])) "postgres" "sql")))
-          (is (identical? error (try (protocol/referenced-tables (parser (fn [_ _] (throw error)) (fn [_ _] []))
-                                                                 "postgres" "sql")
-                                     (catch Exception e e))))
-          (let [release (promise)
-                stuck   (parser (fn [_ _] []) (fn [_ _] @release []))]
-            (try
-              ;; past two threads and 64 waiting, so the comparison is dropped
-              (dotimes [_ 70]
-                (is (= [] (protocol/referenced-tables stuck "postgres" "sql"))))
-              (finally
-                (deliver release true)))))
-        ;; one match, one primary-only error and the 66 released matches, finished before the next test's registry
-        (is (drained? system "referenced-tables" 68))))))
+    ;; the redefinitions only reach this thread, so the comparisons record real metrics on the pool's threads
+    (let [error    (protocol/call-failed-ex "ParseError: x")
+          executor (#'shadow/executor)
+          parser   (fn [primary shadow]
+                     (shadow-parser (stub-parser primary) (stub-parser shadow) :executor executor))]
+      (mt/with-dynamic-fn-redefs [analytics/inc!       (fn [& _] (throw (RuntimeException. "error when updating metric")))
+                                  analytics/observe!   (fn [& _] (throw (RuntimeException. "error when updating metric")))
+                                  analytics/set-gauge! (fn [& _] (throw (RuntimeException. "error when updating metric")))]
+        (is (= [] (protocol/referenced-tables (parser (fn [_ _] []) (fn [_ _] [])) "postgres" "sql")))
+        (is (identical? error (try (protocol/referenced-tables (parser (fn [_ _] (throw error)) (fn [_ _] []))
+                                                               "postgres" "sql")
+                                   (catch Exception e e))))
+        (let [release (promise)
+              stuck   (parser (fn [_ _] []) (fn [_ _] @release []))]
+          (try
+            ;; past two threads and 64 waiting, so the comparison is dropped
+            (dotimes [_ 70]
+              (is (= [] (protocol/referenced-tables stuck "postgres" "sql"))))
+            (finally
+              (deliver release true)))))
+      (is (drained? executor)))))
 
 (deftest in-flight-gauge-shows-a-stuck-shadow-test
   (mt/with-prometheus-system! [_ system]
