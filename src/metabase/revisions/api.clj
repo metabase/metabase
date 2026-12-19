@@ -4,12 +4,14 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.parameters.params :as params]
    [metabase.queries.core :as queries]
    [metabase.query-permissions.core :as query-perms]
    [metabase.revisions.db :as revisions.db]
    [metabase.revisions.models.revision :as revision]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.regex :as u.regex]
    [toucan2.core :as t2]
@@ -174,14 +176,14 @@
     (api/read-check model id)
     (revision/revisions+details model id)))
 
-(def ^:private RevisionVsCurrent
-  "A Revision with the snapshot it recorded, the snapshot of its object now, and the diff between them."
+(mr/def ::revision-vs-current
+  "A Revision of an object, with the snapshot it recorded; the snapshot of the object now; and the diff between them."
   [:map {:closed true}
    [:revision [:map {:closed true}
                [:id        ms/PositiveInt]
                [:timestamp ms/TemporalInstant]
                [:user      [:map {:closed true}
-                            [:id          ms/PositiveInt]
+                            [:id          ::lib.schema.id/user]
                             [:first_name  [:maybe :string]]
                             [:last_name   [:maybe :string]]
                             [:common_name [:maybe :string]]]]
@@ -189,32 +191,19 @@
    [:current  :map]
    [:diff     [:maybe :map]]])
 
-(defn- comparable
-  "The `snapshot` of `model` decoded with the schema of its spec, as a revert decodes it, so that a stored snapshot,
-  read back from JSON, equals a fresh one that records the same; for an older snapshot that no longer decodes, only the
-  keys of the schema, as the history's diffs show it. Either way the keys that the schema does not list are left out."
-  [model snapshot]
-  (or (revision/normalized-or-nil model snapshot)
-      (revision/stripped model snapshot)))
+(api.macros/defendpoint :get "/:entity/:id/:revision-id" :- ::revision-vs-current
+  "Fetch the Revision `revision-id` of an object against the object now: `:revision` holds the Revision's id,
+  timestamp, user and the snapshot it recorded, under `:object`; `:current` holds the snapshot of the object now; and
+  `:diff` goes from the first snapshot to the second, in the shape of the diffs of the object's history.
 
-(api.macros/defendpoint :get "/:entity/:id/:revision-id" :- RevisionVsCurrent
-  "Fetch the Revision `revision-id` of an object, with the snapshot it recorded under `:object`, the snapshot of the
-  object now under `:current`, and the `:diff` from the first to the second, in the shape of the diffs that the history
-  of the object lists. 404 when the object has no Revision `revision-id`: it was pruned, or it is a Revision of another
-  object. 403 when the caller may not read the object, or may not read that snapshot, as the history leaves it out."
+  404 when the object has no Revision `revision-id`: it was pruned, or it is a Revision of another object. 403 when the
+  caller may not read the object, or that Revision's snapshot; the history of the object omits such a Revision."
   [{:keys [entity id revision-id]} :- [:map {:closed true}
                                        [:entity      Entity]
                                        [:id          ms/PositiveInt]
                                        [:revision-id ms/PositiveInt]]]
-  (let [[model instance]                (model-and-instance entity id)
-        _                               (api/read-check instance)
-        revision                        (api/check-404 (revisions.db/revision (name model) id revision-id))
-        _                               (api/check-403 (first (revision/revisions-readable? model [(:object revision)])))
-        object                          (comparable model (:object revision))
-        current                         (comparable model (revision/snapshot model instance))]
-    {:revision (-> (t2/hydrate revision :user)
-                   (select-keys [:id :timestamp :user])
-                   (assoc :object object)
-                   (update :user select-keys [:id :first_name :last_name :common_name]))
-     :current  current
-     :diff     (revision/diff model object current)}))
+  (let [[model instance] (model-and-instance entity id)
+        _                (api/read-check instance)
+        revision         (api/check-404 (revisions.db/revision (name model) id revision-id))]
+    (api/check-403 (first (revision/revisions-readable? model [(:object revision)])))
+    (revision/revision-vs-current model instance revision)))

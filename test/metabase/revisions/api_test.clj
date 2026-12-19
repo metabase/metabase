@@ -315,7 +315,9 @@
 
 (deftest revision-vs-current-dashboard-test
   (testing "the newest Revision of a Dashboard with a mapped dashcard diffs as nothing against the Dashboard"
-    (mt/with-temp [:model/Card          {card-id :id} {:dataset_query (mt/mbql-query venues)}
+    (mt/with-temp [:model/Card          {card-id :id} {:dataset_query (lib/query (mt/metadata-provider)
+                                                                                 (lib.metadata/table (mt/metadata-provider)
+                                                                                                     (mt/id :venues)))}
                    :model/Dashboard     {dash-id :id} {:parameters [{:id "p1" :name "Price" :slug "price" :type :category}]}
                    :model/DashboardCard _             {:dashboard_id           dash-id
                                                        :card_id                card-id
@@ -401,6 +403,20 @@
           (is (= "Not found." (revision-vs-current :rasta 404 :dashboard dash-id own))))
         (testing "while the Card's own is found"
           (is (=? {:revision {:id own}} (revision-vs-current :rasta 200 :card card-id own))))))))
+
+(deftest revision-vs-current-refuses-an-invalid-request-test
+  (testing "a revision id that is not a positive integer, or an entity that has no Revisions, matches no endpoint"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (create-card-revision! card-id true :rasta)
+      (let [revision-id (latest-revision-id "Card" card-id)]
+        (is (= "API endpoint does not exist."
+               (mt/user-http-request :rasta :get 404 (format "revision/card/%d/abc" card-id))))
+        (is (= "API endpoint does not exist."
+               (mt/user-http-request :rasta :get 404 (format "revision/card/%d/0" card-id))))
+        (is (= "API endpoint does not exist."
+               (mt/user-http-request :rasta :get 404 (format "revision/table/%d/%d" card-id revision-id))))
+        (testing "while a valid request is served"
+          (is (=? {:revision {:id revision-id}} (revision-vs-current :rasta 200 :card card-id revision-id))))))))
 
 (deftest revision-vs-current-needs-read-permission-test
   (testing "a caller who may not read the Card may not read its Revisions"
