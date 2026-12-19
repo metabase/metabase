@@ -231,6 +231,30 @@ describe("ActionListPage", () => {
     },
   );
 
+  it("offers admins the model actions migration from the page menu", async () => {
+    setup({});
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Data action options" }),
+    );
+
+    expect(
+      screen.getByRole("menuitem", { name: /Migrate model actions/ }),
+    ).toBeEnabled();
+  });
+
+  it("shows the model actions migration disabled in remote sync read-only mode", async () => {
+    setup({ remoteSyncType: "read-only" });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Data action options" }),
+    );
+
+    expect(
+      screen.getByRole("menuitem", { name: /Migrate model actions/ }),
+    ).toBeDisabled();
+  });
+
   it("does not offer non-admins to change the permissions of data actions", async () => {
     setup({ isAdmin: false });
 

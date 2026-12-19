@@ -89,12 +89,13 @@ export function ActionListPage() {
             icon: "view_archive",
             to: Urls.dataStudioArchivedActions(),
           },
-          ...(isAdmin && !isRemoteSyncReadOnly
+          ...(isAdmin
             ? [
                 {
                   label: t`Migrate model actions`,
                   icon: "model" as const,
                   to: Urls.dataStudioMigrateModelActions(),
+                  disabled: isRemoteSyncReadOnly,
                 },
               ]
             : []),
