@@ -55,10 +55,12 @@ describe("ModelPersistenceAlert", () => {
   it("links to the migrate models page", () => {
     setup();
     expect(
-      screen.getByText(/Model persistence is being replaced by transforms/),
+      screen.getByText(
+        /Model persistence will stop working in a future release/,
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Convert models to transforms" }),
+      screen.getByRole("link", { name: "Convert your models to transforms" }),
     ).toHaveAttribute("href", "/data-studio/transforms/tools/migrate-models");
   });
 
@@ -75,26 +77,28 @@ describe("ModelPersistenceAlert", () => {
   it("has no link without the replacement feature", () => {
     setup({ hasReplacementFeature: false });
     expect(
-      screen.getByText(/Model persistence is being replaced by transforms/),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-  });
-
-  it("tells non-admins that an admin can replace models", () => {
-    setup({ isAdmin: false });
-    expect(
       screen.getByText(
-        "An admin can replace models with transforms in the Data Studio dependency graph.",
+        /Model persistence will stop working in a future release/,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("tells non-admins that an admin can replace this model", () => {
+  it("tells non-admins that an admin can convert models", () => {
+    setup({ isAdmin: false });
+    expect(
+      screen.getByText(
+        "An admin can convert your models to transforms in Data Studio.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("tells non-admins that an admin can convert this model", () => {
     setup({ modelId: 10, isAdmin: false });
     expect(
       screen.getByText(
-        "An admin can replace this model with a transform in the Data Studio dependency graph.",
+        "An admin can convert this model to a transform in Data Studio.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
@@ -102,20 +106,22 @@ describe("ModelPersistenceAlert", () => {
 
   it("has no admin message for non-admins without the replacement feature", () => {
     setup({ isAdmin: false, hasReplacementFeature: false });
-    expect(screen.queryByText(/An admin can replace/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
   });
 
   it("has no admin message for non-admins in interactive embedding", () => {
     setup({ isAdmin: false, isEmbedded: true });
-    expect(screen.queryByText(/An admin can replace/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
   });
 
   it("has no link in interactive embedding", () => {
     setup({ modelId: 7, isEmbedded: true });
     expect(
-      screen.getByText(/Model persistence is being replaced by transforms/),
+      screen.getByText(
+        /Model persistence will stop working in a future release/,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    expect(screen.queryByText(/An admin can replace/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
   });
 });
