@@ -621,6 +621,23 @@
         (do-writes))
       (do-writes))))
 
+(defn- worktree-batch-row-by-row!
+  "Write each of `documents`, a batch that a worktree index build failed to write, into `reindex-table` on its own, and
+  return the count of documents written in each model.
+  A document the app DB rejects every time would otherwise fail every build of the worktree, leaving it with no index
+  and its searches with a 503 that never ends. So the build skips only the documents that fail on their own, and logs
+  them. When none of the batch can be written, the cause is not one document, so the build fails, and is retried."
+  [reindex-table documents]
+  (let [results (mapv (fn [doc] [doc (batch-update! reindex-table [doc])]) documents)
+        written (keep second results)
+        skipped (into [] (comp (remove second) (map (comp (juxt :model :id) first))) results)]
+    (when (empty? written)
+      (throw (ex-info "Failed to populate worktree search index" {:table reindex-table})))
+    (when (seq skipped)
+      (log/errorf "Left %d documents that the app DB rejected out of the search index of worktree %d: %s"
+                  (count skipped) (mdb/worktree-id) skipped))
+    (apply merge-with + written)))
+
 (defn index-docs!
   "Indexes the documents. The context should be :search/updating or :search/reindexing.
    Context should be :search/updating or :search/reindexing to help control how to manage the updates"
@@ -642,8 +659,7 @@
                        (map (fn [batch]
                               (or (batch-update! reindex-table batch)
                                   (when worktree-build?
-                                    (throw (ex-info "Failed to populate worktree search index"
-                                                    {:table reindex-table})))))))
+                                    (worktree-batch-row-by-row! reindex-table batch))))))
                  (partial merge-with +)
                  document-reducible))))
 
