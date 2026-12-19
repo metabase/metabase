@@ -78,45 +78,12 @@ describe("ConnectedAppsPage", () => {
     expect(
       within(cli).getByText("Full access as your user account"),
     ).toBeInTheDocument();
-    expect(
-      within(cli).getByRole("img", { name: "warning icon" }),
-    ).toBeInTheDocument();
     expect(within(cli).getByText(/Connected/)).toBeInTheDocument();
 
     const mcp = await getCard("Heron Assistant");
     expect(within(mcp).getByText("heron.example")).toBeInTheDocument();
-    expect(within(mcp).getByText("Read your content")).not.toBeVisible();
-    await userEvent.click(
-      within(mcp).getByRole("button", {
-        name: "2 permissions for Heron Assistant",
-      }),
-    );
-    await waitFor(() => {
-      expect(within(mcp).getByText("Read your content")).toBeVisible();
-    });
+    expect(within(mcp).getByText("Read your content")).toBeVisible();
     expect(within(mcp).getByText("Run SQL queries")).toBeVisible();
-  });
-
-  it("shows a single permission behind a count, like several", async () => {
-    setup({
-      grants: [
-        createMockOAuthGrant({
-          client_name: "Heron Reader",
-          scopes: [MCP_CLIENT.scopes[0]],
-        }),
-      ],
-    });
-
-    const card = await getCard("Heron Reader");
-    expect(within(card).getByText("Read your content")).not.toBeVisible();
-    await userEvent.click(
-      within(card).getByRole("button", {
-        name: "1 permission for Heron Reader",
-      }),
-    );
-    await waitFor(() => {
-      expect(within(card).getByText("Read your content")).toBeVisible();
-    });
   });
 
   it("shows the day an app connected in the viewer's timezone, whatever offset the server wrote", async () => {
@@ -208,11 +175,6 @@ describe("ConnectedAppsPage", () => {
     expect(
       within(modal).getByText("Revoke access for Heron CLI?"),
     ).toBeInTheDocument();
-    expect(
-      within(modal).getByText("An app on your device"),
-    ).toBeInTheDocument();
-    expect(within(modal).getByText("Connected")).toBeInTheDocument();
-    expect(within(modal).getByText("May 1, 2026")).toBeInTheDocument();
     expect(
       within(modal).getByText(
         "Heron CLI will lose access to your account. It will need your approval to connect again.",

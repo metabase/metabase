@@ -3,14 +3,8 @@ import { t } from "ttag";
 
 import { useRevokeOAuthGrantMutation } from "metabase/account/api/oauth-grants";
 import { useRevocation } from "metabase/common/hooks/use-revocation";
-import { Stack, Text } from "metabase/ui";
 import type { OAuthGrant } from "metabase-types/api";
 
-import {
-  ConnectedAppDetails,
-  formatConnectedDate,
-  getRedirectDetails,
-} from "./ConnectedAppDetails";
 import { useRevokeFocus } from "./use-revoke-focus";
 import { getAppName } from "./utils";
 
@@ -50,22 +44,7 @@ export function useGrantRevocation({ grants }: UseGrantRevocationOptions) {
       const name = getAppName(grant.client_name);
       confirmRevoke({
         title: t`Revoke access for ${name}?`,
-        message: (
-          <Stack gap="lg">
-            <Text>
-              {t`${name} will lose access to your account. It will need your approval to connect again.`}
-            </Text>
-            <ConnectedAppDetails
-              details={[
-                ...getRedirectDetails(grant.redirects_to),
-                {
-                  label: t`Connected`,
-                  value: formatConnectedDate(grant.connected_at),
-                },
-              ]}
-            />
-          </Stack>
-        ),
+        message: t`${name} will lose access to your account. It will need your approval to connect again.`,
         request: grant,
       });
     },
