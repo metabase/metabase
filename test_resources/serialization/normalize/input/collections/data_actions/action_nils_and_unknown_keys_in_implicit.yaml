@@ -3,7 +3,6 @@ implicit:
 - kind: row/create
   table_id: null
   unexpected: true
-model_id: null
 name: Action implicit
 query:
 - database_id: Fixture Database

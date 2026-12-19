@@ -461,11 +461,10 @@
   (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
-        (mt/with-temp [:model/Collection {coll-id :id} {}]
+        (mt/with-temp [:model/Collection {coll-id :id} {:namespace "data-actions"}]
           (mt/with-actions [_                   {:type          :model
-                                                 :dataset_query (data-testing.test-util/table-query :categories)
-                                                 :collection_id coll-id}
-                            {:keys [action-id]} {}]
+                                                 :dataset_query (data-testing.test-util/table-query :categories)}
+                            {:keys [action-id]} {:collection_id coll-id}]
             (mt/with-temp [:model/ActionTest action-test {:action_id    action-id
                                                           :parameters   {"id" 1 "name" "Wood"}
                                                           :inputs       []

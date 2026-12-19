@@ -957,11 +957,20 @@
                        :model/Card {model-id :id} (assoc (basic-card "Venues model" :venues)
                                                          :type          :model
                                                          :collection_id (:id readable-collection))
-                       :model/Action {readable-id :id} {:type          :implicit
+                       :model/Action {readable-id :id} {:type          :query
                                                         :name          "Create venue"
-                                                        :model_id      model-id
                                                         :collection_id (:id readable-collection)}
-                       :model/ImplicitAction _ {:action_id readable-id, :kind "row/create"}
+                       :model/QueryAction _ {:action_id     readable-id
+                                             :database_id   (mt/id)
+                                             :dataset_query (-> (lib/native-query (mt/metadata-provider)
+                                                                                  (str "DELETE FROM venues WHERE id IN "
+                                                                                       "(SELECT id FROM {{#" model-id "}})"))
+                                                                (lib/with-template-tags
+                                                                  {(str "#" model-id) {:id           "model-tag"
+                                                                                       :type         :card
+                                                                                       :name         (str "#" model-id)
+                                                                                       :display-name "Venues model"
+                                                                                       :card-id      model-id}}))}
                        :model/Action {unreadable-id :id} {:type          :query
                                                           :name          "Delete venue"
                                                           :collection_id (:id unreadable-collection)}

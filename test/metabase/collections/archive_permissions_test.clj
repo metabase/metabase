@@ -35,7 +35,7 @@
                          :model/TimelineEvent      event        {:timeline_id (:id timeline), :creator_id creator}
                          :model/Pulse              pulse        {:collection_id (:id top), :creator_id creator}
                          :model/NativeQuerySnippet snippet      {:collection_id (:id snippet-coll), :creator_id creator}
-                         :model/Action             action       {:type :query, :name "Rename", :model_id nil, :collection_id (:id actions-coll)}]
+                         :model/Action             action       {:type :query, :name "Rename", :collection_id (:id actions-coll)}]
             (doseq [coll [top sub snippet-coll actions-coll]]
               (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll))
             (let [rows        {:model/Collection         [top sub]

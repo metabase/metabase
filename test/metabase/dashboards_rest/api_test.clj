@@ -1390,7 +1390,8 @@
   (testing "PUT /api/dashboard/:id rejects clearing action_id, which turns a dashcard that hid its card's events into one that shows them"
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-temporary-setting-values [enable-public-sharing true]
-        (mt/with-actions [{:keys [action-id model-id]} {}]
+        (mt/with-actions [{model-id :id}      {:type :model :dataset_query (mt/mbql-query categories)}
+                          {:keys [action-id]} {}]
           (mt/with-temp [:model/Collection restricted {}
                          :model/Timeline timeline {:collection_id (:id restricted)}
                          :model/Dashboard {public-id :id} {:public_uuid (str (random-uuid))}
@@ -2812,7 +2813,7 @@
       (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
                      :model/Card          {model-id :id} {:type :model}
                      :model/Card          {model-id-2 :id} {:type :model}
-                     :model/Action        {action-id :id} {:model_id model-id :type :implicit :name "action"}
+                     :model/Action        {action-id :id} {:type :implicit :name "action"}
                      ;; Put the **same** card on the dashboard as both an action card and a question card
                      :model/DashboardCard action-card {:dashboard_id dashboard-id
                                                        :action_id action-id
@@ -4317,6 +4318,11 @@
                                                                              dashcard-id)
                                                 {:parameters {:name "Darth Vader"}})))))))))
 
+(defn- data-actions-root
+  "The data actions root Collection, for granting permissions on it."
+  []
+  (assoc collection/root-collection :namespace (name collection/data-actions-ns)))
+
 (deftest dashcard-implicit-action-execution-auth-test
   (mt/with-temp-copy-of-db
     (mt/with-actions-test-data
@@ -4326,6 +4332,7 @@
                          :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
                                                                  :action_id action-id
                                                                  :card_id model-id}]
+            (perms/grant-collection-read-permissions! (perms-group/all-users) (data-actions-root))
             (let [execute-path (format "dashboard/%s/dashcard/%s/execute"
                                        dashboard-id
                                        dashcard-id)]
@@ -4364,6 +4371,7 @@
                          :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
                                                                  :action_id action-id
                                                                  :card_id model-id}]
+            (perms/grant-collection-read-permissions! (perms-group/all-users) (data-actions-root))
             (let [execute-path (format "dashboard/%s/dashcard/%s/execute"
                                        dashboard-id
                                        dashcard-id)]

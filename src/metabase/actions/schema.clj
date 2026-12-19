@@ -121,7 +121,7 @@
    [false ::query-action.native-dataset-query]])
 
 (mr/def ::action.parameter
-  "One entry of an Action's `:parameters`. An implicit action's are computed from the model's Fields rather than
+  "One entry of an Action's `:parameters`. An implicit action's are computed from its Table's Fields rather than
   authored, and carry annotations `metabase.actions.models/implicit-action-parameters` adds and
   `select-actions-implicit-params` reads when it filters and orders them."
   [:merge
@@ -139,7 +139,6 @@
   {:id                     ::id
    :name                   :string
    :type                   ::type
-   :model_id               ::lib.schema.id/card
    :collection_id          ::lib.schema.id/collection
    :archived               [:boolean {:default false}]
    :archived_directly      [:boolean {:default false}]
@@ -162,7 +161,6 @@
    :table_id               ::lib.schema.id/table
    :creator                ::users.schema/user
    :collection             :metabase.collections.schema/collection-or-root
-   :model                  :metabase.queries.schema/card
    :can_write              :boolean
    :query                  [:sequential {:default []} [:ref ::external-query-action]]
    :implicit               [:sequential {:default []} [:ref ::external-implicit-action]]
@@ -177,9 +175,9 @@
   (mu/map-of
    properties
    {:required         [:id]
-    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+    :optional         [:collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
-                       :legacy_query :table_id :creator :collection :model]
+                       :legacy_query :table_id :creator :collection]
     :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind
                        :can_write]}))
 
@@ -189,7 +187,7 @@
   (mu/map-of
    properties
    {:required         [:id]
-    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+    :optional         [:collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
                        :legacy_query :table_id]
     :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
@@ -199,7 +197,7 @@
   (mu/map-of
    properties
    {:required         [:name :type]
-    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+    :optional         [:collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
                        :legacy_query :table_id]
     :optional-not-nil [:archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
@@ -210,7 +208,7 @@
 
 (mr/def ::action.create-request
   "Schema for the REST API body that creates an Action, without the columns the server populates."
-  (let [optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings :table_id]]
+  (let [optional [:collection_id :description :parameters :parameter_mappings :visualization_settings :table_id]]
     [:multi {:dispatch #(= :query (keyword (:type %)))}
      [true  (mu/map-of request-properties {:required         [:name :type :dataset_query]
                                            :optional         optional
@@ -227,7 +225,7 @@
   "Schema for the REST API body that updates an Action, without the columns the server populates."
   (mu/map-of
    request-properties
-   {:optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+   {:optional         [:collection_id :description :parameters :parameter_mappings :visualization_settings
                        :table_id]
     :optional-not-nil [:id :name :type :archived :archived_directly :dataset_query :kind]}))
 
@@ -297,7 +295,7 @@
    (mu/map-of
     properties
     {:required [:name :type :archived :archived_directly :entity_id :query :implicit]
-     :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+     :optional [:collection_id :description :parameters :parameter_mappings :visualization_settings
                 :public_uuid :made_public_by_id :creator_id :serdes/meta]})])
 
 (mr/def ::external-query-action

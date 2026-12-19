@@ -15,7 +15,6 @@ implicit:
   - EVENTS
 - kind: row/delete
 made_public_by_id: user@example.com
-model_id: missing_0000000000343
 name: Action implicit
 parameter_mappings:
 - parameter_id: text

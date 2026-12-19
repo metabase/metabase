@@ -136,13 +136,12 @@
                  :model/DashboardTab      synced-tab      {:dashboard_id (:id synced-dash) :name "Synced" :position 0}
                  :model/DashboardTab      unsynced-tab    {:dashboard_id (:id unsynced-dash) :name "Unsynced" :position 0}
                  :model/Collection        actions-folder  {:name "Actions" :namespace "data-actions" :location "/"}
-                 :model/Card              unsynced-model  {:type :model :collection_id (:id unsynced)}
                  :model/Action            synced-action   {:name "Synced" :type :implicit :collection_id (:id actions-folder)}
-                 :model/Action            unsynced-action {:name "Unsynced" :type :implicit :model_id (:id unsynced-model)}
+                 :model/Action            unsynced-action {:name "Unsynced" :type :implicit :collection_id (:id actions-folder) :archived true}
                  :model/ImplicitAction    _               {:action_id (:id synced-action) :kind "row/create" :table_id (mt/id :venues)}
-                 :model/ImplicitAction    _               {:action_id (:id unsynced-action) :kind "row/create"}
+                 :model/ImplicitAction    _               {:action_id (:id unsynced-action) :kind "row/create" :table_id (mt/id :venues)}
                  :model/Action            synced-query    {:name "Synced query" :type :query :collection_id (:id actions-folder)}
-                 :model/Action            unsynced-query  {:name "Unsynced query" :type :query :model_id (:id unsynced-model)}
+                 :model/Action            unsynced-query  {:name "Unsynced query" :type :query :collection_id (:id actions-folder) :archived true}
                  :model/QueryAction       _               {:action_id     (:id synced-query)
                                                            :database_id   (mt/id)
                                                            :dataset_query (mt/native-query {:query "SELECT 1"})}

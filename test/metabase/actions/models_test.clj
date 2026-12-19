@@ -11,8 +11,6 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
-   [metabase.queries.models.card :as queries.card]
-   [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.search.test-util :as search.tu]
    [metabase.serialization.core :as serialization]
    [metabase.sync.core :as sync]
@@ -27,12 +25,11 @@
 
 (deftest query-action-database-id-derived-from-query-test
   (mt/with-actions-enabled
-    (mt/with-actions [{model-id :id, model-db-id :database_id} {:type :model, :dataset_query (mt/mbql-query categories)}]
+    (mt/with-actions [{model-db-id :database_id} {:type :model, :dataset_query (mt/mbql-query categories)}]
       (testing "insert! derives :database_id from the query's database"
         (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                             {:type          :query
                                                                              :name          "derive db insert"
-                                                                             :model_id      model-id
                                                                              :database_id   Integer/MAX_VALUE   ; bogus; the query targets the model DB
                                                                              :dataset_query (mt/native-query {:query "update categories set name = 'x' where id = 1"})})])))]
           (is (= model-db-id (:database_id (action/select-action :id action-id))))))
@@ -40,7 +37,6 @@
         (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                             {:type          :query
                                                                              :name          "derive db update"
-                                                                             :model_id      model-id
                                                                              :dataset_query (mt/native-query {:query "update categories set name = 'x' where id = 1"})})])))]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"follows its query"
                                 (action/update-action! action-id, {:database_id Integer/MAX_VALUE} nil)))
@@ -129,7 +125,7 @@
   (testing "several actions inserted or updated in one statement are checked each"
     (mt/with-temp [:model/Collection {coll-id :id} {}]
       (mt/with-model-cleanup [:model/Action]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An action without a model can only go in"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An action can only go in"
                               (action/create-actions! [{:name "Root", :type :query, :creator_id (mt/user->id :crowberto)}
                                                        {:name "Elsewhere", :type :query, :collection_id coll-id
                                                         :creator_id (mt/user->id :crowberto)}])))
@@ -213,21 +209,6 @@
               (action/update-action! action-id {:collection_id app-id} nil)
               (is (= app-id (t2/select-one-fn :collection_id :model/Action :id action-id))))))))))
 
-(deftest actions-of-two-models-on-one-table-test
-  (testing "the actions of two models on the same table each get their own model's parameters"
-    (mt/with-actions-test-data-and-actions-enabled
-      (let [mp       (mt/metadata-provider)
-            query    (lib/query mp (lib.metadata/table mp (mt/id :categories)))
-            metadata (vec (qp.preprocess/query->expected-cols query))]
-        (mt/with-temp [:model/Card {first-model :id}  {:type :model :dataset_query query :result_metadata metadata}
-                       :model/Card {second-model :id} {:type :model :dataset_query query :result_metadata metadata}]
-          (mt/with-model-cleanup [:model/Action]
-            (let [first-id  (:id (first (action/create-actions! [{:type :implicit :name "First" :kind :row/update :model_id first-model}])))
-                  second-id (:id (first (action/create-actions! [{:type :implicit :name "Second" :kind :row/update :model_id second-model}])))]
-              (is (= {first-id ["id" "name"], second-id ["id" "name"]}
-                     (into {} (map (juxt :id #(map :id (:parameters %))))
-                           (action/select-actions-for-ids [first-id second-id])))))))))))
-
 (deftest model-less-implicit-action-table-rules-test
   (mt/with-temp [:model/Database {db-id :id}       {:engine :h2}
                  :model/Table    {clash-id :id}     {:db_id db-id :name "CLASH"}
@@ -263,7 +244,7 @@
           (is (not (t2/exists? :model/Action :id of-database))))))))
 
 (deftest model-less-implicit-action-fields-test
-  (testing "an implicit action without a model has the fields a new model on its table returns: no sensitive or retired ones"
+  (testing "an implicit action has the fields a new model on its table returns: no sensitive or retired ones"
     (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:visibility_type "sensitive"}
       (mt/with-temp-vals-in-db :model/Field (mt/id :venues :latitude) {:visibility_type "hidden"}
         (mt/with-temp-vals-in-db :model/Field (mt/id :venues :longitude) {:visibility_type "details-only"}
@@ -273,68 +254,6 @@
                                                                     :table_id (mt/id :venues)}])))]
                 (is (= #{"id" "name" "latitude" "longitude"}
                        (set (map :id (:parameters (action/select-action :id action-id))))))))))))))
-
-(defn- table-query
-  "A query of the test Table `table-key`."
-  [table-key]
-  (let [mp (mt/metadata-provider)]
-    (lib/query mp (lib.metadata/table mp (mt/id table-key)))))
-
-(deftest model-action-collection-follows-model-test
-  (mt/with-actions-enabled
-    (mt/with-temp [:model/Collection {coll-id :id}  {}
-                   :model/Collection {other-id :id} {}]
-      (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)
-                                             :collection_id coll-id}
-                        {:keys [action-id]} {:type :query}]
-        (testing "an action of a model goes in the model's collection"
-          (is (= coll-id (t2/select-one-fn :collection_id :model/Action :id action-id))))
-        (testing "and can't be moved out of it"
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A model's action goes in the model's collection"
-                                (action/update-action! action-id {:collection_id other-id} nil)))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A model's action goes in the model's collection"
-                                (action/update-action! action-id {:collection_id nil} nil))))
-        (testing "nor be inserted in another collection"
-          (mt/with-model-cleanup [:model/Action]
-            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A model's action goes in the model's collection"
-                                  (:id (first (action/create-actions! [{:type          :query
-                                                                        :name          "Elsewhere"
-                                                                        :model_id      model-id
-                                                                        :collection_id other-id
-                                                                        :database_id   (mt/id)
-                                                                        :dataset_query (lib/native-query (mt/metadata-provider) "select 1")}])))))))
-        (testing "moving the model moves its actions"
-          (queries.card/update-cards! [{:id model-id :collection_id other-id}])
-          (is (= other-id (t2/select-one-fn :collection_id :model/Action :id action-id))))))))
-
-(deftest model-action-has-no-table-test
-  (testing "an implicit action of a model reads its model's table, so it can't be given one"
-    (mt/with-actions [_                   {:type :model :dataset_query (table-query :categories)}
-                      {:keys [action-id]} {:type :implicit :kind "row/create"}]
-      (is (nil? (t2/select-one-fn :table_id :model/ImplicitAction :action_id action-id)))
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An action of a model writes to the model's table"
-                            (action/update-action! action-id {:table_id (mt/id :categories)} nil)))
-      (is (nil? (t2/select-one-fn :table_id :model/ImplicitAction :action_id action-id))))))
-
-(deftest model-update-moves-action-to-another-model-test
-  (testing "a model update can move an action to another model, as SerDes loads of exports from before the model was fixed do"
-    (mt/with-temp [:model/Collection {other-coll :id} {}
-                   :model/Card       {other-id :id}   {:type :model :dataset_query (table-query :categories)
-                                                       :collection_id other-coll}]
-      (mt/with-actions [_                   {:type :model :dataset_query (table-query :categories)}
-                        {:keys [action-id]} {:type :query}]
-        (action/update-actions! [{:id action-id :model_id other-id :collection_id other-coll}] {:writer :import})
-        (is (= {:model_id other-id :collection_id other-coll}
-               (t2/select-one [:model/Action :model_id :collection_id] :id action-id)))))))
-
-(deftest action-update-cannot-change-model-test
-  (testing "the update function refuses to move an action to another model"
-    (mt/with-temp [:model/Card {other-id :id} {:type :model :dataset_query (table-query :categories)}]
-      (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
-                        {:keys [action-id]} {:type :query}]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"model can't be changed"
-                              (action/update-action! action-id {:model_id other-id} nil)))
-        (is (= model-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
 
 (deftest exclude-non-required-pks-from-create-implicit-action
   (one-off-dbs/with-blank-db
@@ -404,11 +323,11 @@
       (jdbc/execute! one-off-dbs/*conn* [statement]))
     (sync/sync-database! (mt/id))
     (mt/with-actions-enabled
-      (mt/with-actions [{model-id :id} {:type :model, :dataset_query (mt/mbql-query foo)}]
+      (mt/with-model-cleanup [:model/Action]
         (let [action-data         {:type     :implicit
                                    :kind     :row/create
                                    :name     "create foo"
-                                   :model_id model-id}
+                                   :table_id (mt/id :foo)}
               action-id           (:id (first (action/create-actions! [action-data])))
               select-action       #(action/select-action :id action-id)
               action-after-insert (select-action)]
@@ -425,11 +344,11 @@
       (jdbc/execute! one-off-dbs/*conn* [statement]))
     (sync/sync-database! (mt/id))
     (mt/with-actions-enabled
-      (mt/with-actions [{model-id :id} {:type :model, :dataset_query (mt/mbql-query foo)}]
+      (mt/with-model-cleanup [:model/Action]
         (let [action-data {:type     :implicit
                            :kind     :row/create
                            :name     "create foo"
-                           :model_id model-id}
+                           :table_id (mt/id :foo)}
               action-id   (:id (first (action/create-actions! [action-data])))
               exec!       #(do (jdbc/execute! one-off-dbs/*conn* [%])
                                (sync/sync-database! (mt/id)))]
@@ -441,17 +360,17 @@
               (exec! "ALTER TABLE \"FOO\" ALTER COLUMN \"name\" TEXT;")
               (sync/sync-database! (mt/id))
               (is (= [["name" :text]] (map (juxt :id :type) (:parameters (action/select-action action-id)))))))
-          (testing "if a column added, the model column set is used, not the table"
+          (testing "if a column is added, it is a parameter too"
             (exec! "ALTER TABLE \"FOO\" ADD COLUMN \"name2\" BIGINT;")
-            (is (= ["name"] (map :id (:parameters (action/select-action action-id))))))
+            (is (= ["name" "name2"] (map :id (:parameters (action/select-action action-id))))))
           (testing "viz settings are kept after a schema change (for hiding fields)"
             (let [action     (action/select-action action-id)
                   hide-state #(-> % :visualization_settings :fields (update-vals :hidden))]
-              (is (= {"name" false} (hide-state action)))
+              (is (= {"name" false "name2" false} (hide-state action)))
               (action/update-action! action-id {:visualization_settings (assoc-in (:visualization_settings action) [:fields "name" :hidden] true)} nil)
-              (is (= {"name" true}  (hide-state (action/select-action action-id))))
+              (is (= {"name" true "name2" false} (hide-state (action/select-action action-id))))
               (exec! "ALTER TABLE \"FOO\" ALTER COLUMN \"name\" BIGINT;")
-              (is (= {"name" true}  (hide-state (action/select-action action-id)))))))))))
+              (is (= {"name" true "name2" false} (hide-state (action/select-action action-id)))))))))))
 
 (deftest load-skips-http-actions-test
   (testing "HTTP actions from older exports are skipped on load"
@@ -479,16 +398,15 @@
           (is (= "NOT_SYNCED_YET" (t2/select-one-fn :name :model/Table :id table-id))))))))
 
 (deftest storage-path-test
-  (testing "actions without model in data actions root or namespace are stored in data_actions folder"
+  (testing "actions in the data actions root or namespace are stored in the data_actions folder"
     (mt/with-temp [:model/Collection {folder-eid :entity_id} {:namespace "data-actions"}
                    :model/Collection {app-eid :entity_id}    {:namespace "data-apps"}]
       (let [folder-label (fn [action]
                            (:label (second (first (serialization/batch-storage-paths
                                                    [(assoc action :serdes/meta [{:model "Action"}])])))))]
-        (is (= "data_actions" (folder-label {:name "At root" :entity_id "x" :model_id nil :collection_id nil})))
-        (is (= "data_actions" (folder-label {:name "In folder" :entity_id "x" :model_id nil :collection_id folder-eid})))
-        (is (= "data_apps" (folder-label {:name "App copy" :entity_id "x" :model_id nil :collection_id app-eid})))
-        (is (= "main" (folder-label {:name "On a model" :entity_id "x" :model_id "model-eid" :collection_id nil})))))))
+        (is (= "data_actions" (folder-label {:name "At root" :entity_id "x" :collection_id nil})))
+        (is (= "data_actions" (folder-label {:name "In folder" :entity_id "x" :collection_id folder-eid})))
+        (is (= "data_apps" (folder-label {:name "App copy" :entity_id "x" :collection_id app-eid})))))))
 
 (deftest ^:parallel query-action-import-dependencies-test
   (testing "query action depends on what its query uses, whether its exported type is keyword or string"
@@ -562,28 +480,24 @@
 
 (deftest create-actions-with-different-columns-test
   (mt/with-actions-enabled
-    (mt/with-actions [{model-id :id} {:type :model, :dataset_query (mt/mbql-query categories)}]
-      (mt/with-model-cleanup [:model/Action]
-        (let [native  (mt/native-query {:query "update categories set name = 'x' where id = 1"})
-              actions (action/create-actions!
-                       (mapv #(lib/normalize ::actions.schema/action.create %)
-                             [{:type :query :name "plain" :model_id model-id :dataset_query native}
-                              {:type :query :name "described" :model_id model-id :dataset_query native :description "d"}]))]
-          (is (= ["plain" "described"] (map :name actions)))
-          (is (= [false false] (map #(t2/select-one-fn :archived :model/Action :id (:id %)) actions))))))))
+    (mt/with-model-cleanup [:model/Action]
+      (let [native  (mt/native-query {:query "update categories set name = 'x' where id = 1"})
+            actions (action/create-actions!
+                     (mapv #(lib/normalize ::actions.schema/action.create %)
+                           [{:type :query :name "plain" :dataset_query native}
+                            {:type :query :name "described" :dataset_query native :description "d"}]))]
+        (is (= ["plain" "described"] (map :name actions)))
+        (is (= [false false] (map #(t2/select-one-fn :archived :model/Action :id (:id %)) actions)))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
-  (mt/with-temp [:model/Collection {other :id} {}]
-    (mt/with-model-cleanup [:model/Action :model/Card :model/Table :model/Database]
-      (let [model-id  (fn [] (t2/insert-returning-pk! :model/Card (assoc (mt/with-temp-defaults :model/Card) :type :model)))
-            table-id  (fn [database-id] (t2/insert-returning-pk! :model/Table (assoc (mt/with-temp-defaults :model/Table) :db_id database-id)))
+  (mt/with-temp [:model/Collection {folder :id} {:namespace "data-actions"}]
+    (mt/with-model-cleanup [:model/Action :model/Table :model/Database]
+      (let [table-id  (fn [database-id] (t2/insert-returning-pk! :model/Table (assoc (mt/with-temp-defaults :model/Table) :db_id database-id)))
             rows      (fn [n]
                         (mapv (fn [i]
-                                (if (even? i)
-                                  {:name (mt/random-name) :type :implicit :kind :row/create :model_id (model-id)
-                                   :creator_id (mt/user->id :rasta)}
-                                  {:name (mt/random-name) :type :implicit :kind :row/create :table_id (mt/id :venues)
-                                   :creator_id (mt/user->id :rasta)}))
+                                (cond-> {:name (mt/random-name) :type :implicit :kind :row/create :table_id (mt/id :venues)
+                                         :creator_id (mt/user->id :rasta)}
+                                  (even? i) (assoc :collection_id folder)))
                               (range n)))
             fresh!    (fn [n] (mapv :id (action/create-actions! (rows n))))
             update!   (fn [prepare changes n]
@@ -605,17 +519,6 @@
                             {:archived true})))
         (testing "deleting actions"
           (counted (fn [n] (let [ids (fresh! n)] (events.tu/statement-count! #(action/delete-actions! ids))))))
-        (testing "deleting the actions of models"
-          (counted (fn [n]
-                     (let [ids       (fresh! n)
-                           model-ids (t2/select-fn-vec :model_id :model/Action :id [:in ids] :model_id [:not= nil])]
-                       (events.tu/statement-count! #(action/delete-actions! (action/action-ids-of-models model-ids)))))))
-        (testing "moving the actions of models"
-          (counted (fn [n]
-                     (let [ids       (fresh! n)
-                           model-ids (t2/select-fn-vec :model_id :model/Action :id [:in ids] :model_id [:not= nil])]
-                       (t2/update! :model/Card :id [:in model-ids] {:collection_id other})
-                       (events.tu/statement-count! #(action/update-actions-for-models! (zipmap model-ids (repeat other))))))))
         (testing "deleting the actions on tables"
           (counted (fn [n]
                      (let [tables (mapv (fn [_] (table-id (mt/id))) (range n))]
@@ -683,22 +586,17 @@
       (call-count))))
 
 (deftest can-update-each-archive-test
-  (mt/with-model-cleanup [:model/Collection :model/Card :model/Action]
+  (mt/with-model-cleanup [:model/Collection :model/Action]
     (let [mp        (mt/metadata-provider)
           coll-ids  (t2/insert-returning-pks! :model/Collection
-                                              (repeatedly 40 #(t2.with-temp/with-temp-defaults :model/Collection)))
-          model-ids (t2/insert-returning-pks! :model/Card
-                                              (for [coll-id coll-ids]
-                                                (merge (t2.with-temp/with-temp-defaults :model/Card)
-                                                       {:type          :model
-                                                        :collection_id coll-id
-                                                        :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))})))
-          created   (action/create-actions! (for [model-id model-ids]
+                                              (repeatedly 40 #(assoc (t2.with-temp/with-temp-defaults :model/Collection)
+                                                                     :namespace "data-actions")))
+          created   (action/create-actions! (for [coll-id coll-ids]
                                               {:type          :query
                                                :name          "Archive call count"
                                                :creator_id    (mt/user->id :crowberto)
                                                :database_id   (mt/id)
-                                               :model_id      model-id
+                                               :collection_id coll-id
                                                :dataset_query (lib/native-query mp "SELECT 1")}))
           actions   (vec (t2/select :model/Action :id [:in (map :id created)] {:order-by [[:id :asc]]}))]
       (testing "rasta, who writes no Action, is refused on a batch"
@@ -708,10 +606,10 @@
         (mt/with-test-user :crowberto
           (is (=? {:status-code 404}
                   (try
-                    (mi/can-update-each? :model/Action (subvec actions 0 3) {:collection_id Integer/MAX_VALUE :model_id nil})
+                    (mi/can-update-each? :model/Action (subvec actions 0 3) {:collection_id Integer/MAX_VALUE})
                     (catch clojure.lang.ExceptionInfo e
                       (ex-data e)))))))
-      (testing "the question takes as many statements for 40 Actions of models in 40 Collections as for 10"
+      (testing "the question takes as many statements for 40 Actions in 40 Collections as for 10"
         (archive-call-count (subvec actions 0 2))
         (is (= (archive-call-count (subvec actions 0 10))
                (archive-call-count actions)))))))

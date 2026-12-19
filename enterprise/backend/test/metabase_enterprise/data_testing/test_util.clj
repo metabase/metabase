@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.remote-sync.content :as remote-sync.content]
+   [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -15,6 +16,9 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.measure :as lib.schema.measure]
+   [metabase.permissions.models.permissions :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.test-util :as perms.tu]
    [metabase.test :as mt]
    [metabase.util.malli.registry :as mr]
    [next.jdbc]
@@ -290,6 +294,19 @@
      (mt/with-temporary-raw-setting-values [~'transforms-enabled "true"]
        ~@body)))
 
+(defn do-with-data-actions-root-read-access
+  "Impl for [[with-data-actions-root-read-access]]."
+  [f]
+  (perms.tu/with-restored-perms!
+    (perms/grant-collection-read-permissions! (perms-group/all-users)
+                                              (assoc collection/root-collection :namespace "data-actions"))
+    (f)))
+
+(defmacro with-data-actions-root-read-access
+  "Body with All Users granted read access to the data actions root, as the actions that `mt/with-actions` creates need."
+  [& body]
+  `(do-with-data-actions-root-read-access (fn [] ~@body)))
+
 (defn id-transform
   "An MBQL transform selecting `id` from the test table `table` into Postgres's `public.<table>_summary`."
   [table]
@@ -532,8 +549,8 @@
 
 (defn subjects-on!
   "Creates, on the Database `db-id`, a Table and one subject of each kind a saved test can have, and returns their ids
-  by kind: a model card, and a card, a transform, a segment and a measure on the Table, a query action, an implicit
-  action of the Table, and an implicit action of the model card."
+  by kind: a model card, and a card, a transform, a segment and a measure on the Table, a query action, and an implicit
+  action of the Table."
   [db-id]
   (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "PUBLIC" :name "ORDERS" :active true})
         mp       (lib-be/application-database-metadata-provider db-id)
@@ -547,13 +564,11 @@
                                                                 %))
         model-id (card! {:type :model})
         query    (action! {:type :query})
-        by-table (action! {:type :implicit})
-        by-model (action! {:type :implicit :model_id model-id})]
+        by-table (action! {:type :implicit})]
     (t2/insert! :model/QueryAction {:action_id     query
                                     :database_id   db-id
                                     :dataset_query (lib/native-query mp "UPDATE ORDERS SET ID = 1")})
-    (t2/insert! :model/ImplicitAction [{:action_id by-table :kind "row/create" :table_id table-id}
-                                       {:action_id by-model :kind "row/create"}])
+    (t2/insert! :model/ImplicitAction {:action_id by-table :kind "row/create" :table_id table-id})
     {:model        model-id
      :card         (card! {})
      :transform    (t2/insert-returning-pk! :model/Transform
@@ -569,8 +584,7 @@
                                             (assoc (measure-on table-id "on the database")
                                                    :creator_id (mt/user->id :crowberto)))
      :query-action query
-     :table-action by-table
-     :model-action by-model}))
+     :table-action by-table}))
 
 (defmacro with-subject-cleanup
   "Runs `body`, then deletes the subjects that [[subjects-on!]] created, their Tables and saved tests, and the Databases

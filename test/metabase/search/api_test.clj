@@ -143,8 +143,6 @@
                                             :type nil
                                             :can_write true))
 
-(def ^:private action-model-params {:name "ActionModel", :type :model})
-
 (defn- default-search-results []
   (cleaned-results
    [(make-result "dashboard test dashboard"
@@ -177,8 +175,6 @@
                  :query_type          "native")
     (make-result "action test action"
                  :model               "action"
-                 :model_name          (:name action-model-params)
-                 :model_id            true
                  :database_id         true
                  :creator_id          true
                  :creator_common_name "Rasta Toucan")
@@ -227,11 +223,14 @@
 
 (defn- default-results-with-collection []
   (on-search-types #{"dashboard" "pulse" "card" "dataset" "metric" "action"}
-                   #(assoc % :collection {:id true,
+                   #(assoc % :collection {:id (not= (:model %) "action")
                                           :name (if (= (:model %) "action") nil true)
                                           :authority_level nil
                                           :type nil})
                    (default-search-results)))
+
+(defn- default-results-with-collection-without-actions []
+  (remove (comp #{"action"} :model) (default-results-with-collection)))
 
 (defn- do-with-search-items! [search-string in-root-collection? f]
   (let [;; Create the shared test database before the cleanup scope for temporary databases.
@@ -252,20 +251,15 @@
                                               :dataset_query          query
                                               :display                :table
                                               :visualization_settings {}}
-              [action-model card dataset metric]
+              [card dataset metric]
               (card/create-cards!
-               [(merge card-row
-                       action-model-params
-                       (when-not in-root-collection?
-                         {:collection_id (u/the-id coll)}))
-                (merge card-row (coll-data-map "card %s card" coll))
+               [(merge card-row (coll-data-map "card %s card" coll))
                 (merge card-row (coll-data-map "dataset %s dataset" coll) {:type :model})
                 (merge card-row (coll-data-map "metric %s metric" coll) {:type :metric})])
               [action]                       (action/create-actions!
                                               [(merge (dissoc (mt/with-temp-defaults :model/Action) :entity_id)
                                                       (data-map "action %s action")
                                                       {:type          :query
-                                                       :model_id      (u/the-id action-model)
                                                        :database_id   database-id
                                                        :dataset_query (lib/native-query (mt/metadata-provider)
                                                                                         "SELECT * FROM venues")})])
@@ -788,7 +782,7 @@
                          :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta), :group_id (u/the-id group)}]
             (perms/grant-permissions! group (perms/collection-read-path {:metabase.collections.models.collection.root/is-root? true}))
             (is (mt/ordered-subset? (->> (default-search-results)
-                                         (remove (comp #{"collection"} :model))
+                                         (remove (comp #{"collection" "action"} :model))
                                          (map #(cond-> %
                                                  (contains? #{"dashboard" "card" "dataset" "metric"} (:model %))
                                                  (assoc :can_write false))))
@@ -803,7 +797,7 @@
                          :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta), :group_id (u/the-id group)}]
             (mt/with-full-data-perms-for-all-users!
               (perms/grant-collection-read-permissions! group (u/the-id collection))
-              (is (=? (->> (default-results-with-collection)
+              (is (=? (->> (default-results-with-collection-without-actions)
                            (map #(cond-> %
                                    (contains? #{"collection" "dashboard" "card" "dataset" "metric"} (:model %))
                                    (assoc :can_write false)))
@@ -827,9 +821,9 @@
             (mt/with-full-data-perms-for-all-users!
               (perms/grant-permissions! group (perms/collection-read-path {:metabase.collections.models.collection.root/is-root? true}))
               (perms/grant-collection-read-permissions! group collection)
-              (is (mt/ordered-subset? (->> (default-results-with-collection)
+              (is (mt/ordered-subset? (->> (default-results-with-collection-without-actions)
                                            (concat (->> (default-search-results)
-                                                        (remove #(= "collection" (:model %)))
+                                                        (remove #(#{"collection" "action"} (:model %)))
                                                         (map #(update % :name str/replace "test" "test2"))))
                                            (map #(cond-> %
                                                    (contains? #{"collection" "dashboard" "card" "dataset" "metric"} (:model %))
@@ -850,9 +844,9 @@
             (is (mt/ordered-subset? (cleaned-results
                                      (reverse
                                       (into
-                                       (default-results-with-collection)
+                                       (default-results-with-collection-without-actions)
                                        (map (fn [row] (update row :name #(str/replace % "test" "test2")))
-                                            (default-results-with-collection)))))
+                                            (default-results-with-collection-without-actions)))))
                                     (search-request-data :rasta :q "test")))))))))
 
 (deftest permissions-test-6
@@ -864,7 +858,7 @@
             (mt/with-temp [:model/PermissionsGroup           group {}
                            :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id (u/the-id group)}]
               (perms/grant-collection-read-permissions! group (u/the-id coll-1))
-              (is (= (->> (default-results-with-collection)
+              (is (= (->> (default-results-with-collection-without-actions)
                           (concat (map #(merge default-search-row % (table-search-results))
                                        [{:name "segment test2 segment" :description "Lookin' for a blueberry" :model "segment"
                                          :creator_id true :creator_common_name "Rasta Toucan"}
@@ -1136,9 +1130,8 @@
                                    :database_id   (mt/id)
                                    :dataset_query (lib/native-query (mt/metadata-provider) "SELECT * FROM venues")})
               dashboard-row (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at :entity_id)
-              segment-row  (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
-              [action-model] (card/create-cards! [(assoc card-row :name (mt/random-name) :type :model)])]
-          (action/create-actions! [(archived (assoc action-row :name "action test action 2" :model_id (u/the-id action-model)))])
+              segment-row  (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)]
+          (action/create-actions! [(archived (assoc action-row :name "action test action 2"))])
           (card/create-cards! [(archived (assoc card-row :name "card test card 2"))
                                (archived (assoc card-row :name "dataset test dataset" :type :model))
                                (archived (assoc card-row :name "metric test metric 2" :type :metric))])
@@ -1163,10 +1156,9 @@
                                    :dataset_query (lib/native-query (mt/metadata-provider) "SELECT * FROM venues")})
               dashboard-row (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at :entity_id)
               segment-row  (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
-              measure-row  (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at :entity_id)
-              [action-model] (card/create-cards! [(merge (assoc card-row :name (mt/random-name)) action-model-params)])]
-          (action/create-actions! [(archived (assoc action-row :name "action test action" :model_id (u/the-id action-model)))
-                                   (archived (assoc action-row :name "action that will not appear in results" :model_id (u/the-id action-model)))])
+              measure-row  (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at :entity_id)]
+          (action/create-actions! [(archived (assoc action-row :name "action test action"))
+                                   (archived (assoc action-row :name "action that will not appear in results"))])
           (card/create-cards! [(archived (assoc card-row :name "card test card"))
                                (archived (assoc card-row :name "card that will not appear in results"))
                                (archived (assoc card-row :name "dataset test dataset" :type :model))
@@ -1193,9 +1185,8 @@
                                    :dataset_query (lib/native-query (mt/metadata-provider) "SELECT * FROM venues")})
               dashboard-row (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at :entity_id)
               segment-row  (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
-              measure-row  (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at :entity_id)
-              [action-model] (card/create-cards! [(merge (assoc card-row :name (mt/random-name)) action-model-params)])]
-          (action/create-actions! [(archived (assoc action-row :name "action test action" :model_id (u/the-id action-model)))])
+              measure-row  (dissoc (mt/with-temp-defaults :model/Measure) :created_at :updated_at :entity_id)]
+          (action/create-actions! [(archived (assoc action-row :name "action test action"))])
           (card/create-cards! [(archived (assoc card-row :name "card test card"))
                                (archived (assoc card-row :name "dataset test dataset" :type :model))
                                (archived (assoc card-row :name "metric test metric" :type :metric))])
@@ -1491,7 +1482,7 @@
   (let [search-term "Created by Filter"]
     (with-search-items-in-root-collection search-term
       (mt/with-temp [:model/User {user-id :id} {:first_name "Explorer" :last_name "Curious"} :model/User {user-id-2 :id} {:first_name "Explorer" :last_name "Hubble"}]
-        (mt/with-model-cleanup [:model/Card]
+        (mt/with-model-cleanup [:model/Action :model/Card]
           (let [[{card-id :id} {card-id-2 :id} {card-id-3 :id} {card-id-4 :id} {model-id :id}] (card/create-cards! [{:database_id (mt/id)
                                                                                                                      :display :table
                                                                                                                      :visualization_settings {}
@@ -1516,7 +1507,6 @@
                                                                                                                                                                                                                                                                                                                                                                                                    :name (format "%s Dataset 1" search-term) :type :model :creator_id user-id}])
                 [{dashboard-id :id}] (dashboard/create-dashboards! [{:name (format "%s Dashboard 1" search-term) :creator_id user-id}])
                 [{action-id :id}]    (action/create-actions! [{:name          (format "%s Action 1" search-term)
-                                                               :model_id      model-id
                                                                :creator_id    user-id
                                                                :type          :query
                                                                :database_id   (mt/id)
@@ -1821,23 +1811,18 @@
         (is (= "Failed to parse datetime value: today~"
                (mt/user-http-request :crowberto :get 400 "search" :q search-term :created_at "today~" :creator_id (mt/user->id :rasta))))))))
 
-(deftest action-without-model-not-searchable-test
-  (testing "search returns an Action with a model but not one without a model"
-    (let [search-term "action-without-model-search"]
-      (mt/with-model-cleanup [:model/Card]
-        (let [[{model-id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                     :database_id (mt/id)
-                                                     :display :table
-                                                     :visualization_settings {}
-                                                     :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                     :name (str search-term " model") :type :model}])]
-          (mt/with-temp [:model/Action {action-id :id} {:name (str search-term " with model") :model_id model-id :type :query} :model/Action _ {:name (str search-term " without model") :model_id nil :type :query}]
-            (search.tu/with-appdb-search-and-legacy-search
-              (is (= #{action-id}
-                     (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term :models "action")
-                          :data
-                          (map :id)
-                          set))))))))))
+(deftest data-actions-searchable-test
+  (testing "search returns the Actions of the data actions root and of a data actions collection"
+    (let [search-term "data-actions-search"]
+      (mt/with-temp [:model/Collection {coll-id :id}   {:namespace "data-actions"}
+                     :model/Action     {root-id :id}   {:name (str search-term " at root") :type :query}
+                     :model/Action     {folder-id :id} {:name (str search-term " in folder") :type :query :collection_id coll-id}]
+        (search.tu/with-appdb-search-and-legacy-search
+          (is (= #{root-id folder-id}
+                 (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term :models "action")
+                      :data
+                      (map :id)
+                      set))))))))
 
 (deftest filter-by-last-edited-at-test
   (let [search-term "last-edited-at-filtering"]
@@ -1861,8 +1846,8 @@
                                                         :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                         :name search-term :type :metric}])]
             (mt/with-temp [:model/Action {action-id :id} {:name       search-term
-                                                          :model_id   model-id
                                                           :type       :query}]
+              (search/update! (t2/instance :model/Action {:id action-id}) true)
               (doseq [[model id] [[:model/Card card-id] [:model/Card model-id]
                                   [:model/Dashboard dash-id] [:model/Card metric-id]]]
                 (push-revision-and-reindex!
@@ -2121,18 +2106,11 @@
   (testing "search request includes `archived-string` param"
     (with-search-items-in-root-collection "Available models"
       (mt/with-model-cleanup [:model/Card]
-        (let [[{model-id :id}] (card/create-cards! [(merge {:creator_id (mt/user->id :rasta)
-                                                            :database_id (mt/id)
-                                                            :display :table
-                                                            :visualization_settings {}
-                                                            :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                            :name (mt/random-name)} action-model-params)])
-              _                (action/create-actions! [(merge (mt/with-temp-defaults :model/Action)
-                                                               (archived {:name          "test action"
-                                                                          :type          :query
-                                                                          :model_id      model-id
-                                                                          :database_id   (mt/id)
-                                                                          :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}))])]
+        (let [_ (action/create-actions! [(merge (mt/with-temp-defaults :model/Action)
+                                                (archived {:name          "test action"
+                                                           :type          :query
+                                                           :database_id   (mt/id)
+                                                           :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}))])]
           (testing "`archived-string` is 'false'"
             (is (= #{"dashboard" "table" "dataset" "segment" "measure" "collection" "database" "action" "metric" "card"}
                    (get-available-models :archived "false"))))

@@ -16,31 +16,30 @@
  "channels/channel_wrong_values_in_details.yaml"
  [{:detail {"details.auth-method: missing required key" 1, "details.channel: missing required key" 1, "details.host: disallowed key" 1, "details.host: should be a string" 1, "details.port: disallowed key" 1, "details.port: should be an integer" 1, "details.url: missing required key" 1, "details: should be {}" 1}, :message "Invalid Channel \"Malformed 94\"", :rule_id "schema-error"}]
 
- "collections/main/action_bad_properties.yaml"
+ "collections/data_actions/action_bad_properties.yaml"
  [{:detail {"entity_id: missing required key" 1, "implicit.kind: missing required key" 2, "implicit.kind: should be either :row/create, :row/update or :row/delete" 1, "implicit.table_id: invalid type" 1, "name: missing required key" 1, "query.database_id: missing required key" 2, "query.database_id: should be a string" 1, "query.dataset_query.stages: missing required key" 1, "query.dataset_query.unexpected: disallowed key" 2, "query.dataset_query: an action's query must be a native query on a database" 1, "query.dataset_query: missing required key" 2, "type: missing required key" 1}, :message "Invalid Action nil", :rule_id "schema-error"}]
 
- "collections/main/action_missing_references.yaml"
- [{:detail nil, :message "Card \"missing_0000000000343\" was not found", :rule_id "missing-entity"}
-  {:detail nil, :message "Collection \"missing_0000000000341\" was not found", :rule_id "missing-entity"}
+ "collections/data_actions/action_missing_references.yaml"
+ [{:detail nil, :message "Collection \"missing_0000000000341\" was not found", :rule_id "missing-entity"}
   {:detail nil, :message "Table [\"Fixture Database\" \"PUBLIC\" \"MISSING_342\"] was not found", :rule_id "missing-table"}]
 
- "collections/main/action_referenced/action_test_bad_properties.yaml"
+ "collections/data_actions/action_referenced/action_test_bad_properties.yaml"
  [{:detail {"expectations.columns.cast_type: missing required key" 1, "expectations.columns.cast_type: non-blank string" 1, "expectations.columns.cast_type: should be a string" 1, "expectations.columns.name: missing required key" 1, "expectations.columns.name: non-blank string" 1, "expectations.columns.name: should be a string" 1, "expectations.columns.unexpected: disallowed key" 1, "expectations.columns: invalid type" 1, "expectations.columns: missing required key" 1, "expectations.name: missing required key" 1, "expectations.name: non-blank string" 1, "expectations.name: should be a string" 1, "expectations.rows: invalid type" 1, "expectations.rows: missing required key" 1, "expectations.unexpected: disallowed key" 1, "expectations: expectation names must be unique within a test" 1, "expectations: unknown format #ordered/map ([:unexpected true]), must be one of: rows, sql" 1, "expectations: unknown format nil, must be one of: rows, sql" 1, "expectations: unknown type #ordered/map ([:unexpected true]), must be one of: empty, equals" 1, "expectations: unknown type nil, must be one of: empty, equals" 2, "inputs.columns: invalid type" 1, "inputs.columns: missing required key" 1, "inputs.fixture_id: missing required key" 1, "inputs.fixture_id: non-blank string" 1, "inputs.fixture_id: should be a string" 1, "inputs.rows: invalid type" 1, "inputs.rows: missing required key" 1, "inputs.sql: missing required key" 1, "inputs.sql: non-blank string" 1, "inputs.sql: should be a string" 1, "inputs.table.name: missing required key" 2, "inputs.table.name: non-blank string" 1, "inputs.table.name: should be a string" 1, "inputs.table.schema: non-blank string" 1, "inputs.table.schema: should be a string" 1, "inputs.table.unexpected: disallowed key" 2, "inputs.table: missing required key" 1, "inputs.unexpected: disallowed key" 1, "inputs: unknown format #ordered/map ([:unexpected true]), must be one of: fixture, rows, sql" 1, "inputs: unknown format nil, must be one of: fixture, rows, sql" 2, "parameters.text: should be a boolean" 1, "parameters.text: should be a number" 1, "parameters.text: should be a string" 1}, :message "Invalid ActionTest \"malformed_00000000025\"", :rule_id "schema-error"}]
 
- "collections/main/action_referenced/action_test_missing_keys.yaml"
+ "collections/data_actions/action_referenced/action_test_missing_keys.yaml"
  [{:detail {"action_id: missing required key" 1, "creator_id: missing required key" 1, "entity_id: missing required key" 1, "expectations: missing required key" 1, "inputs: missing required key" 1, "name: missing required key" 1}, :message "Invalid ActionTest nil", :rule_id "schema-error"}]
 
- "collections/main/action_referenced/action_test_missing_references.yaml"
+ "collections/data_actions/action_referenced/action_test_missing_references.yaml"
  [{:detail nil, :message "Action \"missing_0000000000301\" was not found", :rule_id "missing-entity"}]
 
- "collections/main/action_referenced/action_test_wrong_values.yaml"
+ "collections/data_actions/action_referenced/action_test_wrong_values.yaml"
  [{:detail {"action_id: should be a string" 1, "creator_id: should be a string" 1, "description: should be a string" 1, "entity_id: String must be a valid 21-character NanoID string." 1, "expectations: invalid type" 1, "inputs: invalid type" 1, "name: non-blank string" 1, "name: should be a string" 1, "parameters: Value must be a map." 1}, :message "Invalid ActionTest #ordered/map ([:unexpected true])", :rule_id "schema-error"}]
 
- "collections/main/action_wrong_values_in_archived.yaml"
+ "collections/data_actions/action_wrong_values_in_archived.yaml"
  [{:detail {"archived: should be a boolean" 1, "archived_directly: should be a boolean" 1}, :message "Invalid Action \"malformed_00000000123\"", :rule_id "schema-error"}]
 
- "collections/main/action_wrong_values_in_collection_id.yaml"
- [{:detail {"collection_id: String must be a valid 21-character NanoID string." 1, "creator_id: should be a string" 1, "description: should be a string" 1, "entity_id: String must be a valid 21-character NanoID string." 1, "implicit: invalid type" 1, "made_public_by_id: should be a string" 1, "model_id: String must be a valid 21-character NanoID string." 1, "name: should be a string" 1, "parameter_mappings: invalid type" 1, "parameters: invalid type" 1, "query: invalid type" 1, "type: should be either :implicit or :query" 1, "visualization_settings: Value must be a map." 1}, :message "Invalid Action #ordered/map ([:unexpected true])", :rule_id "schema-error"}]
+ "collections/data_actions/action_wrong_values_in_collection_id.yaml"
+ [{:detail {"collection_id: String must be a valid 21-character NanoID string." 1, "creator_id: should be a string" 1, "description: should be a string" 1, "entity_id: String must be a valid 21-character NanoID string." 1, "implicit: invalid type" 1, "made_public_by_id: should be a string" 1, "name: should be a string" 1, "parameter_mappings: invalid type" 1, "parameters: invalid type" 1, "query: invalid type" 1, "type: should be either :implicit or :query" 1, "visualization_settings: Value must be a map." 1}, :message "Invalid Action #ordered/map ([:unexpected true])", :rule_id "schema-error"}]
 
  "collections/main/card_bad_properties_in_and.yaml"
  [{:detail {"dataset_query.query.filter: valid instance of one of these MBQL clauses: expression, field" 1, "dataset_query.query: Query must specify either `:source-table` or `:source-query`, but not both." 1}, :message "Invalid Card \"malformed_00000000015\"", :rule_id "schema-error"}]

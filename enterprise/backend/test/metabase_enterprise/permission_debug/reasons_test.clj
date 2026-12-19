@@ -497,10 +497,9 @@
       (testing "every card allowed"
         (is (=? {:decision "allow", :data {:cards-total 1, :cards-blocked 0}}
                 (debug :dashboard/query user-id dashboard-id))))
-      (testing "an action button shows none of its model's data, so a blocked model isn't a blocked card"
-        (mt/with-temp [:model/Card {model-id :id} {:type :model :dataset_query (table-query :checkins)}
-                       :model/Action {action-id :id} {:type :implicit :name "Update" :model_id model-id}
-                       :model/DashboardCard _ {:dashboard_id dashboard-id :card_id model-id :action_id action-id}]
+      (testing "an action button is no card"
+        (mt/with-temp [:model/Action {action-id :id} {:type :implicit :name "Update"}
+                       :model/DashboardCard _ {:dashboard_id dashboard-id :action_id action-id}]
           (is (=? {:decision "allow", :data {:cards-total 1, :cards-blocked 0}}
                   (debug :dashboard/query user-id dashboard-id)))))
       (mt/with-temp [:model/DashboardCardSeries _ {:dashboardcard_id dashcard-id :card_id checkins-id}]

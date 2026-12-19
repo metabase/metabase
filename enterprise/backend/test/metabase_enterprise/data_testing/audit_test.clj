@@ -262,16 +262,17 @@
       (mt/with-temp [:model/ActionTest {action-test-id :id} {:action_id   action-id
                                                              :name        "Refused"
                                                              :description "Checks the table"}]
-        (let [path     (str "ee/action-test/" action-test-id)
-              expected {:action_id action-id :name "Refused" :description "Checks the table"}]
-          (testing "premise: the user reads the test"
-            (mt/user-http-request :rasta :get 200 path))
-          (testing "a refused update"
-            (mt/user-http-request :rasta :put 403 path {:name "Renamed"})
-            (is (= expected (:details (mt/latest-audit-log-entry :update-permission-failure action-test-id)))))
-          (testing "a refused delete"
-            (mt/user-http-request :rasta :delete 403 path)
-            (is (= expected (:details (mt/latest-audit-log-entry :write-permission-failure action-test-id))))))))))
+        (data-testing.test-util/with-data-actions-root-read-access
+          (let [path     (str "ee/action-test/" action-test-id)
+                expected {:action_id action-id :name "Refused" :description "Checks the table"}]
+            (testing "premise: the user reads the test"
+              (mt/user-http-request :rasta :get 200 path))
+            (testing "a refused update"
+              (mt/user-http-request :rasta :put 403 path {:name "Renamed"})
+              (is (= expected (:details (mt/latest-audit-log-entry :update-permission-failure action-test-id)))))
+            (testing "a refused delete"
+              (mt/user-http-request :rasta :delete 403 path)
+              (is (= expected (:details (mt/latest-audit-log-entry :write-permission-failure action-test-id)))))))))))
 
 (deftest action-test-run-audit-events-test
   (mt/with-current-user (mt/user->id :crowberto)

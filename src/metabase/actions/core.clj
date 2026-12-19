@@ -63,7 +63,6 @@
   adhoc-actions
   check-action-databases-enabled
   check-implicit-actions-table-pk
-  check-implicit-actions-supported
   dashcard->action
   row-key-parameter?
   select-action

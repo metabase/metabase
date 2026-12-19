@@ -504,32 +504,6 @@
             (is (= #{[:card card-id] [:table other-orders]}
                    (edges-from :card-test test-id)))))))))
 
-(deftest ^:synchronized model-moved-database-implicit-action-edge-test
-  (mt/with-premium-features #{:dependencies :transforms-testing}
-    (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-temp [:model/Database {other-db :id}         {:engine :h2 :default_schema "PUBLIC" :details {}}
-                     :model/Table    {other-categories :id} {:db_id other-db :schema "PUBLIC" :name "CATEGORIES"
-                                                             :active true}]
-        (mt/with-actions [{model-id :id}      {:type          :model
-                                               :dataset_query (data-testing.test-util/table-query :categories)}
-                          {:keys [action-id]} {:type :implicit :kind "row/create"}]
-          (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
-                                                          :name         "implicit action test"
-                                                          :inputs       [(rows-input (table-ref :categories))]
-                                                          :expectations []}]
-            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-              (deps.test/synchronously-run-dependency-job!)
-              (testing "premise: the test of the model's implicit action has an edge to the model's table"
-                (is (= #{[:action action-id] [:table (mt/id :categories)]}
-                       (edges-from :action-test test-id))))
-              (let [mp (lib-be/application-database-metadata-provider other-db)]
-                (card/update-cards! [{:id            model-id
-                                      :dataset_query (lib/query mp (lib.metadata/table mp other-categories))}]))
-              (deps.test/synchronously-run-dependency-job!)
-              (testing "after the model moves to another database, the test has an edge to that database's table"
-                (is (= #{[:action action-id] [:table other-categories]}
-                       (edges-from :action-test test-id)))))))))))
-
 (deftest ^:synchronized subject-change-recomputes-test
   (mt/with-premium-features #{:dependencies :transforms-testing}
     (mt/with-temp [:model/Card {card-a :id} {:dataset_query (data-testing.test-util/table-query :orders)}
@@ -868,8 +842,7 @@
    :segment      [:model/SegmentTest :segment-test :segment_id]
    :measure      [:model/MeasureTest :measure-test :measure_id]
    :query-action [:model/ActionTest :action-test :action_id]
-   :table-action [:model/ActionTest :action-test :action_id]
-   :model-action [:model/ActionTest :action-test :action_id]})
+   :table-action [:model/ActionTest :action-test :action_id]})
 
 (defn- up-to-date-tests-of!
   "Creates one saved test of each subject of `subjects`, as [[data-testing.test-util/subjects-on!]] returns them,
@@ -1015,22 +988,6 @@
           (is (= {:id coll-id :name "Tested" :is_personal false :type nil :namespace nil}
                  (get-in (graph-node :crowberto :card-test test-id) [:data :card :collection]))))))))
 
-(deftest ^:synchronized action-test-node-model-id-test
-  (testing "GET /graph shows an action test's action with its model, under which the test's page sits"
-    (mt/with-premium-features #{:dependencies :transforms-testing}
-      (mt/with-actions-test-data-and-actions-enabled
-        (mt/with-actions [{model-id :id}      {:type          :model
-                                               :dataset_query (data-testing.test-util/table-query :categories)}
-                          {:keys [action-id]} {}]
-          (mt/with-temp [:model/ActionTest {test-id :id} {:action_id    action-id
-                                                          :parameters   {"id" 1 "name" "Wood"}
-                                                          :inputs       [(data-testing.test-util/categories-input)]
-                                                          :expectations []}]
-            (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-              (deps.test/synchronously-run-dependency-job!)
-              (is (=? {:id action-id :model_id model-id}
-                      (get-in (graph-node :crowberto :action-test test-id) [:data :action]))))))))))
-
 (deftest ^:synchronized subject-moved-database-marks-segment-measure-and-transform-tests-test
   (mt/with-premium-features #{:dependencies :transforms-testing}
     (data-testing.test-util/with-subject-cleanup
@@ -1111,23 +1068,19 @@
   (data-testing.test-util/with-transforms-enabled (conj data-testing.test-util/data-analyst-features
                                                         :dependencies :transforms)
     (mt/with-temp [:model/Collection    {open :id}         {}
-                   :model/Collection    {secret :id}       {}
+                   :model/Collection    {secret :id}       {:namespace "data-actions"}
                    :model/TestFixture   {fixture-id :id
                                          fixture-eid :entity_id} {:name         "Fixture qvis"
                                                                   :columns      id-columns
                                                                   :fixture_rows [{"id" 1}]}
                    :model/Card          {card-id :id}      {:collection_id open
                                                             :dataset_query (data-testing.test-util/table-query :orders)}
-                   :model/Card          {model-id :id}     {:type          :model
-                                                            :collection_id secret
-                                                            :dataset_query (data-testing.test-util/table-query :orders)}
                    :model/Action        {action-id :id}    {:name                   "Action qvis"
                                                             :type                   :implicit
-                                                            :model_id               model-id
                                                             :collection_id          secret
                                                             :parameters             []
                                                             :visualization_settings {}}
-                   :model/ImplicitAction _                 {:action_id action-id :kind "row/create"}
+                   :model/ImplicitAction _                 {:action_id action-id :kind "row/create" :table_id (mt/id :orders)}
                    :model/Segment       {segment-id :id}   (data-testing.test-util/from-google-segment)
                    :model/Measure       {measure-id :id}   (data-testing.test-util/from-google-measure)
                    :model/Transform     {transform-id :id} (data-testing.test-util/id-transform :venues)

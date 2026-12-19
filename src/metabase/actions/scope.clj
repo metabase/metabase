@@ -2,7 +2,6 @@
   (:require
    [metabase.actions.db :as actions.db]
    [metabase.actions.types :as types]
-   [metabase.lib.core :as lib]
    [metabase.util.malli :as mu]))
 
 ;; TODO Perhaps we will prefer the FE just sending this explicitly instead?
@@ -13,7 +12,6 @@
   (condp #(contains? %2 %1) scope
     :dashcard-id  :dashcard
     :dashboard-id :dashboard
-    :model-id     :model
     :table-id     :table
     :unknown))
 
@@ -25,24 +23,12 @@
     (let [dashboard-id (actions.db/dashcard-dashboard-id (:dashcard-id scope))]
       (merge {:dashboard-id (or dashboard-id missing-id)} scope))))
 
-(defn- hydrate-from-card [scope card-id]
-  (if (and (contains? scope :collection-id) (contains? scope :table-id) (contains? scope :database-id))
-    scope
-    (let [card         (actions.db/card-scope-columns card-id)
-          table-id     (lib/primary-source-table-id (:dataset_query card))]
-      (merge {:table-id      table-id
-              :collection-id (:collection_id card missing-id)
-              :database-id   (:database_id card missing-id)}
-             scope))))
-
 (defn- hydrate-scope* [scope]
   (cond-> scope
     (:dashcard-id scope) hydrate-from-dashcard
 
     (:dashboard-id scope)
     (update :collection-id #(or % (actions.db/dashboard-collection-id (:dashboard-id scope)) missing-id))
-
-    (:model-id scope) (hydrate-from-card (:model-id scope))
 
     (:table-id scope)
     (update :database-id #(or % (actions.db/table-database-id (:table-id scope)) missing-id))))
@@ -67,8 +53,5 @@
   [scope :- ::types/scope.raw]
   (cond-> (update scope :type #(or % (scope-type scope)))
     (:table-id scope)     (dissoc :database-id)
-    (:model-id scope)     (-> (dissoc :table-id)
-                              (dissoc :collection-id)
-                              (dissoc :database-id))
     (:dashboard-id scope) (dissoc :collection-id)
     (:dashcard-id scope)  (dissoc :dashboard-id)))

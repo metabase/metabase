@@ -129,24 +129,19 @@
             (is (not (t2/exists? :model/TestFixture :entity_id eid)))))))))
 
 (defn- create-query-action!
-  "Create, in the current app DB, a model in `coll` on `db` and a query action of it by `creator`. Returns the action's
-  id."
+  "Create, in the current app DB, a query action on `db` in the data actions collection `coll` by `creator`. Returns the
+  action's id."
   [db coll creator]
-  (let [model (ts/create! :model/Card
-                          :name "Orders" :type :model :database_id (:id db) :collection_id (:id coll)
-                          :creator_id (:id creator)
-                          :dataset_query (lib/native-query (lib-be/application-database-metadata-provider (:id db))
-                                                           "SELECT 1 AS ID"))]
-    (:id (first (actions.models/create-actions!
-                 [(lib/normalize ::actions.schema/action.create
-                                 {:type          :query
-                                  :name          "Refund"
-                                  :model_id      (:id model)
-                                  :database_id   (:id db)
-                                  :creator_id    (:id creator)
-                                  :dataset_query {:database (:id db)
-                                                  :type     :native
-                                                  :native   {:query "UPDATE PUBLIC.ORDERS SET TOTAL = 0 WHERE ID = 1"}}})])))))
+  (:id (first (actions.models/create-actions!
+               [(lib/normalize ::actions.schema/action.create
+                               {:type          :query
+                                :name          "Refund"
+                                :collection_id (:id coll)
+                                :database_id   (:id db)
+                                :creator_id    (:id creator)
+                                :dataset_query {:database (:id db)
+                                                :type     :native
+                                                :native   {:query "UPDATE PUBLIC.ORDERS SET TOTAL = 0 WHERE ID = 1"}}})]))))
 
 (deftest action-test-with-a-fixture-round-trip-test
   (testing "an export without transforms takes the fixture that an action test names, and an import loads both"
@@ -155,7 +150,7 @@
         (let [[fixture-eid test-eid]
               (ts/with-db source-db
                 (let [db        (ts/create! :model/Database :name "my-db" :engine :postgres)
-                      coll      (ts/create! :model/Collection :name "Finance")
+                      coll      (ts/create! :model/Collection :name "Finance" :namespace "data-actions")
                       creator   (ts/create! :model/User :email "creator@example.com")
                       fixture   (ts/create! :model/TestFixture
                                             :name         "orders two rows"
@@ -180,7 +175,7 @@
             (is (= ["orders_two_rows.yaml"]
                    (vec (.list (io/file dump-dir "data_test_fixtures"))))))
           (testing "premise: the test's file names the fixture by its entity id"
-            (is (str/includes? (slurp (io/file dump-dir "collections" "main" "finance" "refund" "refund_from_fixture.yaml"))
+            (is (str/includes? (slurp (io/file dump-dir "collections" "data_actions" "finance" "refund" "refund_from_fixture.yaml"))
                                (str "fixture_id: " fixture-eid))))
           (ts/with-db dest-db
             (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))
@@ -215,6 +210,7 @@
             mp       (lib-be/application-database-metadata-provider (:id db))
             creator  (ts/create! :model/User :email "creator@example.com")
             coll     (ts/create! :model/Collection :name "Finance")
+            actions  (ts/create! :model/Collection :name "Finance actions" :namespace "data-actions")
             fixture! (fn [fixture-name]
                        (ts/create! :model/TestFixture :name fixture-name :creator_id (:id creator)
                                    :columns fixture-columns :fixture_rows fixture-rows))
@@ -238,7 +234,7 @@
                     :inputs (fixture-inputs (:entity_id by-segment)))
         (ts/create! :model/MeasureTest :measure_id (:id measure) :creator_id (:id creator) :name "Measure check"
                     :inputs (fixture-inputs (:entity_id by-measure)))
-        (ts/create! :model/ActionTest :action_id (create-query-action! db coll creator) :creator_id (:id creator)
+        (ts/create! :model/ActionTest :action_id (create-query-action! db actions creator) :creator_id (:id creator)
                     :name "Action check" :inputs (fixture-inputs (:entity_id by-action)))
         (testing "an export without transforms takes only the fixtures that its saved tests use"
           (is (= #{"used by a card test" "used by a segment test" "used by a measure test"

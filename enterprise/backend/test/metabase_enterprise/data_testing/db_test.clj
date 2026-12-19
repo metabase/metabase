@@ -5,7 +5,6 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
-   [metabase.actions.models :as actions.models]
    [metabase.test :as mt]
    [metabase.util :as u]
    [methodical.core :as methodical]
@@ -85,8 +84,6 @@
                (set (map :id (mt/with-partition-size 2 (read)))))))))
   (data-testing.test-util/with-subject-cleanup
     (let [database! #(t2/insert-returning-pk! :model/Database {:name % :engine :h2 :details {}})
-          db-ids    (mapv #(database! (str "partitioned " %)) (range 3))
-          subjects  (mapv data-testing.test-util/subjects-on! db-ids)
           unread    (data-testing.test-util/subjects-on! (database! "not read"))
           card-test! (fn [fixture-id]
                        (t2/insert-returning-pk! :model/CardTest
@@ -100,11 +97,6 @@
           texts     ["fixture-a" "fixture-b" "fixture-c"]
           named     (mapv card-test! texts)]
       (card-test! "fixture-z")
-      (testing "the implicit actions of the models of several databases, over partitions"
-        (let [read #(actions.models/model-implicit-action-ids-of-databases db-ids)]
-          (is (= (set (map :model-action subjects))
-                 (set (read))
-                 (set (mt/with-partition-size 2 (read)))))))
       (testing "the saved tests whose inputs contain one of several texts, over partitions"
         (let [read #(data-testing.db/saved-test-ids-with-inputs-containing-any :model/CardTest texts)]
           (is (= (set named)

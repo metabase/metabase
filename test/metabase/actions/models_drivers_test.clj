@@ -9,18 +9,15 @@
    [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
    [metabase.lib.core :as lib]
-   [metabase.queries.models.card :as queries.card]
-   [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
 (deftest hydrate-query-action-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
     (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-actions [{:keys [model-id action-id] :as _context} {:type :query}]
+      (mt/with-actions [{:keys [action-id] :as _context} {:type :query}]
         (is (partial= {:id action-id
                        :name "Query Example"
-                       :model_id model-id
                        :database_id (mt/id)
                        :parameters [{:id "id" :type :number}]}
                       (action/select-action :id action-id)))))))
@@ -31,9 +28,7 @@
       (let [query (mt/mbql-query categories)]
         (testing "Implicit actions parameters and visualization_settings should be hydrated from the query"
           (mt/with-actions [_model {:type            :model
-                                    :dataset_query   query
-                                    :result_metadata (assoc-in (vec (qp.preprocess/query->expected-cols (mt/mbql-query categories)))
-                                                               [1 :display_name] "Display Name")}
+                                    :dataset_query   query}
                             {:keys [action-id] :as _context} {:type :implicit}]
             (is (=? {:id                     action-id
                      :name                   "Update Example"
@@ -43,7 +38,7 @@
                                                :display-name "ID"}
                                               {:type         :text
                                                :id           "name"
-                                               :display-name "Display Name"}]
+                                               :display-name "Name"}]
                      :visualization_settings {:fields {"id"   {:description  nil
                                                                :placeholder  "ID"
                                                                :title        "ID"
@@ -74,8 +69,7 @@
       (let [query (mt/mbql-query categories)]
         (testing "for implicit actions visualization_settings.fields, "
           (mt/with-actions [_model {:type            :model
-                                    :dataset_query   query
-                                    :result_metadata (qp.preprocess/query->expected-cols (mt/mbql-query categories))}
+                                    :dataset_query   query}
                             {:keys [action-id] :as _context} {:type :implicit
                                                               :visualization_settings {:fields {"doesnt_exist" {:id     "doesnt_exist"
                                                                                                                 :hidden false}
@@ -143,22 +137,13 @@
 (deftest hydrate-creator-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
     (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-actions [{:keys [model-id action-id] :as _context} {}]
+      (mt/with-actions [{:keys [action-id] :as _context} {}]
         (is (partial= {:id action-id
                        :name "Query Example"
-                       :model_id model-id
                        :creator_id (mt/user->id :crowberto)
                        :creator {:common_name "Crowberto Corv"}
                        :parameters [{:id "id" :type :number}]}
                       (t2/hydrate (action/select-action :id action-id) :creator)))))))
-
-(deftest hydrate-model-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
-    (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-actions [{:keys [model-id action-id] :as _context} {}]
-        (let [action (t2/hydrate (action/select-action :id action-id) :model)]
-          (is (some? (:model action)))
-          (is (= (:id (:model action)) model-id)))))))
 
 (deftest dashcard-deletion-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
@@ -213,91 +198,22 @@
                                                                                  :database_id   (mt/id)
                                                                                  :dataset_query (mt/native-query {:query "update categories set name = 'x' where id = 1"})})]))))
                 action-id (insert! coll-id)]
-            (is (=? {:model_id nil :collection_id coll-id :database_id (mt/id)}
+            (is (=? {:collection_id coll-id :database_id (mt/id)}
                     (action/select-action :id action-id)))
             (action/update-action! action-id {:name "Renamed"} nil)
-            (is (=? {:name "Renamed" :model_id nil :collection_id coll-id}
+            (is (=? {:name "Renamed" :collection_id coll-id}
                     (action/select-action :id action-id)))))))))
 
 (deftest implicit-action-requires-table-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
-    (testing "an implicit action cannot be inserted without a model or a table"
+    (testing "an implicit action cannot be inserted without a table"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An implicit action needs a table"
                             (:id (first (action/create-actions! [{:type :implicit :name "No table" :kind :row/create}]))))))
-    (testing "an implicit action without a model writes to the table it was made for"
+    (testing "an implicit action writes to the table it was made for"
       (mt/with-actions-test-data
         (mt/with-model-cleanup [:model/Action]
           (let [action-id (:id (first (action/create-actions! [{:type :implicit :name "Table" :kind :row/create :table_id (mt/id :categories)}])))]
-            (is (=? {:model_id    nil
-                     :table_id    (mt/id :categories)
+            (is (=? {:table_id    (mt/id :categories)
                      :database_id (mt/id)
                      :parameters  [{:id "name"}]}
-                    (action/select-action :id action-id)))))))
-    (testing "an implicit action can't be detached from its model"
-      (mt/with-actions-enabled
-        (mt/with-actions [{:keys [action-id]} {:type :implicit :kind "row/create"}]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An action's model can't be changed"
-                                (action/update-action! action-id {:model_id nil} nil)))
-          (is (some? (t2/select-one-fn :model_id :model/Action :id action-id))))))))
-
-(deftest switching-to-implicit-checks-the-model-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
-    (mt/with-actions-enabled
-      (testing "a query action cannot become implicit when its card is a question"
-        (mt/with-temp [:model/Card {question-id :id} {:type :question :dataset_query (mt/mbql-query categories)}]
-          (mt/with-model-cleanup [:model/Action]
-            (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
-                                                                                {:type          :query
-                                                                                 :name          "On a question"
-                                                                                 :model_id      question-id
-                                                                                 :dataset_query (mt/native-query {:query "update categories set name = 'x' where id = 1"})})])))]
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Actions must be made with models, not cards"
-                                    (action/update-action! action-id {:type :implicit :kind :row/update} nil)))))))
-      (testing "a query action cannot become implicit when its model has clauses"
-        (mt/with-actions [_                   {:type :model :dataset_query (mt/mbql-query categories {:limit 1})}
-                          {:keys [action-id]} {:type :query}]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not supported for models with clauses"
-                                (action/update-action! action-id {:type :implicit :kind :row/update} nil))))))))
-
-(deftest model-to-saved-question-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
-    (mt/with-actions-enabled
-      (testing "Non-implicit actions and their dashboard buttons are deleted if their model is converted to a saved question"
-        (mt/with-actions [{:keys [action-id model-id]} {:type :query}]
-          (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
-                         :model/DashboardCard {dashcard-id :id}  {:action_id action-id :dashboard_id dashboard-id}]
-            (is (false? (t2/select-one-fn :archived :model/Action :id action-id)))
-            (queries.card/update-cards! [{:id model-id :type :question}])
-            (is (not (t2/exists? :model/Action :id action-id)))
-            (is (not (t2/exists? :model/DashboardCard :id dashcard-id))))))
-      (testing "Implicit actions are deleted if their model is converted to a saved question"
-        (mt/with-actions [{:keys [action-id model-id]} {:type :implicit}]
-          (is (false? (t2/select-one-fn :archived :model/Action :id action-id)))
-          (queries.card/update-cards! [{:id model-id :type :question}])
-          (is (false? (t2/exists? :model/Action :id action-id))))))))
-
-(deftest model-to-saved-question-test-2
-  (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
-    (mt/with-actions-enabled
-      ;; Ngoc: I know this seems like a silly test but we actually made a mistake
-      ;; in the pre-update because `nil` is considered falsy. So have this test
-      ;; here to make sure we don't made that mistake again
-      (testing "Don't archive actions if updates a model dataset_query"
-        (mt/with-actions [{:keys [action-id model-id]} {}]
-          (is (false? (t2/select-one-fn :archived :model/Action :id action-id)))
-          (t2/update! :model/Card :id model-id {:dataset_query (mt/mbql-query users {:limit 1})})
-          (is (false? (t2/select-one-fn :archived :model/Action :id action-id))))))))
-
-(deftest exclude-auto-increment-fields-for-create-implicit-actions-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)
-    (mt/with-actions-enabled
-      (doseq [kind [:row/create :row/update :row/delete]]
-        (testing (format "for implicit action with kind=%s we should %s include auto incremented fields"
-                         kind (if (= :row/create kind) "not" ""))
-          (mt/with-actions [{:keys [action-id]} {:type :implicit
-                                                 :kind kind}]
-            (let [parameters (:parameters (action/select-action :id action-id))
-                  id-parameter (first (filter #(= "id" (:id %)) parameters))]
-              (if (= kind :row/create)
-                (is (nil? id-parameter))
-                (is (some? id-parameter))))))))))
+                    (action/select-action :id action-id)))))))))

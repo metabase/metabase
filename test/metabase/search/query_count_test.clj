@@ -113,12 +113,19 @@
                       (database/create-databases!
                        (vec (for [n names]
                               (merge (mt/with-temp-defaults :model/Database) row-attrs {:name n})))))
-   "action"         (fn [collection names row-attrs]
-                      (let [model   (insert-model! collection)
-                            action! (insert-rows :model/Action (fn [_] {:model_id      (:id model)
-                                                                        :type          :query
-                                                                        :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}))]
-                        (action! collection names row-attrs)))
+   "action"         (fn [_collection names row-attrs]
+                      (let [actions-coll (first (collection/create-collections!
+                                                 [(assoc (mt/with-temp-defaults :model/Collection)
+                                                         :namespace "data-actions"
+                                                         :name      (mt/random-name))]))
+                            grant!       (if (:archived row-attrs)
+                                           perms/grant-collection-readwrite-permissions!
+                                           perms/grant-collection-read-permissions!)
+                            action!      (insert-rows :model/Action (fn [c] {:collection_id (:id c)
+                                                                             :type          :query
+                                                                             :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}))]
+                        (grant! (perms/all-users-group) actions-coll)
+                        (action! actions-coll names row-attrs)))
    "data-app"       (fn [_collection names _row-attrs]
                       (doseq [n names]
                         (let [defaults (mt/with-temp-defaults :model/DataApp)

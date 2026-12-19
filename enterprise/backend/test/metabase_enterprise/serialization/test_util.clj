@@ -24,10 +24,7 @@
         row (cond-> row
               (and (= :model/NativeQuerySnippet model) (not (contains? properties :template_tags)))
               (assoc :template_tags (#'native-query-snippet/snippet-template-tags
-                                     row (#'native-query-snippet/name->id [row])))
-
-              (and (= :model/Action model) (:model_id row) (not (contains? properties :collection_id)))
-              (assoc :collection_id (t2/select-one-fn :collection_id :model/Card :id (:model_id row))))]
+                                     row (#'native-query-snippet/name->id [row]))))]
     (first (t2/insert-returning-instances! model row))))
 
 ;; TODO (Cam 2026-03-30) -- give this a clearer name, like `with-current-h2-app-db`

@@ -1041,15 +1041,21 @@
     (mt/test-drivers (mt/normal-drivers-with-feature :actions)
       (mt/with-actions-test-data-tables #{"venues" "categories"}
         (mt/with-actions-test-data-and-actions-enabled
-          (mt/with-actions [{card-id :id} {:type :model, :dataset_query (mt/mbql-query venues {:fields [$id $name $price]})}
+          (mt/with-actions [{card-id :id} {:type :model, :dataset_query (mt/mbql-query venues)}
                             {:keys [action-id]} {:type :implicit
                                                  :kind "row/update"
-                                                 :visualization_settings {:fields {"id"    {:id     "id"
-                                                                                            :hidden false}
-                                                                                   "name"  {:id     "name"
-                                                                                            :hidden false}
-                                                                                   "price" {:id     "price"
-                                                                                            :hidden true}}}}]
+                                                 :visualization_settings {:fields {"id"          {:id     "id"
+                                                                                                  :hidden false}
+                                                                                   "name"        {:id     "name"
+                                                                                                  :hidden false}
+                                                                                   "category_id" {:id     "category_id"
+                                                                                                  :hidden true}
+                                                                                   "latitude"    {:id     "latitude"
+                                                                                                  :hidden true}
+                                                                                   "longitude"   {:id     "longitude"
+                                                                                                  :hidden true}
+                                                                                   "price"       {:id     "price"
+                                                                                                  :hidden true}}}}]
             (let [dashboard-uuid (str (random-uuid))]
               (mt/with-temp [:model/Dashboard {dashboard-id :id} {:public_uuid dashboard-uuid}
                              :model/DashboardCard dashcard {:dashboard_id dashboard-id

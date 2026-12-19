@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.advanced-permissions.common :as advanced-permissions.common]
    [metabase-enterprise.impersonation.util-test :as advanced-perms.api.tu]
+   [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -989,29 +990,31 @@
 (deftest actions-test
   (mt/with-temp-copy-of-db
     (mt/with-actions-test-data
-      (mt/with-actions [{:keys [action-id model-id]} {}]
+      (mt/with-actions [{:keys [action-id]} {}]
         (testing "Executing dashcard with action"
           (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
                          :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
-                                                                 :action_id    action-id
-                                                                 :card_id      model-id}]
-            (mt/with-full-data-perms-for-all-users!
-              (let [execute-path (format "dashboard/%s/dashcard/%s/execute"
-                                         dashboard-id
-                                         dashcard-id)]
-                (testing "Works with access to the DB not blocked"
-                  (mt/with-actions-enabled
-                    (is (= {:rows-affected 1}
-                           (mt/user-http-request :rasta :post 200 execute-path
-                                                 {:parameters {"id" 1}})))))
-                (testing "Fails with access to the DB blocked"
-                  (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :blocked
-                                                                 :create-queries :no
-                                                                 :details        :yes}}
+                                                                 :action_id    action-id}]
+            (perms.test-util/with-restored-perms!
+              (perms/grant-collection-read-permissions! (perms-group/all-users)
+                                                        (assoc collection/root-collection :namespace "data-actions"))
+              (mt/with-full-data-perms-for-all-users!
+                (let [execute-path (format "dashboard/%s/dashcard/%s/execute"
+                                           dashboard-id
+                                           dashcard-id)]
+                  (testing "Works with access to the DB not blocked"
                     (mt/with-actions-enabled
-                      (is (partial= {:message "You don't have permissions to do that."}
-                                    (mt/user-http-request :rasta :post 403 execute-path
-                                                          {:parameters {"id" 1}}))))))))))))))
+                      (is (= {:rows-affected 1}
+                             (mt/user-http-request :rasta :post 200 execute-path
+                                                   {:parameters {"id" 1}})))))
+                  (testing "Fails with access to the DB blocked"
+                    (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :blocked
+                                                                   :create-queries :no
+                                                                   :details        :yes}}
+                      (mt/with-actions-enabled
+                        (is (partial= {:message "You don't have permissions to do that."}
+                                      (mt/user-http-request :rasta :post 403 execute-path
+                                                            {:parameters {"id" 1}})))))))))))))))
 
 (defmacro with-all-users-as-settings-managers [& body]
   `(try

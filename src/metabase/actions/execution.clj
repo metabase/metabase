@@ -19,12 +19,8 @@
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.model-persistence.core :as model-persistence]
    [metabase.models.interface :as mi]
-   [metabase.parameters.schema :as parameters.schema]
-   [metabase.queries.models.query :as query]
-   [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
-   [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -103,12 +99,9 @@
                           e)))))))
 
 (mu/defn- implicit-action-table
-  "The Table, with its Fields, that the implicit `action` writes to: its model's source Table when it has a model."
-  [{model-id :model_id, table-id :table_id} :- ::actions.schema/action.executable]
-  (let [table-id (if model-id
-                   (:table-id (query/query->database-and-table-ids (actions.db/card-query model-id)))
-                   table-id)]
-    (first (when table-id (actions.db/tables-with-fields [table-id])))))
+  "The Table, with its Fields, that the implicit `action` writes to."
+  [{table-id :table_id} :- ::actions.schema/action.executable]
+  (first (when table-id (actions.db/tables-with-fields [table-id]))))
 
 (defn- execute-custom-action! [action request-parameters opts]
   (actions/check-actions-enabled action)
@@ -159,16 +152,13 @@
                                                                 ::actions.args/model.row.delete]]
                                          [:row-parameters      ::actions.args/row]
                                          [:pk-column           :string]
-                                         [:pk-field-id         ::lib.schema.id/field]
-                                         [:prefetch-parameters {:optional true} [:maybe ::parameters.schema/parameters]]]
+                                         [:pk-field-id         ::lib.schema.id/field]]
   [{:keys [parameters] :as action} :- ::actions.schema/action.executable
    implicit-action                           :- ImplicitActionKind
    request-parameters                        :- RequestParameters]
   (let [{database-id :db_id
          table-id    :id :as table} (implicit-action-table action)
-        table-fields             (if (:model_id action)
-                                   (:fields table)
-                                   (action/table-action-fields table))
+        table-fields             (action/table-action-fields table)
         pk-fields                (filterv #(isa? (:semantic_type %) :type/PK) table-fields)
         slug->field-name         (->> table-fields
                                       (map (juxt (comp u/slugify :name) :name))
@@ -203,15 +193,7 @@
              :pk-field-id    (:id pk-field)}
 
       requires-pk?
-      (assoc-in [:arg-map :pk] {pk-field-name (get simple-parameters pk-field-name)})
-
-      requires-pk?
-      (assoc :prefetch-parameters [{:id     "metabase.actions.execution/prefetch-parameters-pk"
-                                    :target [:dimension [:field (:id pk-field) nil]]
-                                    :type   (if (isa? (:base_type pk-field) :type/Number)
-                                              :number/=
-                                              :string/=)
-                                    :value  [(get simple-parameters pk-field-name)]}]))))
+      (assoc-in [:arg-map :pk] {pk-field-name (get simple-parameters pk-field-name)}))))
 
 (defn- parse-implicit-action [action-instance]
   (let [k (keyword (:kind action-instance))]
@@ -225,7 +207,7 @@
     (m/update-existing result :created-row #(m/filter-keys (comp columns u/slugify name) %))))
 
 (defn- execute-implicit-action!
-  [{model-id :model_id, :as action} request-parameters opts]
+  [action request-parameters opts]
   (let [implicit-action (parse-implicit-action action)
         {:keys [arg-map row-parameters pk-column]} (build-implicit-action-args action implicit-action request-parameters)
         _               (api/check (or (= implicit-action :model.row/delete) (seq row-parameters))
@@ -237,16 +219,13 @@
 
                           (= implicit-action :model.row/update)
                           (assoc :update-row row-parameters))]
-    (binding [qp.perms/*card-id* model-id]
-      (-> (actions/perform-action! implicit-action arg-map {:scope        (if model-id
-                                                                            {:model-id model-id}
-                                                                            {:table-id (:table_id action)})
-                                                            :policy       :model-action
-                                                            :action-id    (:id action)
-                                                            :dashboard-id (:dashboard-id opts)
-                                                            :context      (:context opts :action-execute)
-                                                            :check-access #(check-action-read-perms action)})
-          (with-parameter-columns-only action pk-column)))))
+    (-> (actions/perform-action! implicit-action arg-map {:scope        {:table-id (:table_id action)}
+                                                          :policy       :model-action
+                                                          :action-id    (:id action)
+                                                          :dashboard-id (:dashboard-id opts)
+                                                          :context      (:context opts :action-execute)
+                                                          :check-access #(check-action-read-perms action)})
+        (with-parameter-columns-only action pk-column))))
 
 (defn remap-parameter-keys
   "Translate incoming `parameters` keys to the destination parameter `:id` the
@@ -363,16 +342,14 @@
              (tru "Values can only be fetched for actions that require a Primary Key."))
   (check-action-read-perms action)
   (let [implicit-action (parse-implicit-action action)
-        {:keys [arg-map pk-field-id prefetch-parameters]} (build-implicit-action-args action implicit-action request-parameters)
+        {:keys [arg-map pk-field-id]} (build-implicit-action-args action implicit-action request-parameters)
         info {:executed-by api/*current-user-id*
               :context     :action
               :action-id   (:id action)}
         result (model-persistence/with-persisted-substituion-disabled
                  (qp/process-query
                   (qp/userland-query
-                   (if-let [model-id (:model_id action)]
-                     (qp.card/query-for-card (actions.db/card model-id) prefetch-parameters nil nil)
-                     (pk-row-query arg-map pk-field-id))
+                   (pk-row-query arg-map pk-field-id)
                    info)))
         exposed-param-ids (visible-parameter-ids action)]
     (m/filter-keys

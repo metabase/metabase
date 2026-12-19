@@ -147,9 +147,8 @@
            util
            warehouses
            workspaces}
-   :model-exports #{:model/Action :model/ImplicitAction :model/QueryAction}
-   :model-imports #{:model/Card
-                    :model/Collection
+   :model-exports #{:model/Action :model/QueryAction}
+   :model-imports #{:model/Collection
                     :model/Dashboard
                     :model/DashboardCard
                     :model/Database
@@ -167,12 +166,11 @@
            api.eid-translation
            collections
            data-apps
-           lib.schema
            models
            permissions
            public-sharing
            util}
-   :model-imports #{:model/Action :model/Card}}
+   :model-imports #{:model/Action}}
 
   activity-feed
   {:team "UX West"
@@ -2370,8 +2368,7 @@
            metabase.queries.models.stored-result
            metabase.queries.models.stored-result-use
            metabase.queries.schema}
-   :uses #{actions
-           activity-feed
+   :uses #{activity-feed
            analytics
            analytics.interface
            api
@@ -2433,8 +2430,7 @@
                     :model/QueryTable
                     :model/StoredResult
                     :model/StoredResultUse}
-   :model-imports #{:model/Action
-                    :model/CardBookmark
+   :model-imports #{:model/CardBookmark
                     :model/Collection
                     :model/Dashboard
                     :model/DashboardCard
@@ -2443,7 +2439,6 @@
                     :model/Document
                     :model/Exploration
                     :model/Field
-                    :model/ImplicitAction
                     :model/Measure
                     :model/ModerationReview
                     :model/NativeQuerySnippet

@@ -5,8 +5,8 @@
 ## action writes to the table of its model; one whose model has no table keeps no table, and can't run, as before.
 ##
 ## action.model_id becomes action.model_id_for_downgrade, without its foreign key, so that deleting a model leaves its
-## former actions alone. Nothing reads or writes it; `migrate down` to the previous major release renames it back and
-## puts each action back with its model.
+## former actions alone. Nothing reads or writes it, the content view included; `migrate down` to the previous major
+## release renames it back and puts each action back with its model.
 ##
 ## A collection for a source collection gets the source's entity_id with its first character changed, which is how the
 ## later changesets find it and keeps it the same on every instance that holds the source.
@@ -243,6 +243,37 @@ databaseChangeLog:
             referencedColumnNames: id
             constraintName: fk_action_model_id
             onDelete: CASCADE
+
+  - changeSet:
+      id: k7vq2m
+      author: ranquild
+      comment: Usage analytics; the content view no longer reads action.model_id (v8)
+      changes:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/content/v8/postgres-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/content/v8/mysql-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/content/v8/h2-content.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/content/v7/postgres-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/content/v7/mysql-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/content/v7/h2-content.sql
+            relativeToChangelogFile: true
 
   - changeSet:
       id: 0ze4dd

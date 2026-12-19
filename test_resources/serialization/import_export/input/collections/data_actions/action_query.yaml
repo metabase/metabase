@@ -2,7 +2,6 @@ archived: true
 archived_directly: true
 entity_id: action_00000000000002
 implicit: []
-model_id: model_000000000000000
 name: Action query
 parameters: []
 query:

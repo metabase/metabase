@@ -117,11 +117,8 @@
     (mt/with-actions [_ {:type          :model
                          :dataset_query (lib/query (mt/metadata-provider)
                                                    (lib.metadata/table (mt/metadata-provider) (mt/id :categories)))}
-                      {:keys [action-id model-id]} {:type :implicit :kind "row/update"}]
+                      {:keys [action-id]} {:type :implicit :kind "row/update"}]
       (let [as-data-app {:request-options {:headers {"x-metabase-client" "data-app"}}}]
-        (testing "GET /api/action?model-id= -- the object-detail action menu"
-          (is (=? [{:id action-id}]
-                  (mt/user-http-request :crowberto :get 200 "action" as-data-app :model-id model-id))))
         (testing "GET /api/action/:id -- the execute modal's definition fetch"
           (is (=? {:id action-id}
                   (mt/user-http-request :crowberto :get 200 (format "action/%d" action-id) as-data-app))))))))

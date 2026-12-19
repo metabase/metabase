@@ -728,14 +728,12 @@
   (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "A non-admin who may read the test's current action does not see a revision about an older action they may not read"
       (mt/with-non-admin-groups-no-root-collection-perms
-        (mt/with-temp [:model/Collection {readable :id} {}
-                       :model/Collection {hidden :id}   {}]
-          (mt/with-actions [_                     {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                                   :collection_id hidden}
-                            {hidden-action :action-id} {}]
-            (mt/with-actions [_                      {:type :model :dataset_query (data-testing.test-util/table-query :categories)
-                                                      :collection_id readable}
-                              {visible-action :action-id} {}]
+        (mt/with-temp [:model/Collection {readable :id} {:namespace "data-actions"}
+                       :model/Collection {hidden :id}   {:namespace "data-actions"}]
+          (mt/with-actions [_                     {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                            {hidden-action :action-id} {:collection_id hidden}]
+            (mt/with-actions [_                      {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                              {visible-action :action-id} {:collection_id readable}]
               (perms/grant-collection-read-permissions! (perms-group/all-users) readable)
               (mt/with-current-user (mt/user->id :crowberto)
                 (let [{action-test-id :id} (action-test! {:action_id hidden-action :name "Hidden name"})]

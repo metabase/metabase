@@ -14,8 +14,6 @@
   [[:map [:dashboard-id ms/PositiveInt]]
    [:map [:dashcard-id ms/PositiveInt]]
    [:map [:card-id ms/PositiveInt]]
-   ;; We represent model-actions distinctly. Treated the same as card-id, mostly.
-   [:map [:model-id ms/PositiveInt]]
    [:map [:table-id ms/PositiveInt]]
    [:map [:webhook-id ms/PositiveInt]]
    [:map [:unknown [:enum :model-action]]]])
@@ -63,14 +61,6 @@
     [:map {:closed true}
      [:type                           [:enum :card]]
      [:card-id                        ms/PositiveInt]
-     [:collection-id {:optional true} ::fk-or-missing-id]
-     [:table-id      {:optional true} ::fk-or-missing-id]
-     [:database-id                    ::fk-or-missing-id]]]
-   ;; model - unified type that handles both with and without table cases
-   [:model
-    [:map {:closed true}
-     [:type                           [:enum :model]]
-     [:model-id                       ms/PositiveInt]
      [:collection-id {:optional true} ::fk-or-missing-id]
      [:table-id      {:optional true} ::fk-or-missing-id]
      [:database-id                    ::fk-or-missing-id]]]

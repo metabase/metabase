@@ -247,23 +247,24 @@
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
               {:perms/transforms :yes :perms/create-queries :query-builder-and-native}
-              (doseq [user [:crowberto :lucky]]
-                (testing (str "as " (name user))
-                  (let [listed (fn [fixture-id]
-                                 (t2/with-call-count [call-count]
-                                   (let [usage (mt/user-http-request user :get 200
-                                                                     (str "ee/test-fixture/" fixture-id "/tests"))]
-                                     {:tests      (count (:tests usage))
-                                      :unreadable (:unreadable_test_count usage)
-                                      :statements (call-count)})))]
-                    (listed one-each)
-                    (let [one   (listed one-each)
-                          three (listed three-each)]
-                      (testing "premise: the user reads one and three tests of each of the five types"
-                        (is (= [5 0] ((juxt :tests :unreadable) one)))
-                        (is (= [15 0] ((juxt :tests :unreadable) three))))
-                      (testing "GET /:id/tests of a fixture with three tests of each type sends as many statements"
-                        (is (= (:statements one) (:statements three)))))))))))))))
+              (data-testing.test-util/with-data-actions-root-read-access
+                (doseq [user [:crowberto :lucky]]
+                  (testing (str "as " (name user))
+                    (let [listed (fn [fixture-id]
+                                   (t2/with-call-count [call-count]
+                                     (let [usage (mt/user-http-request user :get 200
+                                                                       (str "ee/test-fixture/" fixture-id "/tests"))]
+                                       {:tests      (count (:tests usage))
+                                        :unreadable (:unreadable_test_count usage)
+                                        :statements (call-count)})))]
+                      (listed one-each)
+                      (let [one   (listed one-each)
+                            three (listed three-each)]
+                        (testing "premise: the user reads one and three tests of each of the five types"
+                          (is (= [5 0] ((juxt :tests :unreadable) one)))
+                          (is (= [15 0] ((juxt :tests :unreadable) three))))
+                        (testing "GET /:id/tests of a fixture with three tests of each type sends as many statements"
+                          (is (= (:statements one) (:statements three))))))))))))))))
 
 (deftest delete-in-use-test
   ;; A transform test is readable only where transforms are enabled.
