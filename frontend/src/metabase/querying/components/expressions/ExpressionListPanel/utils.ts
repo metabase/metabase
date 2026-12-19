@@ -14,6 +14,7 @@ import type { Database, IconName } from "metabase-types/api";
 import {
   type ExpressionListGroup,
   type SnippetItem,
+  type SnippetTabItem,
   getFunctionGroups,
   getFunctionIcon,
   getSnippetTabGroups,
@@ -61,10 +62,7 @@ export function getExpressionListSections({
   database: ExpressionListDatabase;
   search: string;
 }): ExpressionListSection[] {
-  const sections =
-    tab === "functions"
-      ? getFunctionSections(expressionMode, database)
-      : getSnippetSections(expressionMode, database);
+  const sections = getSections(expressionMode, tab, database);
   const text = search.trim().toLowerCase();
   if (text === "") {
     return sections;
@@ -101,64 +99,47 @@ export function getExpressionListSections({
   });
 }
 
-function getFunctionSections(
+function getSections(
   expressionMode: Lib.ExpressionMode,
+  tab: ExpressionListTab,
   database: ExpressionListDatabase,
 ): ExpressionListSection[] {
-  const available = getAvailableClauseNames(expressionMode);
-  return toSections(getFunctionGroups(), (name, group) =>
-    toFunctionRows(name, group.icon, available, database),
+  const groups: ExpressionListGroup<SnippetTabItem>[] =
+    tab === "functions"
+      ? getFunctionGroups()
+      : getSnippetTabGroups(expressionMode);
+  const available = new Set(
+    clausesForMode(expressionMode).map((clause) => clause.name),
   );
-}
 
-function getSnippetSections(
-  expressionMode: Lib.ExpressionMode,
-  database: ExpressionListDatabase,
-): ExpressionListSection[] {
-  const available = getAvailableClauseNames(expressionMode);
-  return toSections(getSnippetTabGroups(expressionMode), (item, group) => {
-    if (typeof item === "string") {
-      return toFunctionRows(item, group.icon, available, database);
+  const toRows = (
+    item: SnippetTabItem,
+    groupIcon: IconName,
+  ): ExpressionListRow[] => {
+    if (typeof item !== "string") {
+      return isSnippetSupported(database, item.code)
+        ? [{ ...item, type: "snippet", key: item.name }]
+        : [];
     }
-    return isSnippetSupported(database, item.code)
-      ? [{ ...item, type: "snippet", key: item.name }]
-      : [];
-  });
-}
+    if (!available.has(item)) {
+      return [];
+    }
+    return [
+      {
+        type: "function",
+        key: item,
+        name: item,
+        displayName: getClauseDefinition(item).displayName,
+        icon: getFunctionIcon(item, groupIcon),
+        summary: getShortSummary(item, { database }),
+        isSupported: isClauseSupported(item, database),
+      },
+    ];
+  };
 
-function getAvailableClauseNames(expressionMode: Lib.ExpressionMode) {
-  return new Set(clausesForMode(expressionMode).map((clause) => clause.name));
-}
-
-function toFunctionRows(
-  name: Lib.DefinedClauseName,
-  groupIcon: IconName,
-  available: ReadonlySet<Lib.DefinedClauseName>,
-  database: ExpressionListDatabase,
-): FunctionRowItem[] {
-  if (!available.has(name)) {
-    return [];
-  }
-  return [
-    {
-      type: "function",
-      key: name,
-      name,
-      displayName: getClauseDefinition(name).displayName,
-      icon: getFunctionIcon(name, groupIcon),
-      summary: getShortSummary(name, { database }),
-      isSupported: isClauseSupported(name, database),
-    },
-  ];
-}
-
-function toSections<T>(
-  groups: ExpressionListGroup<T>[],
-  toRows: (item: T, group: ExpressionListGroup<T>) => ExpressionListRow[],
-): ExpressionListSection[] {
   return groups.flatMap((group) => {
     const blocks = group.blocks
-      .map((items) => items.flatMap((item) => toRows(item, group)))
+      .map((items) => items.flatMap((item) => toRows(item, group.icon)))
       .filter((rows) => rows.length > 0);
     return blocks.length > 0 ? [{ name: group.name, blocks }] : [];
   });

@@ -460,7 +460,7 @@ function getConditionGroups(): ExpressionListGroup<SnippetItem>[] {
         [
           {
             name: t`Rows where a column has a value`,
-            description: t`Rows where the column isn't empty.`,
+            description: t`Rows where the column has a value. Empty text counts as a value.`,
             code: `notNull([Column])`,
           },
           {

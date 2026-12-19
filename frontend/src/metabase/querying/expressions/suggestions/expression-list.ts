@@ -7,7 +7,7 @@ import { t } from "ttag";
 
 import type * as Lib from "metabase-lib";
 
-import { expressionModeSupportsClause } from "../mode";
+import { clausesForMode } from "../clause";
 import { enclosingFunction } from "../position";
 
 import type { ExpressionSuggestion } from "./types";
@@ -40,7 +40,10 @@ export function withExpressionListOption(
         state.selection.main.head,
       );
       const isUsable =
-        fn !== null && expressionModeSupportsClause(expressionMode, fn.name);
+        fn !== null &&
+        clausesForMode(expressionMode).some(
+          (clause) => clause.name === fn.name,
+        );
       closeCompletion(view);
       openExpressionList(isUsable ? fn.name : undefined);
     },

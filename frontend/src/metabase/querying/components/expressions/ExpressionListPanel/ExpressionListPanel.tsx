@@ -71,12 +71,6 @@ export function ExpressionListPanel({
 
   const isDetailOpen = openFunctionName !== undefined;
   const searchRef = useRef<HTMLInputElement>(null);
-  const backButtonRef = useRef<HTMLButtonElement>(null);
-
-  const openDetail = (name: Lib.DefinedClauseName) => {
-    flushSync(() => setOpenFunctionName(name));
-    backButtonRef.current?.focus();
-  };
 
   const closeDetail = () => {
     flushSync(() => setOpenFunctionName(undefined));
@@ -119,7 +113,7 @@ export function ExpressionListPanel({
             placeholder={t`Search`}
             leftSection={<Icon name="search" size={12} />}
             aria-label={t`Search the list of expressions`}
-            autoFocus
+            autoFocus={!isDetailOpen}
             onChange={(event) => setSearch(event.target.value)}
           />
           <SegmentedControl
@@ -132,7 +126,9 @@ export function ExpressionListPanel({
         </Stack>
         <ExpressionList
           sections={sections}
-          onFunctionOpen={(row) => openDetail(row.name)}
+          onFunctionOpen={(row) =>
+            flushSync(() => setOpenFunctionName(row.name))
+          }
           onSnippetInsert={(row: SnippetRowItem) =>
             onSnippetInsert(getSnippetTemplate(row.code))
           }
@@ -150,7 +146,6 @@ export function ExpressionListPanel({
           <PanelHeader
             title={getClauseDefinition(openFunctionName).displayName}
             onBack={closeDetail}
-            backButtonRef={backButtonRef}
             onClose={onClose}
           />
           <ScrollArea

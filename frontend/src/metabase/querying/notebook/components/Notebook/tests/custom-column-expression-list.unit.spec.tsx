@@ -274,7 +274,7 @@ describe("Notebook > custom column editor > list of expressions", () => {
     expect(getEditorValue()).toContain(`"[0-9]+"`);
   });
 
-  it("moves through the column placeholders of a snippet with Tab", async () => {
+  it("moves through the column placeholders of a snippet with Tab and Shift+Tab, and then to its end", async () => {
     await setup();
 
     await userEvent.click(
@@ -288,6 +288,14 @@ describe("Notebook > custom column editor > list of expressions", () => {
 
     await pressKey("Tab");
     expect(getSelectedText()).toBe("[Text 2]");
+
+    expect(await pressKey("Tab", { shiftKey: true })).toBe(false);
+    expect(getSelectedText()).toBe("[Text 1]");
+
+    await pressKey("Tab", { times: 2 });
+    const { state } = getEditorView();
+    expect(state.selection.main.head).toBe(state.doc.length);
+    expect(getEditorValue()).toBe(`concat([Text 1], " ", [Text 2])`);
   });
 
   it("opens the list, not the details, around a function that a custom column can't use", async () => {
@@ -410,27 +418,6 @@ describe("Notebook > custom column editor > list of expressions", () => {
     ).toBeInTheDocument();
     expect(getEditorValue()).toBe(formula);
   });
-
-  it("moves back from the last column of a snippet with Shift+Tab, and to the end of the snippet with Tab", async () => {
-    await setup();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Open list of expressions" }),
-    );
-    await openSnippetsTab();
-    await userEvent.click(getSnippet("Join text columns"));
-    await pressKey("Tab");
-    expect(getSelectedText()).toBe("[Text 2]");
-
-    await pressKey("Shift-Tab");
-    expect(getSelectedText()).toBe("[Text 1]");
-
-    await pressKey("Tab");
-    await pressKey("Tab");
-    const { state } = getEditorView();
-    expect(state.selection.main.head).toBe(state.doc.length);
-    expect(getEditorValue()).toBe(`concat([Text 1], " ", [Text 2])`);
-  });
 });
 
 describe("Notebook > custom filter and summary editors > list of expressions", () => {
@@ -465,5 +452,48 @@ describe("Notebook > custom filter and summary editors > list of expressions", (
 
     expect(getEditorValue()).toBe("Sum([Number])");
     expect(getSelectedText()).toBe("[Number]");
+  });
+
+  it("opens the details of the aggregation around the cursor from the suggestions, with the focus on Back", async () => {
+    const { updateQuestion } = await setup({ step: "Summarize" });
+
+    await typeText("Sum(");
+    await waitForCompletions();
+    const formula = getEditorValue();
+    await clickCompletion("Open list of expressions");
+
+    const panel = await screen.findByRole("complementary", PANEL);
+    expect(within(panel).getByRole("heading", { name: "Sum" })).toBeVisible();
+    expect(
+      within(panel).getByRole("button", {
+        name: "Back to the list of expressions",
+      }),
+    ).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(queryPanel()).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Keep editing your custom expression?"),
+    ).not.toBeInTheDocument();
+    expect(getEditorView().contentDOM).toHaveFocus();
+    expect(getEditorValue()).toBe(formula);
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("opens the list, not the details, around a function that a filter can't use", async () => {
+    await setup({ step: "Filter" });
+
+    await typeText("Offset([Ti");
+    await waitForCompletions();
+    await clickCompletion("Open list of expressions");
+
+    const panel = await screen.findByRole("complementary", PANEL);
+    expect(
+      within(panel).getByRole("heading", { name: "List of expressions" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).queryByRole("heading", { name: "Offset" }),
+    ).not.toBeInTheDocument();
   });
 });
