@@ -14,6 +14,7 @@
      ;; command API
      metabase.app-db.liquibase                 true
      ;; `(URL. s)`: `URI` parses differently, and these check URLs that will then be fetched with `URL`'s own parsing
+     metabase-enterprise.http-request.identity true
      metabase-enterprise.http-request.send     true
      metabase.driver.mysql                     true
      metabase.driver.sqlite                    true

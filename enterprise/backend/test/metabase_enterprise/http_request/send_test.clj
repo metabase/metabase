@@ -17,7 +17,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- request
-  "A rendered GET request to `url`, with `overrides`."
+  "A rendered GET request to `url`, as [[metabase-enterprise.http-request.render/render-request]] returns one, with `overrides`."
   ([url]
    (request url nil))
   ([url overrides]
