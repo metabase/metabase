@@ -357,6 +357,23 @@ describe("Notebook > new custom filter", () => {
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
+
+  it("should keep the new filter pill out of the tab order, and close the draft from its Remove button with the keyboard", async () => {
+    setup();
+
+    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(
+      within(getFilterStep()).queryByRole("group", { name: "New filter" }),
+    ).not.toBeInTheDocument();
+
+    act(() =>
+      screen.getByRole("button", { name: "Remove New filter" }).focus(),
+    );
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+  });
 });
 
 describe("Notebook > new custom filter after the last saved filter is removed", () => {
