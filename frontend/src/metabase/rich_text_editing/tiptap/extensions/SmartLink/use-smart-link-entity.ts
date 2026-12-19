@@ -120,6 +120,7 @@ const getLibraryEntity = (
           "action",
           "user",
           "indexed-entity",
+          "indexed-record",
           "exploration",
           "data-app",
           null,

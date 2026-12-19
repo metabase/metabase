@@ -29,6 +29,7 @@ export const createMockField = (opts?: Partial<Field>): Field => ({
   position: 1,
   nfc_path: null,
   json_unfolding: null,
+  search_indexed: false,
   coercion_strategy: null,
   fingerprint: null,
 

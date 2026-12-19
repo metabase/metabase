@@ -15,6 +15,7 @@ export * from "./documents";
 export * from "./embedding-hub";
 export * from "./explorations";
 export * from "./indexed-entities";
+export * from "./indexed-records";
 export * from "./metabase-protocol";
 export * from "./metabot";
 export * from "./metrics";

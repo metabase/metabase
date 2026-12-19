@@ -3,7 +3,7 @@ import { is_coerceable } from "cljs/metabase.types.core";
 import { getNullDisplayValue } from "metabase/utils/constants";
 import { getGlobalSettingsForColumn } from "metabase/viz-core";
 import { TYPE } from "metabase-lib/v1/types/constants";
-import { isTypeFK, isa } from "metabase-lib/v1/types/utils/isa";
+import { isTypeFK, isTypePK, isa } from "metabase-lib/v1/types/utils/isa";
 import type {
   Database,
   Field,
@@ -101,5 +101,33 @@ export function isFieldJsonUnfolded(field: Field, database: Database): boolean {
   return (
     field.json_unfolding ??
     (typeof databaseJsonUnfolding === "boolean" ? databaseJsonUnfolding : true)
+  );
+}
+
+function getFieldType(field: Field): string {
+  return field.effective_type ?? field.base_type;
+}
+
+function isNestedField(field: Field): boolean {
+  return field.nfc_path != null || field.parent_id != null;
+}
+
+function isSearchIndexablePk(field: Field): boolean {
+  return isa(getFieldType(field), TYPE.Integer);
+}
+
+export function canFieldBeSearchIndexed(
+  field: Field,
+  tableFields: Field[],
+): boolean {
+  const pkFields = tableFields.filter((tableField) =>
+    isTypePK(tableField.semantic_type),
+  );
+
+  return (
+    isa(getFieldType(field), TYPE.Text) &&
+    !isNestedField(field) &&
+    pkFields.length === 1 &&
+    isSearchIndexablePk(pkFields[0])
   );
 }

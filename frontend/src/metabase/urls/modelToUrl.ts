@@ -20,6 +20,7 @@ import {
 } from "./data-studio";
 import { document } from "./documents";
 import { indexedEntity } from "./indexed-entities";
+import { indexedRecord } from "./indexed-records";
 import { metric } from "./metrics";
 import { model } from "./models";
 import { tableRowsQuery } from "./questions";
@@ -85,6 +86,11 @@ export function modelToUrl(item: UrlableModel): string {
     case "indexed-entity":
       // Unjustified type cast. FIXME
       return indexedEntity(item as IndexedEntity);
+    case "indexed-record":
+      if (item.table_id != null) {
+        return indexedRecord(item.table_id, item.id);
+      }
+      return NOT_FOUND_URL;
     case "action":
       if (item.model_id != null) {
         return action({ id: item.model_id }, item.id);

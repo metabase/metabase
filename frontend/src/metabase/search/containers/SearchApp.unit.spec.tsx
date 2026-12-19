@@ -54,6 +54,7 @@ const TYPE_FILTER_LABELS: Record<EnabledSearchModel, string> = {
   metric: "Metric",
   action: "Action",
   "indexed-entity": "Indexed record",
+  "indexed-record": "Table record",
   document: "Document",
   exploration: "Research",
   transform: "Transform",

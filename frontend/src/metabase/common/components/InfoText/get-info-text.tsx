@@ -35,6 +35,8 @@ export const getInfoText = (
     case "action":
     case "indexed-entity":
       return getActionInfoText(result);
+    case "indexed-record":
+      return getIndexedRecordInfoText(result);
     case "card":
       return getCardInfoText(result);
     case "dataset":
@@ -62,6 +64,11 @@ const getCardInfoText = (result: SearchResult): InfoTextData => {
 const getActionInfoText = (result: SearchResult): InfoTextData => {
   return {
     label: result.model_name,
+  };
+};
+const getIndexedRecordInfoText = (result: SearchResult): InfoTextData => {
+  return {
+    label: result.table_name,
   };
 };
 const getDatabaseInfoText = (): InfoTextData => {

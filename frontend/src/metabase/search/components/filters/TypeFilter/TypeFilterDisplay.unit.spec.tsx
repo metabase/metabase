@@ -15,6 +15,7 @@ const MODEL_TYPE_DISPLAY_NAMES: Record<EnabledSearchModel, string> = {
   metric: "Metric",
   table: "Table",
   "indexed-entity": "Indexed record",
+  "indexed-record": "Table record",
   document: "Document",
   exploration: "Research",
   transform: "Transform",

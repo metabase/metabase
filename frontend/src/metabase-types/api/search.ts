@@ -29,6 +29,7 @@ const ENABLED_SEARCH_MODELS = [
   "table",
   "action",
   "indexed-entity",
+  "indexed-record",
   "document",
   "exploration",
   "transform",
@@ -81,8 +82,11 @@ export type CollectionEssentials = Pick<
     >
   >;
 
+export type IndexedRecordId = number;
+
 export type SearchResultId =
   | CollectionId
+  | IndexedRecordId
   | CardId
   | DatabaseId
   | TableId

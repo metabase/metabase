@@ -339,6 +339,20 @@ export const getSearchResultSubtext = (wrappedSearchResult: any) => {
         />
       )} ${wrappedSearchResult.model_name}`}</SubtitleText>
     );
+  } else if (wrappedSearchResult.model === "indexed-record") {
+    return (
+      <SubtitleText>{jt`a record in ${(
+        <Icon
+          flex="0 0 auto"
+          key="icon"
+          name="table"
+          style={{
+            verticalAlign: "bottom",
+            marginInlineStart: "0.25rem",
+          }}
+        />
+      )} ${wrappedSearchResult.table_name}`}</SubtitleText>
+    );
   } else if (wrappedSearchResult.model === "table") {
     return wrappedSearchResult.collection?.name ? (
       <SubtitleText>{wrappedSearchResult.collection.name}</SubtitleText>

@@ -7,6 +7,7 @@ export type MetadataEditEventDetail =
   | "filtering_change"
   | "display_values"
   | "json_unfolding"
+  | "search_indexed"
   | "formatting";
 
 export const trackMetadataChange = (detail: MetadataEditEventDetail) => {

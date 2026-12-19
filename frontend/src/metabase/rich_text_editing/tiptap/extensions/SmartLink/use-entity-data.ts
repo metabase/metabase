@@ -164,6 +164,7 @@ export const useEntityData = (
       };
     }
     case "indexed-entity":
+    case "indexed-record":
     case "exploration":
     case "data-app":
     case null:

@@ -5,6 +5,7 @@ import { useUpdateFieldMutation } from "metabase/api";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import type { MetadataEditEventDetail } from "metabase/metadata/pages/shared/analytics";
+import { canFieldBeSearchIndexed } from "metabase/metadata/utils/field";
 import { Group, Stack, type StackProps, Text } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { Field, FieldId, Table } from "metabase-types/api";
@@ -157,6 +158,7 @@ const FieldSectionBase = ({
         <BehaviorSection
           field={field}
           databaseId={table.db_id}
+          canSearchIndex={canFieldBeSearchIndexed(field, table.fields ?? [])}
           disabled={readOnly}
           onTrackMetadataChange={onTrackMetadataChange}
         />

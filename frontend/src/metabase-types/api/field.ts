@@ -105,6 +105,7 @@ export interface Field {
 
   nfc_path: string[] | null;
   json_unfolding: boolean | null;
+  search_indexed: boolean;
   coercion_strategy: string | null;
   fingerprint: FieldFingerprint | null;
 
@@ -144,6 +145,7 @@ export interface UpdateFieldRequest {
   has_field_values?: FieldValuesType;
   settings?: FieldFormattingSettings;
   json_unfolding?: boolean | null;
+  search_indexed?: boolean;
 }
 
 export interface GetFieldValuesResponse {

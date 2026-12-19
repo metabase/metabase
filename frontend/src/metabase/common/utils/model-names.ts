@@ -26,6 +26,9 @@ const TRANSLATED_NAME_BY_MODEL_TYPE: Record<ModelNames, string> = {
   get "indexed-entity"() {
     return t`Indexed record`;
   },
+  get "indexed-record"() {
+    return t`Table record`;
+  },
   get measure() {
     return t`Measure`;
   },

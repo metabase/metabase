@@ -137,4 +137,25 @@ describe("urls > modelToUrl", () => {
       }),
     ).toBe("/404");
   });
+
+  it("should return a table row detail URL for an indexed record", () => {
+    expect(
+      modelToUrl({
+        model: "indexed-record",
+        name: "Test User",
+        id: 1,
+        table_id: 789,
+      }),
+    ).toBe("/table/789/detail/1");
+  });
+
+  it("should return 404 for an indexed record without table_id", () => {
+    expect(
+      modelToUrl({
+        model: "indexed-record",
+        name: "Test User",
+        id: 1,
+      }),
+    ).toBe("/404");
+  });
 });

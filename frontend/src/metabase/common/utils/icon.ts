@@ -49,6 +49,7 @@ export const modelIconMap: Record<IconModel, IconName> = {
   schema: "folder_database",
   action: "bolt",
   "indexed-entity": "index",
+  "indexed-record": "index",
   dashboard: "dashboard",
   question: "table2",
   model: "model",

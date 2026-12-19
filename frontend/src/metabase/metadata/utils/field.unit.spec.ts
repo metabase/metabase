@@ -15,6 +15,7 @@ import {
 import {
   areFieldsComparable,
   canCoerceFieldType,
+  canFieldBeSearchIndexed,
   canFieldUnfoldJson,
   getFieldCurrency,
   getFieldDisplayName,
@@ -331,4 +332,78 @@ describe("isFieldJsonUnfolded", () => {
 
     expect(isFieldJsonUnfolded(field, database)).toBe(false);
   });
+});
+
+describe("canFieldBeSearchIndexed", () => {
+  const ID_FIELD = createMockField({
+    id: 1,
+    name: "ID",
+    base_type: "type/BigInteger",
+    semantic_type: "type/PK",
+  });
+  const NAME_FIELD = createMockField({
+    id: 2,
+    name: "NAME",
+    base_type: "type/Text",
+  });
+
+  it("should return true for a text field of a table with one integer primary key", () => {
+    expect(canFieldBeSearchIndexed(NAME_FIELD, [ID_FIELD, NAME_FIELD])).toBe(
+      true,
+    );
+  });
+
+  it("should use the effective type of the field", () => {
+    const field = {
+      ...NAME_FIELD,
+      base_type: "type/Text",
+      effective_type: "type/Integer",
+    };
+
+    expect(canFieldBeSearchIndexed(field, [ID_FIELD, field])).toBe(false);
+  });
+
+  it.each(["type/Integer", "type/Boolean", "type/JSON"])(
+    "should return false for a %s field",
+    (baseType) => {
+      const field = { ...NAME_FIELD, base_type: baseType };
+
+      expect(canFieldBeSearchIndexed(field, [ID_FIELD, field])).toBe(false);
+    },
+  );
+
+  it("should return false for a field unfolded from JSON", () => {
+    const field = { ...NAME_FIELD, nfc_path: ["data", "name"] };
+
+    expect(canFieldBeSearchIndexed(field, [ID_FIELD, field])).toBe(false);
+  });
+
+  it("should return false for a nested field", () => {
+    const field = { ...NAME_FIELD, parent_id: 3 };
+
+    expect(canFieldBeSearchIndexed(field, [ID_FIELD, field])).toBe(false);
+  });
+
+  it("should return false when the table has no primary key", () => {
+    expect(canFieldBeSearchIndexed(NAME_FIELD, [NAME_FIELD])).toBe(false);
+  });
+
+  it("should return false when the table has a composite primary key", () => {
+    const otherPkField = { ...ID_FIELD, id: 3, name: "OTHER_ID" };
+
+    expect(
+      canFieldBeSearchIndexed(NAME_FIELD, [ID_FIELD, otherPkField, NAME_FIELD]),
+    ).toBe(false);
+  });
+
+  it.each(["type/Text", "type/UUID", "type/DateTime"])(
+    "should return false when the primary key is %s",
+    (pkType) => {
+      const pkField = { ...ID_FIELD, base_type: pkType };
+
+      expect(canFieldBeSearchIndexed(NAME_FIELD, [pkField, NAME_FIELD])).toBe(
+        false,
+      );
+    },
+  );
 });

@@ -100,6 +100,7 @@ const MetabotMentionSuggestionComponent = forwardRef<
       model !== "segment" &&
       model !== "user" &&
       model !== "measure" &&
+      model !== "indexed-record" &&
       model !== "data-app",
   );
 

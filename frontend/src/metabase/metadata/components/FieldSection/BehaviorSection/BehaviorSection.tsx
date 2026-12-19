@@ -9,6 +9,7 @@ import {
   isFieldJsonUnfolded,
 } from "metabase/metadata/utils/field";
 import { PLUGIN_FEATURE_LEVEL_PERMISSIONS } from "metabase/plugins";
+import { Switch } from "metabase/ui";
 import type {
   DatabaseId,
   Field,
@@ -26,6 +27,7 @@ import { RemappingPicker } from "./RemappingPicker";
 type BehaviorSectionBaseProps = {
   field: Field;
   databaseId: DatabaseId;
+  canSearchIndex: boolean;
   disabled?: boolean;
   onTrackMetadataChange: (detail: MetadataEditEventDetail) => void;
 };
@@ -33,6 +35,7 @@ type BehaviorSectionBaseProps = {
 const BehaviorSectionBase = ({
   field,
   databaseId,
+  canSearchIndex,
   disabled,
   onTrackMetadataChange,
 }: BehaviorSectionBaseProps) => {
@@ -127,6 +130,38 @@ const BehaviorSectionBase = ({
     }
   };
 
+  const handleSearchIndexedChange = async (
+    searchIndexed: boolean,
+  ): Promise<void> => {
+    const { error } = await updateField({
+      id,
+      search_indexed: searchIndexed,
+    });
+
+    if (error) {
+      sendErrorToast(
+        searchIndexed
+          ? t`Failed to enable record search for ${field.display_name}`
+          : t`Failed to disable record search for ${field.display_name}`,
+      );
+    } else {
+      onTrackMetadataChange("search_indexed");
+
+      sendSuccessToast(
+        searchIndexed
+          ? t`Records will show in search by ${field.display_name}`
+          : t`Records will no longer show in search by ${field.display_name}`,
+        async () => {
+          const { error } = await updateField({
+            id,
+            search_indexed: field.search_indexed,
+          });
+          sendUndoToast(error);
+        },
+      );
+    }
+  };
+
   return (
     <TitledSection>
       <FieldVisibilityPicker
@@ -163,6 +198,18 @@ const BehaviorSectionBase = ({
           label={t`Unfold JSON`}
           value={isFieldJsonUnfolded(field, database)}
           onChange={handleUnfoldJsonChange}
+        />
+      )}
+
+      {canSearchIndex && (
+        <Switch
+          checked={field.search_indexed}
+          description={t`Find records of this table in search by this field`}
+          disabled={disabled}
+          label={t`Surface records in search`}
+          onChange={(event) =>
+            handleSearchIndexedChange(event.currentTarget.checked)
+          }
         />
       )}
     </TitledSection>

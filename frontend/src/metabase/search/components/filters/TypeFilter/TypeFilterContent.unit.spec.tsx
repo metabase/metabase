@@ -29,6 +29,7 @@ const MODEL_NAME: Record<EnabledSearchModel, string> = {
   metric: "Metric",
   table: "Table",
   "indexed-entity": "Indexed record",
+  "indexed-record": "Table record",
   document: "Document",
   exploration: "Research",
   transform: "Transform",
