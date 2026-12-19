@@ -143,9 +143,11 @@
   (-> definition canonical json/encode buddy-hash/sha256 codecs/bytes->hex))
 
 (defn- subject-definition
-  "What a run of a `subject-type` test reads of `subject`: the keys that the type's spec lists."
+  "What a run of a `subject-type` test reads of `subject`: the keys that the type's spec lists, without the `lib/uuid`
+  values of its queries, which a query stored in legacy MBQL gets anew on each read."
   [subject-type subject]
-  (select-keys subject (:subject-definition-keys (data-testing.test-type/spec subject-type))))
+  (revisions/comparable-definition
+   (select-keys subject (:subject-definition-keys (data-testing.test-type/spec subject-type)))))
 
 (defn- own-test-definition
   "What a run of `saved-test`, a `subject-type` test, reads of the test itself: its [[::definition]] and the id of its
@@ -168,30 +170,38 @@
                                               :fixtures (update-vals fixtures #(select-keys % [:columns :rows]))})})
 
 (defn- verified-revision-id
-  "The id of the latest Revision of the `model` row with `id` when `definition-of` its snapshot is `definition`, that
-  is when the Revision is what a run read, and nil otherwise: a write without a user, such as an import or a remote
-  sync, makes no Revision, so the latest one can be older than the row."
-  [model id definition-of definition]
+  "The id of the latest Revision of the `model` row with `id` when `definition-of` its snapshot hashes to `expected`,
+  the hash of what the run reads; nil otherwise, as when a write that records no Revision came after it."
+  [model id definition-of expected]
   (when-let [{revision-id :id snapshot :object} (revisions/latest-revision (name model) id)]
-    (when (= (definition-hash definition) (definition-hash (definition-of snapshot)))
+    (when (= expected (definition-hash (definition-of snapshot)))
       revision-id)))
 
 (mu/defn- tested :- ::data-testing.schema/tested-definition
-  "What a run of `saved-test` against `subject`, a `subject-type`, tests, read as it starts: the hashes of
-  [[definition-hashes]], with the contents of the fixtures it names read now, and the Revisions of the subject and the
-  test that are what the run reads."
+  "What a run of `saved-test` against `subject`, of `subject-type`, tests, as the run starts. `fixtures` are the
+  fixtures by entity id that the run loads for the inputs."
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
-   saved-test   :- ::data-testing.schema/saved-test]
-  (let [{test-model :model :keys [subject-model]} (data-testing.test-type/spec subject-type)]
-    (assoc (definition-hashes subject-type subject saved-test
-             (data-testing.fixture/fixtures-by-entity-id [(:inputs saved-test)]))
+   saved-test   :- ::data-testing.schema/saved-test
+   fixtures     :- [:map-of :string :map]]
+  (let [{test-model :model :keys [subject-model]} (data-testing.test-type/spec subject-type)
+        hashes                                    (definition-hashes subject-type subject saved-test fixtures)]
+    (assoc hashes
            :subject_revision_id (verified-revision-id subject-model (:id subject)
                                                       #(subject-definition subject-type %)
-                                                      (subject-definition subject-type subject))
-           :test_revision_id    (verified-revision-id test-model (:id saved-test)
-                                                      #(own-test-definition subject-type %)
-                                                      (own-test-definition subject-type saved-test)))))
+                                                      (:subject_definition_hash hashes))
+           :test_revision_id    (verified-revision-id
+                                 test-model (:id saved-test)
+                                 #(own-test-definition subject-type %)
+                                 (definition-hash (own-test-definition subject-type saved-test))))))
+
+(defn- tested-or-nil
+  "[[tested]], with the fixtures that the delay `fixtures` holds, or nil when computing it fails, logged, so that the
+  run is recorded without it."
+  [subject-type subject {test-id :id :as saved-test} fixtures]
+  (data-testing.run-tracking/call-or-log-failure
+   (str "compute what a run of test " test-id " tested")
+   #(tested subject-type subject saved-test @fixtures)))
 
 (mr/def ::built-expectation
   "An expectation built by [[expectations.protocol/build]]."
@@ -606,18 +616,21 @@
   The checks of a current user throw a 403 when none is bound.
 
   An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
-  it, and the subject's plan reads it as those rows."
+  it, and the subject's plan reads it as those rows. The rows are those of `fixtures`, a delay of the fixtures by entity
+  id, when it is given, which is realized only after `check-fixtures`; otherwise they are read here."
   [subject-type                          :- ::data-testing.subject/subject-type
    subject                               :- ::data-testing.subject/subject
    {:keys [expectations] :as definition} :- ::definition
    {:keys [check-user check-fixtures]}   :- ::checks
-   {:keys [check-setup? privilege-verdicts]} :- [:map {:closed true}
-                                                 [:check-setup? :boolean]
-                                                 [:privilege-verdicts {:optional true}
-                                                  [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]]]
+   {:keys [check-setup? privilege-verdicts fixtures]} :- [:map {:closed true}
+                                                          [:check-setup? :boolean]
+                                                          [:privilege-verdicts {:optional true}
+                                                           [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]
+                                                          [:fixtures {:optional true}
+                                                           (ms/InstanceOfClass clojure.lang.Delay)]]]
   (data-testing.subject/check-not-archived subject-type subject)
   (check-fixtures (:inputs definition))
-  (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
+  (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition) (some-> fixtures deref))
         checked-db-id  (data-testing.subject/database-checked-before-compile subject-type subject)
         _              (some-> checked-db-id check-user)
         {:keys [database compiled writes? output-tables output-token output-label]}
@@ -746,20 +759,24 @@
                                                                  [:suite-member? {:optional true} :boolean]
                                                                  [:privilege-verdicts {:optional true}
                                                                   (ms/InstanceOfClass clojure.lang.Atom)]]]
-   (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
+   (let [;; read once, for the rows the run loads and for the hash of what it tested
+         fixtures     (delay (data-testing.fixture/fixtures-by-entity-id [(:inputs saved-test)]))
+         {:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
          (try
            (validated-plan subject-type subject (test-definition saved-test)
                            {:check-user     check-runnable
                             :check-fixtures data-testing.fixture/check-readable}
                            {:check-setup?       true
-                            :privilege-verdicts privilege-verdicts})
+                            :privilege-verdicts privilege-verdicts
+                            :fixtures           fixtures})
            (catch clojure.lang.ExceptionInfo e
              ;; A privilege query that failed is recorded as a run with the status `error`, like a run whose query
              ;; fails.
              (when (= ::data-testing.errors/privilege-check-failed (:error-type (ex-data e)))
                (let [{run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*
                                                                         (:database-id (ex-data e))
-                                                                        (tested subject-type subject saved-test))]
+                                                                        (tested-or-nil subject-type subject saved-test
+                                                                                       fixtures))]
                  (try
                    (when on-start
                      (on-start run-id))
@@ -767,7 +784,7 @@
                      (data-testing.run-tracking/finish-run! run-id :error (run-refusal subject-type e))))))
              (throw e)))
          {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database)
-                                                            (tested subject-type subject saved-test))
+                                                            (tested-or-nil subject-type subject saved-test fixtures))
          timer        (u/start-timer)
          final-status (atom :error)
          stored       (atom nil)]

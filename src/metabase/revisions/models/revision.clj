@@ -211,6 +211,16 @@
     (mapv boolean (map mi/can-read? (t2/hydrate (mapv #(t2/instance model %) objects) :can_read)))
     (mapv (constantly true) objects)))
 
+(mu/defn revision-readable? :- :boolean
+  "Whether the current user may read the Revision with `revision-id`: it exists, and the user may read the row it is of
+  and its snapshot, as the history of that row shows it."
+  [revision-id :- pos-int?]
+  (boolean
+   (when-let [{model-name :model model-id :model_id object :object} (revisions.db/revision-by-id revision-id)]
+     (let [model (t2.model/resolve-model (symbol model-name))]
+       (and (some-> (revisions.db/entity model model-id) (t2/hydrate :can_read) mi/can-read?)
+            (first (revisions-readable? model [object])))))))
+
 ;;; -------------------------------------------------- Model setup ---------------------------------------------------
 
 (methodical/defmethod t2/table-name :model/Revision [_model] :revision)
