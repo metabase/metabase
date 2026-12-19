@@ -30,6 +30,7 @@ type NotebookCellItemAttributes = Pick<
   | "role"
   | "tabIndex"
   | "onKeyDown"
+  | "onKeyUp"
   | "aria-label"
   | "aria-current"
   | "aria-describedby"

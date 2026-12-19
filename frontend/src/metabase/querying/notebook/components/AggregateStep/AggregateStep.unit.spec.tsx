@@ -372,11 +372,7 @@ describe("AggregateStep", () => {
   );
 
   it("should show the add button instead of the prompt beside a new summary draft, and the prompt again after Cancel", async () => {
-    setupWithQueryUpdates({
-      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
-        stages: [{ source: { type: "table", id: ORDERS_ID } }],
-      }),
-    });
+    setup();
     const prompt = "Pick a function or metric";
 
     await userEvent.click(screen.getByText(prompt));

@@ -117,8 +117,18 @@ export const ClauseStep = <T,>({
 
   const renderNewItem = ({ onOpen }: { onOpen: () => void }) => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Enter" || event.key === " ") {
+      if (event.key === "Enter") {
         event.preventDefault();
+        onOpen();
+      } else if (event.key === " ") {
+        event.preventDefault();
+      }
+    };
+
+    // like a native button, Space opens on key up, so a held Space can't type into
+    // the search field of the picker
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key === " ") {
         onOpen();
       }
     };
@@ -133,6 +143,7 @@ export const ClauseStep = <T,>({
         aria-label={addButtonLabel}
         onClick={onOpen}
         onKeyDown={isAddButtonFocusable ? handleKeyDown : undefined}
+        onKeyUp={isAddButtonFocusable ? handleKeyUp : undefined}
       />
     );
   };
