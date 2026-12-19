@@ -28,12 +28,21 @@
 
 (set! *warn-on-reflection* true)
 
+(defn- indexed-aggregation-refs
+  "`definition` with the aggregation refs of every stage of every query in it, joins included, pointing at their
+  aggregation by index instead of by uuid."
+  [definition]
+  (walk/postwalk #(cond-> %
+                    (and (map? %) (sequential? (:stages %)))
+                    (update :stages (partial mapv lib.schema.util/indexed-aggregation-refs-for-stage)))
+                 definition))
+
 (defn comparable-definition
   "`definition`, a query, without the uuids and the markers of added base types that its writers and its readers set
-  differently."
+  differently. Aggregation refs point at their aggregation by index: a read of a legacy query gives both new uuids."
   [definition]
   (walk/postwalk #(cond-> % (map? %) (dissoc :lib/transformation-added-base-type))
-                 (lib.schema.util/remove-lib-uuids definition)))
+                 (lib.schema.util/remove-lib-uuids (indexed-aggregation-refs definition))))
 
 (defn same-definition?
   "Whether the `:definition` of the row `before` is that of the row `after`, apart from what the writers and the readers

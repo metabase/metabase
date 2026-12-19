@@ -23,6 +23,7 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.settings :as sql-tools.settings]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [next.jdbc]
    [toucan2.core :as t2])
@@ -1128,3 +1129,21 @@
                                                                 (t2/select-one :model/Transform :id transform-id)
                                                                 saved-test
                                                                 {}))))))))
+
+(deftest a-legacy-transform-source-with-an-aggregation-ref-hashes-the-same-on-every-read-test
+  (testing "a transform source stored in legacy MBQL, whose order-by refers to its aggregation, reads anew each time
+            and still compares the same"
+    (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :venues)]
+      (t2/update! (t2/table-name :model/Transform) {:id transform-id}
+                  {:source (json/encode {:type  "query"
+                                         :query {:database (mt/id)
+                                                 :type     "query"
+                                                 :query    {:source-table (mt/id :venues)
+                                                            :aggregation  [[:count]]
+                                                            :breakout     [[:field (mt/id :venues :price) nil]]
+                                                            :order-by     [[:desc [:aggregation 0]]]}}})})
+      (let [read-source #(:source (t2/select-one :model/Transform :id transform-id))
+            [one two]   [(read-source) (read-source)]]
+        (testing "premise: two reads differ in their uuids"
+          (is (not= one two)))
+        (is (= (revisions/comparable-definition one) (revisions/comparable-definition two)))))))

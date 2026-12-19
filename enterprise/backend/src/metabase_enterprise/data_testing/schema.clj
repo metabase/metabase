@@ -860,8 +860,8 @@
   Each is nil when no Revision held what the run read, or when the caller may not read that Revision. A Revision can be
   pruned later. `:subject_changed` and `:test_changed` say whether what a run reads of the subject, or of the test and
   its fixtures, differs now from what this run read. Both are nil for a run from before runs stored what they tested.
-  `:subject_changed` is also nil when the subject's revision id is withheld, and `:test_changed` for a caller who may
-  not read the fixtures that the test names."
+  Each flag is also nil when its revision id is withheld, and `:test_changed` for a caller who may not read the
+  fixtures that the test names."
   [:merge
    ::data-test-run.response
    [:map {:closed true}

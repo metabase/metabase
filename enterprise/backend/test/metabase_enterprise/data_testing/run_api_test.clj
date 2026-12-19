@@ -994,16 +994,23 @@
             (is (= 200 (card-status :crowberto))))
           (testing "an admin is told the Revision that the run tested"
             (is (= a-revision-id (:subject_revision_id (get-run :crowberto)))))
-          (testing "a user who may not read the Revision is not told its id"
-            (is (nil? (:subject_revision_id (get-run :rasta))))))))))
+          (testing "a user who may not read the Revision is not told its id, or whether the subject changed"
+            (is (=? {:subject_revision_id nil :subject_changed nil} (get-run :rasta)))))))))
 
 (deftest run-of-a-subject-stored-in-legacy-mbql-names-its-revision-and-reads-unchanged-test
   (data-testing.test-util/with-test-features #{:transforms-testing}
-    (let [legacy-query (fn [] {:database (mt/id)
+    (let [filtered     (fn [] {:database (mt/id)
                                :type     "query"
                                :query    {:source-table (mt/id :venues)
                                           :filter       [:= [:field (mt/id :venues :price) nil] 1]}})
-          detail-of   (fn [legacy?]
+          ;; a read gives the aggregation and its ref in the order-by one new uuid each
+          sorted-count (fn [] {:database (mt/id)
+                               :type     "query"
+                               :query    {:source-table (mt/id :venues)
+                                          :aggregation  [[:count]]
+                                          :breakout     [[:field (mt/id :venues :price) nil]]
+                                          :order-by     [[:desc [:aggregation 0]]]}})
+          detail-of   (fn [legacy-query]
                         (mt/with-temp [:model/Card     {card-id :id}  {:dataset_query (lib/filter (data-testing.test-util/table-query :venues)
                                                                                                   (lib/= (lib.metadata/field (mt/metadata-provider)
                                                                                                                              (mt/id :venues :price))
@@ -1011,20 +1018,24 @@
                                        :model/CardTest card-test
                                        {:card_id card-id :created_at created-before-its-runs :inputs []
                                         :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
-                          (when legacy?
+                          (when legacy-query
                             (t2/update! (t2/table-name :model/Card) {:id card-id} {:dataset_query (json/encode (legacy-query))}))
                           (let [snapshot (cond-> (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
-                                           legacy? (assoc :dataset_query (legacy-query)))]
+                                           legacy-query (assoc :dataset_query (legacy-query)))]
                             (t2/insert! :model/Revision {:model "Card" :model_id card-id :user_id (mt/user->id :crowberto)
                                                          :object snapshot :is_creation true}))
                           (let [run-id (record-run! :card (t2/select-one :model/Card :id card-id) card-test)]
                             {:revision-id (latest-revision-id :model/Card card-id)
                              :detail      (mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id))})))]
       (testing "a card stored in MBQL 5 records its Revision and reads as unchanged"
-        (let [{:keys [revision-id detail]} (detail-of false)]
+        (let [{:keys [revision-id detail]} (detail-of nil)]
           (is (some? revision-id))
           (is (=? {:subject_revision_id revision-id :subject_changed false} detail))))
       (testing "a card stored in legacy MBQL records its Revision and reads as unchanged"
-        (let [{:keys [revision-id detail]} (detail-of true)]
+        (let [{:keys [revision-id detail]} (detail-of filtered)]
+          (is (some? revision-id))
+          (is (=? {:subject_revision_id revision-id :subject_changed false} detail))))
+      (testing "so does a legacy card sorted by its count, whose order-by refers to the aggregation"
+        (let [{:keys [revision-id detail]} (detail-of sorted-count)]
           (is (some? revision-id))
           (is (=? {:subject_revision_id revision-id :subject_changed false} detail)))))))
