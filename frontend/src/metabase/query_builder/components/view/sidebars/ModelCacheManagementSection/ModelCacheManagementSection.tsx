@@ -6,7 +6,7 @@ import {
 } from "metabase/api";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { dayjs } from "metabase/dayjs";
-import { PLUGIN_MODEL_PERSISTENCE } from "metabase/plugins";
+import { PLUGIN_MODEL_PERSISTENCE, PLUGIN_TRANSFORMS } from "metabase/plugins";
 import { ActionIcon, Box, Button, Flex, Icon } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 import { checkCanRefreshModelCache } from "metabase-lib/v1/metadata/utils/models";
@@ -105,6 +105,10 @@ export function ModelCacheManagementSection({ model }: Props) {
               </ActionIcon>
             ))}
         </Flex>
+      )}
+
+      {shouldShowRefreshStatus && (
+        <PLUGIN_TRANSFORMS.ModelPersistenceAlert modelId={model.id()} />
       )}
     </>
   );

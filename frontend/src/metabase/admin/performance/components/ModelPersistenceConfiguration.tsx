@@ -11,6 +11,7 @@ import {
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useDocsUrl, useToast } from "metabase/common/hooks";
+import { PLUGIN_TRANSFORMS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   getApplicationName,
@@ -129,6 +130,9 @@ export const ModelPersistenceConfiguration = () => {
           className={ModelPersistenceConfigurationS.Explanation}
           maw="40rem"
         >
+          {modelPersistenceEnabled && (
+            <PLUGIN_TRANSFORMS.ModelPersistenceAlert />
+          )}
           <Text>
             {c(
               '{0} is either "Metabase" or the customized name of the application.',

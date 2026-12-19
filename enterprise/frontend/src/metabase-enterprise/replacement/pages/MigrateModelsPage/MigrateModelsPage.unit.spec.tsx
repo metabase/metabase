@@ -15,6 +15,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -22,6 +23,8 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import * as Urls from "metabase/urls";
+import { checkNotNull } from "metabase/utils/types";
 import type { Card, Database } from "metabase-types/api";
 import {
   createMockCard,
@@ -78,7 +81,13 @@ function createModelSearchResult(card: Card, database: Database) {
   });
 }
 
-function setup() {
+const PAGE_URL = Urls.transformMigrateModels();
+
+type SetupOpts = {
+  initialRoute?: string;
+};
+
+function setup({ initialRoute = PAGE_URL }: SetupOpts = {}) {
   setupSearchEndpoints([
     createModelSearchResult(SAMPLE_DB_MODEL, SAMPLE_DATABASE),
     createModelSearchResult(TARGET_MODEL, WRITABLE_DATABASE),
@@ -102,10 +111,16 @@ function setup() {
   setupEnterprisePlugins();
   mockGetBoundingClientRect();
 
-  renderWithProviders(<Route path="/" element={<MigrateModelsPage />} />, {
-    storeInitialState: state,
-    withRouter: true,
-  });
+  const { router } = renderWithProviders(
+    <Route path={PAGE_URL} element={<MigrateModelsPage />} />,
+    {
+      storeInitialState: state,
+      withRouter: true,
+      initialRoute,
+    },
+  );
+
+  return { router: checkNotNull(router) };
 }
 
 async function selectModel(name: string) {
@@ -199,5 +214,65 @@ describe("MigrateModelsPage", () => {
       target_collection_id: null,
       transform_tag_ids: [],
     });
+  });
+
+  it("opens model in model-id URL parameter", async () => {
+    setup({
+      initialRoute: Urls.transformMigrateModels({ modelId: TARGET_MODEL.id }),
+    });
+
+    expect(
+      await within(
+        await screen.findByTestId("model-sidebar-header"),
+      ).findByText("Target model"),
+    ).toBeInTheDocument();
+  });
+
+  it("puts selected model in model-id URL parameter", async () => {
+    const { router } = setup();
+
+    await selectModel("Target model");
+    expect(router.location.search).toBe(`?model-id=${TARGET_MODEL.id}`);
+
+    await userEvent.click(
+      within(screen.getByTestId("model-sidebar-header")).getByRole("button", {
+        name: "Close",
+      }),
+    );
+    expect(router.location.search).toBe("");
+    expect(screen.queryByTestId("model-sidebar")).not.toBeInTheDocument();
+  });
+
+  it("opens other model when model-id URL parameter changes", async () => {
+    const { router } = setup({
+      initialRoute: Urls.transformMigrateModels({ modelId: TARGET_MODEL.id }),
+    });
+    expect(
+      await within(
+        await screen.findByTestId("model-sidebar-header"),
+      ).findByText("Target model"),
+    ).toBeInTheDocument();
+
+    act(() =>
+      router.navigate(
+        Urls.transformMigrateModels({ modelId: SAMPLE_DB_MODEL.id }),
+      ),
+    );
+
+    expect(
+      await within(
+        await screen.findByTestId("model-sidebar-header"),
+      ).findByText("Sample DB model"),
+    ).toBeInTheDocument();
+  });
+
+  it("does not open card that is not listed model", async () => {
+    setup({ initialRoute: Urls.transformMigrateModels({ modelId: 999 }) });
+
+    expect(
+      await screen.findByRole("row", { name: /Target model/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("model-sidebar")).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("path:/api/card/999")).toHaveLength(0);
   });
 });

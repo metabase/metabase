@@ -9,8 +9,9 @@ import { findErrorMessage } from "metabase/api/utils/errors";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { useDocsUrl } from "metabase/common/hooks";
 import { hasFeature } from "metabase/databases";
+import { PLUGIN_TRANSFORMS } from "metabase/plugins";
 import { useSetting } from "metabase/settings";
-import { Alert, Box, Flex, Icon, Switch } from "metabase/ui";
+import { Alert, Box, Flex, Icon, Stack, Switch } from "metabase/ui";
 import { getModelCacheSchemaName } from "metabase-lib/v1/metadata/utils/models";
 import type { Database } from "metabase-types/api";
 
@@ -80,8 +81,9 @@ export function ModelCachingControl({ database, disabled }: Props) {
           )}`}
         </Description>
       </Box>
-      {disabled && (
-        <Box>
+      <Stack gap="md">
+        <PLUGIN_TRANSFORMS.ModelPersistenceAlert />
+        {disabled && (
           <Alert
             size="compact"
             variant="light"
@@ -90,8 +92,8 @@ export function ModelCachingControl({ database, disabled }: Props) {
           >
             {t`Model persistence can't be enabled when database routing is enabled.`}
           </Alert>
-        </Box>
-      )}
+        )}
+      </Stack>
     </div>
   );
 }
