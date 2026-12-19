@@ -14,9 +14,10 @@ import type { Database, IconName } from "metabase-types/api";
 import {
   type ExpressionListGroup,
   type SnippetItem,
+  type SnippetTabItem,
   getFunctionGroups,
   getFunctionIcon,
-  getSnippetGroups,
+  getSnippetTabGroups,
 } from "./content";
 
 export type ExpressionListTab = "functions" | "snippets";
@@ -51,18 +52,17 @@ export type ExpressionListDatabase = Pick<Database, "engine" | "features">;
  * Functions match by name, with the letters in order, or by alias. Rows also match by description.
  */
 export function getExpressionListSections({
+  expressionMode,
   tab,
   database,
   search,
 }: {
+  expressionMode: Lib.ExpressionMode;
   tab: ExpressionListTab;
   database: ExpressionListDatabase;
   search: string;
 }): ExpressionListSection[] {
-  const sections =
-    tab === "functions"
-      ? getFunctionSections(database)
-      : getSnippetSections(database);
+  const sections = getSections(expressionMode, tab, database);
   const text = search.trim().toLowerCase();
   if (text === "") {
     return sections;
@@ -99,48 +99,47 @@ export function getExpressionListSections({
   });
 }
 
-function getFunctionSections(
+function getSections(
+  expressionMode: Lib.ExpressionMode,
+  tab: ExpressionListTab,
   database: ExpressionListDatabase,
 ): ExpressionListSection[] {
+  const groups: ExpressionListGroup<SnippetTabItem>[] =
+    tab === "functions"
+      ? getFunctionGroups()
+      : getSnippetTabGroups(expressionMode);
   const available = new Set(
-    clausesForMode("expression").map((clause) => clause.name),
+    clausesForMode(expressionMode).map((clause) => clause.name),
   );
-  return toSections(getFunctionGroups(), (name, group) => {
-    if (!available.has(name)) {
+
+  const toRows = (
+    item: SnippetTabItem,
+    groupIcon: IconName,
+  ): ExpressionListRow[] => {
+    if (typeof item !== "string") {
+      return isSnippetSupported(database, item.code)
+        ? [{ ...item, type: "snippet", key: item.name }]
+        : [];
+    }
+    if (!available.has(item)) {
       return [];
     }
-    const clause = getClauseDefinition(name);
     return [
       {
         type: "function",
-        key: name,
-        name,
-        displayName: clause.displayName,
-        icon: getFunctionIcon(name, group.icon),
-        summary: getShortSummary(name, { database }),
-        isSupported: isClauseSupported(name, database),
+        key: item,
+        name: item,
+        displayName: getClauseDefinition(item).displayName,
+        icon: getFunctionIcon(item, groupIcon),
+        summary: getShortSummary(item, { database }),
+        isSupported: isClauseSupported(item, database),
       },
     ];
-  });
-}
+  };
 
-function getSnippetSections(
-  database: ExpressionListDatabase,
-): ExpressionListSection[] {
-  return toSections(getSnippetGroups(), (snippet) =>
-    isSnippetSupported(database, snippet.code)
-      ? [{ ...snippet, type: "snippet", key: snippet.name }]
-      : [],
-  );
-}
-
-function toSections<T>(
-  groups: ExpressionListGroup<T>[],
-  toRows: (item: T, group: ExpressionListGroup<T>) => ExpressionListRow[],
-): ExpressionListSection[] {
   return groups.flatMap((group) => {
     const blocks = group.blocks
-      .map((items) => items.flatMap((item) => toRows(item, group)))
+      .map((items) => items.flatMap((item) => toRows(item, group.icon)))
       .filter((rows) => rows.length > 0);
     return blocks.length > 0 ? [{ name: group.name, blocks }] : [];
   });
@@ -173,13 +172,18 @@ function toSuggestion(row: ExpressionListRow): ExpressionSuggestion[] {
 /**
  * Each column reference becomes a snippet field. A repeated reference is one field, so a column
  * picked for it fills all of them. Brackets inside a string, like `"[0-9]+"`, stay text.
+ *
+ * Code that doesn't end with a column gets an empty last field. It keeps the snippet active on its
+ * last column, so that Shift+Tab goes back and Tab moves to the end. Right after a column, that
+ * field would grow with the text typed in the column.
  */
 export function getSnippetTemplate(code: string) {
-  return lexify(code)
-    .filter((token) => token.type === FIELD)
-    .reduceRight(
-      (template, token) =>
-        `${template.slice(0, token.start)}\${${token.text}}${template.slice(token.end)}`,
-      code,
-    );
+  const fields = lexify(code).filter((token) => token.type === FIELD);
+  const withFields = fields.reduceRight(
+    (template, token) =>
+      `${template.slice(0, token.start)}\${${token.text}}${template.slice(token.end)}`,
+    code,
+  );
+  const endsWithField = fields.at(-1)?.end === code.length;
+  return endsWithField ? withFields : `${withFields}\${}`;
 }

@@ -85,7 +85,6 @@ export function CustomColumnEditor({
       reportTimezone={reportTimezone}
       draftPreview={draftPreview}
       previewClauseType="expressions"
-      hasExpressionList
       hasUnappliedName={customName !== undefined}
       getDraftQuery={getDraftQuery}
       updateQuery={updateQuery}

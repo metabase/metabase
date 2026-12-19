@@ -10,6 +10,8 @@ export type SnippetItem = {
   code: string;
 };
 
+export type SnippetTabItem = SnippetItem | Lib.DefinedClauseName;
+
 export type ExpressionListGroup<T> = {
   name: string;
   icon: IconName;
@@ -122,7 +124,31 @@ export function getFunctionIcon(
   return TIME_FUNCTIONS.has(name) ? "clock" : groupIcon;
 }
 
-export function getSnippetGroups(): ExpressionListGroup<SnippetItem>[] {
+export function getSnippetTabLabel(expressionMode: Lib.ExpressionMode) {
+  switch (expressionMode) {
+    case "filter":
+      return t`Conditions`;
+    case "aggregation":
+      return t`Aggregations`;
+    default:
+      return t`Snippets`;
+  }
+}
+
+export function getSnippetTabGroups(
+  expressionMode: Lib.ExpressionMode,
+): ExpressionListGroup<SnippetTabItem>[] {
+  switch (expressionMode) {
+    case "filter":
+      return getConditionGroups();
+    case "aggregation":
+      return getAggregationGroups();
+    default:
+      return getSnippetGroups();
+  }
+}
+
+function getSnippetGroups(): ExpressionListGroup<SnippetItem>[] {
   return [
     {
       name: t`Text`,
@@ -358,6 +384,224 @@ export function getSnippetGroups(): ExpressionListGroup<SnippetItem>[] {
             description: t`True when the value is one of the listed values.`,
             code: `in([Text], "Paid", "Cleared")`,
           },
+        ],
+      ],
+    },
+  ];
+}
+
+function getConditionGroups(): ExpressionListGroup<SnippetItem>[] {
+  return [
+    {
+      name: t`Text`,
+      icon: "string",
+      blocks: [
+        [
+          {
+            name: t`Text longer than N characters`,
+            description: t`Rows where the text has more than 100 characters.`,
+            code: `length([Text]) > 100`,
+          },
+          {
+            name: t`Text contains a word`,
+            description: t`Rows where the text contains the word, in any capitalization.`,
+            code: `contains([Text], "refund", "case-insensitive")`,
+          },
+          {
+            name: t`Text contains any of several words`,
+            description: t`Rows where the text contains at least one of the words. Capitalization must match.`,
+            code: `contains([Text], "student") OR contains([Text], "intern")`,
+          },
+          {
+            name: t`Text starts with`,
+            description: t`Rows where the text starts with the given text, like "AB" in "AB-1234". Capitalization must match.`,
+            code: `startsWith([Text], "AB")`,
+          },
+        ],
+      ],
+    },
+    {
+      name: t`Dates`,
+      icon: "calendar",
+      blocks: [
+        [
+          {
+            name: t`Dates this month`,
+            description: t`Rows with a date in the current calendar month.`,
+            code: `interval([Date], 0, "month")`,
+          },
+          {
+            name: t`Dates in the last N days`,
+            description: t`Rows with a date in the 30 days before today, not counting today. Change -30 for another range.`,
+            code: `interval([Date], -30, "day")`,
+          },
+          {
+            name: t`Dates in the next N days`,
+            description: t`Rows with a date in the 7 days after today, not counting today.`,
+            code: `interval([Date], 7, "day")`,
+          },
+          {
+            name: t`Dates in a given year`,
+            description: t`Rows with a date in 2026.`,
+            code: `year([Date]) = 2026`,
+          },
+          {
+            name: t`Dates before a given date`,
+            description: t`Rows with a date before January 1, 2026. Use > for dates after it.`,
+            code: `[Date] < "2026-01-01"`,
+          },
+        ],
+      ],
+    },
+    {
+      name: t`Rows and columns`,
+      icon: "table",
+      blocks: [
+        [
+          {
+            name: t`Rows where a column has a value`,
+            description: t`Rows where the column has a value. Empty text counts as a value.`,
+            code: `notNull([Column])`,
+          },
+          {
+            name: t`One date after another`,
+            description: t`Rows where the first date is later than the second, like orders shipped after their due date.`,
+            code: `[Date 1] > [Date 2]`,
+          },
+          {
+            name: t`Value is one of a list`,
+            description: t`Rows where the value is one of the listed values.`,
+            code: `in([Text], "Paid", "Cleared")`,
+          },
+        ],
+      ],
+    },
+  ];
+}
+
+function getAggregationGroups(): ExpressionListGroup<SnippetTabItem>[] {
+  return [
+    {
+      name: t`Rows and columns`,
+      icon: "table",
+      blocks: [
+        [
+          {
+            name: t`Count rows`,
+            description: t`The number of rows.`,
+            code: `Count()`,
+          },
+          {
+            name: t`Count rows that match`,
+            description: t`The number of rows that match a condition.`,
+            code: `CountIf([Text] = "Done")`,
+          },
+          {
+            name: t`Count unique values`,
+            description: t`The number of different values in a column.`,
+            code: `Distinct([Column])`,
+          },
+        ],
+        [
+          {
+            name: t`Total of a column`,
+            description: t`Adds up all the values of a column.`,
+            code: `Sum([Number])`,
+          },
+          {
+            name: t`Difference between two totals`,
+            description: t`The total of one column minus the total of another.`,
+            code: `Sum([Number 1]) - Sum([Number 2])`,
+          },
+        ],
+        [
+          {
+            name: t`Total for matching rows`,
+            description: t`Adds up a column only for the rows that match a condition.`,
+            code: `SumIf([Number], [Text] = "Paid")`,
+          },
+          {
+            name: t`Unique values in matching rows`,
+            description: t`The number of different values among the rows that match a condition.`,
+            code: `DistinctIf([Column], [Text] = "Done")`,
+          },
+          {
+            name: t`Average for matching rows`,
+            description: t`The average of a column only for the rows that match a condition.`,
+            code: `Average(case([Text] = "Done", [Number]))`,
+          },
+          {
+            name: t`Percentage of rows that match`,
+            description: t`The share of rows that match a condition, as a decimal: 0.25 is 25%.`,
+            code: `Share([Text] = "Done")`,
+          },
+        ],
+      ],
+    },
+    {
+      name: t`Dates`,
+      icon: "calendar",
+      blocks: [
+        [
+          {
+            name: t`Average days between two dates`,
+            description: t`The average number of days from one date to another, like from order to delivery.`,
+            code: `Average(datetimeDiff([Date 1], [Date 2], "day"))`,
+          },
+          {
+            name: t`Count rows from the last N days`,
+            description: t`The number of rows with a date in the 30 days before today, not counting today.`,
+            code: `CountIf(interval([Date], -30, "day"))`,
+          },
+        ],
+      ],
+    },
+    {
+      name: t`Numbers`,
+      icon: "int",
+      blocks: [
+        [
+          {
+            name: t`Running total`,
+            description: t`The total so far, row by row. Group by a date to see it grow over time.`,
+            code: `CumulativeSum([Number])`,
+          },
+        ],
+        [
+          {
+            name: t`Previous period's total`,
+            description: t`The total of the row before, like last month's sales next to this month's. Group by a date first.`,
+            code: `Offset(Sum([Number]), -1)`,
+          },
+          {
+            name: t`Percent change from the previous period`,
+            description: t`How much the total changed from the row before, as a decimal: 0.1 is 10% more. Group by a date first.`,
+            code: `(Sum([Number]) - Offset(Sum([Number]), -1)) / Offset(Sum([Number]), -1)`,
+          },
+          {
+            name: t`Rate of one outcome out of two`,
+            description: t`Yes divided by yes plus no, like a conversion rate. Rows with other values don't count.`,
+            code: `CountIf([Text] = "Yes") / (CountIf([Text] = "Yes") + CountIf([Text] = "No"))`,
+          },
+        ],
+        [
+          "avg",
+          "count",
+          "count-where",
+          "cum-count",
+          "cum-sum",
+          "distinct",
+          "distinct-where",
+          "max",
+          "median",
+          "min",
+          "offset",
+          "percentile",
+          "share",
+          "stddev",
+          "sum",
+          "sum-where",
+          "var",
         ],
       ],
     },
