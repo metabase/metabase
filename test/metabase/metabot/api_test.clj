@@ -129,7 +129,8 @@
                                     (remove #(= "data: [DONE]" %))
                                     (mapv #(json/decode+kw (subs % 6))))
                       conv     (t2/select-one :model/MetabotConversation :id conversation-id)
-                      messages (t2/select :model/MetabotMessage :conversation_id conversation-id)]
+                      messages (t2/select :model/MetabotMessage :conversation_id conversation-id
+                                          {:order-by [[:id :asc]]})]
                   (testing "response is an SSE stream of typed events ending with [DONE]"
                     (is (= "data: [DONE]" (last lines)))
                     (is (= ["start" "data-conversation-title" "start-step"] (mapv :type (take 3 events))))
