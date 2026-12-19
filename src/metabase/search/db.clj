@@ -45,7 +45,8 @@
                              :updated_at
                              :with_native_query_vector}
                            (remove #{:id :created_at :updated_at} search.spec/attr-columns))]
-          ;; a bare keyword would compile the whole expression schema for every column; `:ref` compiles it lazily
+          ;; with `:ref`, expressions nested in a column reuse the column's compiled expression schema; with a bare
+          ;; keyword, each nested position compiles its own
           [column {:optional true} [:ref ::funnysql.schema/expr]])))
 
 (def ^:private boolean-columns
