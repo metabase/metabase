@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
+   [metabase-enterprise.remote-sync.task.auto-import :as auto-import]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.analytics.snowplow-test :as snowplow-test]
@@ -1225,3 +1226,39 @@
                   (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
                   (is (mdb/with-worktree-scope worktree-id
                         (t2/exists? :model/Transform :name "Main transform"))))))))))))
+
+(defn- main-transform-survives-auto-import!
+  "Whether a transform of the main app that only the branch `feature` holds survives the automatic pull of a read-only
+  instance that doesn't sync transforms, after a pull of `feature` into a worktree when `worktree-pull?`."
+  [worktree-pull?]
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+          (mt/with-temp [:model/Transform transform {:name "Main transform"}]
+            (with-open [repo (remote-sync.tu/repository!)]
+              (protocol/create-branch! repo "feature" (protocol/version repo "main"))
+              (sync/push! repo "feature" nil {:force? true :message "Push transforms"}))
+            (mt/with-temporary-setting-values [git-sync-transforms false]
+              (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {:force true})]
+                (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+              (is (some? (remote-sync.tu/entity-path! url "feature" transform)))
+              (is (nil? (remote-sync.tu/entity-path! url "main" transform)))
+              (mt/with-temporary-setting-values [git-sync-type :read-only git-sync-auto-import true]
+                (when worktree-pull?
+                  (let [worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                               {:branch "feature"}))
+                        opts        (worktree.tu/worktree-request-options worktree-id)
+                        {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                    (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+                            (remote-sync.tu/wait-for-task! task_id opts)))
+                    (is (false? (remote-sync.settings/git-sync-transforms)))))
+                (remote-sync.tu/commit! url "main" {"other.txt" "Moved on"})
+                (#'auto-import/auto-import!)
+                (t2/exists? :model/Transform :id (:id transform))))))))))
+
+(deftest read-only-worktree-pull-keeps-main-app-transforms-test
+  (testing "main app keeps its unsynced transform through automatic pull"
+    (is (true? (main-transform-survives-auto-import! false))))
+  (testing "worktree pull of branch with transforms leaves main app's unsynced transform through automatic pull"
+    (is (true? (main-transform-survives-auto-import! true)))))
