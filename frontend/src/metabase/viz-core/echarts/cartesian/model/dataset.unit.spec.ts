@@ -767,6 +767,33 @@ describe("dataset transform functions", () => {
         ]);
       });
 
+      it("should convert a shared timestamp once, keep both points and fill the next gap", () => {
+        const toEChartsAxisValue = jest.fn((value: RowValue) =>
+          parseTimestamp(value).format("YYYY-MM-DD"),
+        );
+        const result = applyVisualizationSettingsDataTransformations(
+          [dataset[0], { ...dataset[0], series1: 15 }, dataset[1]],
+          [],
+          { ...xAxisModel, toEChartsAxisValue },
+          [createMockSeriesModel({ dataKey: "series1" })],
+          [],
+          yAxisScaleTransforms,
+          createMockComputedVisualizationSettings({
+            series: () => ({ "line.missing": "zero" }),
+          }),
+        );
+
+        expect(
+          result.map((row) => [row[X_AXIS_DATA_KEY], row.series1]),
+        ).toEqual([
+          ["2020-01-01", 10],
+          ["2020-01-01", 15],
+          ["2020-02-01", 0],
+          ["2020-03-01", 20],
+        ]);
+        expect(toEChartsAxisValue).toHaveBeenCalledTimes(3);
+      });
+
       it("should not replace missing values with zeros when x-axis interval is too big", () => {
         const result = applyVisualizationSettingsDataTransformations(
           dataset,
