@@ -245,7 +245,7 @@
             (is (.await two-steps timeout-ms TimeUnit/MILLISECONDS)
                 (str "calls " @call-counts
                      ", alive " (.isAlive thread)
-                     ", threw " (some-> @caught-ex ex-message))))
+                     ", threw " (pr-str (some-> @caught-ex ex-message)))))
           (testing "start time set before the first step"
             (is (inst? (deref start-time timeout-ms nil))))
           (testing "called 1 to 1"
