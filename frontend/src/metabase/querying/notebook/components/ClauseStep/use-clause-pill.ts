@@ -53,7 +53,7 @@ export function useClausePill({
   const delayedOpen = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
   const canRename = rename !== undefined;
   const description = getPillDescription({
-    canOpen: onOpen !== undefined,
+    canOpen: onOpen !== undefined && !isSelected,
     canRename,
     kind,
   });

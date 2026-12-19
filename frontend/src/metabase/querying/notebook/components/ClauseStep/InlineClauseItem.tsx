@@ -29,7 +29,8 @@ type InlineClauseItemProps = {
 /**
  * A pill of the step's inline editor: a clause that it opens with Enter, Space or a
  * click, or the pill of a draft. With `rename`, a double-click or F2 renames it, and a
- * single click waits until it can't become a double-click.
+ * single click waits until it can't become a double-click. A draft without `rename` has
+ * no key to handle, so it stays out of the tab order, and its Remove button closes it.
  *
  * Pills are keyed by position, so a rename ends without a change when another clause
  * takes this position, or when the pill goes away.
@@ -47,7 +48,8 @@ export function InlineClauseItem({
   onOpen,
   onRemove,
 }: InlineClauseItemProps) {
-  const isFocusable = onOpen !== undefined || rename !== undefined;
+  const isFocusable =
+    (onOpen !== undefined && clause !== undefined) || rename !== undefined;
   const {
     pillRef,
     isRenaming,

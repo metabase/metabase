@@ -9,7 +9,11 @@ import * as Lib from "metabase-lib";
 
 import type { NotebookStepProps } from "../../types";
 import { ClauseStep, InlineClauseItem, type PillRename } from "../ClauseStep";
-import { useFormulaUpdate, useStepEditor } from "../NotebookEditorProvider";
+import {
+  useFormulaUpdate,
+  useNotebookEditor,
+  useStepEditor,
+} from "../NotebookEditorProvider";
 
 import { AggregationPopover } from "./AggregationPopover";
 import { CustomAggregationEditor } from "./CustomAggregationEditor";
@@ -45,6 +49,7 @@ export function AggregateStep({
   const isMetric = question.type() === "metric";
   const tc = useTranslateContent();
   const { locale } = useLocale();
+  const { isDiscardPending } = useNotebookEditor();
   const stepEditor = useStepEditor(step.id, draftPreview);
   const { editor } = stepEditor;
   const [draftName, setDraftName] = useState<DraftName | null>(null);
@@ -187,6 +192,7 @@ export function AggregateStep({
               hasRemoveButton
               isPlaceholder={editorDraftName === undefined}
               rename={getDraftRename(editor.session)}
+              onOpen={isDiscardPending ? undefined : stepEditor.closeDraft}
               onRemove={stepEditor.closeDraft}
             />
           )

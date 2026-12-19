@@ -150,6 +150,7 @@ export const ExpressionStep = ({
             isPlaceholder={customName === undefined && draftName === undefined}
             isSelected
             rename={getDraftRename(editor.session)}
+            onOpen={canOpen ? stepEditor.closeDraft : undefined}
             onRemove={stepEditor.closeDraft}
           />
         )}
