@@ -224,6 +224,7 @@
         ;; A loaded CI runner can take longer than 100 ms to start a thread.
         wait-ms        10000
         step-called    (promise)
+        stepped-twice  (promise)
         idle-called    (promise)]
     (mt/with-dynamic-fn-redefs [semantic.indexer/on-indexing-idle (fn [_]
                                                                     (deliver idle-called true)
@@ -232,7 +233,8 @@
                                                                       (throw (InterruptedException.))))
                                 semantic.indexer/indexing-step    (fn [& _]
                                                                     (deliver step-called true)
-                                                                    (swap! call-counter update :step inc)
+                                                                    (when (= 2 (:step (swap! call-counter update :step inc)))
+                                                                      (deliver stepped-twice true))
                                                                     (when-some [ex @step-ex] (throw ex))
                                                                     (when (.isInterrupted (Thread/currentThread))
                                                                       (throw (InterruptedException.))))]
@@ -247,7 +249,7 @@
           (testing "start time set"
             (is (inst? (:start-time @indexing-state))))
           (testing "called repeatedly"
-            (is (tu/poll-until wait-ms (<= 2 (:step @call-counter)))))
+            (is (not= :timeout (deref stepped-twice wait-ms :timeout))))
           (testing "called 1 to 1"
             (let [{:keys [idle step]} @call-counter
                   lower (dec idle)
