@@ -72,6 +72,11 @@ export const useLocationSync = <
     if (latestValue !== previousValue) {
       onChange(latestValue);
 
+      // We skip the write when there is nothing to remove: from a stale location it can erase a newer hash (metabase#61741)
+      if (!(key in hashOptions) && isEmptyOrDefault(latestValue, key)) {
+        return;
+      }
+
       const updatedOptions = isEmptyOrDefault(latestValue, key)
         ? omit(hashOptions, key)
         : {
