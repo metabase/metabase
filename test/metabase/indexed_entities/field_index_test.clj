@@ -2,9 +2,13 @@
   (:require
    [clojure.test :refer :all]
    [metabase.events.test-util :as events.tu]
+   [metabase.indexed-entities.db :as indexed-entities.db]
    [metabase.indexed-entities.models.record-index :as record-index]
    [metabase.indexed-entities.task.index-values :as task.index-values]
    [metabase.test :as mt]
+   [metabase.test.util :as tu]
+   [metabase.warehouse-schema.models.field :as field]
+   [metabase.warehouse-schema.models.table :as table]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -37,14 +41,12 @@
 
 (defn- built-field-index
   "The RecordIndex of the Field with `field-id` once its build, which runs on another thread, has left its initial
-  state, or the last one read after 30 seconds."
+  state; throws after 30 seconds."
   [field-id]
-  (loop [tries 300]
-    (let [index (field-index field-id)]
-      (if (or (zero? tries) (and index (not= "initial" (:state index))))
-        index
-        (do (Thread/sleep 100)
-            (recur (dec tries)))))))
+  (tu/poll-until 30000
+                 (when-let [index (field-index field-id)]
+                   (when (not= "initial" (:state index))
+                     index))))
 
 (deftest put-field-search-indexed-test
   (mt/with-temp-copy-of-db
@@ -113,3 +115,41 @@
                                      (clean!)
                                      (events.tu/statement-count!
                                       #(task.index-values/reconcile-field-indexes! (take n field-ids) nil)))))))))))))))))
+
+(deftest field-loses-its-index-when-it-can-no-longer-be-indexed-test
+  (mt/with-model-cleanup [:model/RecordIndex]
+    (mt/with-dynamic-fn-redefs [task.index-values/schedule-and-build! (constantly nil)]
+      (let [field-id (mt/id :venues :name)
+            table-id (mt/id :venues)]
+        (mt/with-temp-vals-in-db :model/Field field-id {:search_indexed true}
+          (task.index-values/reconcile-field-indexes! [field-id] nil)
+          (is (some? (field-index field-id)))
+          (mt/with-temp-vals-in-db :model/Table table-id {:data_layer (:data_layer (t2/select-one :model/Table :id table-id))}
+            (testing "hiding its Table deletes the index"
+              (table/update-tables! [{:id table-id :data_layer :hidden}])
+              (is (nil? (field-index field-id))))
+            (testing "showing its Table again gives it back"
+              (table/update-tables! [{:id table-id :data_layer :final}])
+              (is (some? (field-index field-id)))))
+          (mt/with-temp-vals-in-db :model/Field field-id {:active true}
+            (testing "deactivating the Field deletes the index"
+              (field/update-fields! [{:id field-id :active false}])
+              (is (nil? (field-index field-id))))))))))
+
+(deftest refresh-deletes-index-of-field-that-can-no-longer-be-indexed-test
+  (mt/with-model-cleanup [:model/RecordIndex]
+    (mt/with-dynamic-fn-redefs [task.index-values/schedule-and-build! (constantly nil)]
+      (let [field-id (mt/id :venues :name)]
+        (mt/with-temp-vals-in-db :model/Field field-id {:search_indexed true}
+          (let [[index] (record-index/create-field-indexes! [{:field_id field-id}])]
+            (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:data_layer :hidden}
+              (#'task.index-values/refresh-index! (:id index))
+              (is (nil? (field-index field-id))))))))))
+
+(deftest reconcile-all-field-indexes-with-no-field-indexed-test
+  (mt/with-model-cleanup [:model/RecordIndex]
+    (testing "the startup reconcile runs when no Field is indexed"
+      (is (= #{} (indexed-entities.db/all-search-indexed-field-ids)))
+      (mt/with-log-messages-for-level [messages [metabase.indexed-entities.task.index-values :error]]
+        (#'task.index-values/reconcile-all-field-indexes!)
+        (is (empty? (messages)))))))

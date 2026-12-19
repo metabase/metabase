@@ -49,7 +49,27 @@
 (mu/defn all-search-indexed-field-ids :- [:set ::lib.schema.id/field]
   "The ids of every Field whose search_indexed is on."
   []
-  (t2/select-pks-set :model/Field :search_indexed true))
+  (or (t2/select-pks-set :model/Field :search_indexed true) #{}))
+
+(mu/defn search-indexed-field-ids-of-tables :- [:set ::lib.schema.id/field]
+  "The ids of the Fields of the Tables with `table-ids` whose search_indexed is on."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (or (mdb/select-batched-set #(t2/select-pks-set :model/Field :table_id [:in %] :search_indexed true) table-ids) #{}))
+
+(mu/defn fields-by-ids
+  "The Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (mdb/select-batched #(t2/select :model/Field :id [:in %]) field-ids))
+
+(mu/defn tables-by-ids
+  "The Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select :model/Table :id [:in %]) table-ids))
+
+(mu/defn primary-key-fields-of-tables
+  "The active primary key Fields of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched #(t2/select :model/Field :table_id [:in %] :active true :semantic_type :type/PK) table-ids))
 
 (mu/defn field
   "The Field with `field-id`, or nil."

@@ -620,7 +620,7 @@
   (-> (base-query-for-model model search-ctx)
       (sql.helpers/left-join [(t2/table-name :model/RecordIndex) :model-index]
                              [:= :model-index.id :model-index-value.model_index_id])
-      (sql.helpers/left-join [(t2/table-name :model/Card) :model] [:= :model-index.model_id :model.id])
+      (sql.helpers/join [(t2/table-name :model/Card) :model] [:= :model-index.model_id :model.id])
       (sql.helpers/left-join [(t2/table-name :model/Collection) :collection] [:= :model.collection_id :collection.id])
       (add-model-index-permissions-clause search-ctx)))
 

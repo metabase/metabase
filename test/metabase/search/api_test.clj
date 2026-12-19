@@ -1155,7 +1155,12 @@
           (mt/with-non-admin-groups-no-root-collection-perms
             (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
                                                            :create-queries :query-builder-and-native}}
-              (is (= #{"Rome"} (search! "rome" :rasta))))))))))
+              (is (= #{"Rome"} (search! "rome" :rasta))))))
+        (testing "the in-place engine returns no rows of a Table, as indexed entities or otherwise"
+          (let [response (mt/user-http-request :crowberto :get 200 "search"
+                                               :q "rome" :search_engine "in-place" :calculate_available_models true)]
+            (is (empty? (filter (comp #{"indexed-entity" "indexed-record"} :model) (:data response))))
+            (is (not-any? #{"indexed-entity" "indexed-record"} (:available_models response)))))))))
 
 (deftest archived-results-test
   (testing "Should return unarchived results by default"

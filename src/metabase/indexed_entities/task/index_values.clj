@@ -1,5 +1,6 @@
 (ns metabase.indexed-entities.task.index-values
   (:require
+   [clojure.set :as set]
    [clojurewerkz.quartzite.conversion :as qc]
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.cron :as cron]
@@ -30,10 +31,16 @@
       (not= (:type model) :model)
       (:archived model)))
 
+(defn- indexed-field?
+  "Whether the Field with `field-id` should have a RecordIndex: its search_indexed is on, and search can index the rows of
+  its Table by it."
+  [field-id]
+  (and (contains? (indexed-entities.db/search-indexed-field-ids [field-id]) field-id)
+       (contains? (model-index/indexable-field-ids [field-id]) field-id)))
+
 (defn- refresh-index!
-  "Refresh the index on a model or a Field. Note, if the index of a model should be removed (no longer a model,
-  archived, etc, (see [[should-deindex?]])) will delete the indexing job, also when the index is gone. The index of a
-  Field records an error instead, while its Field asks for it."
+  "Refresh the index on a model or a Field. Delete the RecordIndex of a model that [[should-deindex?]] and of a Field
+  that should no longer have one, and remove the indexing job of a RecordIndex that is gone."
   [model-index-id]
   (let [model-index (indexed-entities.db/model-index model-index-id)
         model       (when (:model_id model-index)
@@ -41,7 +48,10 @@
     (cond
       (nil? model-index)                  (u/ignore-exceptions
                                             (model-index/remove-indexing-job {:id model-index-id}))
-      (:field_id model-index)             (model-index/add-values! model-index)
+      (:field_id model-index)             (if (indexed-field? (:field_id model-index))
+                                            (model-index/add-values! model-index)
+                                            (u/ignore-exceptions
+                                              (model-index/delete-model-indexes! [model-index-id])))
       (should-deindex? model model-index) (u/ignore-exceptions
                                             (model-index/delete-model-indexes! [model-index-id]))
       :else                               (model-index/add-values! model-index))))
@@ -131,13 +141,17 @@
         (run! model-index/add-values! model-indexes))))))
 
 (defn reconcile-field-indexes!
-  "Give each Field among `field-ids` whose search_indexed is on a RecordIndex, made by the user with `user-id` when
-  there is one, and delete the RecordIndexes of the others, in the default worktree only, where the indexing jobs run.
-  The new RecordIndexes are scheduled and built once the current transaction commits."
+  "Give a RecordIndex, made by the user with `user-id` when there is one, to each Field among `field-ids` and the
+  search-indexed Fields of their Tables whose search_indexed is on and by which search can index the rows of its Table,
+  and delete the RecordIndexes of the others, in the default worktree only, where the indexing jobs run. The new
+  RecordIndexes are scheduled and built once the current transaction commits."
   [field-ids user-id]
   (when (and (seq field-ids) (not (app-db/non-default-worktree?)))
-    (let [field-ids (vec (distinct field-ids))
-          on        (indexed-entities.db/search-indexed-field-ids field-ids)
+    (let [table-ids (into [] (comp (keep :table_id) (distinct))
+                          (indexed-entities.db/fields-by-ids (vec (distinct field-ids))))
+          field-ids (vec (into (set field-ids) (indexed-entities.db/search-indexed-field-ids-of-tables table-ids)))
+          on        (set/intersection (indexed-entities.db/search-indexed-field-ids field-ids)
+                                      (model-index/indexable-field-ids field-ids))
           existing  (indexed-entities.db/field-indexes field-ids)
           indexed   (into #{} (map :field_id) existing)
           stale     (into [] (comp (remove #(on (:field_id %))) (map :id)) existing)
@@ -148,8 +162,15 @@
         (schedule-and-build! (model-index/create-field-indexes!
                               (mapv #(cond-> {:field_id %} user-id (assoc :creator_id user-id)) missing)))))))
 
+(defn reconcile-table-field-indexes!
+  "Reconcile the RecordIndexes of the search-indexed Fields of the Tables with `table-ids`, as
+  [[reconcile-field-indexes!]] does."
+  [table-ids user-id]
+  (when (seq table-ids)
+    (reconcile-field-indexes! (vec (indexed-entities.db/search-indexed-field-ids-of-tables table-ids)) user-id)))
+
 (defn- reconcile-all-field-indexes!
-  "Give every Field whose search_indexed is on a RecordIndex and delete the RecordIndexes of the other Fields."
+  "Give a RecordIndex to every Field that should have one and delete the RecordIndexes of the other Fields."
   []
   (try
     (app-db/with-default-worktree-scope

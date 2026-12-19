@@ -166,6 +166,19 @@
       {:error error}
       {:field field :table table :pk-field (first pk-fields)})))
 
+(mu/defn indexable-field-ids :- [:set ::lib.schema.id/field]
+  "The ids of the Fields among `field-ids` by which search can index the rows of their Table, read in a fixed number of
+  statements."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (let [fields       (indexed-entities.db/fields-by-ids field-ids)
+        table-ids    (into [] (comp (keep :table_id) (distinct)) fields)
+        id->table    (into {} (map (juxt :id identity)) (indexed-entities.db/tables-by-ids table-ids))
+        id->pk-fields (group-by :table_id (indexed-entities.db/primary-key-fields-of-tables table-ids))]
+    (into #{}
+          (comp (remove #(indexable-field-error % (id->table (:table_id %)) (id->pk-fields (:table_id %) [])))
+                (map :id))
+          fields)))
+
 (mu/defn check-search-indexable-field :- :nil
   "Throw a 400 unless search can index the rows of the Table of the Field with `field-id` by the Field."
   [field-id :- ::lib.schema.id/field]
