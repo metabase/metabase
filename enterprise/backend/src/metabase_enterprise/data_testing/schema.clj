@@ -608,7 +608,8 @@
   [:enum :transform :model :metric :question :segment :measure :action])
 
 (mr/def ::coverage-subject
-  "An entity that a saved test could cover: its test type, its kind, its id and its name."
+  "An entity of a type that saved tests test, a Python transform included: its test type, its kind, its id and its
+  name."
   [:map {:closed true}
    [:type ::test-type]
    [:kind ::coverage-kind]
@@ -620,8 +621,8 @@
   (into [:enum] (concat (mc/children (mr/resolve-schema ::run-status)) [:never-run])))
 
 (mr/def ::coverage-status
-  "`uncovered`: no test. `failing`: a test's newest run failed, errored or timed out. `unrun`: otherwise, a test never
-  ran or its newest run has not finished. `passing`: every test's newest run passed."
+  "`uncovered`: no test. `failing`: a test's newest run failed, errored or timed out. `passing`: otherwise, every
+  test's newest run passed. `unrun`: otherwise, as when a test never ran or its newest run has not finished."
   [:enum :uncovered :failing :unrun :passing])
 
 (mr/def ::coverage-test
@@ -643,34 +644,29 @@
     [:tests      [:sequential ::coverage-test]]]])
 
 (mr/def ::coverage-counts
-  "The subjects of one kind, those with a test, and their tests."
+  "How many subjects of one kind there are, how many have a test, and how many tests they have."
   [:map {:closed true}
    [:entities nat-int?]
    [:covered  nat-int?]
    [:tests    nat-int?]])
 
+(defn- counts-by
+  "A closed map of a count under each of `fixed-keys` and each value of the enum `schema`."
+  [fixed-keys schema]
+  (into [:map {:closed true}]
+        (map (fn [k] [k nat-int?]))
+        (concat fixed-keys (mc/children (mr/resolve-schema schema)))))
+
 (mr/def ::coverage-summary
-  "The subjects by status, their tests by their newest run's status, and both per kind."
+  "Counts: the subjects, those with a test, and the subjects by status; their tests, and the tests by their newest
+  run's status; and, per kind, the subjects, those with a test, and their tests."
   [:map {:closed true}
-   [:entities [:map {:closed true}
-               [:total     nat-int?]
-               [:covered   nat-int?]
-               [:uncovered nat-int?]
-               [:passing   nat-int?]
-               [:failing   nat-int?]
-               [:unrun     nat-int?]]]
-   [:tests    [:map {:closed true}
-               [:total     nat-int?]
-               [:passed    nat-int?]
-               [:failed    nat-int?]
-               [:error     nat-int?]
-               [:timeout   nat-int?]
-               [:started   nat-int?]
-               [:never-run nat-int?]]]
+   [:entities (counts-by [:total :covered] ::coverage-status)]
+   [:tests    (counts-by [:total] ::coverage-test-status)]
    [:by_kind  [:map-of ::coverage-kind ::coverage-counts]]])
 
 (mr/def ::coverage
-  "The coverage of some subjects: each with its tests, in kind and then name order, and the counts."
+  "The coverage of some subjects: the subjects in kind and then name order, each with its tests, and the counts."
   [:map {:closed true}
    [:summary  ::coverage-summary]
    [:entities [:sequential ::coverage-entity]]])

@@ -199,3 +199,22 @@
       (is (= {test1 :question test2 :model test3 :model}
              (data-testing.db/card-types-of-card-tests [test1 test2 test3])
              (mt/with-partition-size 2 (data-testing.db/card-types-of-card-tests [test1 test2 test3])))))))
+
+(deftest ^:synchronized saved-tests-where-by-subject-partitioned-test
+  (mt/with-temp [:model/Transform     {tf1 :id}   {}
+                 :model/Transform     {tf2 :id}   {}
+                 :model/Transform     {tf3 :id}   {}
+                 :model/Transform     {tf4 :id}   {}
+                 :model/Transform     {tf5 :id}   {}
+                 :model/TransformTest {t1a :id}   {:transform_id tf1}
+                 :model/TransformTest {t1b :id}   {:transform_id tf1}
+                 :model/TransformTest {t2 :id}    {:transform_id tf2}
+                 :model/TransformTest {t3 :id}    {:transform_id tf3}
+                 :model/TransformTest {t5 :id}    {:transform_id tf5}]
+    (let [read #(set (map :id (data-testing.db/saved-tests-where :model/TransformTest
+                                                                 :transform_id
+                                                                 [tf5 tf3 tf1 tf2 tf4])))]
+      (testing "the tests of every subject, over the default partition size"
+        (is (= #{t1a t1b t2 t3 t5} (read))))
+      (testing "the tests of subjects that span several partitions"
+        (is (= #{t1a t1b t2 t3 t5} (mt/with-partition-size 2 (read))))))))

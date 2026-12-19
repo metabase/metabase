@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase-enterprise.data-testing.core :as data-testing]
    [metabase-enterprise.data-testing.test-util :as dt.tu]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.events.core :as events]
@@ -16,7 +17,8 @@
   #{:advanced-permissions :data-studio :dependencies :transforms-basic :transforms-testing :hosting})
 
 (defn- orders-join-products
-  "An MBQL query of orders joined to products, so that only a user who may query both tables sees a transform of it."
+  "An MBQL query of orders joined to products, so that only a user who may query both tables can read a transform of
+  it."
   []
   (let [mp (mt/metadata-provider)]
     (lib/join (lib/query mp (lib.metadata/table mp (mt/id :orders)))
@@ -186,3 +188,117 @@
         (is (= "You don't have permissions to do that." (coverage :rasta 403 "card" card-id))))
       (testing "for an entity that does not exist, a 404"
         (is (= "Not found." (coverage :crowberto 404 "card" Integer/MAX_VALUE)))))))
+
+(deftest ^:synchronized coverage-segment-and-measure-test
+  (testing "GET /graph/coverage lists a segment and a measure with their tests and runs"
+    (mt/with-premium-features features
+      (mt/with-temp [:model/Segment     {segment-id :id :as segment} (dt.tu/segment-on (mt/id :orders) "Big orders")
+                     :model/Measure     {measure-id :id :as measure} (assoc (dt.tu/measure-on (mt/id :orders)
+                                                                                              "Order count")
+                                                                            :table_id (mt/id :orders))
+                     :model/SegmentTest {segment-test-id :id}        {:segment_id segment-id :name "keeps big orders"}
+                     :model/MeasureTest {measure-test-id :id}        {:measure_id measure-id :name "counts orders"}
+                     :model/DataTestRun _                            {:test_type :segment :test_id segment-test-id
+                                                                      :status :passed}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (events/publish-event! :event/segment-create {:changes [{:object segment}] :user-id (mt/user->id :crowberto)})
+          (events/publish-event! :event/measure-create {:changes [{:object measure}] :user-id (mt/user->id :crowberto)})
+          (deps.test/synchronously-run-dependency-job!)
+          (is (=? [{:type "segment" :kind "segment" :id segment-id :name "Big orders" :status "passing"
+                    :tests [{:id segment-test-id :status "passed"}]}]
+                  (:entities (coverage :crowberto 200 "segment" segment-id))))
+          (is (=? [{:type "measure" :kind "measure" :id measure-id :name "Order count" :status "unrun"
+                    :tests [{:id measure-test-id :status "never-run"}]}]
+                  (:entities (coverage :crowberto 200 "measure" measure-id)))))))))
+
+(deftest ^:synchronized coverage-table-scope-name-test
+  (testing "the scope of a table, which is no subject, is named by its display name, as GET /graph names it"
+    (mt/with-premium-features features
+      (is (= {:type "table" :id (mt/id :orders) :name "Orders"}
+             (:scope (coverage :crowberto 200 "table" (mt/id :orders))))))))
+
+(deftest ^:synchronized subject-tests-read-checks-each-test-test
+  (testing "`subject-tests`, called without `readable-subjects`, leaves out a test whose subject the user may not read"
+    (mt/with-premium-features features
+      (mt/with-temp-copy-of-db
+        (mt/with-no-data-perms-for-all-users!
+          (doseq [table [:orders :products]]
+            (perms/set-table-permission! (perms/all-users-group) (mt/id table) :perms/view-data :unrestricted)
+            (perms/set-table-permission! (perms/all-users-group) (mt/id table) :perms/create-queries :query-builder))
+          (do-with-question-on-transform!
+           (fn [{:keys [transform-id]}]
+             (mt/with-temp [:model/TransformTest {test-id :id} {:transform_id transform-id :name "keeps paid orders"}]
+               (let [subject  {:type :transform :kind :transform :id transform-id :name "Paid orders"}
+                     test-ids (fn [user]
+                                (mt/with-test-user user
+                                  (into {}
+                                        (map (fn [[k tests]] [k (mapv :id tests)]))
+                                        (data-testing/subject-tests [subject]))))]
+                 (mt/with-data-analyst-role! (mt/user->id :lucky)
+                   (testing "control: an analyst who may query every table the transform reads gets its test"
+                     (is (= {[:transform transform-id] [test-id]} (test-ids :lucky))))
+                   (perms/set-table-permission! (perms/all-users-group) (mt/id :orders) :perms/create-queries :no)
+                   (testing "control: a superuser still gets the test"
+                     (is (= {[:transform transform-id] [test-id]} (test-ids :crowberto))))
+                   (testing "an analyst who may not query one of the transform's tables gets no test"
+                     (is (= {} (test-ids :lucky))))))))))))))
+
+(defn- coverage-fixture!
+  "Inserts a card per collection, `subjects` of them that the root card depends on, each with `tests-per-subject` saved
+  tests that have a run, and returns the id of the root card."
+  [card-name subjects tests-per-subject]
+  (let [collection-ids (t2/insert-returning-pks! :model/Collection
+                                                 (for [i (range (inc subjects))]
+                                                   (assoc (mt/with-temp-defaults :model/Collection)
+                                                          :name (str card-name " collection " i))))
+        _              (doseq [collection-id collection-ids]
+                         (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id))
+        [root & others] (vec (t2/insert-returning-pks! :model/Card
+                                                       (map-indexed (fn [i collection-id]
+                                                                      (assoc (mt/with-temp-defaults :model/Card)
+                                                                             :name          (str card-name " " i)
+                                                                             :collection_id collection-id
+                                                                             :dataset_query (dt.tu/table-query :venues)
+                                                                             :creator_id    (mt/user->id :crowberto)))
+                                                                    collection-ids)))]
+    (t2/insert! :model/Dependency (for [other others]
+                                    {:from_entity_type :card :from_entity_id root
+                                     :to_entity_type   :card :to_entity_id   other}))
+    (doseq [other others
+            i     (range tests-per-subject)]
+      (let [test-id (t2/insert-returning-pk! :model/CardTest
+                                             (assoc (mt/with-temp-defaults :model/CardTest)
+                                                    :card_id other :name (str "test " i) :inputs [] :expectations []))]
+        (t2/insert! :model/DataTestRun (assoc (mt/with-temp-defaults :model/DataTestRun)
+                                              :test_type :card :test_id test-id :status :passed))))
+    root))
+
+(defn- coverage-statement-count
+  "The lower number of app DB statements of two more GETs of the coverage of `root-id` as `user` after a first one."
+  [user root-id]
+  (coverage user 200 "card" root-id)
+  (let [measure #(t2/with-call-count [call-count]
+                   (coverage user 200 "card" root-id)
+                   (call-count))]
+    (min (measure) (measure))))
+
+(deftest ^:synchronized coverage-statement-count-test
+  (testing "GET /graph/coverage costs as many statements for 3 subjects as for 9, and for 1 test per subject as for 4"
+    (mt/with-premium-features features
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-data-analyst-role! (mt/user->id :lucky)
+          (doseq [user [:crowberto :lucky]]
+            (testing user
+              (let [counts (fn [card-name subjects tests-per-subject]
+                             (mt/with-model-cleanup [:model/Card :model/Collection :model/CardTest :model/DataTestRun
+                                                     :model/Dependency :model/DependencyStatus]
+                               (let [root (coverage-fixture! card-name subjects tests-per-subject)]
+                                 (testing "premise: every subject is listed with its tests"
+                                   (is (= (inc subjects) (count (:entities (coverage user 200 "card" root)))))
+                                   (is (= (* subjects tests-per-subject)
+                                          (get-in (coverage user 200 "card" root) [:summary :tests :total]))))
+                                 (coverage-statement-count user root))))]
+                (testing "subjects"
+                  (is (= (counts "covsubj3" 3 1) (counts "covsubj9" 9 1))))
+                (testing "tests per subject"
+                  (is (= (counts "covtest1" 3 1) (counts "covtest4" 3 4))))))))))))

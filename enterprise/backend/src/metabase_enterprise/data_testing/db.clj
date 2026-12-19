@@ -202,7 +202,8 @@
   (t2/select model))
 
 (mu/defn saved-tests-where :- [:sequential ::data-testing.schema/saved-test]
-  "The saved tests of `model` whose `column`, their own id or entity id or their subject's id, is one of `values`."
+  "The saved tests of `model` whose `column` holds one of `values`. `column` is `:id`, `:entity_id`, or the column of
+  `model` that holds its subject's id."
   [model  :- :keyword
    column :- [:enum :id :entity_id :transform_id :card_id :action_id :segment_id :measure_id]
    values :- [:sequential [:or ms/PositiveInt :string]]]

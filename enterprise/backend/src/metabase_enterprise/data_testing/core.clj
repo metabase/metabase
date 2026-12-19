@@ -44,23 +44,30 @@
 
 ;;; ------------------------------------------------- Coverage --------------------------------------------------
 
+(mr/def ::graph-row
+  "What coverage reads of a dependency graph entity: its id, its name and, for a card or an action, its type."
+  [:map {:closed true}
+   [:id   ms/PositiveInt]
+   [:name {:optional true} [:maybe :string]]
+   [:type {:optional true} :keyword]])
+
 (mu/defn coverage-subject :- [:maybe ::data-testing.schema/coverage-subject]
-  "The subject that a saved test could cover for the dependency graph's entity of `entity-type` whose row is `row`,
-  with its `:id`, its `:name` and, for a card or an action, its `:type`. Nil for an entity of a type that no test
-  covers, and for an implicit action, which no test can cover. A Python transform is a subject, though no test of it
-  can be saved."
-  [entity-type                                         :- :keyword
-   {:keys [id], entity-name :name, subtype :type} :- [:map [:id ms/PositiveInt]]]
-  (when (and (some #{entity-type} (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
-             (not (and (= :action entity-type) (= :implicit subtype))))
-    {:type entity-type
-     :kind (if (= :card entity-type) subtype entity-type)
-     :id   id
-     :name entity-name}))
+  "The subject for the dependency graph's entity of `entity-type` whose id, name and, for a card or an action, type are
+  in `row`. Nil for an entity of a type that no saved test has, and for an implicit action, which no test can cover. A
+  Python transform is a subject, though no test of it can be saved."
+  [entity-type :- :keyword
+   row         :- ::graph-row]
+  (let [{:keys [id], entity-name :name, subtype :type} row]
+    (when (and (some #{entity-type} (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
+               (not (and (= :action entity-type) (= :implicit subtype))))
+      {:type entity-type
+       :kind (if (= :card entity-type) subtype entity-type)
+       :id   id
+       :name entity-name})))
 
 (mu/defn readable-subjects :- [:sequential ::data-testing.schema/coverage-subject]
-  "Those of `subjects` that the current user can read, as a saved test's read check reads its subject. Per test type
-  among `subjects`, one read of the subjects, plus what their read check reads."
+  "Those of `subjects` that the current user can read, by the read check that a saved test applies to its subject. The
+  number of app-DB statements does not grow with the number of subjects."
   [subjects :- [:sequential ::data-testing.schema/coverage-subject]]
   (let [readable (into #{}
                        (mapcat (fn [[test-type of-type]]
@@ -69,16 +76,27 @@
                                    (map (fn [subject] [test-type (:id subject)])
                                         (mi/readable (load-subjects (mapv :id of-type)))))))
                        (group-by :type subjects))]
-    (filterv (fn [{:keys [type id]}] (readable [type id])) subjects)))
+    (filterv (fn [{test-type :type, subject-id :id}] (readable [test-type subject-id])) subjects)))
+
+(mr/def ::subject-test
+  "A saved test as coverage reads it: its id, its name, and the id, status and start time of its newest run, or nil."
+  [:map {:closed true}
+   [:id       ms/PositiveInt]
+   [:name     :string]
+   [:last_run [:maybe [:map {:closed true}
+                       [:id         ms/PositiveInt]
+                       [:status     ::data-testing.schema/run-status]
+                       [:start_time ms/TemporalInstant]]]]])
 
 (mr/def ::subject-tests
-  "Saved tests, each with its newest run under `:last_run`, by the test type and id of their subject."
-  [:map-of [:tuple ::data-testing.schema/test-type ms/PositiveInt] [:sequential :map]])
+  "Saved tests by the test type and id of their subject."
+  [:map-of [:tuple ::data-testing.schema/test-type ms/PositiveInt] [:sequential ::subject-test]])
 
 (mu/defn subject-tests :- ::subject-tests
-  "The saved tests of `subjects` that the current user can read, each with its newest run, by the test type and id of
-  its subject. Per test type among `subjects`, three reads: the tests, their subjects for the tests' read check, and
-  the newest runs. It checks the tests itself, so it is safe on subjects that [[readable-subjects]] did not filter."
+  "The saved tests of `subjects` that the current user can read, each with its id, its name and its newest run's id,
+  status and start time, by the test type and id of its subject. The number of app-DB statements does not grow with
+  the number of subjects or tests. Applies each test's read check itself, so `subjects` need not have passed
+  [[readable-subjects]]."
   [subjects :- [:sequential ::data-testing.schema/coverage-subject]]
   (into {}
         (mapcat (fn [[test-type of-type]]
@@ -87,45 +105,46 @@
                         saved-tests           (mi/readable (data-testing.db/saved-tests-where model
                                                                                               subject-key
                                                                                               (mapv :id of-type)))]
-                    (group-by (fn [saved-test] [test-type (subject-key saved-test)])
-                              (t2/hydrate saved-tests :last_run)))))
+                    (update-vals (group-by (fn [saved-test] [test-type (subject-key saved-test)])
+                                           (t2/hydrate saved-tests :last_run))
+                                 (fn [tests]
+                                   (mapv (fn [saved-test]
+                                           (-> (select-keys saved-test [:id :name :last_run])
+                                               (update :last_run #(some-> % (select-keys [:id :status :start_time])))))
+                                         tests))))))
         (group-by :type subjects)))
 
 (def ^:private failing-statuses
   "The newest-run statuses that make a subject `failing`."
   #{:failed :error :timeout})
 
-(def ^:private unrun-statuses
-  "The newest-run statuses that make a subject `unrun`, when none makes it `failing`."
-  #{:never-run :started})
-
 (mu/defn- coverage-test :- ::data-testing.schema/coverage-test
-  [{:keys [id last_run], test-name :name} :- :map]
+  [{:keys [id], test-name :name, last-run :last_run} :- ::subject-test]
   {:id          id
    :name        test-name
-   :status      (if last_run (:status last_run) :never-run)
-   :last_run_id (:id last_run)
-   :last_run_at (:start_time last_run)})
+   :status      (if last-run (:status last-run) :never-run)
+   :last_run_id (:id last-run)
+   :last_run_at (:start_time last-run)})
 
 (mu/defn- coverage-status :- ::data-testing.schema/coverage-status
+  "`passing` only when every newest run passed, so that a run status added later reads as `unrun`, not `passing`."
   [tests :- [:sequential ::data-testing.schema/coverage-test]]
   (let [statuses (into #{} (map :status) tests)]
     (cond
       (empty? tests)                   :uncovered
       (some failing-statuses statuses) :failing
-      (some unrun-statuses statuses)   :unrun
-      :else                            :passing)))
+      (every? #{:passed} statuses)     :passing
+      :else                            :unrun)))
 
-(defn- by-name
-  "A sort key: lower-case name, then id. The CLI's report orders names by an English collation instead, so the two
-  orders can differ: on runs of digits (\"case 9\" before \"case 10\" there), on punctuation (\"a_b\" before \"a1\"), on
-  accents, and on names that differ only in case."
-  [{:keys [id], entity-name :name}]
+(mu/defn- by-name :- [:tuple :string ms/PositiveInt]
+  "A sort key: lower-case name, then id. Not a locale collation: runs of digits compare character by character (\"case
+  10\" before \"case 9\"), and punctuation and accented letters by code point (\"a1\" before \"a_b\")."
+  [{:keys [id], entity-name :name} :- [:map [:id ms/PositiveInt] [:name :string]]]
   [(u/lower-case-en entity-name) id])
 
 (mu/defn- coverage-entity :- ::data-testing.schema/coverage-entity
   [subject :- ::data-testing.schema/coverage-subject
-   tests   :- [:sequential :map]]
+   tests   :- [:sequential ::subject-test]]
   (let [tests (into [] (map coverage-test) (sort-by by-name tests))]
     (assoc subject
            :status     (coverage-status tests)
@@ -138,17 +157,19 @@
    :covered  (count (filter (comp pos? :test_count) entities))
    :tests    (transduce (map :test_count) + entities)})
 
+(mu/defn- zero-counts :- [:map-of :keyword [:= 0]]
+  "A count of 0 for each value of the enum `schema`."
+  [schema :- :keyword]
+  (zipmap (mc/children (mr/resolve-schema schema)) (repeat 0)))
+
 (mu/defn- coverage-summary :- ::data-testing.schema/coverage-summary
   [entities :- [:sequential ::data-testing.schema/coverage-entity]]
-  (let [{:keys [covered tests]} (coverage-counts entities)
-        by-status               (frequencies (map :status entities))]
-    {:entities {:total     (count entities)
-                :covered   covered
-                :uncovered (by-status :uncovered 0)
-                :passing   (by-status :passing 0)
-                :failing   (by-status :failing 0)
-                :unrun     (by-status :unrun 0)}
-     :tests    (merge {:total tests :passed 0 :failed 0 :error 0 :timeout 0 :started 0 :never-run 0}
+  (let [{:keys [covered tests]} (coverage-counts entities)]
+    {:entities (merge (zero-counts ::data-testing.schema/coverage-status)
+                      {:total (count entities) :covered covered}
+                      (frequencies (map :status entities)))
+     :tests    (merge (zero-counts ::data-testing.schema/coverage-test-status)
+                      {:total tests}
                       (frequencies (mapcat #(map :status (:tests %)) entities)))
      :by_kind  (update-vals (group-by :kind entities) coverage-counts)}))
 
@@ -159,14 +180,14 @@
         (mc/children (mr/resolve-schema ::data-testing.schema/coverage-kind))))
 
 (mu/defn coverage :- ::data-testing.schema/coverage
-  "The coverage of `subjects`, each with its tests in `subject-tests`, as [[subject-tests]] returns them: subjects in
-  kind and then name order, each with its tests in name order and its status, and the counts over every subject. A
-  test of a subject outside `subjects` is left out."
-  [subjects      :- [:sequential ::data-testing.schema/coverage-subject]
-   subject-tests :- ::subject-tests]
+  "The coverage of `subjects`, given their tests in `tests-by-subject` as [[subject-tests]] returns them. Lists the
+  subjects in kind and then name order, each with its status and its tests in name order, and counts over every
+  subject. Leaves out a test of a subject outside `subjects`."
+  [subjects         :- [:sequential ::data-testing.schema/coverage-subject]
+   tests-by-subject :- ::subject-tests]
   (let [entities (into []
-                       (map (fn [{:keys [type id] :as subject}]
-                              (coverage-entity subject (get subject-tests [type id] []))))
+                       (map (fn [{test-type :type, subject-id :id, :as subject}]
+                              (coverage-entity subject (get tests-by-subject [test-type subject-id] []))))
                        (sort-by (juxt (comp kind-positions :kind) by-name) subjects))]
     {:summary  (coverage-summary entities)
      :entities entities}))
