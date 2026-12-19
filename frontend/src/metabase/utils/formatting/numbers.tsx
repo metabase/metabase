@@ -286,9 +286,13 @@ function formatNumberCompact(
       const currencyPosition = options.currency_position ?? "before";
 
       if (abs(value) < DISPLAY_COMPACT_DECIMALS_CUTOFF) {
-        return currencyPosition === "after"
-          ? formatCurrencyAfterAmount(nf, value)
-          : nf.format(value);
+        const formatted =
+          currencyPosition === "after"
+            ? formatCurrencyAfterAmount(nf, value)
+            : nf.format(value);
+        return options.number_separators !== DEFAULT_NUMBER_SEPARATORS
+          ? replaceNumberSeparators(formatted, options.number_separators)
+          : formatted;
       }
       const { value: currency } = nf
         .formatToParts(value)
