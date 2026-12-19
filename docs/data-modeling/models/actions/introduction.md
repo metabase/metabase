@@ -71,7 +71,7 @@ Restoring the model from the trash doesn't bring its actions back.
 
 {% include plans-blockquote.html feature="Usage analytics" %}
 
-Metabase records every action run in the [Query log](../../../usage-and-performance-tools/usage-analytics-reference.md#query-log) model in your Usage analytics collection.
+Metabase records every action run in the [Query log](../../../monitor/usage-analytics-reference.md#query-log) model in your Usage analytics collection.
 
 ## Actions change data in tables, which affect models
 

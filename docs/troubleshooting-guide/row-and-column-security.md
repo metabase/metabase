@@ -165,13 +165,13 @@ The administrator can [create a new group][groups] to capture precisely who's al
 - [I have a different permissions issue][troubleshooting-permissions].
 - [I can't see my tables][cant-see-tables].
 
-[authenticating-with-saml]: ../people-and-groups/authenticating-with-saml.md
+[authenticating-with-saml]: ../authentication/saml.md
 [cant-see-tables]: cant-see-tables.md
 [data-model]: ../data-modeling/metadata/metadata-editing.md
 [column-permissions]: https://www.metabase.com/learn/metabase-basics/administration/permissions/column-permissions
 [data-permissions]: https://www.metabase.com/learn/metabase-basics/administration/permissions/data-permissions
 [groups]: ../people-and-groups/managing.md#groups
-[jwt-auth]: ../people-and-groups/authenticating-with-jwt.md
+[jwt-auth]: ../authentication/jwt.md
 [locked-parameters]: ../embedding/guest-embedding.md#locked-parameters
 [permissions]: https://www.metabase.com/learn/metabase-basics/administration/permissions/data-permissions
 [public-sharing]: ../embedding/public-links.md

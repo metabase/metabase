@@ -1,6 +1,7 @@
 ---
 title: Modular embedding SDK - quickstart
 description: "This guide walks you through how to set up the modular embedding SDK in your application with your Metabase."
+nav: false
 ---
 
 # Modular embedding SDK - quickstart
@@ -40,7 +41,7 @@ In Metabase, click the **grid** icon in the upper right, select **Embedding hub*
 
 ## 2. Create an API key in Metabase
 
-Click the **grid** icon, select **Admin**, and go to **Settings > Authentication > API keys**. [Create a new API key](../../people-and-groups/api-keys.md).
+Click the **grid** icon, select **Admin**, and go to **Settings > Authentication > API keys**. [Create a new API key](../../authentication/api-keys.md).
 
 - Key name: "Modular embedding SDK" (just to make the key easy to identify).
 - Group: select “Admin” (since this is only for local testing).

@@ -189,7 +189,7 @@ You can set up [Git integration](../data-modeling/semantic-layer/git-integration
 
 _Embedding hub > Tenancy > Tenants_
 
-You can create tenant-level [user attributes](#tenant-attributes) which all users of the tenant inherit. This is useful for configuring attribute-based data permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../permissions/database-routing.md).
+You can create tenant-level [user attributes](#tenant-attributes) which all users of the tenant inherit. This is useful for configuring attribute-based data permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../databases/database-routing.md).
 
 ![Edit tenant](https://cdn.metabase.com/docs/61363709d6707c95a0243fd1756a95832f8e89a766182766d536e7efb3510dc8/edit-tenant.png)
 
@@ -212,7 +212,7 @@ Each tenant user will get a system-defined attribute `@tenant.slug` that corresp
 
 If you create Metabase tenants through Metabase UI, you can choose the slug when creating the tenant. If you're [using JWT to provision tenants](#provisioning-and-assigning-tenants-with-jwt), tenant slug is the value of the `@tenant` claim for JWT (or another tenant assignment attribute you selected). Slug cannot be changed later.
 
-The special `@tenant.slug` attribute can be used just like a normal attribute to configure attribute-based permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../permissions/database-routing.md). Your chosen tenant slug should correspond to how the tenant is actually identified in your setup.
+The special `@tenant.slug` attribute can be used just like a normal attribute to configure attribute-based permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../databases/database-routing.md). Your chosen tenant slug should correspond to how the tenant is actually identified in your setup.
 
 For example, if you want to use row-level security, and tenants are identified in your tables by their IDs (instead of names), then your tenant slug should be an ID as well.
 
@@ -233,7 +233,7 @@ Similarly, if you want to use tenant slug for impersonation, you'll have to map 
 
 ### Use tenant claim to sign in users
 
-You can [set up JWT SSO](../people-and-groups/authenticating-with-jwt.md) and use the JWT to sign in tenant users.
+You can [set up JWT SSO](../authentication/jwt.md) and use the JWT to sign in tenant users.
 
 Once you [enable multi-tenant user strategy](#enable-multi-tenant-strategy), Metabase will look for a `@tenant` claim in your JWT to determine if the user is a tenant user, and which tenant the user belongs to. The value of `@tenant` key should be the tenant's slug. Here's an example of a JWT claim to sign in a tenant user:
 
@@ -257,7 +257,7 @@ By default, Metabase looks for a `@tenant` key in your JWT. To set up a differen
 
 ### Provisioning tenants and users
 
-You can [turn on JWT user provisioning](../people-and-groups/authenticating-with-jwt.md) so that Metabase will automatically create users and tenants mentioned in the JWT.
+You can [turn on JWT user provisioning](../authentication/jwt.md) so that Metabase will automatically create users and tenants mentioned in the JWT.
 
 When user provisioning with JWT is enabled:
 
@@ -309,7 +309,7 @@ For an overview of how data permissions work in Metabase, see [Data permissions]
 
   For example, if your tenant data is commingled in one database, then you can use [**Row and column security**](../permissions/row-and-column-security.md) or [**Impersonation**](../permissions/impersonation.md) "View data" permissions to provide tenant users with access to only certain rows and columns.
 
-  If every tenant has their data in a separate database, then instead of using permissions for data access control, you can use [**database routing**](../permissions/database-routing.md) to route queries to appropriate databases directly.
+  If every tenant has their data in a separate database, then instead of using permissions for data access control, you can use [**database routing**](../databases/database-routing.md) to route queries to appropriate databases directly.
 
   For a comparison of data isolation methods, see [Choosing a data isolation method](../permissions/data-isolation-methods.md).
 
@@ -390,7 +390,7 @@ To deactivate a tenant:
 
 All tenant users will be deactivated and won't be able to sign in anymore. Tenant users will not be permanently deleted (Metabase does not delete users, only deactivates), so even though the tenant users will be deactivated, you won't be able to create new users with the same email.
 
-Metabase reactivates the tenant and the users deactivated with it on the next SSO sign-in from anyone in the tenant, if [user provisioning](../people-and-groups/authenticating-with-jwt.md#creating-metabase-accounts-with-sso) is on. To keep a tenant deactivated, turn off user provisioning (which also stops Metabase from creating accounts for new people).
+Metabase reactivates the tenant and the users deactivated with it on the next SSO sign-in from anyone in the tenant, if [user provisioning](../authentication/jwt.md#creating-metabase-accounts-with-sso) is on. To keep a tenant deactivated, turn off user provisioning (which also stops Metabase from creating accounts for new people).
 
 ## Changing tenant strategy
 
@@ -442,6 +442,6 @@ If you disable multi-tenant strategy, _all your tenant users will be deactivated
 ## Further reading
 
 - [Embedding overview](./start.md)
-- [JWT authentication](../people-and-groups/authenticating-with-jwt.md)
+- [JWT authentication](../authentication/jwt.md)
 - [Permissions overview](../permissions/start.md)
 - [Data isolation methods](../permissions/data-isolation-methods.md)

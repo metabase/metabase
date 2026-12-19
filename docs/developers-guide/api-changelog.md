@@ -1,6 +1,7 @@
 ---
 title: API changelog
 summary: Breaking changes to the Metabase API, listed by release.
+nav: false
 ---
 
 # Breaking changes to the API interface

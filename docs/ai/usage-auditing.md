@@ -134,13 +134,13 @@ If you're an admin chatting with Metabot, type `/inspect` in the chat to jump st
 
 ## Building custom reports
 
-Three [Usage Analytics](../usage-and-performance-tools/usage-analytics.md) models back the Usage auditing pages.
+Three [Usage Analytics](../monitor/usage-analytics.md) models back the Usage auditing pages.
 
-- [AI Usage Log](../usage-and-performance-tools/usage-analytics-reference.md#ai-usage-log): one row per LLM call.
-- [Metabot Conversations](../usage-and-performance-tools/usage-analytics-reference.md#metabot-conversations): one row per conversation.
-- [Metabot Messages](../usage-and-performance-tools/usage-analytics-reference.md#metabot-messages): one row per message.
+- [AI Usage Log](../monitor/usage-analytics-reference.md#ai-usage-log): one row per LLM call.
+- [Metabot Conversations](../monitor/usage-analytics-reference.md#metabot-conversations): one row per conversation.
+- [Metabot Messages](../monitor/usage-analytics-reference.md#metabot-messages): one row per message.
 
-Save your custom questions in the [Custom reports](../usage-and-performance-tools/usage-analytics.md#custom-reports-collection) sub-collection so the reports inherit the right permissions.
+Save your custom questions in the [Custom reports](../monitor/usage-analytics.md#custom-reports-collection) sub-collection so the reports inherit the right permissions.
 
 ## What isn't tracked
 
@@ -152,5 +152,5 @@ Save your custom questions in the [Custom reports](../usage-and-performance-tool
 - [AI settings](./settings.md)
 - [Metabot](./metabot.md)
 - [Metabot in Slack](./metabot-slack.md)
-- [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage analytics](../monitor/usage-analytics.md)
 - [Permissions overview](../permissions/start.md)

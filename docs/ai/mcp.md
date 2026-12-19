@@ -105,7 +105,7 @@ _Admin > AI > MCP_
 
 The MCP server is on by default. From **Admin > AI**, open the **MCP** tab in the left sidebar, and use the **MCP server** toggle to turn the MCP server on or off.
 
-The MCP server also needs [AI features](./overview.md) on. If **Disable all AI features** is on in **Admin > AI**, the MCP server stays off and the **MCP** settings are grayed out.
+The MCP server also needs [AI features](./start.md) on. If **Disable all AI features** is on in **Admin > AI**, the MCP server stays off and the **MCP** settings are grayed out.
 
 You don't need an [AI provider](settings.md#choose-ai-provider) set up in Metabase to use the MCP server. Your client brings the model; Metabase just brings the tools. So MCP calls don't count against your Metabase's AI connection, even if you've set up a provider for Metabot. Results from the MCP server go to your client, which may forward them to an AI provider depending on how the client is set up. See [AI privacy](./privacy.md).
 
@@ -181,7 +181,7 @@ When first connecting the AI client to the MCP server, people will be asked to a
 
 An agent in your app can use your embedded Metabase's MCP server on behalf of the person signed in to your app.
 
-Your backend [signs a JWT](../people-and-groups/authenticating-with-jwt.md) for the person (as it would for SSO) and posts the JWT to the token endpoint. There's no browser sign-in or consent page.
+Your backend [signs a JWT](../authentication/jwt.md) for the person (as it would for SSO) and posts the JWT to the token endpoint. There's no browser sign-in or consent page.
 
 ```
 curl https://{your-metabase.example.com}/oauth/token \
@@ -204,7 +204,7 @@ curl https://{your-metabase.example.com}/oauth/token \
 
 Your agent sends the token to the MCP server at `https://{your-metabase.example.com}/api/metabase-mcp` as `Authorization: Bearer {access_token}`.
 
-Each token issued for headless access to the MCP server appears in the [Activity log](../usage-and-performance-tools/usage-analytics-reference.md#activity-log) with the topic `mcp-jwt-token-issued`. Calls made with these tokens appear in [MCP analytics](#mcp-analytics).
+Each token issued for headless access to the MCP server appears in the [Activity log](../monitor/usage-analytics-reference.md#activity-log) with the topic `mcp-jwt-token-issued`. Calls made with these tokens appear in [MCP analytics](#mcp-analytics).
 
 People who only use headless access show **Never** under **Last Login** in **Admin > People**.
 

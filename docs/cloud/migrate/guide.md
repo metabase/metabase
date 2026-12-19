@@ -13,11 +13,10 @@ redirect_from:
   - /migrate/post-signup-guide
   - /blog/migrating-to-metabase-cloud
   - /cloud/docs/migrate/guide
+  - /docs/latest/cloud/migrate/guide-pre-50
 ---
 
 # Migrate to Metabase Cloud
-
-> If you're running Metabase 49 or lower, see [this guide](https://www.metabase.com/docs/latest/cloud/migrate/guide-pre-50)
 
 The migration from a self-hosted Metabase to Metabase Cloud will keep all of your questions, dashboards, people, settings---everything in your existing Metabase.
 
@@ -73,7 +72,7 @@ If the default version on Metabase Cloud is the same or lower than your current 
 ## Follow up after the migration
 
 - **If you're using Google Sign-in**, you'll need to go to [Google Developers Console](https://console.cloud.google.com/apis/dashboard) and add your new Metabase Cloud URL to the Authorized JavaScript Origins of the Google Auth Client ID.
-- **For Pro and Enterprise customers using SAML SSO**, you'll need to update your settings with your identity provider to change the Redirect URL and the Base URL to your new Metabase Cloud URL, otherwise your identity provider will still redirect people to your old Metabase instance. See [Authenticating with SAML](../../people-and-groups/authenticating-with-saml.md) for details on how to set these URLs.
+- **For Pro and Enterprise customers using SAML SSO**, you'll need to update your settings with your identity provider to change the Redirect URL and the Base URL to your new Metabase Cloud URL, otherwise your identity provider will still redirect people to your old Metabase instance. See [Authenticating with SAML](../../authentication/saml.md) for details on how to set these URLs.
 
 ### Tell your team about the new Metabase address
 

@@ -51,7 +51,7 @@ Don't use impersonation when:
 
 ## Database routing
 
-[Database routing](./database-routing.md) sends each person's queries to their own database. You build questions and dashboards once against a primary database, and Metabase routes queries to the right destination database based on each person's [user attribute](../people-and-groups/managing.md#adding-a-user-attribute). Database routing requires that each group's data lives in a separate database, and that all destination databases have identical schemas.
+[Database routing](../databases/database-routing.md) sends each person's queries to their own database. You build questions and dashboards once against a primary database, and Metabase routes queries to the right destination database based on each person's [user attribute](../people-and-groups/managing.md#adding-a-user-attribute). Database routing requires that each group's data lives in a separate database, and that all destination databases have identical schemas.
 
 ![Database routing](https://cdn.metabase.com/docs/7c4e83c3fec1d2df9e22715b9841b03631cf83fbfa689edd7208a93ca369f2ef/database-routing-diagram.png)
 
@@ -87,5 +87,5 @@ Don't use locked parameters when:
 - [Tenants](../embedding/tenants.md)
 - [Row and column security](./row-and-column-security.md)
 - [Impersonation](./impersonation.md)
-- [Database routing](./database-routing.md)
+- [Database routing](../databases/database-routing.md)
 - [Locked parameters for guest embeds](../embedding/parameters.md#restrict-data-on-guest-embeds)

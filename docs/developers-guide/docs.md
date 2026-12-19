@@ -1,6 +1,7 @@
 ---
 title: Developing Metabase documentation
 summary: Preview docs as you write them, add images, check for broken links, and regenerate the pages that are built from source.
+nav: false
 ---
 
 # Developing Metabase documentation

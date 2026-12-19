@@ -67,7 +67,7 @@ When more than one source could answer a question, Metabot picks the most curate
 
 Metabot will respond with an existing **question** if it directly answers the question. **Tables** rank higher if they're [published](../data-modeling/semantic-layer/published-tables.md) or their visibility layer is **Final** rather than **Internal**. **[Verified](../exploration-and-organization/content-verification.md)** items and items in [official collections](../exploration-and-organization/collections.md#official-collections) also count as endorsed.
 
-Old and abandoned content also competes in Metabot's search results. To find items to clean up, check the [Content with cobwebs](../usage-and-performance-tools/usage-analytics-reference.md#content-with-cobwebs) dashboard in Usage analytics and **Content diagnostics** in [Monitor](../monitor/start.md). Then [clear out unused items](../exploration-and-organization/collections.md#cleaning-up-collections) from your collections.
+Old and abandoned content also competes in Metabot's search results. To find items to clean up, check the [Content with cobwebs](../monitor/usage-analytics-reference.md#content-with-cobwebs) dashboard in Usage analytics and **Content diagnostics** in [Monitor](../monitor/start.md). Then [clear out unused items](../exploration-and-organization/collections.md#cleaning-up-collections) from your collections.
 
 ## Hide tables and columns nobody should query
 

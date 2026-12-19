@@ -26,9 +26,9 @@ The log shows people's IP addresses and user agents only if you turn on [`MB_ANA
 
 ## Build your own reports on data app activity
 
-To build your own questions about data app activity, click **Query this data**. Metabase opens the query builder on the [query log](../usage-and-performance-tools/usage-analytics-reference.md#query-log), filtered to data app activity.
+To build your own questions about data app activity, click **Query this data**. Metabase opens the query builder on the [query log](./usage-analytics-reference.md#query-log), filtered to data app activity.
 
-The questions that an app reads also count as views of those questions in [Usage analytics](../usage-and-performance-tools/usage-analytics.md).
+The questions that an app reads also count as views of those questions in [Usage analytics](./usage-analytics.md).
 
 ## How long Metabase keeps data app activity
 

@@ -371,9 +371,9 @@ Because guest embeds don't require you to create a Metabase account for each per
 Guest embeds can't take advantage of:
 
 - [Row and column security](../permissions/row-and-column-security.md)
-- [Database routing](../permissions/database-routing.md)
+- [Database routing](../databases/database-routing.md)
 - [Drill-through](../questions/visualizations/drill-through.md)
-- [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage analytics](../monitor/usage-analytics.md)
 - [Query builder](../questions/query-builder/editor.md)
 - [AI chat](./ai-chat.md)
 - [Custom visualizations](./custom-visualizations.md)

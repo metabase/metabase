@@ -1,6 +1,7 @@
 ---
 title: Modular embedding SDK - CLI quickstart
 summary: Get started with the Modular embedding SDK using a single CLI command. Automatically set up Metabase with Docker, create dashboards, and generate React components.
+nav: false
 ---
 
 # Modular embedding SDK - CLI quickstart
@@ -57,7 +58,7 @@ The tool will ask you for an email address to create the first admin account in 
 
 Next, the tool will spin up a Metabase on Docker. This takes a bit. To see the Docker container's status, use the `docker ps` command. Or use the time to reflect on good choices you've made recently.
 
-Once Metabase is up and running, the tool will create an admin user with the email you provided, and generate an [API key](../../people-and-groups/api-keys.md) for that Metabase.
+Once Metabase is up and running, the tool will create an admin user with the email you provided, and generate an [API key](../../authentication/api-keys.md) for that Metabase.
 
 The tool will then prompt you to pick 1-3 tables to embed. You can press `space` to select, `a` to toggle all, `i` to invert selection, and `enter` to proceed.
 

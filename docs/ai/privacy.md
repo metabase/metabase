@@ -78,4 +78,4 @@ On [Pro and Enterprise plans](https://www.metabase.com/pricing), admins can see 
 - [AI usage auditing](./usage-auditing.md)
 - [MCP server](./mcp.md)
 - [Row and column security](../permissions/row-and-column-security.md)
-- [Privacy and GDPR](../installation-and-operation/privacy.md)
+- [Privacy and GDPR](../other-resources/privacy.md)

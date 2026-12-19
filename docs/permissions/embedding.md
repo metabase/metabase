@@ -84,7 +84,7 @@ Check out [impersonation access](./impersonation.md).
 
 ## One database per customer
 
-If each of your customers has their own database, you can use [database routing](./database-routing.md) to swap out the data source for queries. With DB routing, you just need to build a dashboard once, and Metabase will switch the database it queries depending on who's logged in.
+If each of your customers has their own database, you can use [database routing](../databases/database-routing.md) to swap out the data source for queries. With DB routing, you just need to build a dashboard once, and Metabase will switch the database it queries depending on who's logged in.
 
 For database routing to work, however, the schemas in each database must be identical.
 
@@ -131,7 +131,7 @@ Say you have a single database with ten different tables, each corresponding to 
 
    If you scope each group's permissions to a single table, Metabase will hide any new tables you add to the database.
 
-3. **Invite your first user** and add them to the appropriate group. If you're using [SSO](../people-and-groups/google-sign-in.md), you can skip this step.
+3. **Invite your first user** and add them to the appropriate group. If you're using [SSO](../authentication/google-sign-in.md), you can skip this step.
 
 4. **Repeat the process** for each customer by following steps 1–3.
 
@@ -147,7 +147,7 @@ If you need native SQL queries:
 
    Group members will see all tables that the database user can access. To hide tables later, you'll need to change permissions in the database itself, not Metabase.
 
-4. **Invite your first user** and add them to the appropriate group. If you're using [SSO](../people-and-groups/google-sign-in.md), you can skip this step.
+4. **Invite your first user** and add them to the appropriate group. If you're using [SSO](../authentication/google-sign-in.md), you can skip this step.
 
 5. **Repeat the process** for each customer by following steps 1-4. You'll end up with as many database connections as customers.
 

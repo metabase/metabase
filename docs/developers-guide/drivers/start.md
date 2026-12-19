@@ -1,6 +1,7 @@
 ---
 title: Guide to writing a Metabase driver
 summary: Write your own Metabase driver for a data source Metabase doesn't support yet.
+nav: false
 ---
 
 # Guide to writing a Metabase driver

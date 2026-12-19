@@ -7,13 +7,13 @@ redirect_from:
 
 # Getting started overview
 
-## [Setting up Metabase](./setting-up-metabase.md)
-
-Walk through first-time setup. Create your admin account, connect a database, activate your license, and set your usage preferences.
-
 ## [Metabase concepts](./concepts.md)
 
 A quick overview of the core concepts in Metabase.
+
+## [Setting up Metabase](./setting-up-metabase.md)
+
+Walk through first-time setup. Create your admin account, connect a database, activate your license, and set your usage preferences.
 
 ## [Ask a business question](./ask-business-question.md)
 

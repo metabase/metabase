@@ -9,7 +9,7 @@ summary: See which API keys are still in use, which routes they call, and which 
 
 _Monitor > API key usage_
 
-The API key usage page lets admins see how [API keys](../people-and-groups/api-keys.md) are used. Metabase records one row for every API request authenticated with an API key. Tabs on the page include:
+The API key usage page lets admins see how [API keys](../authentication/api-keys.md) are used. Metabase records one row for every API request authenticated with an API key. Tabs on the page include:
 
 - [**Usage**](#usage): Charts and a table that summarize API key activity over the date range you pick.
 - [**Events**](#events): One row per request, to see individual API calls.
@@ -61,7 +61,7 @@ Metabase reads the `User-Agent` header the caller sends, and sorts each call int
 - **Node.js**: Node.js scripts that use the `got` library. Other Node.js HTTP libraries show up as **Other**.
 - **Other**: Everything else, including callers that don't send a user agent.
 
-Clients report their own user agent, so the Client column can only serve as a usage signal, not a security check. Metabase never uses the client to decide what a caller is allowed to do. An API key's permissions come from the [group](../people-and-groups/api-keys.md) assigned to the key.
+Clients report their own user agent, so the Client column can only serve as a usage signal, not a security check. Metabase never uses the client to decide what a caller is allowed to do. An API key's permissions come from the [group](../authentication/api-keys.md) assigned to the key.
 
 ## Logging is delayed and skipped under heavy load
 
@@ -81,6 +81,6 @@ Deleting an API key doesn't delete its usage history. Calls from a deleted key s
 
 ## Further reading
 
-- [API keys](../people-and-groups/api-keys.md)
+- [API keys](../authentication/api-keys.md)
 - [CLI analytics](./cli-analytics.md)
 - [Monitor overview](./start.md)

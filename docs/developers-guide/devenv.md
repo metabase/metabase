@@ -1,6 +1,7 @@
 ---
 title: Development environment
 summary: Set up a Metabase development environment, including the frontend, the backend, and your editor.
+nav: false
 ---
 
 # Development environment

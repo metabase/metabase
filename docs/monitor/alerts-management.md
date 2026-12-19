@@ -60,7 +60,7 @@ To edit the alert, click the **pencil** icon at the top of the sidebar.
 
 ## Further reading
 
-- [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage analytics](./usage-analytics.md)
 - [Dashboard subscriptions](../dashboards/subscriptions.md)
 - [Setting up email](../configuring-metabase/email.md)
 - [Setting up Slack](../configuring-metabase/slack.md)

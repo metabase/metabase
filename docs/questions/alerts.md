@@ -142,7 +142,7 @@ Alerts will continue to work _even if the person who set up the alert no longer 
 
 {% include plans-blockquote.html feature="Usage analytics" %}
 
-Admins can view a list of all alerts and dashboard subscriptions that people have set up in your Metabase in the **Usage analytics** collection. See the [Alerts model](../usage-and-performance-tools/usage-analytics-reference.md#alerts) in the Usage analytics reference.
+Admins can view a list of all alerts and dashboard subscriptions that people have set up in your Metabase in the **Usage analytics** collection. See the [Alerts model](../monitor/usage-analytics-reference.md#alerts) in the Usage analytics reference.
 
 ## How permissions work with alerts
 
@@ -177,5 +177,5 @@ Nobody's signed in when Metabase renders an alert, so a question that uses a [cu
 - [Dashboard subscriptions](../dashboards/subscriptions.md)
 - [Setting up email](../configuring-metabase/email.md)
 - [Setting up Slack](../configuring-metabase/slack.md)
-- [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage analytics](../monitor/usage-analytics.md)
 - [Custom visualizations](./visualizations/custom.md)

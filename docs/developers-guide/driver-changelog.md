@@ -1,6 +1,7 @@
 ---
 title: Driver interface changelog
 summary: Changes to the Metabase driver interface, listed by release.
+nav: false
 ---
 
 # Driver Interface Changelog

@@ -408,7 +408,7 @@ Here's a typical serialization export/import setup with default settings via the
 
 ### Step 1: Set up an API key
 
-1. Create an [API key](../people-and-groups/api-keys.md).
+1. Create an [API key](../authentication/api-keys.md).
 2. Assign the key to the Admin group.
 
 ### Step 2: Export
@@ -593,9 +593,9 @@ If your collections contain dashboards, models, and other items that can add dep
 
 ### Using serialization to swap the data source for questions within one instance
 
-> We've since built an official solution for situations where you want to build one dashboard and change the database it queries based on who's viewing it. Check out [Database routing](../permissions/database-routing.md).
+> We've since built an official solution for situations where you want to build one dashboard and change the database it queries based on who's viewing it. Check out [Database routing](../databases/database-routing.md).
 
-Read the blockquote above before proceeding, as that's probably what you're looking for. We're leaving the docs below as a backup in case [database routing](../permissions/database-routing.md) doesn't solve your problem.
+Read the blockquote above before proceeding, as that's probably what you're looking for. We're leaving the docs below as a backup in case [database routing](../databases/database-routing.md) doesn't solve your problem.
 
 If you want to switch _every_ question built on database A to use database B instead, and database B has exactly the same schema as database A, you don't need to use serialization: you can just swap the connection string in **Admin > Databases**.
 
@@ -650,7 +650,7 @@ We're interested in how we can improve serialization to suit your workflow. [Upv
 
 - [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Serialization tutorial](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/serialization)
-- [Database routing](../permissions/database-routing.md)
+- [Database routing](../databases/database-routing.md)
 - [Multiple environments](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/multi-env)
 - [Setting up a git-based workflow](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/git-based-workflow)
 - Need help? Contact [support@metabase.com](mailto:support@metabase.com)

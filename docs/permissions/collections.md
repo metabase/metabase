@@ -109,7 +109,7 @@ The "Our analytics" collection and individual personal collections are invincibl
 
 ### Usage analytics
 
-The Usage analytics collection only has two access levels: View and No access. Even admins can't curate it. See [Usage analytics](../usage-and-performance-tools/usage-analytics.md#access-to-usage-analytics).
+The Usage analytics collection only has two access levels: View and No access. Even admins can't curate it. See [Usage analytics](../monitor/usage-analytics.md#access-to-usage-analytics).
 
 ### Personal collections
 

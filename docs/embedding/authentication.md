@@ -106,7 +106,7 @@ The response should be in the form of `{ jwt: "{JWT_TOKEN}" }`
 
 {% include plans-blockquote.html feature="SAML authentication" sdk=true %}
 
-To use SAML single sign-on with modular embedding, you'll need to set up SAML in both your Metabase and your Identity Provider (IdP). See the docs on [SAML-based authentication](../people-and-groups/authenticating-with-saml.md).
+To use SAML single sign-on with modular embedding, you'll need to set up SAML in both your Metabase and your Identity Provider (IdP). See the docs on [SAML-based authentication](../authentication/saml.md).
 
 Once SAML is configured in Metabase and your IdP, you can configure the SDK to use SAML by setting the `preferredAuthMethod` in your `MetabaseAuthConfig` to `"saml"`:
 
@@ -148,7 +148,7 @@ This hook can only be used within components wrapped by `MetabaseProvider`.
 
 For developing locally to try out modular embedding, you can authenticate using an API key.
 
-First, create an [API key](../people-and-groups/api-keys.md).
+First, create an [API key](../authentication/api-keys.md).
 
 Then you can then use the API key to authenticate with Metabase in your application. All you need to do is include your API key in the config object using the key: `apiKey`.
 
@@ -281,7 +281,7 @@ app.get("/sso/metabase", async (req, res) => {
 });
 ```
 
-For modular embedding, Metabase exchanges the JWT via `POST /auth/sso` with a JSON body (not a `GET` redirect). Full app embedding typically uses the `GET` redirect shown above. See [JWT-based authentication](../people-and-groups/authenticating-with-jwt.md).
+For modular embedding, Metabase exchanges the JWT via `POST /auth/sso` with a JSON body (not a `GET` redirect). Full app embedding typically uses the `GET` redirect shown above. See [JWT-based authentication](../authentication/jwt.md).
 
 ## Embedding Metabase in a different domain
 

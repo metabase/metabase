@@ -34,7 +34,7 @@ Data actions are available for the following databases:
 
 The same databases support [model actions](./models/actions/introduction.md) and actions in [data apps](../data-apps/build.md#what-a-data-app-can-read-and-write).
 
-You can't turn on data actions for a database that uses [database routing](../permissions/database-routing.md).
+You can't turn on data actions for a database that uses [database routing](../databases/database-routing.md).
 
 ## Turn on data actions for a database
 
