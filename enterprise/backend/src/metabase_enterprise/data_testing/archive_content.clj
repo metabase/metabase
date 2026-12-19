@@ -65,7 +65,7 @@
    targets          :- [:sequential :map]
    columns-by-table :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]
    db-ids           :- [:map-of :string pos-int?]]
-  (let [ids        (iterate dec Integer/MAX_VALUE)
+  (let [ids        (iterate dec (long Integer/MAX_VALUE))
         entity-ks  (sort (keys entities))
         targets    (into [] (comp (filter #(string? (:database %))) (distinct)) targets)
         table-ids  (drop (count entity-ks) ids)
@@ -118,7 +118,7 @@
                                         (mapcat (fn [{table-id :id :keys [columns]}]
                                                   (map-indexed
                                                    (fn [i {:keys [id cast_type] column-name :name}]
-                                                     (let [t (base-type (keyword engine) cast_type)]
+                                                     (let [t (base-type engine cast_type)]
                                                        {:lib/type        :metadata/column
                                                         :id              id
                                                         :table-id        table-id
@@ -139,6 +139,15 @@
       (setting [_ _] nil))))
 
 ;;; ------------------------------------------- content -------------------------------------------
+
+(def ^:private card-types
+  "The type of a card, by how its file spells it."
+  {"question" :question, "model" :model, "metric" :metric})
+
+(defn- card-type
+  "The type of the archive card `entity`, whose file may hold it as a string or, checked, as a keyword."
+  [entity]
+  (card-types (some-> (:type entity) name)))
 
 (defn- source-table-ref
   "The `[db schema table]` ref of the table that the first stage of the exported `query` reads, or nil."
@@ -201,7 +210,7 @@
                  :id            id
                  :entity-id     (:entity_id entity)
                  :name          (:name entity)
-                 :type          (keyword (:type entity))
+                 :type          (card-type entity)
                  :database-id   (:database query)
                  :dataset-query query
                  :archived      false}
@@ -238,7 +247,7 @@
                     (map (fn [[[model entity-id] {:keys [id entity]}]]
                            [[model entity-id]
                             {:stub (cond-> {:id id :name (:name entity) :archived false}
-                                     (= :model/Card model) (assoc :type (keyword (:type entity))))
+                                     (= :model/Card model) (assoc :type (card-type entity)))
                              :full (delay (imported store model id entity))}]))
                     (:entities content))]
     (reify lib.metadata.protocols/MetadataProvider
@@ -253,6 +262,19 @@
                       (map #(assoc @(:full %) :lib/type metadata-type)))
                 stubs)))
       (setting [_ _] nil))))
+
+(mu/defn uses-content? :- :boolean
+  "Whether the exported `query` names any of `content`: an archive card, metric, measure, segment or snippet, or a
+  table that an archive transform writes, or a column of one."
+  [content :- ::content
+   query   :- [:maybe :map]]
+  (let [targets (into #{} (map (juxt :database :schema :name)) (:tables content))]
+    (boolean (some (fn [[model ref]]
+                     (case model
+                       :model/Table (contains? targets ref)
+                       :model/Field (contains? targets (subvec (vec ref) 0 3))
+                       (contains? (:entities content) [model ref])))
+                   (when query (serialization/import-mbql-dependencies query))))))
 
 (mu/defn provider-and-store :- [:map
                                 [:provider ::lib.metadata.protocols/metadata-provider]

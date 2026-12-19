@@ -507,7 +507,7 @@
           (is (=? {:status  "failed"
                    :results [{:subject {:entity_id transform-eid :from "archive"}
                               :status  "error"
-                              :error   {:message #"No table found matching portable FK .*NO_SUCH_TABLE.*"}}]}
+                              :error   {:message #"Table .*NO_SUCH_TABLE.* was not found"}}]}
                   (post-archive :crowberto 200 missing-table)))
           (is (= before (row-counts))))
         (testing "a transform naming a Database this instance lacks fails on that Database, and creates nothing"
@@ -772,7 +772,17 @@
                  :query (mbql-stage (named-people-stage "adhoc_named"))
                  :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
                                                 :name   "adhoc_named"})]
-                         [(only-ann)]]}}))
+                         [(only-ann)]]}
+     "card-on-target" {:files {"collections/transforms/writes_named.yaml"
+                               (query-transform "adhocArchiveWriter001" "adhoc_named"
+                                                (:query (:source (transform-entity))))
+                               "collections/c/on_target.yaml"
+                               (card-entity "adhocArchiveOnTarget1" "question"
+                                            (mbql-stage (named-people-stage "adhoc_named")))}
+                       :query (mbql-stage {:source-card "adhocArchiveOnTarget1"})
+                       :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                      :name   "adhoc_named"})]
+                               [(only-ann)]]}}))
 
 (defn- archive-content-archive
   "The archive of `cases`: each case's files, and a transform of its query with its test, both named by the case."
@@ -791,7 +801,16 @@
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
       (let [cases   (archive-content-cases)
-            archive (archive-content-archive cases)
+            broken  (mbql-stage (named-people-stage "no_such_table"))
+            archive (merge (archive-content-archive cases)
+                           ;; Two cards on a table nobody has: one a transform uses, and one nothing uses.
+                           (archive-content-archive
+                            {"broken" {:files {"collections/c/broken.yaml"
+                                               (card-entity "adhocArchiveBroken001" "question" broken)
+                                               "collections/c/unused.yaml"
+                                               (card-entity "adhocArchiveUnused001" "question" broken)}
+                                       :query (mbql-stage {:source-card "adhocArchiveBroken001"})
+                                       :test  [[(people-input [{"id" 1 "name" "Ann"}])] [(only-ann)]]}}))
             counts  #(assoc (row-counts)
                             :cards    (t2/count :model/Card)
                             :segments (t2/count :model/Segment)
@@ -801,12 +820,31 @@
             meta    (metadata-rows)
             {:keys [results]} (post-archive :crowberto 200 archive)]
         (doseq [case-name (keys cases)]
-          (testing (str "a transform that uses a " case-name " that only the archive holds runs, and its test passes")
+          (testing (str "a transform that uses a " case-name " that only the archive holds runs, and its test passes, "
+                        "though the archive holds a card that does not import and that nothing uses")
             (is (=? {:status "passed"}
                     (some #(when (= (str "collections/transforms/" case-name "/test.yaml") (:file %)) %) results)))))
+        (testing "a transform that uses an archive card that does not import is refused, with the import's message"
+          (is (=? {:status "refused"
+                   :error  {:message #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                  (some #(when (= "collections/transforms/broken/test.yaml" (:file %)) %) results))))
         (testing "saves nothing, and leaves the metadata as it was"
           (is (= before (counts)))
           (is (= meta (metadata-rows))))))))
+
+(deftest adhoc-run-sensitive-column-without-archive-content-test
+  (testing "a transform that uses no archive content resolves on this instance alone, so it can read a sensitive column"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    (archive-content-archive
+                          {"sensitive" {:files {}
+                                        :query (mbql-stage (named-people-stage people-tbl))
+                                        :test  [[(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+                                                [(only-ann)]]}})]
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
+            (is (=? {:status "passed" :results [{:status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
 
 (deftest adhoc-run-archive-content-first-test
   (testing "an archive card is read before this instance's card with the same entity id"

@@ -91,14 +91,19 @@
          (get-in entity [:target :database])]))
 
 (mu/defn- transform-definition :- ::data-testing.subject/transform
-  "The archive Transform `entity` as the runner takes an unsaved transform. Its source is imported against the archive
-  `content`, then this instance, when its source Database, of `databases` by name, is on this instance; its query
-  then carries the metadata provider of both."
+  "The archive Transform `entity` as the runner takes an unsaved transform. When its source uses the archive
+  `content` and its source Database, of `databases` by name, is on this instance, the source is imported against the
+  archive, then this instance, and its query carries the metadata provider of both; else it is imported against this
+  instance alone."
   [{transform-name :name :keys [description] :as entity} :- :map
    content   :- ::data-testing.archive-content/content
    databases :- [:map-of :string :map]]
   (let [database (databases (get-in entity [:source :query :database]))
-        {:keys [provider store]} (when database
+        ;; Only when it has to: the archive's store finds no sensitive, retired or inactive column, which an import
+        ;; against this instance alone does.
+        {:keys [provider store]} (when (and database
+                                            (data-testing.archive-content/uses-content?
+                                             content (get-in entity [:source :query])))
                                    (data-testing.archive-content/provider-and-store content database))
         source   (first (data-testing.archive-content/import-column (or store serialization/app-db-store)
                                                                     :model/Transform :source [entity]))]
@@ -251,6 +256,39 @@
           {}
           (mapcat :inputs tests)))
 
+(mu/defn- archive-content :- [:map
+                              [:content ::data-testing.archive-content/content]
+                              [:db-rows [:sequential :map]]]
+  "The content of `ingestion`, whose keys are `all-keys`, that its transforms may use (see
+  [[data-testing.archive-content/content]]), with `columns-by-table` the columns the tests declare; and this
+  instance's Databases with the names that the `archived` transforms and that content name."
+  [ingestion        :- ::ingestion
+   all-keys         :- [:sequential vector?]
+   archived         :- [:map-of :string :map]
+   columns-by-table :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]]
+  (let [;; Raw: a file that does not match its model's schema fails only a query that uses it, when it is imported.
+        raw      (into {} (ee.serialization/ingested
+                           ingestion
+                           (filterv (fn [[model]]
+                                      (or (= :model/Transform model)
+                                          (data-testing.archive-content/content-model? model)))
+                                    all-keys)))
+        entities (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
+        targets  (into [] (keep (fn [[[model] entity]] (when (= :model/Transform model) (:target entity)))) raw)
+        names    (let [names (into [] (comp (mapcat database-names) (distinct)) (vals archived))]
+                   (into names
+                         (comp (keep (fn [[_ entity]] (get-in entity [:dataset_query :database])))
+                               (filter string?)
+                               (remove (set names))
+                               (distinct))
+                         entities))
+        db-rows  (if (seq names) (data-testing.db/databases-named names) [])
+        db-ids   (into {}
+                       (keep (fn [[db-name rows]] (when (= 1 (count rows)) [db-name (:id (first rows))])))
+                       (group-by :name db-rows))]
+    {:content (data-testing.archive-content/content entities targets columns-by-table db-ids)
+     :db-rows db-rows}))
+
 (mu/defn- saved-test-key? :- :boolean
   "Whether `[model entity-id]` is the key of a test. Every test model derives from `::saved-test`, so a test type added
   later is refused until ad hoc runs run it, rather than left out of the results."
@@ -288,27 +326,8 @@
         eids     (into [] (comp (map :transform_id) (distinct)) tests)
         archived (u/index-by :entity_id (entities ingestion (of-model :model/Transform (set eids))))
         fixtures (fixtures-by-entity-id ingestion tests)
-        ;; Raw: a file that does not match its model's schema fails only a query that uses it, when it is imported.
-        raw      (into {} (ee.serialization/ingested ingestion (filterv (fn [[model]]
-                                                                          (or (= :model/Transform model)
-                                                                              (data-testing.archive-content/content-model? model)))
-                                                                        all-keys)))
-        content  (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
-        targets  (into [] (keep (fn [[[model] entity]] (when (= :model/Transform model) (:target entity)))) raw)
-        db-rows  (let [names (into [] (comp (mapcat database-names) (distinct)) (vals archived))
-                       names (into names
-                                   (comp (keep (fn [[_ entity]] (get-in entity [:dataset_query :database])))
-                                         (filter string?)
-                                         (remove (set names))
-                                         (distinct))
-                                   content)]
-                   (if (seq names) (data-testing.db/databases-named names) []))
-        db-ids   (into {}
-                       (keep (fn [[db-name rows]] (when (= 1 (count rows)) [db-name (:id (first rows))])))
-                       (group-by :name db-rows))
-        by-eid   (subjects eids archived
-                           (data-testing.archive-content/content content targets (declared-columns tests fixtures) db-ids)
-                           db-rows)
+        {:keys [content db-rows]} (archive-content ingestion all-keys archived (declared-columns tests fixtures))
+        by-eid   (subjects eids archived content db-rows)
         verdicts (atom {})
         ran      (mapv #(test-result! % (by-eid (:transform_id %)) fixtures verdicts) tests)
         results  (-> (->> (concat ran (map unsupported-result others))
