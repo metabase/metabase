@@ -98,8 +98,16 @@
             (settings.db/insert-raw-setting-row! k v v-with-aad))))
       marker)))
 
-(defn- force-check-and-read-test-setting-1! []
-  (setting.cache/restore-cache-if-needed! :force-check? true)
+(defn- force-check-and-read-test-setting-1!
+  "Checks the cache now and reads `test-setting-1`. `restore-cache-if-needed!` skips its check while another thread,
+  such as a background task reading a setting, holds the restore lock, so this waits for the lock and checks itself."
+  []
+  (let [{:keys [^java.util.concurrent.locks.ReentrantLock restore-lock] :as state} (setting.cache/current-state)]
+    (.lock restore-lock)
+    (try
+      (#'setting.cache/restore-if-out-of-date! state)
+      (finally
+        (.unlock restore-lock))))
   (setting-test/test-setting-1))
 
 (deftest marker-that-sorts-lower-is-a-change-test
