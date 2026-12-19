@@ -115,7 +115,7 @@ async function findMoveButton(name: string) {
   );
   const sidebar = await screen.findByTestId("model-action-sidebar");
   return within(sidebar).findByRole("button", {
-    name: /Move to data actions/,
+    name: /Convert to a data action/,
   });
 }
 
@@ -125,7 +125,7 @@ async function moveAction(name: string) {
     name: "Move this action to data actions?",
   });
   await userEvent.click(
-    within(modal).getByRole("button", { name: /Move to data actions/ }),
+    within(modal).getByRole("button", { name: /Convert to a data action/ }),
   );
 }
 

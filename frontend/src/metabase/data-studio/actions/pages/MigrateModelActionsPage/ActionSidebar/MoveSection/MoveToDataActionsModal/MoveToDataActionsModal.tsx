@@ -125,7 +125,10 @@ function MoveToDataActionsForm({
             color="neutral"
             onClick={onClose}
           >{t`Cancel`}</Button>
-          <FormSubmitButton label={t`Move to data actions`} variant="filled" />
+          <FormSubmitButton
+            label={t`Convert to a data action`}
+            variant="filled"
+          />
         </Modal.Footer>
       </Form>
     </FormProvider>

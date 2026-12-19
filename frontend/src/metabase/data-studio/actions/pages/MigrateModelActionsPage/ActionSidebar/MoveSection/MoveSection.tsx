@@ -29,7 +29,7 @@ export function MoveSection({ action, card, onMove }: MoveSectionProps) {
             disabled={!isMovable}
             onClick={() => setOpened(true)}
           >
-            {t`Move to data actions`}
+            {t`Convert to a data action`}
           </Button>
         </Tooltip>
       </Box>
