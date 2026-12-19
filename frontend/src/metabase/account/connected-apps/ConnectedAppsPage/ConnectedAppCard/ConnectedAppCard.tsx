@@ -46,7 +46,7 @@ export function ConnectedAppCard({
     <Card p="lg" radius="sm" withBorder data-testid="connected-app">
       <Stack gap="lg">
         <Group justify="space-between" align="baseline" gap="xs xl">
-          <Title order={3} miw={0} className={CS.textWrap}>
+          <Title order={4} miw={0} className={CS.textWrap}>
             {name}
           </Title>
           <Text c="text-secondary">
