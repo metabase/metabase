@@ -123,7 +123,8 @@
 (mr/def ::action.parameter
   "One entry of an Action's `:parameters`. An implicit action's are computed from the model's Fields rather than
   authored, and carry annotations `metabase.actions.models/implicit-action-parameters` adds and
-  `select-actions-implicit-params` reads when it filters and orders them."
+  `select-actions-implicit-params` reads when it filters and orders them. Normalizing drops the namespaced ones, so they
+  are never stored or exported."
   [:merge
    ::parameters.schema/parameter
    [:map
