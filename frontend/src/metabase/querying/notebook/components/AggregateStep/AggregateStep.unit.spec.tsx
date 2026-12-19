@@ -371,6 +371,31 @@ describe("AggregateStep", () => {
     },
   );
 
+  it("should show the add button instead of the prompt beside a new summary draft, and the prompt again after Cancel", async () => {
+    setupWithQueryUpdates({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID } }],
+      }),
+    });
+    const prompt = "Pick a function or metric";
+
+    await userEvent.click(screen.getByText(prompt));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(screen.getByText("New summary")).toBeInTheDocument();
+    expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("button", { name: prompt })).getByLabelText(
+        "add icon",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Cancel" }),
+    );
+    expect(screen.queryByText("New summary")).not.toBeInTheDocument();
+    expect(screen.getByText(prompt)).toBeInTheDocument();
+  });
+
   it("should add an aggregation with a basic operator", async () => {
     const { getRecentAggregationClause } = setup();
 

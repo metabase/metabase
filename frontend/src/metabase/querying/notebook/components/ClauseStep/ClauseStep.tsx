@@ -1,4 +1,4 @@
-import type { JSX, ReactNode } from "react";
+import type { JSX, KeyboardEvent, ReactNode } from "react";
 
 import { Icon } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
@@ -110,14 +110,32 @@ export const ClauseStep = <T,>({
     );
   };
 
-  const renderNewItem = ({ onOpen }: { onOpen?: () => void }) => (
-    <NotebookCellAdd
-      initialAddText={items.length === 0 && initialAddText}
-      color={color}
-      disabled={isAddButtonDisabled}
-      onClick={onOpen}
-    />
-  );
+  const hasPills = items.length > 0 || Boolean(extraItems);
+  // the prompt also names the "+"; a control without a name stays out of the tab order
+  const addButtonLabel = isAddButtonDisabled ? undefined : initialAddText;
+  const isAddButtonFocusable = addButtonLabel !== undefined;
+
+  const renderNewItem = ({ onOpen }: { onOpen: () => void }) => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onOpen();
+      }
+    };
+
+    return (
+      <NotebookCellAdd
+        initialAddText={!hasPills && initialAddText}
+        color={color}
+        disabled={isAddButtonDisabled}
+        role={isAddButtonFocusable ? "button" : undefined}
+        tabIndex={isAddButtonFocusable ? 0 : undefined}
+        aria-label={addButtonLabel}
+        onClick={onOpen}
+        onKeyDown={isAddButtonFocusable ? handleKeyDown : undefined}
+      />
+    );
+  };
 
   return (
     <NotebookCell color={color} data-testid={props["data-testid"]}>
@@ -161,6 +179,7 @@ export const ClauseStep = <T,>({
       {hasAddButton && (
         <ClausePopover
           isInitiallyOpen={isLastOpened}
+          returnFocus={isAddButtonFocusable}
           renderItem={(onOpen) => renderNewItem({ onOpen })}
           renderPopover={(onClose) => renderPopover({ onClose })}
         />
