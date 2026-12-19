@@ -1,7 +1,13 @@
+import userEvent from "@testing-library/user-event";
+
 import { createMockDashboardState, createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { DashboardCard } from "metabase-types/api";
+import type {
+  DashCardId,
+  DashboardCard,
+  VisualizationSettings,
+} from "metabase-types/api";
 import {
   createMockActionDashboardCard,
   createMockCard,
@@ -23,6 +29,10 @@ interface SetupOpts {
 
 function setup({ dashcard }: SetupOpts) {
   const dashboard = createMockDashboard({ dashcards: [dashcard] });
+  const onUpdateVisualizationSettings = jest.fn<
+    void,
+    [DashCardId, Partial<VisualizationSettings>]
+  >();
 
   renderWithProviders(
     <DashCardActionsPanel
@@ -43,7 +53,7 @@ function setup({ dashcard }: SetupOpts) {
       onRemove={jest.fn()}
       onReplaceCard={jest.fn()}
       onReplaceAllDashCardVisualizationSettings={jest.fn()}
-      onUpdateVisualizationSettings={jest.fn()}
+      onUpdateVisualizationSettings={onUpdateVisualizationSettings}
       showClickBehaviorSidebar={jest.fn()}
       onPreviewToggle={jest.fn()}
       onLeftEdge={false}
@@ -62,9 +72,45 @@ function setup({ dashcard }: SetupOpts) {
       }),
     },
   );
+
+  return { onUpdateVisualizationSettings };
 }
 
 describe("DashCardActionsPanel", () => {
+  describe("query timestamp action", () => {
+    it.each([false, true])(
+      "toggles the dashboard card setting when initially %s",
+      async (enabled) => {
+        const dashcard = createMockDashboardCard({
+          card: createMockCard({ display: "line" }),
+          visualization_settings: { "card.show_query_recency": enabled },
+        });
+        const { onUpdateVisualizationSettings } = setup({ dashcard });
+
+        const action = screen.getByRole("button", {
+          name: "Show query timestamp",
+          pressed: enabled,
+        });
+        await userEvent.click(action);
+
+        expect(onUpdateVisualizationSettings).toHaveBeenCalledWith(
+          dashcard.id,
+          {
+            "card.show_query_recency": !enabled,
+          },
+        );
+      },
+    );
+
+    it("does not offer the action for cards without a query", () => {
+      setup({ dashcard: createMockTextDashboardCard() });
+
+      expect(
+        screen.queryByRole("button", { name: "Show query timestamp" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("click behavior action", () => {
     it("should be available for question cards", () => {
       setup({
