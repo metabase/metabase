@@ -58,9 +58,9 @@ See the entity-relationship diagram for your database.
 
 Bulk-replace a table, model, or question with another one across your entire Metabase.
 
-## [Editable tables](editable-tables.md)
+## [Editable tables](../databases/editable-tables.md)
 
-With [editable tables](editable-tables.md), admins can edit data in tables directly from Metabase.
+With [editable tables](../databases/editable-tables.md), admins can edit data in tables directly from Metabase.
 
 ## [Models](models/models.md)
 

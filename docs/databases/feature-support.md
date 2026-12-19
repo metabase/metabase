@@ -91,7 +91,7 @@ Metabase supports these features on every database on this page:
 | ---------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
 | [CSV uploads](uploads.md)                                  | ❌             | ✅               | ❌        | ✅ (1)      | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 | [Actions](../data-modeling/models/actions/introduction.md) | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
-| [Editable tables](../data-modeling/editable-tables.md)     | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
+| [Editable tables](./editable-tables.md)     | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 
 1. ClickHouse Cloud and self-managed single-node deployments.
 

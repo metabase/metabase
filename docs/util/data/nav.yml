@@ -257,8 +257,6 @@ categories:
             url: "data-modeling/tools/graph"
           - name: "Replace data sources"
             url: "data-modeling/tools/replace-data-sources"
-      - name: "Data studio"
-        url: "data-modeling/data-studio"
       - name: "Data actions"
         url: "data-modeling/data-actions"
 
@@ -426,19 +424,19 @@ categories:
             url: "installation-and-operation/upgrading-metabase"
           - name: "Metabase application database"
             url: "installation-and-operation/configuring-application-database"
+          - name: "Migrate to a production application database"
+            url: "installation-and-operation/migrating-from-h2"
           - name: "Activate Pro/Enterprise features"
             url: "installation-and-operation/activating-the-enterprise-edition"
-          - name: "Migrating to a production application database"
-            url: "installation-and-operation/migrating-from-h2"
       - name: "Connect data"
         url: "databases/start"
         pages:
           - name: "Connecting a database"
             url: "databases/connecting"
-          - name: "Database feature support"
-            url: "databases/feature-support"
           - name: "Databases"
             pages:
+              - name: "Database feature support"
+                url: "databases/feature-support"
               - name: "Athena"
                 url: "databases/connections/athena"
               - name: "Amazon RDS"
@@ -506,7 +504,7 @@ categories:
           - name: "SSL certificate"
             url: "databases/ssl-certificates"
           - name: "Edit data in tables"
-            url: "data-modeling/editable-tables"
+            url: "databases/editable-tables"
       - name: "Metabase Cloud"
         url: "https://www.metabase.com/docs/latest/cloud/start"
         pages:
@@ -623,8 +621,6 @@ categories:
         pages:
           - name: "Permissions introduction"
             url: "permissions/introduction"
-          - name: "Managing people and groups"
-            url: "people-and-groups/managing"
           - name: "Data permissions"
             url: "permissions/data"
             pages:
@@ -651,9 +647,9 @@ categories:
       - name: "Security"
         pages:
           - name: "Security best practices for self-hosting"
-            url: "installation-and-operation/security-best-practices-self-hosting"
+            url: "security/security-best-practices-self-hosting"
           - name: "Security center"
-            url: "installation-and-operation/security-center"
+            url: "security/security-center"
       - name: "Operations"
         url: "installation-and-operation/start"
         pages:
@@ -665,10 +661,10 @@ categories:
             url: "installation-and-operation/serialization"
           - name: "Commands"
             url: "installation-and-operation/commands"
-      - name: "Monitoring"
+      - name: "Monitoring and auditing"
         url: "monitor/start"
         pages:
-          - name: "Monitoring your Metabase"
+          - name: "Overview"
             url: "monitor/start"
           - name: "Content management"
             pages:
@@ -703,7 +699,7 @@ categories:
               - name: "Data app analytics"
                 url: "monitor/data-app-analytics"
           - name: "Observability with Prometheus"
-            url: "installation-and-operation/observability-with-prometheus"
+            url: "monitor/observability-with-prometheus"
           - name: "Usage analytics"
             url: "monitor/usage-analytics"
           - name: "Usage analytics reference"

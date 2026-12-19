@@ -49,7 +49,7 @@ When configured, writable connection will be used for:
 
 - [Transforms](../data-modeling/transforms/transforms-overview.md)
 - [CSV uploads](../databases/uploads.md)
-- [Editable tables](../data-modeling/editable-tables.md)
+- [Editable tables](./editable-tables.md)
 - [Actions](../data-modeling/data-actions.md)
 - [Model persistence](../data-modeling/models/model-persistence.md)
 

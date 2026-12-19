@@ -142,7 +142,7 @@ Metabase supports [database routing](../database-routing.md) on MotherDuck, so a
 
 Metabase doesn't support these features on MotherDuck:
 
-- [Data actions](../../data-modeling/data-actions.md) and [editable tables](../../data-modeling/editable-tables.md)
+- [Data actions](../../data-modeling/data-actions.md) and [editable tables](../editable-tables.md)
 - [Model persistence](../../data-modeling/models/model-persistence.md)
 - [Connection impersonation](../../permissions/impersonation.md)
 

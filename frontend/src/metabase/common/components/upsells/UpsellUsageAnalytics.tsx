@@ -26,7 +26,7 @@ export const UpsellUsageAnalytics = (
   const usageAnalyticsUrl = useSelector((state) =>
     // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Upsell component only visible to admins
     getDocsUrl(state, {
-      page: "usage-and-performance-tools/usage-analytics",
+      page: "monitor/usage-analytics",
     }),
   );
   return (

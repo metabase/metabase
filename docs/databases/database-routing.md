@@ -42,7 +42,7 @@ Different databases have different setups, so _what_ you can route between (data
 Database routing **can't be used** on databases with:
 
 - [Writable connections](./writable-connection.md)
-- [Editable tables](../data-modeling/editable-tables.md)
+- [Editable tables](./editable-tables.md)
 - [Actions](../data-modeling/data-actions.md#databases-that-support-data-actions)
 - [CSV uploads](./uploads.md)
 - [Model persistence](../data-modeling/models/model-persistence.md)

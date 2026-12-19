@@ -1,13 +1,15 @@
 ---
 title: Security best practices for a self-hosted Metabase
 summary: Harden a self-hosted Metabase by keeping it patched, protecting secrets, encrypting traffic, and limiting access to your data.
+redirect_from:
+  - /docs/latest/installation-and-operation/security-best-practices-self-hosting
 ---
 
 # Security best practices for a self-hosted Metabase
 
 ## Keep Metabase patched
 
-Run a [supported version](https://www.metabase.com/version-support) and [upgrade](./upgrading-metabase.md) promptly when security fixes are released.
+Run a [supported version](https://www.metabase.com/version-support) and [upgrade](../installation-and-operation/upgrading-metabase.md) promptly when security fixes are released.
 
 - **Pro and Enterprise:** Enable [Security Center](./security-center.md) notifications.
 - **Open Source:** Monitor [Metabase security advisories](https://github.com/metabase/metabase/security/advisories) and [releases](https://github.com/metabase/metabase/releases).
@@ -17,7 +19,7 @@ Run a [supported version](https://www.metabase.com/version-support) and [upgrade
 - Generate two secret keys by running `openssl rand -base64 32` twice: one for `MB_ENCRYPTION_SECRET_KEY`, and one for `MB_SESSION_SECRET_KEY`. Store both values in a secrets manager and use the same pair on every Metabase node.
 - Set [`MB_ENCRYPTION_SECRET_KEY`](../configuring-metabase/environment-variables.md#mb_encryption_secret_key) to encrypt supported sensitive values in the application database, including database credentials and MFA secrets. Store and back up the key separately; losing the encryption key can make encrypted values unrecoverable. For an existing instance, follow the [one-time encryption procedure](../databases/encrypting-details-at-rest.md) before normal startup.
 - Set [`MB_SESSION_SECRET_KEY`](../configuring-metabase/environment-variables.md#mb_session_secret_key) to sign stored session-key hashes, so application-database access alone cannot create usable sessions. Use at least 16 random characters; changing it logs out all active sessions. Available in 58.31.1, 59.30, 60.26, 61.20, 62.18, 63.15, and 64.0.
-- Use a [production application database](./configuring-application-database.md) (not H2) and [back it up](./backing-up-metabase-application-data.md) regularly. Encrypt application-database, data-warehouse, and backup storage with your infrastructure, and test restores.
+- Use a [production application database](../installation-and-operation/configuring-application-database.md) (not H2) and [back it up](../installation-and-operation/backing-up-metabase-application-data.md) regularly. Encrypt application-database, data-warehouse, and backup storage with your infrastructure, and test restores.
 - In Metabase 58.33.1+, 63.16.9+, or 64+, set [`MB_DISABLE_LEGACY_STARTUP_ENCRYPTION`](../configuring-metabase/environment-variables.md#mb_disable_legacy_startup_encryption) to `true`.
 
 ## Protect network access

@@ -7,7 +7,7 @@ redirect_from:
 
 # Authentication overview
 
-Metabase offers several options for authentication. To set up accounts and groups, see [People overview](../people-and-groups/start.md).
+To set up accounts and groups, see [People overview](../people-and-groups/start.md).
 
 ## SSO for Metabase Open Source and Starter plans
 

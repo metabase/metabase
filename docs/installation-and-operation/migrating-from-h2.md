@@ -1,12 +1,12 @@
 ---
-title: Migrating to a production application database
+title: Migrate to a production application database
 summary: Move your Metabase off the built-in H2 database to a production-ready PostgreSQL application database.
 redirect_from:
   - /docs/latest/operations-guide/migrating-from-h2
   - /docs/latest/operations-guide/running-migrations-manually
 ---
 
-# Migrating to a production application database
+# Migrate to a production application database
 
 To learn why you should use Postgres as your app DB, check out [How to run Metabase in production](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/metabase-in-production).
 

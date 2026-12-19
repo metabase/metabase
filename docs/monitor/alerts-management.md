@@ -7,6 +7,8 @@ redirect_from:
 
 # Alerts management
 
+![Alerts management page listing alerts with their question, owner, channel, and check and send times](./images/alert-management.png)
+
 The Alerts management page lists every [alert](../questions/alerts.md) in your Metabase. Use this page to find and fix failing or ownerless alerts. Alerts management doesn't include [dashboard subscriptions](../dashboards/subscriptions.md).
 
 Alerts management is only available to admins.
@@ -42,6 +44,8 @@ To delete alerts or reassign them to a new owner:
 1. Select the checkbox next to each alert. To select all alerts, select the checkbox in the header row.
 2. In the action bar, click **Delete** or **Change owner**.
 3. If you click **Change owner**, select the new owner from the list.
+
+![Four selected alerts, with Delete, Change owner, and Clear buttons in the action bar](./images/alerts-bulk.png)
 
 To deselect the alerts, click **Clear**.
 

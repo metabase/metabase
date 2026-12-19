@@ -9,7 +9,7 @@
 
      ./bin/generate-usage-analytics-docs.bb
 
-   Output: docs/usage-and-performance-tools/usage-analytics-reference.md"
+   Output: docs/monitor/usage-analytics-reference.md"
   (:require [babashka.fs :as fs]
             [clj-yaml.core :as yaml]
             [clojure.java.io :as io]
@@ -19,7 +19,7 @@
 (def ^:private config
   {:yaml-dir "resources/instance_analytics/collections/main/usage_analytics"
    :template "bin/templates/usage-analytics-reference-intro.md"
-   :output   "docs/usage-and-performance-tools/usage-analytics-reference.md"
+   :output   "docs/monitor/usage-analytics-reference.md"
    :sources  {:query-sources     "src/metabase/lib/schema/info.cljc"
               :audit-log-events  "src/metabase/audit_app/events/audit_log.clj"
               :source-dirs       ["src" "enterprise/backend/src"]

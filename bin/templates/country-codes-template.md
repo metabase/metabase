@@ -2,6 +2,7 @@
 title: {{title}}
 summary: The {{country_count}} ISO 3166-1 alpha-2 country codes and names Metabase's default world map uses.
 generated: true
+nav: false
 ---
 
 # {{title}}

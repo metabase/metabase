@@ -46,7 +46,7 @@ docs/cli # auto-generated
 docs/databases/feature-support.md # auto-generated
 docs/embedding/sdk/api # auto-generated
 docs/embedding/eajs/snippets # auto-generated
-docs/usage-and-performance-tools/usage-analytics-reference.md # auto-generated
+docs/monitor/usage-analytics-reference.md # auto-generated
 
 # @metabase/devex
 # Not enforced: uncomment these lines once the team agrees to review these paths.

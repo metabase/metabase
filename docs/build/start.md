@@ -5,7 +5,7 @@ summary: Build on top of Metabase with the API, the Metabase CLI, AI coding agen
 
 # Building with Metabase
 
-Metabase has an API, a command-line client, and an MCP server, so you can script it, connect agents to it, and build your own apps on top of it. To work on the Metabase codebase itself, see the [developer guide](../developers-guide/start.md).
+To work on the Metabase codebase itself, see the [developer guide](../developers-guide/start.md).
 
 ## Call the Metabase API
 

@@ -48,7 +48,7 @@ Scripts generate the following pages from source, most of them every weeknight. 
 - `docs/installation-and-operation/commands.md`
 - `docs/api.html`
 - `docs/ai/providers.md` and `docs/ai/mcp-tools.md`
-- `docs/usage-and-performance-tools/usage-analytics-reference.md`
+- `docs/monitor/usage-analytics-reference.md`
 - `docs/questions/visualizations/country-codes.md`
 - `docs/databases/feature-support.md`
 - `docs/exploration-and-organization/keyboard-shortcuts.md`

@@ -1,6 +1,8 @@
 ---
 title: Security center
 summary: See all security advisories published by Metabase, subscribe to notifications, and check your Metabase's security settings.
+redirect_from:
+  - /docs/latest/installation-and-operation/security-center
 ---
 
 # Security center
@@ -91,7 +93,7 @@ While an advisory is unresolved, admins see a banner at the top of Metabase: "A 
 
 Every security issue posted in **Admin > Security** will come with remediation steps. These steps will usually just involve upgrading your Metabase.
 
-See [Upgrading a self-hosted Metabase](upgrading-metabase.md#upgrading-a-self-hosted-metabase).
+See [Upgrading a self-hosted Metabase](../installation-and-operation/upgrading-metabase.md#upgrading-a-self-hosted-metabase).
 
 If you have questions or need help, you can always [reach out to us](https://www.metabase.com/help-premium) and we'll get you sorted.
 
@@ -122,4 +124,4 @@ You'll only get notifications about new issues _affecting your instance_. New is
 ## Further reading
 
 - [Security](https://www.metabase.com/security)
-- [Upgrading Metabase](upgrading-metabase.md)
+- [Upgrading Metabase](../installation-and-operation/upgrading-metabase.md)

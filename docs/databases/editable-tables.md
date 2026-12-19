@@ -1,6 +1,8 @@
 ---
 title: Editable tables
 summary: Admins can create, update, and delete data in tables right in Metabase.
+redirect_from:
+  - /docs/latest/data-modeling/editable-tables
 ---
 
 # Editable tables
@@ -30,7 +32,7 @@ To set up table editing, admins can:
 4. Select your database.
 5. Toggle on **Editable table data**.
 
-For this to work, Metabase's connection to your database must support writing back to its tables. See [privileges to enable actions and editable table data](../databases/users-roles-privileges.md#privileges-to-enable-actions-and-editable-table-data).
+For this to work, Metabase's connection to your database must support writing back to its tables. See [privileges to enable actions and editable table data](./users-roles-privileges.md#privileges-to-enable-actions-and-editable-table-data).
 
 ## Update or delete records in a table
 
@@ -73,7 +75,7 @@ If you try to delete a row that has foreign key references from other tables, yo
 
 ## Editable table data vs. actions
 
-Metabase offers two ways to modify data in your database: **editable table data** and [actions](./data-actions.md).
+Metabase offers two ways to modify data in your database: **editable table data** and [actions](../data-modeling/data-actions.md).
 
 ### When to use editable tables
 
@@ -94,4 +96,4 @@ Use actions to:
 - Give non-admins the ability to modify data.
 - Add a button to a dashboard to trigger a form or query.
 
-See [data actions](./data-actions.md), or [model actions](./models/actions/introduction.md) for dashboard buttons.
+See [data actions](../data-modeling/data-actions.md), or [model actions](../data-modeling/models/actions/introduction.md) for dashboard buttons.
