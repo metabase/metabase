@@ -24,7 +24,6 @@
    [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.test-util :as perms.test-util]
    [metabase.permissions.util :as perms-util]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.core :as remote-sync]
@@ -1824,48 +1823,23 @@
         (is (= "Failed to parse datetime value: today~"
                (mt/user-http-request :crowberto :get 400 "search" :q search-term :created_at "today~" :creator_id (mt/user->id :rasta))))))))
 
-(deftest action-without-model-searchable-test
-  (testing "search returns Actions of models and data actions, each to the users who read where it lives, but no data app action"
+(deftest action-without-model-not-searchable-test
+  (testing "search returns an Action with a model but not one without a model"
     (let [search-term "action-without-model-search"]
       (mt/with-model-cleanup [:model/Card]
-        (let [[{model-id :id}] (card/create-cards! [{:creator_id             (mt/user->id :rasta)
-                                                     :database_id            (mt/id)
-                                                     :display                :table
+        (let [[{model-id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
+                                                     :database_id (mt/id)
+                                                     :display :table
                                                      :visualization_settings {}
-                                                     :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                     :name                   (str search-term " model")
-                                                     :type                   :model}])]
-          (mt/with-temp [:model/Collection {actions-coll-id :id} {:namespace "data-actions"}
-                         :model/Collection {app-coll-id :id}     {:namespace "data-apps"}
-                         :model/Action {of-model :id}   {:name (str search-term " of model") :model_id model-id :type :query}
-                         :model/Action {at-root :id}    {:name (str search-term " at root") :model_id nil :type :query}
-                         :model/Action {in-folder :id}  {:name          (str search-term " in folder")
-                                                         :model_id      nil
-                                                         :collection_id actions-coll-id
-                                                         :type          :query}
-                         :model/Action _                {:name          (str search-term " in data app")
-                                                         :model_id      nil
-                                                         :collection_id app-coll-id
-                                                         :type          :query}]
-            (let [search-ids (fn [user]
-                               (->> (mt/user-http-request user :get 200 "search" :q search-term :models "action")
-                                    :data
-                                    (map :id)
-                                    set))]
-              (search.tu/with-appdb-search-and-legacy-search
-                (testing "an admin finds every action outside data apps"
-                  (is (= #{of-model at-root in-folder} (search-ids :crowberto))))
-                (perms.test-util/with-restored-perms!
-                  (testing "a user who reads no data actions collection finds the action of a model only"
-                    (is (= #{of-model} (search-ids :rasta))))
-                  (testing "a user who reads a data actions collection finds the actions in it"
-                    (perms/grant-collection-read-permissions! (perms/all-users-group) actions-coll-id)
-                    (is (= #{of-model in-folder} (search-ids :rasta))))
-                  (testing "a user who reads the data actions root finds the actions in it"
-                    (perms/grant-collection-read-permissions!
-                     (perms/all-users-group)
-                     (assoc collection/root-collection :namespace "data-actions"))
-                    (is (= #{of-model at-root in-folder} (search-ids :rasta)))))))))))))
+                                                     :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
+                                                     :name (str search-term " model") :type :model}])]
+          (mt/with-temp [:model/Action {action-id :id} {:name (str search-term " with model") :model_id model-id :type :query} :model/Action _ {:name (str search-term " without model") :model_id nil :type :query}]
+            (search.tu/with-appdb-search-and-legacy-search
+              (is (= #{action-id}
+                     (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term :models "action")
+                          :data
+                          (map :id)
+                          set))))))))))
 
 (deftest filter-by-last-edited-at-test
   (let [search-term "last-edited-at-filtering"]

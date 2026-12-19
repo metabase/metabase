@@ -68,7 +68,7 @@
       (if (= :write (search.permissions/permission-level search-ctx))
         (can-write? search-ctx instance)
         (case model-type
-          (:metric :segment :measure :action) (can-read? search-ctx instance)
+          (:metric :segment :measure) (can-read? search-ctx instance)
           :database                   (mi/can-read? instance)
           ;; Collection-backed read permissions are checked in the search query.
           true)))))
@@ -319,8 +319,7 @@
    :model/Table       [:can_query :can_write]
    :model/Segment     [:can_read :can_write]
    :model/Measure     [:can_read :can_write]
-   :model/Database    [:can_read]
-   :model/Action      [:can_read :can_write]})
+   :model/Database    [:can_read]})
 
 (def ^:private page-checks
   "The checks to hydrate on the page of search results: the `:can_write` that [[add-can-write]] keeps in the response."
@@ -331,7 +330,8 @@
 (def ^:private archived-checks
   "The checks to hydrate on archived search results of the models [[hydrated-checks]] leaves out, which only the
   archived permission check reads."
-  {:model/Transform   [:can_write]
+  {:model/Action      [:can_write]
+   :model/Transform   [:can_write]
    :model/Exploration [:can_write]
    :model/DataApp     [:can_write]})
 

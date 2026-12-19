@@ -1159,10 +1159,7 @@
     :search-terms [:name :description]
     :render-terms {:model-id   :model.id
                    :model-name :model.name}
-    :where        [:or
-                   [:and [:= :collection.namespace nil] [:not= :this.model_id nil]]
-                   [:and [:= :this.model_id nil]
-                    [:or [:= :this.collection_id nil] [:= :collection.namespace (name collection/data-actions-ns)]]]]
+    :where        [:and [:= :collection.namespace nil] [:not= :this.model_id nil]]
     :joins        {:model        [:model/Card [:= :model.id :this.model_id]]
                    :query_action [:model/QueryAction [:= :query_action.action_id :this.id]]
                    :collection   [:model/Collection [:= :collection.id :this.collection_id]]}}})

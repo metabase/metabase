@@ -84,17 +84,6 @@ describe("urls > modelToUrl", () => {
     ).toBe("/model/456/detail/actions/123");
   });
 
-  it("should return a data studio URL for an action without a model", () => {
-    expect(
-      modelToUrl({
-        model: "action",
-        name: "My Data Action",
-        id: 123,
-        model_id: null,
-      }),
-    ).toBe("/data-studio/actions/123");
-  });
-
   it("should return a segment URL for a segment", () => {
     expect(
       modelToUrl({

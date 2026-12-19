@@ -528,11 +528,8 @@
                              [:= :model.id :action.model_id])
       (sql.helpers/left-join [(t2/table-name :model/QueryAction) :query_action]
                              [:= :query_action.action_id :action.id])
-      (add-collection-join-and-where-clauses model search-ctx)
-      (sql.helpers/where [:or
-                          [:and [:= :collection.namespace nil] [:not= :action.model_id nil]]
-                          [:and [:= :action.model_id nil]
-                           [:or [:= :action.collection_id nil] [:= :collection.namespace "data-actions"]]]])))
+      (sql.helpers/where [:not= :action.model_id nil])
+      (add-collection-join-and-where-clauses model search-ctx)))
 
 (defmethod search-query-for-model "card"
   [_model search-ctx]
