@@ -1108,7 +1108,7 @@
                          :made_public_by_id      serialization/user-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :model_id               (serialization/fk-transform :model/Card)
-                         :parameters             serialization/parameters-transform
+                         :parameters             actions.serialization/parameters-transform
                          :parameter_mappings     serialization/parameter-mappings-transform
                          :visualization_settings serialization/visualization-settings-transform}
    :children            {:query    :model/QueryAction

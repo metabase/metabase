@@ -462,6 +462,29 @@
                                           :serdes/meta [{:model "Action"}]}])
       (is (not (t2/exists? :model/Action :entity_id entity-id))))))
 
+(deftest implicit-action-with-saved-field-ids-serialization-test
+  (testing "an implicit action whose saved parameters hold the Field ids of its columns exports and imports"
+    (mt/with-actions-enabled
+      (mt/with-actions [{model-id :id} {:type :model, :dataset_query (mt/mbql-query categories)}]
+        (let [action-id  (:id (first (action/create-actions! [{:type :implicit :name "Create" :kind :row/create
+                                                               :model_id model-id}])))
+              parameters (:parameters (action/select-action :id action-id))
+              _          (is (every? ::action/field-id parameters))
+              _          (action/update-action! action-id {:parameters parameters} nil)
+              exported   (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id action-id)))]
+          (testing "export leaves out the Field ids, which are computed when the action is read"
+            (is (= (map :id parameters) (map :id (:parameters exported))))
+            (is (not-any? ::action/field-id (:parameters exported))))
+          (testing "import takes a file of an older release that holds the Field ids"
+            (mt/with-model-cleanup [:model/Action]
+              (let [entity-id (u/generate-nano-id)]
+                (serialization/load :model/Action [(-> exported
+                                                       (assoc :entity_id entity-id)
+                                                       (assoc :parameters (map #(select-keys % [:id :type ::action/field-id])
+                                                                               parameters)))])
+                (is (= (map ::action/field-id parameters)
+                       (map ::action/field-id (:parameters (action/select-action :entity_id entity-id)))))))))))))
+
 (deftest load-table-action-without-its-table-test
   (testing "table action depends on its table, and loading it makes stub of table that isn't there"
     (mt/with-model-cleanup [:model/Action :model/Table]

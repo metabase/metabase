@@ -46,7 +46,26 @@
                                    (serialization/export-mbql-dependencies dataset_query))))))
           actions)))
 
+(defn- without-field-ids
+  "The `:parameters` of an Action without the `:metabase.actions.models/field-id` of each, which ids the columns that
+  an implicit action writes and is computed again when the action is read; `parameters` as they are when not a list of
+  maps."
+  [parameters]
+  (cond->> parameters
+    (sequential? parameters) (mapv #(cond-> % (map? %) (dissoc :metabase.actions.models/field-id)))))
+
+(def parameters-transform
+  "The spec transform of the `:parameters` of an Action: [[serialization/parameters-transform]] of them without their
+  Field ids."
+  {:export (fn [store model xs opts]
+             ((:export serialization/parameters-transform) store model (mapv without-field-ids xs) opts))
+   :import (:import serialization/parameters-transform)})
+
 (defn loaded-entities
-  "The Action `entities` an import loads, all but the HTTP actions it no longer loads."
+  "The Action `entities` an import loads, all but the HTTP actions it no longer loads, and without the Field ids that the
+  parameters of the files of older releases hold."
   [entities]
-  (filterv #(not (contains? #{:http "http"} (:type %))) entities))
+  (into []
+        (comp (remove #(contains? #{:http "http"} (:type %)))
+              (map #(cond-> % (and (map? %) (contains? % :parameters)) (update :parameters without-field-ids))))
+        entities))
