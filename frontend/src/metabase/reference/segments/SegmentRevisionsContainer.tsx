@@ -10,6 +10,7 @@ import * as actions from "metabase/reference/reference";
 import SegmentRevisions from "metabase/reference/segments/SegmentRevisions";
 import { useReferenceFetch } from "metabase/reference/use-reference-fetch-state";
 import { useLocation, useParams } from "metabase/router";
+import * as Urls from "metabase/urls";
 
 import type { ClearStateProps } from "../reference";
 import {
@@ -45,7 +46,8 @@ function SegmentRevisionsContainer(props: SegmentRevisionsContainerProps) {
 
   useEffect(() => {
     const pathnameChanged =
-      previousPathname !== undefined && previousPathname !== pathname;
+      previousPathname !== undefined &&
+      Urls.stripSlugs(previousPathname) !== Urls.stripSlugs(pathname);
     if (pathnameChanged) {
       actions.clearState(props);
     }

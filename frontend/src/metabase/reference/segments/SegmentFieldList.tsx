@@ -190,11 +190,7 @@ const SegmentFieldList = (props: SegmentFieldListProps) => {
                             field={entity}
                             url={
                               segment
-                                ? Urls.referenceSegmentField(
-                                    segment,
-                                    // Unjustified type cast. FIXME
-                                    entity.id as FieldId,
-                                  )
+                                ? Urls.referenceSegmentField(segment, entity.id)
                                 : ""
                             }
                             // Unjustified type cast. FIXME
