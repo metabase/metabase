@@ -316,6 +316,7 @@ export function FormulaDraftEditor({
               value={draft.source}
               onChange={ai.changeCode}
               indentWithTab={false}
+              tabMovesFocus={variant === "popover"}
               autoCorrect="off"
               autoFocus={isCodeAutoFocused}
               onCreateEditor={insertInitialClause}

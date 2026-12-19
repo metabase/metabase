@@ -1,10 +1,7 @@
-.frame,
-.popoverFrame {
+.frame {
   /* the height of one line of code, so the frame doesn't jump when the editor loads */
   --inline-editor-line-height: 3.9375rem;
-}
 
-.frame {
   border: 0.5px solid var(--mb-color-border-neutral-strong);
   border-radius: var(--mantine-radius-sm);
   box-shadow: var(--mantine-shadow-xs);
@@ -12,6 +9,9 @@
 }
 
 .popoverFrame {
+  /* without a border, one line is as tall as the two 32px cells of the mode switch */
+  --inline-editor-line-height: 4rem;
+
   width: 40rem;
   max-width: 100%;
 }
@@ -21,6 +21,10 @@
   align-self: stretch;
   /* over the frame's border, so that two 32px cells fill the frame's height */
   margin: -0.5px 20px -0.5px -0.5px;
+}
+
+.popoverFrame .modeSwitch {
+  margin: 0 1.25rem 0 0;
 }
 
 .hidden {
