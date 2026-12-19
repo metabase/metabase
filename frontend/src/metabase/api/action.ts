@@ -108,19 +108,14 @@ export const actionApi = Api.injectEndpoints({
         }
       },
     }),
-    convertAction: builder.mutation<WritebackAction, ConvertActionRequest>({
+    convertAction: builder.mutation<void, ConvertActionRequest>({
       query: ({ id, collection_id }) => ({
         method: "POST",
         url: `/api/action/${id}/convert`,
         body: { collection_id },
       }),
-      invalidatesTags: (action, error) =>
-        action
-          ? invalidateTags(error, [
-              listTag("action"),
-              idTag("action", action.id),
-            ])
-          : [],
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [listTag("action"), idTag("action", id)]),
     }),
     deleteAction: builder.mutation<WritebackAction, WritebackActionId>({
       query: (id) => ({

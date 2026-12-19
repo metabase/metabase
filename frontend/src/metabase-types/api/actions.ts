@@ -71,7 +71,7 @@ export type UpdateActionRequest =
 
 export interface ConvertActionRequest {
   id: WritebackActionId;
-  collection_id: CollectionId | null;
+  collection_id: number | null;
 }
 
 export interface WritebackParameter extends Parameter {
