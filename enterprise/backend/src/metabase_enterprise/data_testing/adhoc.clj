@@ -1,9 +1,11 @@
 (ns metabase-enterprise.data-testing.adhoc
   "Ad hoc runs: the transform tests in a serialization archive, each run against the transform it names and with the
-  fixtures its inputs name. Each transform and fixture is the archive's, or else this instance's. A test in the archive
-  of another type is refused. Nothing is saved."
+  fixtures its inputs name. Each transform and fixture is the archive's, or else this instance's, and so is each card,
+  metric, measure, segment and snippet an archive transform's query uses, and each table an archive transform writes
+  (see [[data-testing.archive-content]]). A test in the archive of another type is refused. Nothing is saved."
   (:require
    [java-time.api :as t]
+   [metabase-enterprise.data-testing.archive-content :as data-testing.archive-content]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
@@ -43,13 +45,12 @@
    [:error     {:optional true} :string]])
 
 (mu/defn- import-column :- [:sequential :any]
-  "The values of the column `k` of the `entities` of `model`, imported as a serialization import imports them, without
-  creating the Databases, Tables and Fields that this instance lacks."
+  "The values of the column `k` of the `entities` of `model`, imported against this instance alone, without creating
+  the Databases, Tables and Fields that it lacks."
   [model    :- :keyword
    k        :- :keyword
    entities :- [:sequential :map]]
-  (let [{import-values :import as :as} (get (serialization/transforms model) k)]
-    (import-values serialization/app-db-store entities (mapv (or as k) entities) {:create-missing? false})))
+  (data-testing.archive-content/import-column serialization/app-db-store model k entities))
 
 (mu/defn- entities :- [:sequential ::entity]
   "Each entity in `ingestion` for whose `[model entity-id]` key `wanted?` is true and that an import loads, read and
@@ -90,44 +91,65 @@
          (get-in entity [:target :database])]))
 
 (mu/defn- transform-definition :- ::data-testing.subject/transform
-  "The archive Transform `entity` as the runner takes an unsaved transform."
-  [{transform-name :name :keys [description] :as entity} :- :map]
-  {:name        transform-name
-   :description description
-   :source      (first (import-column :model/Transform :source [entity]))
-   :target      (first (import-column :model/Transform :target [entity]))})
+  "The archive Transform `entity` as the runner takes an unsaved transform. When its source uses the archive
+  `content` and its source Database, of `databases` by name, is on this instance, the source is imported against the
+  archive, then this instance, and its query carries the metadata provider of both; else it is imported against this
+  instance alone."
+  [{transform-name :name :keys [description] :as entity} :- :map
+   content   :- ::data-testing.archive-content/content
+   databases :- [:map-of :string :map]]
+  (let [database (databases (get-in entity [:source :query :database]))
+        ;; Only when it has to: the archive's store finds no sensitive, retired or inactive column, which an import
+        ;; against this instance alone does.
+        {:keys [provider store]} (when (and database
+                                            (data-testing.archive-content/uses-content?
+                                             content (get-in entity [:source :query])))
+                                   (data-testing.archive-content/provider-and-store content database))
+        source   (first (data-testing.archive-content/import-column (or store serialization/app-db-store)
+                                                                    :model/Transform :source [entity]))]
+    {:name        transform-name
+     :description description
+     :source      (cond-> source
+                    (and provider (map? (:query source))) (assoc-in [:query :lib/metadata] provider))
+     :target      (first (import-column :model/Transform :target [entity]))}))
 
 (mu/defn- archive-subject :- ::subject
   "The subject of the archive Transform `entity`, or why it has none: it names a Database by a name that two or more
-  Databases on this instance share, of the names in `shared-names`, or it does not import."
+  Databases on this instance share, of the names in `shared-names`, or it does not import. Its source resolves against
+  the archive `content` first (see [[transform-definition]])."
   [entity       :- :map
-   shared-names :- [:set :string]]
+   shared-names :- [:set :string]
+   content      :- ::data-testing.archive-content/content
+   databases    :- [:map-of :string :map]]
   (if-let [shared (not-empty (filterv shared-names (sort (database-names entity))))]
     {:from  :archive
      :error (tru "More than one database on this instance is named {0}, so the archive''s transform could name any of them."
                  (pr-str (first shared)))}
     (try
-      {:from :archive :transform (transform-definition entity)}
+      {:from :archive :transform (transform-definition entity content databases)}
       (catch InterruptedException e
         (throw e))
       (catch Exception e
         {:from :archive :error (ex-message e)}))))
 
 (mu/defn- subjects :- [:map-of :string ::subject]
-  "The subject of each of the entity ids `eids`: the archive's Transform in `archived`, by entity id, or else this
-  instance's, read in one batch."
+  "The subject of each of the entity ids `eids`: the archive's Transform in `archived`, by entity id, its query
+  resolved against the archive's `content` first, or else this instance's, read in one batch. `db-rows` are this
+  instance's Databases with the names the archive's transforms and content name."
   [eids     :- [:sequential :string]
-   archived :- [:map-of :string :map]]
+   archived :- [:map-of :string :map]
+   content  :- ::data-testing.archive-content/content
+   db-rows  :- [:sequential :map]]
   (let [shared   (into #{}
                        (keep (fn [[db-name n]] (when (< 1 n) db-name)))
-                       (frequencies (map :name (data-testing.db/databases-named
-                                                (into [] (comp (mapcat database-names) (distinct)) (vals archived))))))
+                       (frequencies (map :name db-rows)))
+        databases (into {} (comp (remove (comp shared :name)) (map (juxt :name identity))) db-rows)
         on-inst  (into [] (remove archived) eids)
         instance (u/index-by :entity_id (when (seq on-inst) (data-testing.db/transforms-by-entity-ids on-inst)))]
     (into {}
           (map (fn [eid]
                  [eid (if-let [entity (archived eid)]
-                        (archive-subject entity shared)
+                        (archive-subject entity shared content databases)
                         (if-let [transform (instance eid)]
                           {:from :instance :transform transform}
                           {:from nil}))]))
@@ -217,6 +239,56 @@
                  (map (fn [{entity-id :entity_id :keys [columns rows]}] [entity-id {:columns columns :rows rows}]))
                  archived))))
 
+(mu/defn- declared-columns :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]
+  "The columns that the inputs of `tests` declare for each `[schema name]` table, the columns of a fixture input from
+  `fixtures`, by entity id. Of the declarations of one column name, the first, in the order of `tests`, is kept."
+  [tests    :- [:sequential :map]
+   fixtures :- [:map-of :string :map]]
+  (reduce (fn [by-table {:keys [table format columns fixture_id]}]
+            (let [declared (case (keyword format)
+                             :rows    columns
+                             :fixture (:columns (fixtures fixture_id))
+                             nil)]
+              (update by-table [(:schema table) (:name table)]
+                      (fn [kept]
+                        (let [kept-names (into #{} (map :name) kept)]
+                          (into (vec kept) (remove (comp kept-names :name)) declared))))))
+          {}
+          (mapcat :inputs tests)))
+
+(mu/defn- archive-content :- [:map
+                              [:content ::data-testing.archive-content/content]
+                              [:db-rows [:sequential :map]]]
+  "The content of `ingestion`, whose keys are `all-keys`, that its transforms may use (see
+  [[data-testing.archive-content/content]]), with `columns-by-table` the columns the tests declare; and this
+  instance's Databases with the names that the `archived` transforms and that content name."
+  [ingestion        :- ::ingestion
+   all-keys         :- [:sequential vector?]
+   archived         :- [:map-of :string :map]
+   columns-by-table :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]]
+  (let [;; Raw: a file that does not match its model's schema fails only a query that uses it, when it is imported.
+        raw      (into {} (ee.serialization/ingested
+                           ingestion
+                           (filterv (fn [[model]]
+                                      (or (= :model/Transform model)
+                                          (data-testing.archive-content/content-model? model)))
+                                    all-keys)))
+        entities (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
+        targets  (into [] (keep (fn [[[model] entity]] (when (= :model/Transform model) (:target entity)))) raw)
+        names    (let [names (into [] (comp (mapcat database-names) (distinct)) (vals archived))]
+                   (into names
+                         (comp (keep (fn [[_ entity]] (get-in entity [:dataset_query :database])))
+                               (filter string?)
+                               (remove (set names))
+                               (distinct))
+                         entities))
+        db-rows  (if (seq names) (data-testing.db/databases-named names) [])
+        db-ids   (into {}
+                       (keep (fn [[db-name rows]] (when (= 1 (count rows)) [db-name (:id (first rows))])))
+                       (group-by :name db-rows))]
+    {:content (data-testing.archive-content/content entities targets columns-by-table db-ids)
+     :db-rows db-rows}))
+
 (mu/defn- saved-test-key? :- :boolean
   "Whether `[model entity-id]` is the key of a test. Every test model derives from `::saved-test`, so a test type added
   later is refused until ad hoc runs run it, rather than left out of the results."
@@ -253,8 +325,9 @@
         unknown  (if (= :all selection) [] (into [] (comp (remove held) (distinct)) selection))
         eids     (into [] (comp (map :transform_id) (distinct)) tests)
         archived (u/index-by :entity_id (entities ingestion (of-model :model/Transform (set eids))))
-        by-eid   (subjects eids archived)
         fixtures (fixtures-by-entity-id ingestion tests)
+        {:keys [content db-rows]} (archive-content ingestion all-keys archived (declared-columns tests fixtures))
+        by-eid   (subjects eids archived content db-rows)
         verdicts (atom {})
         ran      (mapv #(test-result! % (by-eid (:transform_id %)) fixtures verdicts) tests)
         results  (-> (->> (concat ran (map unsupported-result others))

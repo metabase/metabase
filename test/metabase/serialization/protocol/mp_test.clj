@@ -640,17 +640,44 @@
 
 (deftest ^:parallel import-fk-non-supported-models-still-not-implemented-test
   (testing "models we haven't wired up still throw :not-implemented-yet"
-    (let [ir (import-store mp-simple)]
-      ;; Card, Measure, Segment are wired up — see their happy-path tests below.
-      ;; NativeQuerySnippet and Metric (the older standalone-metric concept, distinct from
-      ;; metric-cards) remain unimplemented.
-      (doseq [model [:model/NativeQuerySnippet :model/Metric]]
-        (testing (str "model " model)
-          (try
-            (import-pk ir model "someentityid_some_xyz")
-            (is false "expected throw")
-            (catch clojure.lang.ExceptionInfo e
-              (is (= :not-implemented-yet (:error (ex-data e)))))))))))
+    ;; Card, Measure, Segment and, with a SnippetStore, NativeQuerySnippet are wired up — see their happy-path tests.
+    ;; Metric (the older standalone-metric concept, distinct from metric-cards) remains unimplemented, and so do
+    ;; snippets for a content store that is not a SnippetStore, such as Metabot's read-checked one.
+    (doseq [[model ir] [[:model/Metric (import-store mp-simple)]
+                        [:model/NativeQuerySnippet (import-store mp-simple cards-content-store)]]]
+      (testing (str "model " model)
+        (try
+          (import-pk ir model "someentityid_some_xyz")
+          (is false "expected throw")
+          (catch clojure.lang.ExceptionInfo e
+            (is (= :not-implemented-yet (:error (ex-data e))))))))))
+
+(deftest import-fk-snippet-test
+  (testing "the app DB content store resolves a snippet's entity_id to its numeric id"
+    (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id snippet-eid :entity_id} {:name "snippet" :content "1 = 1"}]
+      (let [ir (import-store mp-simple)]
+        (is (= snippet-id (import-pk ir :model/NativeQuerySnippet snippet-eid)))
+        (testing "and a native query's snippet template tag to it"
+          (is (= snippet-id
+                 (get-in (first (serialization/import-mbql
+                                 ir
+                                 [{:lib/type "mbql/query"
+                                   :database "Sample"
+                                   :stages   [{:lib/type      "mbql.stage/native"
+                                               :native        "SELECT 1 WHERE {{snippet: snippet}}"
+                                               :template-tags {"snippet: snippet"
+                                                               {:type         "snippet"
+                                                                :name         "snippet: snippet"
+                                                                :display-name "Snippet"
+                                                                :snippet-name "snippet"
+                                                                :snippet-id   snippet-eid}}}]}]
+                                 {}))
+                         [:stages 0 :template-tags 0 :snippet-id]))))))
+    (testing "an unknown entity_id is an agent error"
+      (is (= :unknown-snippet
+             (:error (ex-data (try (import-pk (import-store mp-simple) :model/NativeQuerySnippet "unknownSnippetEid1234")
+                                   nil
+                                   (catch clojure.lang.ExceptionInfo e e)))))))))
 
 ;;; ============================================================
 ;;; outbound-fks-from-table
@@ -865,7 +892,9 @@
                                                     (segment-by-entity-id [_ _] {:id 3 :table_id 10})
                                                     (card-by-id           [_ id] {:id id :database_id 1})
                                                     (measure-by-id        [_ id] {:id id :table_id 10})
-                                                    (segment-by-id        [_ id] {:id id :table_id 10})))
+                                                    (segment-by-id        [_ id] {:id id :table_id 10})
+                                                    protocol.mp/SnippetStore
+                                                    (snippet-by-entity-id [_ _] {:id 4})))
         table-ref ["Sample" "PUBLIC" "ORDERS"]
         field-ref ["Sample" "PUBLIC" "ORDERS" "TOTAL"]
         cases {[:model/Database :pks]  [1 [:id :name] {:id 1 :name "Sample"}]
@@ -882,7 +911,8 @@
                [:model/Measure :pks]   [8 [:id] {:id 8}]
                [:model/Measure :refs]  [card-entity-id [:id :entity_id] {:id 2 :entity_id card-entity-id}]
                [:model/Segment :pks]   [9 [:id] {:id 9}]
-               [:model/Segment :refs]  [card-entity-id [:id :entity_id] {:id 3 :entity_id card-entity-id}]}]
+               [:model/Segment :refs]  [card-entity-id [:id :entity_id] {:id 3 :entity_id card-entity-id}]
+               [:model/NativeQuerySnippet :refs] [card-entity-id [:id :entity_id] {:id 4 :entity_id card-entity-id}]}]
     (testing "every served read has a case"
       (is (= protocol.mp/served-reads (set (keys cases)))))
     (doseq [[[model read :as pair] [input columns row]] cases]
@@ -895,5 +925,7 @@
                      #(protocol/select-by-refs store :model/Collection #{"x"} [:id :entity_id])
                      #(protocol/select-by-pks store :model/Card #{1} [:id :name])
                      #(protocol/select-by-pks store :model/Card #{1} nil)
-                     #(protocol/select-by-parent-pks store :model/DashboardCard #{1} nil)]]
+                     #(protocol/select-by-parent-pks store :model/DashboardCard #{1} nil)
+                     #(protocol/select-by-refs (protocol.mp/import-store mp-simple cards-content-store)
+                                               :model/NativeQuerySnippet #{card-entity-id} [:id :entity_id])]]
         (is (= :not-implemented-yet (:error (ex-data (try (thunk) nil (catch clojure.lang.ExceptionInfo e e))))))))))

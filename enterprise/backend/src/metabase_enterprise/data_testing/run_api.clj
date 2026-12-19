@@ -148,10 +148,22 @@
   test, no run, no event. Superusers only.
 
   A test runs against the transform it names: the archive's, or else this instance's with that entity id. A fixture
-  that an input names is found the same way. Every other reference resolves on this instance only, and is never
-  created: the transform's Databases, Tables and Fields, by name, and the cards, metrics, segments, measures and
-  snippets its query uses, by entity id. A test whose transform names one that this instance lacks is `error`, even
-  when the archive holds it.
+  that an input names is found the same way, and so are the cards (questions, models and metrics), segments, measures
+  and snippets that an archive transform's query uses, by entity id: the archive's first, then this instance's. A
+  table that an archive transform writes is read from the archive when this instance has no table, active or not,
+  with that schema and name; its columns are those the tests declare for it in `rows` and `fixture` inputs, of the
+  types their `cast_type` maps to. Databases, and the other Tables and Fields, resolve on this instance only, by name,
+  and are never created. A test whose transform names a reference that neither the archive nor this instance has is
+  `error`.
+
+  Limits:
+  - A table that the archive serves gets no columns from an `sql` input, nor from an input whose `table` leaves out
+    the `schema` that the transform writing it sets.
+  - Archive content of a Database other than the transform's is an `error`.
+  - A transform that uses archive content cannot read a column of this instance that is sensitive, retired or
+    inactive. A transform that uses none can, as its query then resolves on this instance alone.
+  - Archive content that a transform uses but that does not import makes its test `refused`, with the import's
+    message. Archive content that no transform uses is not read.
 
   The response has one result per test file, sorted by `file`, then one per entity id of `tests` that no test file
   has. See `::adhoc-run.status` for what each result's `status` means. A result that is not `passed` or `failed` has

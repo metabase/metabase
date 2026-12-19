@@ -1,0 +1,292 @@
+(ns metabase-enterprise.data-testing.archive-content
+  "What an archive transform's query may use from the archive in an ad hoc run: its cards (questions, models and
+  metrics), measures, segments and snippets, and the target table of each archive transform. Nothing is written.
+
+  Each of them gets an id that no row on this instance has: counting down from the largest int, per request. An import
+  of the transform's query resolves a reference against the archive first, then against this instance, through a
+  [[serialization.mp/import-store]]. The query then carries a metadata provider that serves the archive's content
+  before this instance's, so the QP compiles it as if the content were saved.
+
+  A target table is served only when this instance has no table with its schema and name, since the store finds
+  tables in the app DB first. Its columns are the ones the tests of the run declare for it, with the base type their
+  `cast_type` maps to on the engine."
+  (:require
+   [clojure.string :as str]
+   [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.serialization.core :as serialization]
+   [metabase.serialization.protocol.mp :as serialization.mp]
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private content-models
+  "The models of the archive's content that a transform's query may use."
+  #{:model/Card :model/Measure :model/Segment :model/NativeQuerySnippet})
+
+(defn content-model?
+  "Whether `model` is a model of the archive's content that a transform's query may use."
+  [model]
+  (contains? content-models model))
+
+(mr/def ::content
+  "The archive's content of one request: each content entity, raw as its file holds it, by `[model entity-id]`, with
+  its id; each archive transform's target table, with its columns; and the id of each Database the archive names by
+  name, among those on this instance."
+  [:map {:closed true}
+   [:entities [:map-of [:tuple :keyword :string] [:map [:id pos-int?] [:entity :map]]]]
+   [:tables   [:sequential [:map
+                            [:id       pos-int?]
+                            [:database :string]
+                            [:schema   [:maybe :string]]
+                            [:name     :string]
+                            [:columns  [:sequential [:map [:id pos-int?] [:name :string] [:cast_type :string]]]]]]]
+   [:db-ids   [:map-of :string pos-int?]]])
+
+(mu/defn import-column :- [:sequential :any]
+  "The values of the column `k` of the `entities` of `model`, imported with `store` as a serialization import imports
+  them, without creating the Databases, Tables and Fields that this instance lacks."
+  [store    :- ::serialization/store
+   model    :- :keyword
+   k        :- :keyword
+   entities :- [:sequential :map]]
+  (let [{import-values :import as :as} (get (serialization/transforms model) k)]
+    (import-values store entities (mapv (or as k) entities) {:create-missing? false})))
+
+(mu/defn content :- ::content
+  "The `::content` of one request. `entities` are the archive's content entities, raw, by `[model entity-id]`;
+  `targets` the `:target` of each archive transform; `columns-by-table` the columns that the tests declare for each
+  `[schema name]` table; `db-ids` the ids of the Databases the archive names, by name."
+  [entities         :- [:map-of [:tuple :keyword :string] :map]
+   targets          :- [:sequential :map]
+   columns-by-table :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]
+   db-ids           :- [:map-of :string pos-int?]]
+  (let [ids        (iterate dec (long Integer/MAX_VALUE))
+        entity-ks  (sort (keys entities))
+        targets    (into [] (comp (filter #(string? (:database %))) (distinct)) targets)
+        table-ids  (drop (count entity-ks) ids)
+        column-ids (drop (count targets) table-ids)
+        columns    (mapv #(get columns-by-table [(:schema %) (:name %)] []) targets)]
+    {:entities (zipmap entity-ks (map (fn [k id] {:id id :entity (entities k)}) entity-ks ids))
+     :tables   (mapv (fn [{:keys [database schema] table-name :name} id cols col-ids]
+                       {:id       id
+                        :database database
+                        :schema   schema
+                        :name     table-name
+                        :columns  (mapv (fn [col col-id] (assoc (select-keys col [:name :cast_type]) :id col-id))
+                                        cols col-ids)})
+                     targets
+                     table-ids
+                     columns
+                     (reductions (fn [col-ids cols] (drop (count cols) col-ids)) column-ids columns))
+     :db-ids   db-ids}))
+
+;;; ------------------------------------------- target tables -------------------------------------------
+
+(defn- base-type
+  "The base type of a column cast to `cast-type` on `engine`, or `:type/*` when the engine maps it to none, as an
+  engine that is not a JDBC one maps none."
+  [engine cast-type]
+  ;; A cast target can carry a length or precision, like `varchar(10)`, which the mapping does not read, and engines
+  ;; spell type names in different cases.
+  (let [type-name (str/trim (re-find #"[^(]+" cast-type))]
+    (or (some #(try
+                 (sql-jdbc.sync/database-type->base-type engine (keyword %))
+                 (catch Exception _
+                   nil))
+              [type-name (u/lower-case-en type-name) (u/upper-case-en type-name)])
+        :type/*)))
+
+(defn- targets-provider
+  "A metadata provider of the target tables in `content` of the Database `database`, of `engine`, and their columns."
+  [content {db-id :id db-name :name engine :engine}]
+  (let [tables  (filterv #(= db-name (:database %)) (:tables content))
+        objects {:metadata/table  (mapv (fn [{:keys [id schema] table-name :name}]
+                                          {:lib/type     :metadata/table
+                                           :id           id
+                                           :db-id        db-id
+                                           :schema       schema
+                                           :name         table-name
+                                           :display-name table-name
+                                           :active       true})
+                                        tables)
+                 :metadata/column (into []
+                                        (mapcat (fn [{table-id :id :keys [columns]}]
+                                                  (map-indexed
+                                                   (fn [i {:keys [id cast_type] column-name :name}]
+                                                     (let [t (base-type engine cast_type)]
+                                                       {:lib/type        :metadata/column
+                                                        :id              id
+                                                        :table-id        table-id
+                                                        :name            column-name
+                                                        :display-name    column-name
+                                                        :base-type       t
+                                                        :effective-type  t
+                                                        :database-type   cast_type
+                                                        :position        i
+                                                        :active          true
+                                                        :visibility-type :normal}))
+                                                   columns)))
+                                        tables)}]
+    (reify lib.metadata.protocols/MetadataProvider
+      (database [_] nil)
+      (metadatas [_ spec]
+        (into [] (lib.metadata.protocols/default-spec-filter-xform spec) (get objects (:lib/type spec))))
+      (setting [_ _] nil))))
+
+;;; ------------------------------------------- content -------------------------------------------
+
+(def ^:private card-types
+  "The type of a card, by how its file spells it."
+  {"question" :question, "model" :model, "metric" :metric})
+
+(defn- card-type
+  "The type of the archive card `entity`, whose file may hold it as a string or, checked, as a keyword."
+  [entity]
+  (card-types (some-> (:type entity) name)))
+
+(defn- source-table-ref
+  "The `[db schema table]` ref of the table that the first stage of the exported `query` reads, or nil."
+  [query]
+  (let [table (get-in query [:stages 0 :source-table])]
+    (when (vector? table) table)))
+
+(defn- archived-content
+  "The `{:id :entity}` of the archive's content of `model` with `entity-id`, or nil."
+  [content model entity-id]
+  (get-in content [:entities [model entity-id]]))
+
+(defn- content-store
+  "A content store of `content` before this instance's, both unchecked: an ad hoc run is a superuser's. `table-id`
+  resolves a measure's or segment's table ref."
+  [content table-id]
+  (let [instance serialization.mp/unchecked-app-db-content-store
+        db-ids   (:db-ids content)]
+    (reify
+      serialization.mp/ContentStore
+      (card-by-entity-id [_ entity-id]
+        (if-let [{:keys [id entity]} (archived-content content :model/Card entity-id)]
+          {:id id :database_id (db-ids (get-in entity [:dataset_query :database]))}
+          (serialization.mp/card-by-entity-id instance entity-id)))
+      (measure-by-entity-id [_ entity-id]
+        (if-let [{:keys [id entity]} (archived-content content :model/Measure entity-id)]
+          {:id id :table_id (some-> (source-table-ref (:definition entity)) table-id)}
+          (serialization.mp/measure-by-entity-id instance entity-id)))
+      (segment-by-entity-id [_ entity-id]
+        (if-let [{:keys [id entity]} (archived-content content :model/Segment entity-id)]
+          {:id id :table_id (some-> (source-table-ref (:definition entity)) table-id)}
+          (serialization.mp/segment-by-entity-id instance entity-id)))
+      (card-by-id [_ id]
+        (serialization.mp/card-by-id instance id))
+      (measure-by-id [_ id]
+        (serialization.mp/measure-by-id instance id))
+      (segment-by-id [_ id]
+        (serialization.mp/segment-by-id instance id))
+      serialization.mp/SnippetStore
+      (snippet-by-entity-id [_ entity-id]
+        (if-let [{:keys [id]} (archived-content content :model/NativeQuerySnippet entity-id)]
+          {:id id}
+          (serialization.mp/snippet-by-entity-id instance entity-id))))))
+
+(defn- checked
+  "The raw archive `entity` of `model`, read and checked as an import reads it."
+  [model entity]
+  (serialization/check-entity model (serialization/external-entity model (first (serialization/loaded-entities
+                                                                                 model [entity])))))
+
+(defn- imported
+  "The lib metadata of the archive's `entity` of `model`, with `id`, its references imported with `store`."
+  [store model id entity]
+  (let [entity (checked model entity)
+        column #(first (import-column store model % [entity]))]
+    (case model
+      :model/Card
+      (let [query (column :dataset_query)]
+        (cond-> {:lib/type      :metadata/card
+                 :id            id
+                 :entity-id     (:entity_id entity)
+                 :name          (:name entity)
+                 :type          (card-type entity)
+                 :database-id   (:database query)
+                 :dataset-query query
+                 :archived      false}
+          (seq (:result_metadata entity)) (assoc :result-metadata (column :result_metadata))))
+
+      (:model/Measure :model/Segment)
+      (let [definition (column :definition)]
+        {:lib/type   (if (= model :model/Measure) :metadata/measure :metadata/segment)
+         :id         id
+         :name       (:name entity)
+         :table-id   (get-in definition [:stages 0 :source-table])
+         :definition definition
+         :archived   false})
+
+      :model/NativeQuerySnippet
+      {:lib/type      :metadata/native-query-snippet
+       :id            id
+       :name          (:name entity)
+       :content       (:content entity)
+       :template-tags (column :template_tags)})))
+
+(def ^:private metadata-type-models
+  "The model of the archive's content that each metadata type reads."
+  {:metadata/card                 :model/Card
+   :metadata/metric               :model/Card
+   :metadata/measure              :model/Measure
+   :metadata/segment              :model/Segment
+   :metadata/native-query-snippet :model/NativeQuerySnippet})
+
+(defn- content-provider
+  "A metadata provider of the archive's content in `content`, each imported with `store` when first read."
+  [content store]
+  (let [stubs (into {}
+                    (map (fn [[[model entity-id] {:keys [id entity]}]]
+                           [[model entity-id]
+                            {:stub (cond-> {:id id :name (:name entity) :archived false}
+                                     (= :model/Card model) (assoc :type (card-type entity)))
+                             :full (delay (imported store model id entity))}]))
+                    (:entities content))]
+    (reify lib.metadata.protocols/MetadataProvider
+      (database [_] nil)
+      (metadatas [_ spec]
+        (let [metadata-type (:lib/type spec)
+              model         (metadata-type-models metadata-type)]
+          (into []
+                (comp (filter (fn [[[m]]] (= m model)))
+                      (map val)
+                      (filter #(seq (sequence (lib.metadata.protocols/default-spec-filter-xform spec) [(:stub %)])))
+                      (map #(assoc @(:full %) :lib/type metadata-type)))
+                stubs)))
+      (setting [_ _] nil))))
+
+(mu/defn uses-content? :- :boolean
+  "Whether the exported `query` names any of `content`: an archive card, metric, measure, segment or snippet, or a
+  table that an archive transform writes, or a column of one."
+  [content :- ::content
+   query   :- [:maybe :map]]
+  (let [targets (into #{} (map (juxt :database :schema :name)) (:tables content))]
+    (boolean (some (fn [[model ref]]
+                     (case model
+                       :model/Table (contains? targets ref)
+                       :model/Field (contains? targets (subvec (vec ref) 0 3))
+                       (contains? (:entities content) [model ref])))
+                   (when query (serialization/import-mbql-dependencies query))))))
+
+(mu/defn provider-and-store :- [:map
+                                [:provider ::lib.metadata.protocols/metadata-provider]
+                                [:store    ::serialization/store]]
+  "The metadata provider and import store of `content` over this instance's `database`: the provider serves the
+  archive's target tables of `database` and its content before this instance's, and the store resolves references
+  against both."
+  [content  :- ::content
+   database :- [:map [:id pos-int?] [:name :string] [:engine :keyword]]]
+  (let [instance (lib-be/application-database-metadata-provider (:id database))
+        tables   (lib/composed-metadata-provider (targets-provider content database) instance)
+        table-id #(first (serialization/column-ids (serialization.mp/import-store tables) :model/Table [%] {}))
+        store    (serialization.mp/import-store tables (content-store content table-id))]
+    {:provider (lib/composed-metadata-provider (content-provider content store) tables)
+     :store    store}))
