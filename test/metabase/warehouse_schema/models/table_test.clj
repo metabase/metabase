@@ -139,6 +139,25 @@
                       :perms/manage-database       :no}}}
                    (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id))))))))))
 
+(deftest set-new-table-permissions!-all-tenant-users-test
+  (testing "A new table gets permissions for the All tenant users group when that group has table-level permissions"
+    (mt/with-temp [:model/Database {db-id :id}      {}
+                   :model/Table    {table-id-1 :id} {:db_id db-id :schema "PUBLIC"}
+                   :model/Table    {table-id-2 :id} {:db_id db-id :schema "PUBLIC"}
+                   :model/Table    {table-id-3 :id} {:db_id db-id :schema "private"}]
+      (let [group-id (u/the-id (perms-group/all-external-users))]
+        (data-perms/set-table-permissions! group-id :perms/view-data {table-id-1 :unrestricted
+                                                                      table-id-2 :unrestricted
+                                                                      table-id-3 :blocked})
+        (mt/with-model-cleanup [:model/Table]
+          (let [[{new-table-id :id}] (table/create-tables! [{:db_id db-id :schema "PUBLIC" :name "new_table" :active true}])
+                runtime-value        (get (data-perms/table-permissions-for-groups #{group-id} :perms/view-data {new-table-id db-id})
+                                          new-table-id)]
+            (testing "the permissions graph shows the value that applies at runtime"
+              (is (= runtime-value
+                     (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
+                             [group-id db-id :perms/view-data "PUBLIC" new-table-id]))))))))))
+
 (deftest permissions-graph-after-blocked-table-becomes-inactive-test
   (testing "Database view-data is not granular once the only table with a different value is inactive (#83913)"
     (mt/with-full-data-perms-for-all-users!
