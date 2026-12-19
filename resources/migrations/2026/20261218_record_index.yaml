@@ -141,6 +141,18 @@ databaseChangeLog:
                     nullable: false
 
   - changeSet:
+      id: mj3ixj
+      author: Alexander Polyankin
+      comment: Index metabase_field.search_indexed for the read of the Fields whose rows search indexes
+      changes:
+        - createIndex:
+            tableName: metabase_field
+            indexName: idx_metabase_field_search_indexed
+            columns:
+              - column:
+                  name: search_indexed
+
+  - changeSet:
       id: koccxf
       author: Alexander Polyankin
       comment: Add metabase_field_user_settings.search_indexed, the user-set search_indexed of a Field
