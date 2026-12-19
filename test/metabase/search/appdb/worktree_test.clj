@@ -1027,7 +1027,7 @@
             (let [rebuild! #(mdb/with-worktree-scope rebuilt-id
                               (search.worktree/request-index-build! {:rebuild? true}))
                   running  (rebuild!)
-                  _        (deref started 10000 ::timed-out)
+                  _        (is (true? (deref started 10000 ::timed-out)))
                   queued   (rebuild!)]
               (try
                 (testing "a rebuild requested while one of the worktree is queued adds nothing"
@@ -1038,7 +1038,9 @@
                 (testing "a first build of another worktree does not wait behind a running rebuild, on its executor or its lock"
                   (is (not= ::waited (deref (mdb/with-worktree-scope new-id
                                               (search.worktree/request-index-build!))
-                                            10000 ::waited))))
+                                            10000 ::waited)))
+                  ;; a build that lost the lock would finish too, without building
+                  (is (= 1 (count (filter #{new-id} @builds)))))
                 (finally
                   (deliver release true)))
               @running
