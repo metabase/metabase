@@ -169,6 +169,22 @@
                         :description "created this."}]
                       (mt/user-http-request :crowberto :get 200 (str "revision/transform-test/" transform-test-id)))))))))))
 
+(deftest transform-test-revision-vs-current-api-test
+  (testing "GET /api/revision/transform-test/:id/:revision-id returns the test a Revision recorded, the test now, and the diff"
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-temp [:model/Transform {transform-id :id} {}]
+            (let [{transform-test-id :id} (transform-test! {:transform_id transform-id
+                                                            :name         "Original"})
+                  tested                  (:id (first (revisions/revisions :model/TransformTest transform-test-id)))]
+              (data-testing.models/update-transform-tests! [{:id transform-test-id :name "Renamed"}])
+              (is (=? {:revision {:id tested :object {:name "Original" :transform_id transform-id}}
+                       :current  {:name "Renamed" :transform_id transform-id}
+                       :diff     {:before {:name "Original"} :after {:name "Renamed"}}}
+                      (mt/user-http-request :crowberto :get 200
+                                            (format "revision/transform-test/%d/%d" transform-test-id tested)))))))))))
+
 (deftest transform-test-revision-history-without-display-name-api-test
   (testing "GET /api/revision/transform-test/:id loads when the model has no display name"
     (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}

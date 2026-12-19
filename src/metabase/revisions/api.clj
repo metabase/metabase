@@ -10,6 +10,7 @@
    [metabase.query-permissions.core :as query-perms]
    [metabase.revisions.db :as revisions.db]
    [metabase.revisions.models.revision :as revision]
+   [metabase.revisions.schema :as revisions.schema]
    [metabase.util.malli.schema :as ms]
    [metabase.util.regex :as u.regex]
    [toucan2.core :as t2]
@@ -173,3 +174,25 @@
   (let [model (entity-model entity)]
     (api/read-check model id)
     (revision/revisions+details model id)))
+
+(api.macros/defendpoint :get "/:entity/:id/:revision-id" :- ::revisions.schema/revision-vs-current
+  "Fetch the Revision `revision-id` of an object against the object now: `:revision` holds the Revision's id,
+  timestamp, user and the snapshot it recorded, under `:object`; `:current` holds the snapshot of the object now; and
+  `:diff` goes from the first snapshot to the second, in the shape of the diffs of the object's history.
+
+  404 when the object has no Revision `revision-id`, for example when it was pruned or belongs to another object. 403
+  when the caller may not read the object, or that Revision's snapshot; the history of the object omits such a
+  Revision.
+
+  No premium feature is checked, as in the history. So on an EE instance without `:transforms-testing`, where a data
+  test's own GET answers 402, this returns the test's whole stored and current definition, the SQL of its expectations
+  included, to anyone who may read its subject. Gating the data-test entities on that feature is a separate decision."
+  [{:keys [entity id revision-id]} :- [:map {:closed true}
+                                       [:entity      Entity]
+                                       [:id          ms/PositiveInt]
+                                       [:revision-id ms/PositiveInt]]]
+  (let [[model instance] (model-and-instance entity id)
+        _                (api/read-check instance)
+        revision         (api/check-404 (revisions.db/revision (name model) id revision-id))]
+    (api/check-403 (first (revision/revisions-readable? model [(:object revision)])))
+    (revision/revision-vs-current model instance revision)))

@@ -88,7 +88,7 @@
 
 (defn- stripped
   "The `snapshot` of `model` without the top-level keys that its schema does not list, which an older snapshot may
-  still hold, for the history of a row, which shows what a Revision recorded; as it is for a model without a spec."
+  still hold; `snapshot` unchanged when `model` has no schema."
   [model snapshot]
   (if (and snapshot (revisions.spec/schema model))
     (select-keys snapshot (revisions.spec/snapshot-keys model))
@@ -292,7 +292,7 @@
       model (update :object (partial mi/do-after-select model)))))
 
 (defn- normalized-or-nil
-  "The `snapshot` of `model` decoded with the schema of its spec, nil when it is invalid."
+  "The `snapshot` of `model` decoded with the schema of its spec; nil when it is invalid, or when `model` has no spec."
   [model snapshot]
   (try
     (normalize-snapshot model snapshot)
@@ -324,6 +324,12 @@
      ;; this is used on FE
      :has_multiple_changes (> (count changes) 1)}))
 
+(defn- with-user
+  "`revision` with the user who made it under `:user`, cut to the keys that the history shows."
+  [revision]
+  (-> (t2/hydrate revision :user)
+      (update :user select-keys [:id :first_name :last_name :common_name])))
+
 (defn add-revision-details
   "Add enriched revision data such as `:diff`, `:description` and whether the snapshot still decodes as
   `:is_revertible`, as well as filter out some unnecessary props, naming Collections and Dashboards from `names`, the
@@ -336,11 +342,31 @@
        (assoc :diff (diff model (:object prev-revision) (:object revision))
               :is_revertible (some? (normalized-or-nil model (:object revision))))
        (merge (revision-description-info model prev-revision revision names))
-       ;; add revision user details
-       (t2/hydrate :user)
-       (update :user select-keys [:id :first_name :last_name :common_name])
+       with-user
        ;; Filter out irrelevant info
        (dissoc :model :model_id :user_id :object))))
+
+(defn- comparable
+  "The `snapshot` of `model` decoded with the schema of its spec, as a revert decodes it, so that a stored snapshot
+  equals a fresh one that records the same. A snapshot that no longer decodes keeps only the keys of the schema."
+  [model snapshot]
+  (or (normalized-or-nil model snapshot)
+      (stripped model snapshot)))
+
+(mu/defn revision-vs-current :- ::revisions.schema/revision-vs-current
+  "The Revision `revision` of the `model` row `instance`, with the user who made it and the snapshot it recorded under
+  `:object`; the snapshot of `instance` now, under `:current`; and the diff from the first to the second, in the shape
+  of the diffs of the history."
+  [model    :- [:fn toucan-model?]
+   instance :- :map
+   revision :- [:map [:id pos-int?] [:object :map]]]
+  (let [object  (comparable model (:object revision))
+        current (comparable model (snapshot model instance))]
+    {:revision (-> (with-user revision)
+                   (select-keys [:id :timestamp :user])
+                   (assoc :object object))
+     :current  current
+     :diff     (diff model object current)}))
 
 (mu/defn revisions
   "Get the revisions for `model` with `id` in reverse chronological order."
