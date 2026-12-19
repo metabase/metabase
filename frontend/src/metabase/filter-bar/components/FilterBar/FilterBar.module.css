@@ -52,6 +52,10 @@
     visibility: hidden;
   }
 
+  & :global(.ProseMirror-focused:not(:active)) .caret::after {
+    animation: blink 1s steps(1) infinite;
+  }
+
   &
     :global(.ProseMirror:not(.ProseMirror-focused))
     .prompt[data-prompt="short"] {
@@ -113,7 +117,6 @@
     height: 0.875rem;
     transform: translateY(-50%);
     background-color: var(--mb-color-icon-primary);
-    animation: blink 1s steps(1) infinite;
   }
 }
 
