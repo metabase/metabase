@@ -50,6 +50,7 @@ import { DatasetFieldMetadataFkTargetPicker } from "./DatasetFieldMetadataFkTarg
 import { DatasetFieldMetadataSemanticTypePicker } from "./DatasetFieldMetadataSemanticTypePicker";
 import DatasetFieldMetadataSidebarS from "./DatasetFieldMetadataSidebar.module.css";
 import { MappedFieldPicker } from "./MappedFieldPicker";
+import { ModelIndexAlert } from "./ModelIndexAlert";
 import { useShouldIndex } from "./use-should-index";
 
 type VisibilityType = (typeof FIELD_VISIBILITY_TYPES)[number];
@@ -408,18 +409,19 @@ function DatasetFieldMetadataSidebarInner({
               </Tabs>
 
               {canIndex && (
-                <FormSwitch
-                  name="should_index"
-                  label={t`Surface individual records in search by matching against this column`}
-                  mx="1.5rem"
-                  fw="bold"
-                  maw="300px"
-                  onChange={handleShouldIndexChange}
-                  labelPosition="left"
-                  classNames={{
-                    label: DatasetFieldMetadataSidebarS.IndexSwitchLabel,
-                  }}
-                />
+                <Stack gap="md" mx="1.5rem" maw="300px">
+                  <FormSwitch
+                    name="should_index"
+                    label={t`Surface individual records in search by matching against this column`}
+                    fw="bold"
+                    onChange={handleShouldIndexChange}
+                    labelPosition="left"
+                    classNames={{
+                      label: DatasetFieldMetadataSidebarS.IndexSwitchLabel,
+                    }}
+                  />
+                  <ModelIndexAlert />
+                </Stack>
               )}
             </Form>
           );

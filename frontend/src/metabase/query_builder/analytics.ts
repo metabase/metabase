@@ -89,3 +89,16 @@ export const trackQuestionTimelineEventsSaved = (
     });
   }
 };
+
+export type ModelIndexMigrationLinkTriggeredFrom = "model_index_alert";
+
+export function trackModelIndexMigrationLinkClicked({
+  triggeredFrom,
+}: {
+  triggeredFrom: ModelIndexMigrationLinkTriggeredFrom;
+}) {
+  trackSimpleEvent({
+    event: "model_index_migration_link_clicked",
+    triggered_from: triggeredFrom,
+  });
+}
