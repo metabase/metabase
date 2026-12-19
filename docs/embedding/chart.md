@@ -49,7 +49,8 @@ Three things need to happen: you publish the embed in Metabase, you paste the ch
 8. Customize the [appearance](./appearance.md).
 9. Click the **Get code** button. You'll get both the frontend and backend code based on the selections you made in the wizard.
 10. Copy the client code and paste it in your app.
-11. Replace the JWT the wizard pasted into your HTML. That token is a fixed string with an expiration baked into it, so an embed that ships with it will stop working. Either sign a fresh token on your server for each page load and render it into the `token` attribute, or leave the attribute off and point [`guestEmbedProviderUri`](./guest-embedding.md#refreshing-or-initializing-the-jwt-from-your-server) at an endpoint in your app, which also keeps the embed alive past the expiration. The example below takes the first route; for the second, see [Embed a dashboard](./dashboard.md#web-component-view-only-dashboard-example).
+11. Copy the server code and paste it on your server. Replace `YOUR_EMBEDDING_SECRET` with your [embedding secret key](./guest-embedding.md#generating-the-embedding-secret-key).
+12. In your HTML, replace `YOUR_SIGNED_EMBED_TOKEN` with a JWT signed on your server. A fixed token has an expiration baked into it, so an embed that ships with one will stop working. Either sign a fresh token on your server for each page load and render it into the `token` attribute, or leave the attribute off and point [`guestEmbedProviderUri`](./guest-embedding.md#refreshing-or-initializing-the-jwt-from-your-server) at an endpoint in your app, which also keeps the embed alive past the expiration. The example below takes the first route; for the second, see [Embed a dashboard](./dashboard.md#web-component-view-only-dashboard-example).
 
 #### View-only chart example with web components
 
