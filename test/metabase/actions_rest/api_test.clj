@@ -921,23 +921,20 @@
                (mt/user-http-request :crowberto :post 404 "action"
                                      (assoc (model-less-query-action nil) :model_id Integer/MAX_VALUE))))))))
 
-(deftest action-model-cannot-change-test
-  (testing "an action's model is set on create and can't be changed, added or removed"
+(deftest action-model-changes-test
+  (testing "an action's model can be added and removed"
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-model-cleanup [:model/Action]
         (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
                           {:keys [action-id]} {:type :query}]
           (let [model-less (str "action/" (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))))
                 of-model   (str "action/" action-id)]
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 model-less {:model_id model-id})))
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 of-model {:model_id nil})))
-            (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 model-less)))
-            (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 of-model)))
-            (testing "sending the model it already has is fine"
-              (is (=? {:name "Same model"}
-                      (mt/user-http-request :crowberto :put 200 of-model {:name "Same model" :model_id model-id}))))))))))
+            (is (=? {:model_id model-id}
+                    (mt/user-http-request :crowberto :put 200 model-less {:model_id model-id})))
+            (is (=? {:model_id nil}
+                    (mt/user-http-request :crowberto :put 200 of-model {:model_id nil})))
+            (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 model-less)))
+            (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 of-model)))))))))
 
 (defn- convert!
   "Converts the Action `action-id` into the data actions Collection `collection-id` as `user`, expecting `status`."
