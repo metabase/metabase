@@ -1619,7 +1619,48 @@
               (is (= (:schema orders-t) (:base_table_schema metric-res))))
             (testing "base_table_portable_fk is `[database_name, schema, table_name]`"
               (is (= [db-name (:schema orders-t) (:name orders-t)]
-                     (:base_table_portable_fk metric-res))))))))))
+                     (:base_table_portable_fk metric-res))))
+            (testing "a metric without filters has no definition filters"
+              (is (not (contains? metric-res :definition_filters))))))))))
+
+(defn- create-filtered-orders-metric!
+  "Create a metric named `metric-name` that counts orders with a Total over 100, and return its ID."
+  [metric-name]
+  (let [mp (mt/metadata-provider)]
+    (:id (first (card/create-cards! [{:name                   metric-name
+                                      :type                   :metric
+                                      :creator_id             (mt/user->id :rasta)
+                                      :database_id            (mt/id)
+                                      :display                :table
+                                      :visualization_settings {}
+                                      :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                  (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total)) 100))
+                                                                  (lib/aggregate (lib/count)))}])))))
+
+(deftest enrich-with-metric-sources-definition-filters-test
+  (testing "metric search results list the filters in the metric's definition, for the LLM too"
+    (mt/with-test-user :crowberto
+      (search.tu/with-temp-index-table
+        (mt/with-model-cleanup [:model/Card]
+          (let [metric-id  (create-filtered-orders-metric! "Filtered Sample Metric")
+                results    (search/search {:term-queries ["Filtered Sample Metric"]})
+                metric-res (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
+            (is (= ["Total is greater than 100"] (:definition_filters metric-res)))
+            (is (str/includes? (llm-shape/search-results->xml [metric-res])
+                               (str "Filters in its definition (all of its values cover only the rows that pass "
+                                    "them): \"Total is greater than 100\"")))))))))
+
+(deftest enrich-with-metric-sources-hides-definition-filters-of-unreadable-base-table-test
+  (testing "a readable metric does not describe the filters of an unreadable base table"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-test-user :rasta
+        (search.tu/with-temp-index-table
+          (mt/with-model-cleanup [:model/Card]
+            (let [metric-id  (create-filtered-orders-metric! "Restricted Filtered Metric")
+                  results    (search/search {:term-queries ["Restricted Filtered Metric"]})
+                  metric-res (some #(when (= [metric-id "metric"] [(:id %) (:type %)]) %) results)]
+              (is (some? metric-res) "collection access still makes the metric searchable")
+              (is (not (contains? metric-res :definition_filters))))))))))
 
 (deftest enrich-with-metric-sources-respects-table-permissions-test
   (testing "a readable metric does not reveal metadata for an unreadable base table"
