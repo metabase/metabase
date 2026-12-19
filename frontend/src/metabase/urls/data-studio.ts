@@ -471,8 +471,12 @@ export type DataStudioMigrateModelActionsParams = {
 export function dataStudioMigrateModelActions({
   actionId,
 }: DataStudioMigrateModelActionsParams = {}) {
-  const url = `${dataStudioActions()}/tools/migrate-model-actions`;
-  return actionId != null ? `${url}?action-id=${actionId}` : url;
+  const searchParams = new URLSearchParams();
+  if (actionId != null) {
+    searchParams.set("action-id", String(actionId));
+  }
+  const queryString = searchParams.toString();
+  return `${dataStudioActions()}/tools/migrate-model-actions${queryString.length > 0 ? `?${queryString}` : ""}`;
 }
 
 export function dataStudioArchivedActions() {

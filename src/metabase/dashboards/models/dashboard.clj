@@ -3,6 +3,7 @@
    [malli.util :as mut]
    [medley.core :as m]
    [metabase.actions.models :as actions.models]
+   [metabase.actions.schema :as actions.schema]
    [metabase.activity-feed.recent-views.spec :as recent-views]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -846,17 +847,17 @@
       tag)))
 
 (mu/defn convert-action-dashcards! :- :nil
-  "Update the DashboardCards of the Action with `action-id`, which lost its model, to show it without the model and
-  without the parameter mappings of parameters other than its `parameter-ids`."
-  [action-id     :- ::lib.schema.id/action
-   parameter-ids :- [:set :string]]
-  (update-dashcards!
-   (for [dashcard (dashboards.db/dashcards-of-actions [action-id])]
-     {:id                 (:id dashcard)
-      :card_id            nil
-      :parameter_mappings (filterv #(let [parameter-id (action-parameter-id %)]
-                                      (or (nil? parameter-id) (contains? parameter-ids parameter-id)))
-                                   (:parameter_mappings dashcard))})))
+  "Update the DashboardCards of `action`, which lost its model, to show it without the model and without the parameter
+  mappings of parameters it doesn't have."
+  [{action-id :id :keys [parameters]} :- ::actions.schema/action]
+  (let [parameter-ids (into #{} (map :id) parameters)]
+    (update-dashcards!
+     (for [dashcard (dashboards.db/dashcards-of-actions [action-id])]
+       {:id                 (:id dashcard)
+        :card_id            nil
+        :parameter_mappings (filterv #(let [parameter-id (action-parameter-id %)]
+                                        (or (nil? parameter-id) (contains? parameter-ids parameter-id)))
+                                     (:parameter_mappings dashcard))}))))
 
 (defmethod collection/archive-in-collections! :model/Dashboard
   [model collection-ids opts]

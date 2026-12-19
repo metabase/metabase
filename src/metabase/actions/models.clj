@@ -886,7 +886,7 @@
 (defn- check-model-unchanged
   "Throws a 400 when the update in `context` changes the model of its Action, or, for an Action being converted, gives it
   one."
-  [convert? {:keys [changes]}]
+  [{:keys [changes]} {:keys [convert?]}]
   (when (if convert? (some? (:model_id changes)) (contains? changes :model_id))
     (throw (ex-info (tru "An action''s model can''t be changed.") {:status-code 400}))))
 
@@ -971,8 +971,8 @@
   - an Action that moves or changes type fits the model Card and the Collection it goes to
   - an Action in a data app Collection is one a data app may hold
   - the model of an Action does not change, unless `opts` has a `:writer`, and an Action being converted, which
-    `convert?` says, only loses its model"
-  [contexts opts convert?]
+    `:convert?` of `write-mode` says, only loses its model"
+  [contexts opts write-mode]
   (when-not (= :cascade (:writer opts))
     (let [cards       (placements-of (map :action (filter :placement? contexts)))
           query-ids   (into [] (comp (filter #(and (implicit? (:action %)) (contains? (:changes %) :type)))
@@ -983,7 +983,7 @@
           collections (collections-of (map :action (filter :placed? contexts)))]
       (run! #(check-update % cards queries collections) contexts)))
   (when (nil? (:writer opts))
-    (run! (partial check-model-unchanged convert?) contexts)))
+    (run! #(check-model-unchanged % write-mode) contexts)))
 
 (defn- write-action-updates!
   "Writes the `contexts` and details `updates` of the `stored` Actions, deletes the DashboardCards of those that are
@@ -1007,9 +1007,9 @@
                       action-rows contexts)})))
 
 (defn- update-action-batch!
-  "Checks and writes the Actions of `batch`, up to one partition of the call, `convert?` saying whether they are being
-  converted, and returns what the event needs."
-  [batch opts convert?]
+  "Checks and writes the Actions of `batch`, up to one partition of the call, `:convert?` of `write-mode` saying
+  whether they are being converted, and returns what the event needs."
+  [batch opts write-mode]
   (let [stored   (actions.db/actions-by-ids (mapv :id batch))
         details  (when (some #(seq (select-keys % (mapcat val detail-columns))) batch)
                    (into {} (map (juxt :action_id identity))
@@ -1017,14 +1017,15 @@
                                  (actions.db/implicit-actions (mapv :id batch)))))
         planned  (update-action-contexts stored details batch)]
     (check-detached-implicit-tables stored batch)
-    (check-action-updates (:contexts planned) opts convert?)
+    (check-action-updates (:contexts planned) opts write-mode)
     (write-action-updates! stored planned opts)))
 
 (defn- write-actions!
-  "Checks and writes `rows`, as [[update-actions!]] takes them, `convert?` saying whether they convert their Actions."
-  [rows opts convert?]
+  "Checks and writes `rows`, as [[update-actions!]] takes them, `:convert?` of `write-mode` saying whether they
+  convert their Actions."
+  [rows opts write-mode]
   (t2/with-transaction [_conn]
-    (let [batches (mapv #(update-action-batch! % opts convert?) (partition-all mdb/update-partition-size rows))]
+    (let [batches (mapv #(update-action-batch! % opts write-mode) (partition-all mdb/update-partition-size rows))]
       (publish-update! (into {} (map :stored) batches)
                        (into {} (map :updated) batches)
                        (into [] (mapcat :rows) batches)
@@ -1039,34 +1040,22 @@
    (update-actions! rows nil))
   ([rows :- [:sequential ::actions.schema/action.update]
     opts :- :metabase.events.schema/write-opts]
-   (write-actions! rows opts false)
+   (write-actions! rows opts {})
    nil))
 
-(defn- converted-parameters
-  "The stored parameters of the implicit Action `action`, as selected with its parameters filled in from its model, that
-  keep the names its model gives them once it takes them from its Table, `stored` being its stored row."
-  [action stored]
-  (let [saved (m/index-by :id (:parameters stored))]
-    (mapv (fn [{:keys [id display-name]}]
-            (merge (get saved id) {:id id :display-name display-name}))
-          (:parameters action))))
-
 (mu/defn convert-action! :- :nil
-  "Take the Action with `id` out of its model into the data actions Collection with `collection-id`, nil for the root, in
-  one transaction: an implicit Action gets its model's Table and keeps the names its model gives its parameters."
-  [id            :- ::lib.schema.id/action
-   collection-id :- [:maybe ::lib.schema.id/collection]]
-  (t2/with-transaction [_conn]
-    (let [action   (select-action :id id)
-          model-id (:model_id action)
-          _        (when-not model-id
-                     (throw (ex-info (tru "Only an action of a model can be converted.") {:status-code 400})))
-          update   (cond-> {:id id :model_id nil :collection_id collection-id}
+  "Take `action` out of its model into the data actions Collection with `collection-id`, nil for the root: an implicit
+  Action gets its model's Table."
+  [{:keys [id model_id] :as action} :- ::actions.schema/action
+   collection-id                    :- [:maybe ::lib.schema.id/collection]]
+  (when-not model_id
+    (throw (ex-info (tru "Only an action of a model can be converted.") {:status-code 400})))
+  (write-actions! [(cond-> {:id id :model_id nil :collection_id collection-id}
                      (implicit? action)
-                     (assoc :table_id   (:table-id (query/query->database-and-table-ids
-                                                    (:dataset_query (get (actions.db/cards-by-id [model-id]) model-id))))
-                            :parameters (converted-parameters action (get (actions.db/actions-by-ids [id]) id))))]
-      (write-actions! [update] nil true)))
+                     (assoc :table_id (:table-id (query/query->database-and-table-ids
+                                                  (:dataset_query (get (actions.db/cards-by-id [model_id]) model_id))))))]
+                  nil
+                  {:convert? true})
   nil)
 
 (mu/defn update-action! :- :nil

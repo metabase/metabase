@@ -944,11 +944,6 @@
   [user status action-id collection-id]
   (mt/user-http-request user :post status (str "action/" action-id "/convert") {:collection_id collection-id}))
 
-(defn- action-parameter-names
-  "The id and display name of each parameter of the Action `action-id`."
-  [action-id]
-  (mapv (juxt :id :display-name) (:parameters (mt/user-http-request :crowberto :get 200 (str "action/" action-id)))))
-
 (deftest convert-action-test
   (testing "converting an action takes it out of its model into the data actions namespace"
     (mt/with-actions-test-data-and-actions-enabled
@@ -979,24 +974,6 @@
             (testing "an action without a model can't be converted"
               (is (= "Only an action of a model can be converted."
                      (convert! :crowberto 400 query-id actions-coll-id))))))))))
-
-(deftest convert-action-keeps-parameter-names-test
-  (testing "a converted implicit action keeps the parameter display names its model's metadata gives"
-    (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-model-cleanup [:model/Action]
-        (mt/with-temp [:model/Collection {actions-coll-id :id} {:namespace "data-actions"}]
-          (mt/with-actions [{model-id :id}         {:type :model :dataset_query (table-query :categories)}
-                            {action-id :action-id} {:type :implicit :kind "row/update"}]
-            (let [metadata (:result_metadata (mt/user-http-request :crowberto :get 200 (str "card/" model-id)))]
-              (mt/user-http-request :crowberto :put 200 (str "card/" model-id)
-                                    {:result_metadata (mapv #(cond-> %
-                                                               (= "name" (u/lower-case-en (:name %)))
-                                                               (assoc :display_name "Category label"))
-                                                            metadata)})
-              (let [before (action-parameter-names action-id)]
-                (is (some #{["name" "Category label"]} before))
-                (convert! :crowberto 200 action-id actions-coll-id)
-                (is (= before (action-parameter-names action-id)))))))))))
 
 (deftest convert-action-updates-dashcards-test
   (testing "the dashboard cards of a converted action lose its model and keep only the mappings of its parameters"
