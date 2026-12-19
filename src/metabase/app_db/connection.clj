@@ -2,6 +2,7 @@
   "Functions for getting the application database connection type and JDBC spec, or temporarily overriding them."
   (:require
    [clojure.core.async.impl.dispatch :as a.impl.dispatch]
+   [clojure.string :as str]
    [metabase.app-db.connection-pool-setup :as connection-pool-setup]
    [metabase.app-db.env :as mdb.env]
    [metabase.config.core :as config]
@@ -339,8 +340,9 @@
   (when-not (inherited-transaction-ended?)
     *transaction-state*))
 
-(defn- call-outside-transaction
-  "Call `thunk` with every transaction-scoped binding cleared, and return its result."
+(defn call-outside-transaction
+  "Call `thunk` with every transaction-scoped binding cleared, and return its result.
+  Use it to query the app DB from a thread that inherited a transaction: `thunk` gets a connection of its own."
   [thunk]
   ;; A callback may start async work, such as a `future`, and that work must not inherit this transaction.
   ;; It needs its own connection, because this one goes back to the pool when the callback returns.
@@ -357,6 +359,23 @@
     (thunk)))
 
 (quick-task/register-submission-wrapper! ::outside-transaction call-outside-transaction)
+
+(defn inherited-connection-closed?
+  "Whether the app-DB connection bound on this thread is closed.
+  A thread that inherited the connection of a transaction or `with-connection` scope finds it closed once that scope
+  has ended."
+  []
+  (let [conn t2.conn/*current-connectable*]
+    (and (instance? java.sql.Connection conn)
+         (.isClosed ^java.sql.Connection conn))))
+
+(defn closed-connection-error?
+  "Whether `e`, or an exception that caused it, comes from using an app-DB connection after it was closed."
+  [e]
+  ;; The pool's error carries no SQLState, only this message.
+  (boolean (some #(and (instance? java.sql.SQLException %)
+                       (str/includes? (str (ex-message %)) "You can't operate on a closed Connection"))
+                 (take-while some? (iterate ex-cause e)))))
 
 (defn do-before-commit
   "Run `thunk` just before the current outermost transaction commits — while the transaction is still
