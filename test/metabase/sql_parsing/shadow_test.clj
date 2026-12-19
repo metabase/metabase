@@ -19,10 +19,8 @@
   "Shut down the current test's thread pools and wait for their comparisons, metrics included, so none lands in the
   next test's registry. Returns whether they finished within ten seconds."
   []
-  (every? (fn [^ThreadPoolExecutor executor]
-            (.shutdown executor)
-            (.awaitTermination executor 10 TimeUnit/SECONDS))
-          @*executors*))
+  (run! #(.shutdown ^ThreadPoolExecutor %) @*executors*)
+  (every? true? (mapv #(.awaitTermination ^ThreadPoolExecutor % 10 TimeUnit/SECONDS) @*executors*)))
 
 (defn- completed-comparisons
   "How many comparisons the current test's thread pools have finished."
