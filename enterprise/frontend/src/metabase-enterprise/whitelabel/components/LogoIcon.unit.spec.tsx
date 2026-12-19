@@ -112,6 +112,83 @@ describe("LogoIcon", () => {
     expect(calls[0].url).toBe("https://example.com/logo.svg");
   });
 
+  describe("SVG sanitization", () => {
+    const MALICIOUS_SVG =
+      '<svg data-testid="evil-svg" onload="alert(1)">' +
+      "<script>alert(2)</script>" +
+      '<image href="x" onerror="alert(3)"/>' +
+      '<animate onbegin="alert(4)" attributeName="x" dur="1s"/>' +
+      '<foreignObject><iframe src="https://example.com"></iframe></foreignObject>' +
+      '<a href="javascript:alert(5)"><circle r="10"/></a>' +
+      "</svg>";
+
+    const expectSanitized = (svg: HTMLElement) => {
+      expect(svg).not.toHaveAttribute("onload");
+      expect(svg.querySelector("script")).not.toBeInTheDocument();
+      expect(svg.querySelector("foreignObject")).not.toBeInTheDocument();
+      expect(svg.querySelector("iframe")).not.toBeInTheDocument();
+      expect(svg.querySelector("[onerror]")).not.toBeInTheDocument();
+      expect(svg.querySelector("[onbegin]")).not.toBeInTheDocument();
+      expect(
+        svg.querySelector('[href^="javascript:"]'),
+      ).not.toBeInTheDocument();
+      expect(svg.querySelector("circle")).toBeInTheDocument();
+    };
+
+    it("should strip scripts and event handlers from a data URI SVG", async () => {
+      setup(
+        {},
+        {
+          "application-logo-url": `data:image/svg+xml;base64,${btoa(MALICIOUS_SVG)}`,
+        },
+      );
+
+      expectSanitized(await screen.findByTestId("evil-svg"));
+    });
+
+    it("should strip scripts and event handlers from a fetched SVG", async () => {
+      fetchMock.get("https://example.com/evil.svg", MALICIOUS_SVG);
+
+      setup({}, { "application-logo-url": "https://example.com/evil.svg" });
+
+      expectSanitized(await screen.findByTestId("evil-svg"));
+    });
+
+    it("should keep <use> elements that reference the same document", async () => {
+      const svgData =
+        '<svg data-testid="use-svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+        '<defs><circle id="dot" r="10"/></defs>' +
+        '<use data-testid="use-href" href="#dot"/>' +
+        '<use data-testid="use-xlink" xlink:href="#dot"/>' +
+        "</svg>";
+
+      setup({}, { "application-logo-url": `data:image/svg+xml,${svgData}` });
+
+      await screen.findByTestId("use-svg");
+      expect(screen.getByTestId("use-href")).toHaveAttribute("href", "#dot");
+      expect(screen.getByTestId("use-xlink")).toHaveAttribute(
+        "xlink:href",
+        "#dot",
+      );
+    });
+
+    it("should remove <use> elements that reference another document", async () => {
+      const svgData =
+        '<svg data-testid="use-svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+        '<circle r="10"/>' +
+        '<use href="https://example.com/sprite.svg#x"/>' +
+        '<use xlink:href="/app/assets/img/logo.svg#x"/>' +
+        '<use href="#ok" xlink:href="https://example.com/sprite.svg#x"/>' +
+        "</svg>";
+
+      setup({}, { "application-logo-url": `data:image/svg+xml,${svgData}` });
+
+      const svg = await screen.findByTestId("use-svg");
+      expect(svg.querySelector("use")).not.toBeInTheDocument();
+      expect(svg.querySelector("circle")).toBeInTheDocument();
+    });
+  });
+
   it("should fall back to img element on fetch error", async () => {
     fetchMock.get("https://example.com/logo.svg", 404);
 
