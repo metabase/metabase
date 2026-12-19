@@ -151,3 +151,78 @@
           (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
           (cond-> breakout (add-breakout "breakout" breakout))
           (add-breakout "periods" nil)))))
+
+(defn- lifecycle-classified [query person-column period-column]
+  (let [query (lib/expression query "previous_period"
+                              (lib/window (lib/lag period-column)
+                                          {:partition-by [(lib/ref person-column)]
+                                           :order-by [[(lib/ref period-column) :asc]]}))
+        [previous] (filter #(= "previous_period" (:name %)) (lib/visible-columns query))]
+    (lib/expression query "state" (lib/case [[(lib/is-null period-column) "new"]
+                                             [(lib/= period-column previous) "returning"]]
+                                    "resurrected"))))
+
+(defn- with-went-quiet-fields [query]
+  (lib/with-fields query
+    ;; field order has to match the other branch of the union
+    (sort-by (comp {"next_period" 0 "new_period" 1 "state" 2} :name)
+             (for [col (lib/visible-columns query)
+                   :when (not= "period" (:name col))] ; new_period replaces period
+               ;; TODO: this is very stupid; don't do it this way
+               (if (= (:name col) "new_period")
+                 (assoc col :effective-type :type/Integer)
+                 col)))))
+
+(defn- lifecycle-went-quiet [query person-column period-column granularity]
+  (let [query (lib/expression query "next_period"
+                              (lib/window (lib/lead period-column)
+                                          {:partition-by [(lib/ref person-column)]
+                                           :order-by [[(lib/ref period-column) :asc]]}))
+        [next-period] (filter #(= "next_period" (:name %)) (lib/visible-columns query))]
+    (-> query
+        (lib/filter (lib/!= next-period period-column))
+        (lib/expression "state" "dormant")
+        (lib/expression "new_period" (lib/+ period-column (lib/interval 1 granularity)))
+        (with-went-quiet-fields))))
+
+(defn- lifecycle-query [query person-column granularity breakout]
+  (let [[period-column] (filter #(= "period" (:name %)) (lib/breakoutable-columns query))
+        classified (lifecycle-classified query person-column period-column)
+        went-quiet (lifecycle-went-quiet query person-column period-column granularity)
+        ;; it needs to share the CTEs across both of these
+        query (lib/union-all [classified went-quiet])
+        [state-column] (filter #(= "state" (:name %)) (lib/breakoutable-columns query))]
+    (-> query
+        ;; TODO: filter date range, after merging analysis-api branch
+        (cond-> breakout (lib/breakout breakout))
+        (lib/breakout period-column)
+        (lib/breakout state-column)
+        (lib/aggregate (lib/* (lib/count person-column)
+                              (lib/case [[(lib/= state-column "dormant") -1]] 1))))))
+
+(defmethod ->mbql :lifecycle
+  [{:keys [base-query granularity counting breakout]
+    active :lifecycle.active
+    person-column-key :columns.person timestamp-column-key :columns.timestamp}]
+  ;; TODO: wait till the analysis API merge to factor shared stuff out here
+  (let [timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
+        person-column (column/column-with-unique-key base-query person-column-key)
+        base-query (add-events base-query
+                               (cond-> {}
+                                 active (assoc "lifecycle.active" (:conditions active))))
+        actors-query (-> base-query
+                         (cond-> active
+                           (lib/filter (lib/expression-ref base-query "lifecycle.active")))
+                         (cond-> breakout (add-breakout-window breakout person-column
+                                                               timestamp-column))
+                         (lib/aggregate (named (lib/distinct
+                                                (lib/with-temporal-bucket timestamp-column
+                                                  granularity)) "period"))
+                         (cond-> breakout (add-breakout "breakout" breakout))
+                         (lib/breakout person-column)
+                         (lib/append-stage)
+                         (add-breakout "period" nil))]
+    ;; TODO: counting=person locked in for now; come back to this
+    (lifecycle-query (lib/wrap-as-cte actors-query "actor_periods")
+                     person-column granularity breakout)))
+

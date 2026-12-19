@@ -258,3 +258,7 @@
                               {}]]
                :filters     [[:expression {} "habit.active"]]}
               stage0)))))
+
+(deftest ^:parallel basic-lifecycle-test
+  (let [analysis (assoc (make-analysis) :kind :lifecycle)]
+    (is (=? {} (analysis/->mbql analysis)))))

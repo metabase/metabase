@@ -53,7 +53,8 @@
         counts          (map count cols-per-branch)]
     (when-not (apply = counts)
       (throw (ex-info (i18n/tru "Set-operation branches must return the same number of columns.")
-                      {:counts counts})))
+                      {:counts counts
+                       :names (map (partial map :name) cols-per-branch)})))
     (doseq [[position cols] (map-indexed vector (apply map vector cols-per-branch))
             :let [effective-types (map :effective-type cols)]]
       (when-not (apply = effective-types)
