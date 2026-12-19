@@ -303,7 +303,7 @@
 
 (deftest metric-failure-answers-with-the-primary-test
   (testing "a metric that cannot be written does not replace the primary's value or exception"
-    ;; the redefinitions only reach this thread, so the pool's comparisons record real metrics: drain it before the next test
+    ;; the redefinitions only reach this thread, so the pool's comparisons record real metrics until drained
     (let [error    (protocol/call-failed-ex "ParseError: x")
           executor (#'shadow/executor)
           parser   (fn [primary shadow]
