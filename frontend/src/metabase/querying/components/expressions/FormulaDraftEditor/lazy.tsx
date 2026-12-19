@@ -1,9 +1,8 @@
 import { Suspense, lazy } from "react";
 
-import { ExpressionWidgetHeader } from "../ExpressionWidget/ExpressionWidgetHeader";
-
 import { EmptyEditorFrame } from "./EmptyEditorFrame";
 import type { FormulaDraftPopoverProps } from "./FormulaDraftPopover";
+import { FormulaPopoverLayout } from "./FormulaPopoverLayout";
 
 // The editor carries CodeMirror and the expression extensions, which no route needs on first paint.
 const importFormulaDraftPopover = () =>
@@ -25,10 +24,9 @@ const LazyFormulaDraftPopover = lazy(() =>
 export const FormulaDraftPopover = (props: FormulaDraftPopoverProps) => (
   <Suspense
     fallback={
-      <>
-        <ExpressionWidgetHeader onBack={props.onBack} />
+      <FormulaPopoverLayout onBack={props.onBack}>
         <EmptyEditorFrame variant="popover" />
-      </>
+      </FormulaPopoverLayout>
     }
   >
     <LazyFormulaDraftPopover {...props} />

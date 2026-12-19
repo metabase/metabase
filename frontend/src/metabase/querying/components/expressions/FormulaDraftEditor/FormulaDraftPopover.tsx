@@ -6,9 +6,9 @@ import * as Lib from "metabase-lib";
 
 import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpressionEditor/use-ai-formula-generation";
 import { CloseModal, useCloseModal } from "../Editor/CloseModal";
-import { ExpressionWidgetHeader } from "../ExpressionWidget/ExpressionWidgetHeader";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
+import { FormulaPopoverLayout } from "./FormulaPopoverLayout";
 import {
   type FormulaDraft,
   getUnchangedQuery,
@@ -89,7 +89,7 @@ export function FormulaDraftPopover({
     closeModal();
   };
 
-  // the header is outside the editor, so Escape on its Back button reaches only this handler
+  // the Back button is outside the editor, so Escape on it reaches only this handler
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const isUnhandledEscape =
       event.key === "Escape" &&
@@ -105,18 +105,19 @@ export function FormulaDraftPopover({
   return (
     <>
       <Box data-ignore-editor-clicks="true" onKeyDown={handleKeyDown}>
-        <ExpressionWidgetHeader onBack={handleBack} />
-        <FormulaDraftEditor
-          draft={draft}
-          query={query}
-          stageIndex={stageIndex}
-          expressionMode={expressionMode}
-          availableColumns={availableColumns}
-          database={database}
-          askAi={{ generation: aiGeneration, isNewClause: false }}
-          variant="popover"
-          onCancel={onCancel}
-        />
+        <FormulaPopoverLayout onBack={handleBack}>
+          <FormulaDraftEditor
+            draft={draft}
+            query={query}
+            stageIndex={stageIndex}
+            expressionMode={expressionMode}
+            availableColumns={availableColumns}
+            database={database}
+            askAi={{ generation: aiGeneration, isNewClause: false }}
+            variant="popover"
+            onCancel={onCancel}
+          />
+        </FormulaPopoverLayout>
       </Box>
       {showModal && (
         <CloseModal
