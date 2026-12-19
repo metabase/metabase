@@ -255,12 +255,15 @@ function ModelActionPicker({
   );
 }
 
-function ActionPickerWithModels(
-  props: Omit<
-    Parameters<typeof ActionPicker>[0],
-    "models" | "modelActions" | "dataActions"
-  >,
-) {
+type ActionPickerWithModelsProps = {
+  onClick: (action: WritebackAction) => void;
+  currentAction?: WritebackAction;
+};
+
+function ActionPickerWithModels({
+  onClick,
+  currentAction,
+}: ActionPickerWithModelsProps) {
   const {
     data: searchResponse,
     isLoading: isLoadingSearch,
@@ -294,10 +297,11 @@ function ActionPickerWithModels(
   return (
     <LoadingAndErrorWrapper loading={isLoading} error={error} noWrapper>
       <ActionPicker
-        {...props}
         models={models}
         modelActions={modelActions}
         dataActions={dataActions}
+        onClick={onClick}
+        currentAction={currentAction}
       />
     </LoadingAndErrorWrapper>
   );
