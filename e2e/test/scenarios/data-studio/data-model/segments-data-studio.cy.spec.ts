@@ -1,6 +1,7 @@
 import { SAMPLE_DB_ID, SAMPLE_DB_SCHEMA_ID } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { NODATA_USER_ID } from "e2e/support/cypress_sample_instance_data";
+import { checkNotNull } from "metabase/utils/types";
 
 const { H } = cy;
 const { SegmentList, SegmentEditor, SegmentRevisionHistory } = H.DataModel;
@@ -90,7 +91,9 @@ describe(
 
       cy.log("store a description change and a filter change separately");
       cy.url().then((url) => {
-        const segmentId = Number(url.match(/\/segments\/(\d+)/)![1]);
+        const segmentId = Number(
+          checkNotNull(url.match(/\/segments\/(\d+)/))[1],
+        );
         cy.request("PUT", `/api/segment/${segmentId}`, {
           description: "Updated description",
           revision_message: "Updated from Data Studio",
