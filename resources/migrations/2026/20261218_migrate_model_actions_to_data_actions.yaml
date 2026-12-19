@@ -1,0 +1,256 @@
+## Actions of models become actions without a model, in the data actions namespace. Each worktree with such actions
+## gets a "Migrated model actions" collection in the data actions root, and under it one collection for each collection
+## that held a model with actions ("Our analytics" for the root). Each of those takes the read access of the collection
+## it stands for, as only admins write data actions; "Migrated model actions" itself gets no access rows. An implicit
+## action writes to the table of its model; one whose model has no table keeps no table, and can't run, as before.
+##
+## action.model_id becomes action.model_id_for_downgrade, without its foreign key, so that deleting a model leaves its
+## former actions alone. Nothing reads or writes it; `migrate down` to the previous major release renames it back and
+## puts each action back with its model.
+##
+## A collection for a source collection gets the source's entity_id with its first character changed, which is how the
+## later changesets find it and keeps it the same on every instance that holds the source.
+##
+## The rollback moves the actions of models back to the collections of their models, and actions created since in the
+## migrated collections to the data actions root, then deletes the migrated collections and their access rows.
+
+databaseChangeLog:
+  - changeSet:
+      id: rvszuz
+      author: ranquild
+      comment: Give each implicit action of a model the table of its model
+      changes:
+        - sql:
+            sql: >-
+              UPDATE implicit_action
+              SET table_id = (SELECT rc.table_id
+                              FROM action a
+                              JOIN report_card rc ON rc.id = a.model_id
+                              WHERE a.id = implicit_action.action_id)
+              WHERE EXISTS (SELECT 1 FROM action a WHERE a.id = implicit_action.action_id AND a.model_id IS NOT NULL)
+      rollback:
+        - sql:
+            sql: >-
+              UPDATE implicit_action
+              SET table_id = NULL
+              WHERE EXISTS (SELECT 1 FROM action a WHERE a.id = implicit_action.action_id AND a.model_id IS NOT NULL)
+
+  - changeSet:
+      id: 3qutm5
+      author: ranquild
+      comment: Make each implicit action of a model depend on its table instead of its model
+      changes:
+        - sql:
+            sql: >-
+              UPDATE dependency
+              SET to_entity_type = 'table',
+                  to_entity_id = (SELECT ia.table_id FROM implicit_action ia WHERE ia.action_id = dependency.from_entity_id)
+              WHERE from_entity_type = 'action'
+                AND to_entity_type = 'card'
+                AND EXISTS (SELECT 1
+                            FROM action a
+                            JOIN implicit_action ia ON ia.action_id = a.id
+                            WHERE a.id = dependency.from_entity_id
+                              AND a.model_id = dependency.to_entity_id
+                              AND ia.table_id IS NOT NULL)
+      rollback:
+        - sql:
+            sql: >-
+              UPDATE dependency
+              SET to_entity_type = 'card',
+                  to_entity_id = (SELECT a.model_id FROM action a WHERE a.id = dependency.from_entity_id)
+              WHERE from_entity_type = 'action'
+                AND to_entity_type = 'table'
+                AND EXISTS (SELECT 1
+                            FROM action a
+                            JOIN implicit_action ia ON ia.action_id = a.id
+                            WHERE a.id = dependency.from_entity_id
+                              AND a.model_id IS NOT NULL
+                              AND ia.table_id = dependency.to_entity_id)
+
+  - changeSet:
+      id: 43v2e9
+      author: ranquild
+      comment: Add a Migrated model actions collection to the data actions root of each worktree with actions of models
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO collection (name, slug, namespace, location, entity_id, worktree_id)
+              SELECT DISTINCT 'Migrated model actions', 'migrated_model_actions', 'data-actions', '/',
+                     'migratedmodelactions_', a.worktree_id
+              FROM action a
+              WHERE a.model_id IS NOT NULL
+      rollback:
+        - sql:
+            sql: >-
+              DELETE FROM collection
+              WHERE entity_id = 'migratedmodelactions_'
+                AND namespace = 'data-actions'
+
+  - changeSet:
+      id: y1az53
+      author: ranquild
+      comment: Add a collection under Migrated model actions for each collection with a model with actions
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO collection (name, slug, namespace, location, entity_id, worktree_id)
+              SELECT DISTINCT COALESCE(src.name, 'Our analytics'),
+                     COALESCE(src.slug, 'our_analytics'),
+                     'data-actions',
+                     CONCAT('/', top.id, '/'),
+                     CASE WHEN src.id IS NULL THEN 'migratedmodelactsroot'
+                          WHEN SUBSTR(src.entity_id, 1, 1) = 'z' THEN CONCAT('y', SUBSTR(src.entity_id, 2))
+                          ELSE CONCAT('z', SUBSTR(src.entity_id, 2))
+                     END,
+                     a.worktree_id
+              FROM action a
+              JOIN report_card rc ON rc.id = a.model_id
+              LEFT JOIN collection src ON src.id = rc.collection_id
+              JOIN collection top ON top.entity_id = 'migratedmodelactions_'
+                                 AND top.namespace = 'data-actions'
+                                 AND top.worktree_id = a.worktree_id
+              WHERE a.model_id IS NOT NULL
+      rollback:
+        - sql:
+            sql: >-
+              UPDATE action
+              SET collection_id = NULL
+              WHERE collection_id IN (SELECT id
+                                      FROM (SELECT c.id
+                                            FROM collection c
+                                            JOIN collection top ON c.location = CONCAT('/', top.id, '/')
+                                            WHERE top.entity_id = 'migratedmodelactions_'
+                                              AND top.namespace = 'data-actions') migrated)
+        - sql:
+            sql: >-
+              DELETE FROM collection
+              WHERE id IN (SELECT id
+                           FROM (SELECT c.id
+                                 FROM collection c
+                                 JOIN collection top ON c.location = CONCAT('/', top.id, '/')
+                                 WHERE top.entity_id = 'migratedmodelactions_'
+                                   AND top.namespace = 'data-actions') migrated)
+
+  - changeSet:
+      id: 7uywxp
+      author: ranquild
+      comment: Give each migrated collection read access for the groups with access to its source collection
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO permissions (object, group_id, perm_type, perm_value, collection_id)
+              SELECT DISTINCT CONCAT('/collection/', dst.id, '/read/'), p.group_id, 'perms/collection-access', 'read',
+                     dst.id
+              FROM permissions p
+              JOIN collection src ON src.id = p.collection_id
+              JOIN collection dst ON dst.worktree_id = src.worktree_id
+                                 AND dst.namespace = 'data-actions'
+                                 AND dst.entity_id = CAST(CASE WHEN SUBSTR(src.entity_id, 1, 1) = 'z'
+                                                               THEN CONCAT('y', SUBSTR(src.entity_id, 2))
+                                                               ELSE CONCAT('z', SUBSTR(src.entity_id, 2))
+                                                          END AS CHAR(21))
+              WHERE p.perm_type = 'perms/collection-access'
+      rollback:
+        - sql:
+            sql: >-
+              DELETE FROM permissions
+              WHERE collection_id IN (SELECT c.id
+                                      FROM collection c
+                                      JOIN collection top ON c.location = CONCAT('/', top.id, '/')
+                                      WHERE top.entity_id = 'migratedmodelactions_'
+                                        AND top.namespace = 'data-actions'
+                                        AND c.entity_id <> 'migratedmodelactsroot')
+
+  - changeSet:
+      id: 43v2ea
+      author: ranquild
+      comment: Give the migrated Our analytics collection read access for the groups with access to the root collection
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO permissions (object, group_id, perm_type, perm_value, collection_id)
+              SELECT DISTINCT CONCAT('/collection/', dst.id, '/read/'), p.group_id, 'perms/collection-access', 'read',
+                     dst.id
+              FROM permissions p
+              JOIN collection dst ON dst.entity_id = 'migratedmodelactsroot'
+                                 AND dst.namespace = 'data-actions'
+              WHERE p.object IN ('/collection/root/', '/collection/root/read/')
+      rollback:
+        - sql:
+            sql: >-
+              DELETE FROM permissions
+              WHERE collection_id IN (SELECT c.id
+                                      FROM collection c
+                                      WHERE c.entity_id = 'migratedmodelactsroot'
+                                        AND c.namespace = 'data-actions')
+
+  - changeSet:
+      id: by57bp
+      author: ranquild
+      comment: Move each action of a model to the migrated collection of its model's collection
+      changes:
+        - sql:
+            sql: >-
+              UPDATE action
+              SET collection_id = (SELECT dst.id
+                                   FROM report_card rc
+                                   LEFT JOIN collection src ON src.id = rc.collection_id
+                                   JOIN collection dst ON dst.worktree_id = rc.worktree_id
+                                                      AND dst.namespace = 'data-actions'
+                                                      AND dst.entity_id = CAST(CASE
+                                                            WHEN src.id IS NULL THEN 'migratedmodelactsroot'
+                                                            WHEN SUBSTR(src.entity_id, 1, 1) = 'z'
+                                                              THEN CONCAT('y', SUBSTR(src.entity_id, 2))
+                                                            ELSE CONCAT('z', SUBSTR(src.entity_id, 2))
+                                                          END AS CHAR(21))
+                                   WHERE rc.id = action.model_id),
+                  archived_directly = archived
+              WHERE model_id IS NOT NULL
+      rollback:
+        - sql:
+            sql: >-
+              UPDATE action
+              SET collection_id = (SELECT rc.collection_id FROM report_card rc WHERE rc.id = action.model_id),
+                  archived_directly = CASE
+                                        WHEN EXISTS (SELECT 1
+                                                     FROM report_card rc
+                                                     WHERE rc.id = action.model_id AND rc.archived = TRUE)
+                                          THEN FALSE
+                                        ELSE archived
+                                      END
+              WHERE model_id IS NOT NULL
+
+  - changeSet:
+      id: pb09df
+      author: ranquild
+      comment: Drop fk_action_model_id, so that deleting a model leaves its former actions alone
+      changes:
+        - dropForeignKeyConstraint:
+            baseTableName: action
+            constraintName: fk_action_model_id
+      rollback:
+        - sql:
+            sql: >-
+              UPDATE action
+              SET model_id = NULL
+              WHERE model_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM report_card rc WHERE rc.id = action.model_id)
+        - addForeignKeyConstraint:
+            baseTableName: action
+            baseColumnNames: model_id
+            referencedTableName: report_card
+            referencedColumnNames: id
+            constraintName: fk_action_model_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 0ze4dd
+      author: ranquild
+      comment: Rename action.model_id to model_id_for_downgrade
+      changes:
+        - sql:
+            sql: ALTER TABLE action RENAME COLUMN model_id TO model_id_for_downgrade
+      rollback:
+        - sql:
+            sql: ALTER TABLE action RENAME COLUMN model_id_for_downgrade TO model_id

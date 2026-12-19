@@ -189,6 +189,10 @@
       (and (contains? changes :archived) (not (contains? changes :archived_directly)))
       (assoc :archived_directly (mi/archived-directly-clause :model/Action changes)))))
 
+(t2/define-after-select :model/Action
+  [action]
+  (dissoc action :model_id_for_downgrade))
+
 (defn- set-query-database
   "`query-action` with the `:database_id` its query names, when the query names one."
   [{query :dataset_query, :as query-action}]
