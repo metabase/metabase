@@ -65,7 +65,7 @@ function DeleteWorktreeForm({
           <Text>
             {isReadWrite
               ? t`Its changes that aren’t pushed are lost. The branch stays in the repository.`
-              : t`Its pulled content is removed. The branch stays in the repository.`}
+              : t`Its content is deleted, including anything created or changed in it. The branch stays in the repository.`}
           </Text>
         </Stack>
         <Modal.Footer>
