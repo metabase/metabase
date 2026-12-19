@@ -144,4 +144,11 @@ describe("ModelCacheManagementSection", () => {
     await setup({ state: "persisted", canManageDB: false });
     expect(screen.queryByLabelText("refresh icon")).not.toBeInTheDocument();
   });
+
+  it("has no model persistence alert", async () => {
+    await setup({ state: "persisted" });
+    expect(
+      screen.queryByText(/Model persistence will stop working/),
+    ).not.toBeInTheDocument();
+  });
 });

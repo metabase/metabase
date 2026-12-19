@@ -176,4 +176,12 @@ describe("ModelPersistenceConfiguration", () => {
       expect(await screen.findByDisplayValue("0 * * * ?")).toBeInTheDocument();
     });
   });
+
+  it("has no model persistence alert", () => {
+    setup({ persistedModelsEnabled: true });
+    expect(screen.getByRole("switch")).toBeChecked();
+    expect(
+      screen.queryByText(/Model persistence will stop working/),
+    ).not.toBeInTheDocument();
+  });
 });

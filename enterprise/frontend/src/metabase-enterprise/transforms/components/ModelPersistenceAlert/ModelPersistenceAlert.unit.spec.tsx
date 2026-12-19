@@ -74,6 +74,7 @@ describe("ModelPersistenceAlert", () => {
     expect(
       screen.getByRole("link", { name: "Convert your models to transforms" }),
     ).toHaveAttribute("href", "/data-studio/transforms/tools/migrate-models");
+    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
   });
 
   it("links to the model on the migrate models page", () => {
@@ -84,6 +85,7 @@ describe("ModelPersistenceAlert", () => {
       "href",
       "/data-studio/transforms/tools/migrate-models?model-id=10",
     );
+    expect(screen.queryByText(/An admin can convert/)).not.toBeInTheDocument();
   });
 
   it("tracks link click on database page", async () => {
