@@ -190,6 +190,23 @@
   index holds for all of them."
   #{"database" "table"})
 
+(defn shared-model?
+  "Whether `model` is that of the rows every remote sync worktree shares, Databases and Tables."
+  [model]
+  (boolean (some #(= model (:model (search.spec/search-model-spec %))) shared-search-models)))
+
+(defn replayed-selector
+  "The re-index message `selector` that the write of `instance` feeds, marked for [[replay-in-worktrees!]] when
+  `instance` is a row every remote sync worktree shares and the selector is for documents of other rows.
+  A worktree's Segments and Measures, for one, read the Table they are on, which the default worktree changes for all
+  of them."
+  [instance [search-model :as selector]]
+  (let [model (t2/model instance)]
+    (cond-> selector
+      (and (shared-model? model)
+           (not= model (:model (search.spec/search-model-spec search-model))))
+      (conj :replay))))
+
 (defn- own-tables-clauses
   "Where clauses that together select the Tables of [[search.db/own-table-ids]] in the remote sync worktree this
   thread works in, one for each partition of their ids, so no statement exceeds the app DB's parameter limit."
@@ -459,60 +476,71 @@
                                    (contains? ws worktree-id)))
                             sorted-ids)])))
 
+(defn indexed-worktree-ids
+  "The ids of the remote sync worktrees, other than the default one, that have an index of the appdb engine.
+  [[isolated]], since a caller can be in a transaction."
+  []
+  (isolated #(search.db/indexed-worktree-ids :appdb (search.spec/index-version-hash) (i18n/site-locale-string))))
+
+(defn- in-indexed-worktrees!
+  "Apply the default worktree's changes, described by `what`, to the indexes of the other remote sync worktrees that
+  have one: call `f`, in the scope of each worktree, on its value of `(per-worktree worktree-ids)`, a map.
+  An exception in one worktree is logged and counted, and the others still apply, as [[first-failure]] decides. An
+  exception finding the worktrees and their values is logged and counted too, and applies to none of them.
+  Either way the default worktree's write stands."
+  [what per-worktree f]
+  ;; The default worktree's write has already applied, so a failure here does not cost it. Each read and each
+  ;; worktree's writes are [[isolated]], since a synchronous write can run in the caller's transaction.
+  (try
+    (when-let [worktree-ids (not-empty (indexed-worktree-ids))]
+      (first-failure
+       (fn [[worktree-id value]]
+         (mdb/with-worktree-scope worktree-id
+           (isolated #(when (seq (search.engine/writing-engines))
+                        (f value)))))
+       (fn [[worktree-id] e]
+         (analytics/inc! :metabase-search/index-error)
+         (log/errorf e "Failed to apply %s to the search index of worktree %d" what worktree-id))
+       (isolated #(per-worktree worktree-ids))))
+    (catch InterruptedException e
+      (.interrupt (Thread/currentThread))
+      (throw e))
+    (catch Exception e
+      (analytics/inc! :metabase-search/index-error)
+      (log/errorf e "Failed to find the worktree indexes for %s" what))))
+
 (defn- update-worktree-tables!
   "Apply the default worktree's changes to Tables to the indexes of the other remote sync worktrees.
   `reindexed-ids` are the Tables whose documents the default worktree re-derived, and `removed-ids` the ones it
   purged, because they were deleted or its view no longer shows them.
   A worktree re-derives those that it holds itself, purging the ones its own view does not show, and removes its
-  documents of the others. A deleted Table's settings rows are gone with it, so no worktree holds it.
-  An exception in one worktree is logged and counted, and the others still apply, as [[first-failure]] decides. An
-  exception finding the worktrees and the Tables they hold is logged and counted too, and applies to none of them.
-  Either way the default worktree's write stands."
+  documents of the others. A deleted Table's settings rows are gone with it, so no worktree holds it."
   [reindexed-ids removed-ids]
   (when (and (not (mdb/non-default-worktree?))
              (or (seq reindexed-ids) (seq removed-ids)))
-    ;; The default worktree's write has already applied, so a failure here does not cost it. Each read and each
-    ;; worktree's writes are [[isolated]], since a synchronous write can run in the caller's transaction.
-    (try
-      (when-let [worktree-ids (not-empty (isolated #(search.db/indexed-worktree-ids :appdb
-                                                                                    (search.spec/index-version-hash)
-                                                                                    (i18n/site-locale-string))))]
-        (first-failure
-         (fn [[worktree-id own]]
-           (let [own         (set own)
-                 reindex     (sort (filter own reindexed-ids))
-                 ;; A Table that the default worktree's view no longer shows can still show in the worktree's, as when
-                 ;; the worktree's own settings row keeps a data layer that the default worktree hides.
-                 rederive    (sort (filter own removed-ids))
-                 ;; A Table the worktree no longer holds itself, as when the default worktree's settings row goes once
-                 ;; it holds no user value, leaves the worktree's document of it, which would hide the default
-                 ;; worktree's.
-                 purge       (sort (remove own (concat removed-ids reindexed-ids)))]
-             (mdb/with-worktree-scope worktree-id
-               (isolated
-                #(when (seq (search.engine/writing-engines))
-                   (when (seq purge)
-                     (update! [] (map (fn [id] ["table" (str id)]) purge)))
-                   ;; These hold only the worktree's own Tables, so [[own-updates]] need not read them again.
-                   ;; [[reindex!]] joins its messages into one statement, so each partition of ids gets a call of its
-                   ;; own.
-                   (doseq [ids (mdb/select-partitions reindex)]
-                     (reindex! [["table" [:in :this.id ids]]]))
-                   ;; Only a `[:= :this.id id]` message purges its document when it no longer resolves, so each removed
-                   ;; Table gets one of its own.
-                   (doseq [ids (mdb/select-partitions rederive)]
-                     (reindex! (mapv (fn [id] ["table" [:= :this.id id]]) ids))))))))
-         (fn [[worktree-id] e]
-           (analytics/inc! :metabase-search/index-error)
-           (log/errorf e "Failed to apply the default worktree's changes to Tables to the search index of worktree %d"
-                       worktree-id))
-         (isolated #(own-table-ids-by-worktree worktree-ids (into (set reindexed-ids) removed-ids)))))
-      (catch InterruptedException e
-        (.interrupt (Thread/currentThread))
-        (throw e))
-      (catch Exception e
-        (analytics/inc! :metabase-search/index-error)
-        (log/error e "Failed to find the worktree indexes for the default worktree's changes to Tables")))))
+    (in-indexed-worktrees!
+     "the default worktree's changes to Tables"
+     #(own-table-ids-by-worktree % (into (set reindexed-ids) removed-ids))
+     (fn [own]
+       (let [own      (set own)
+             reindex  (sort (filter own reindexed-ids))
+             ;; A Table that the default worktree's view no longer shows can still show in the worktree's, as when
+             ;; the worktree's own settings row keeps a data layer that the default worktree hides.
+             rederive (sort (filter own removed-ids))
+             ;; A Table the worktree no longer holds itself, as when the default worktree's settings row goes once
+             ;; it holds no user value, leaves the worktree's document of it, which would hide the default
+             ;; worktree's.
+             purge    (sort (remove own (concat removed-ids reindexed-ids)))]
+         (when (seq purge)
+           (update! [] (map (fn [id] ["table" (str id)]) purge)))
+         ;; These hold only the worktree's own Tables, so [[own-updates]] need not read them again.
+         ;; [[reindex!]] joins its messages into one statement, so each partition of ids gets a call of its own.
+         (doseq [ids (mdb/select-partitions reindex)]
+           (reindex! [["table" [:in :this.id ids]]]))
+         ;; Only a `[:= :this.id id]` message purges its document when it no longer resolves, so each removed Table
+         ;; gets one of its own.
+         (doseq [ids (mdb/select-partitions rederive)]
+           (reindex! (mapv (fn [id] ["table" [:= :this.id id]]) ids))))))))
 
 (defn- table-ids
   "The ids of the Table documents among the `[search-model id]` pairs `pairs`."
@@ -573,6 +601,16 @@
      (update! documents to-delete)
      (update-worktree-tables! (table-ids indexed-pairs) (table-ids to-delete)))))
 
+(defn- replay-in-worktrees!
+  "Apply the re-index messages `updates` of the default worktree, marked by [[replayed-selector]], to the indexes of the
+  other remote sync worktrees too, which hold documents of their own rows that the shared row reaches."
+  [updates]
+  (when (and (seq updates) (not (mdb/non-default-worktree?)))
+    (in-indexed-worktrees! "the default worktree's changes to shared rows"
+                           #(zipmap % %)
+                           (fn [_worktree-id]
+                             (apply reindex! (own-updates updates))))))
+
 (defn- ingest-updates!
   "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve.
   In a remote sync worktree other than the default one, a change to a row every worktree shares, such as a Database
@@ -582,7 +620,8 @@
     (when-let [shared (not-empty (filter shared-update? updates))]
       (mdb/with-default-worktree-scope
         (reindex! shared))))
-  (apply reindex! (own-updates updates)))
+  (apply reindex! (own-updates updates))
+  (replay-in-worktrees! (filter #(= :replay (get % 2)) updates)))
 
 ;; Each chunk's survivor check and re-index are statements of their own, so their `IN` lists stay this size however
 ;; many documents the delete reached.

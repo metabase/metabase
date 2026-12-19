@@ -7,6 +7,9 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
@@ -26,7 +29,9 @@
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent Executors)))
@@ -1164,3 +1169,86 @@
           (testing "rebuilding includes writes made while another locale was active"
             @(search.worktree/request-index-build! {:rebuild? true})
             (is (contains? (cards) (str card-id)))))))))
+
+(defn- legacy-input
+  "The `legacy_input` of the `search-model` document with `id` in the index `table`, or nil."
+  [table search-model id]
+  (some-> (t2/select-one-fn :legacy_input table :model search-model :model_id (str id)) json/decode+kw))
+
+(defn- in-index?
+  "Whether the index `table` holds the `search-model` document with `id`."
+  [table search-model id]
+  (contains? (indexed-ids table search-model) (str id)))
+
+(defn- insert!
+  "Insert, committed, a row of `model`, which the deletes below need since a transaction that never commits queues none
+  of their search work, and return its id. A worktree's delete removes the rows made in its scope."
+  [model row]
+  (t2/insert-returning-pk! model (merge (mt/with-temp-defaults model) row)))
+
+(defn- insert-segment-and-measure!
+  "Insert, committed, a Segment and a Measure on the Table `table-id` in this thread's worktree, and index them there.
+  Returns their ids."
+  [table-id]
+  (let [mp    (lib-be/application-database-metadata-provider (t2/select-one-fn :db_id :model/Table :id table-id))
+        query (lib/query mp (lib.metadata/table mp table-id))
+        ids   [(insert! :model/Segment {:name "Worktree fanout segment" :definition (lib/filter query (lib/= 1 1))})
+               (insert! :model/Measure {:name "Worktree fanout measure" :definition (lib/aggregate query (lib/count))})]]
+    (written! :model/Segment (first ids))
+    (written! :model/Measure (second ids))
+    ids))
+
+(deftest ^:synchronized main-table-changes-reach-worktree-segments-and-measures-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (let [table-id (insert! :model/Table {:db_id (mt/id) :name "worktree_fanout_table"})]
+        (try
+          (do-with-worktree-index!
+           (fn [_worktree-id]
+             (let [[segment-id measure-id] (insert-segment-and-measure! table-id)
+                   wt-index                (search.index/active-table)]
+               (mdb/with-default-worktree-scope
+                 (table/update-tables! [{:id table-id :display_name "Renamed in main"}]))
+               (testing "main renaming a Table refreshes the worktree's Segment and Measure documents on it"
+                 (is (= ["Renamed in main" "Renamed in main"]
+                        [(:table_display_name (legacy-input wt-index "segment" segment-id))
+                         (:table_display_name (legacy-input wt-index "measure" measure-id))])))
+               (mdb/with-default-worktree-scope
+                 (table/delete-tables! [table-id]))
+               (testing "main deleting the Table removes them"
+                 (is (= [false false]
+                        [(in-index? wt-index "segment" segment-id) (in-index? wt-index "measure" measure-id)]))))))
+          (finally
+            (t2/delete! :model/Table :id table-id)))))))
+
+(deftest ^:synchronized main-database-changes-reach-worktree-only-tables-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (let [db-id    (insert! :model/Database {:name "Worktree only before"})
+            ;; Hidden in main, so main's index holds no document of it
+            table-id (insert! :model/Table {:db_id db-id :name "worktree_only_table" :data_layer :hidden})]
+        (try
+          (do-with-worktree-index!
+           (fn [_worktree-id]
+             (written! :model/TableUserSettings (insert! :model/TableUserSettings {:table_id       table-id
+                                                                                   :data_layer     :internal
+                                                                                   :data_layer_set true}))
+             (let [[segment-id] (insert-segment-and-measure! table-id)
+                   wt-index     (search.index/active-table)]
+               (testing "only the worktree's index holds a document of the Table"
+                 (is (= [true false]
+                        [(in-index? wt-index "table" table-id)
+                         (mdb/with-default-worktree-scope (in-index? (search.index/active-table) "table" table-id))])))
+               (mdb/with-default-worktree-scope
+                 (database/update-databases! [{:id db-id :name "Worktree only after"}]))
+               (testing "main renaming the Database refreshes the worktree's document of the Table"
+                 (is (= "Worktree only after" (:database_name (legacy-input wt-index "table" table-id)))))
+               (mdb/with-default-worktree-scope
+                 (database/delete-databases! [db-id]))
+               (testing "main deleting the Database removes the worktree's documents of the Table and its Segment"
+                 (is (= [false false]
+                        [(in-index? wt-index "table" table-id) (in-index? wt-index "segment" segment-id)]))))))
+          (finally
+            (t2/delete! :model/Database :id db-id)))))))
