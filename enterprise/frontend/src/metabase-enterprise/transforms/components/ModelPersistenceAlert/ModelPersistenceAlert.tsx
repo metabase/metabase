@@ -6,11 +6,12 @@ import { PLUGIN_REPLACEMENT } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Alert, Icon, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import { isWithinIframe } from "metabase/utils/iframe";
 
 export function ModelPersistenceAlert({ modelId }: ModelPersistenceAlertProps) {
   const canReplaceSources = useSelector(PLUGIN_REPLACEMENT.canReplaceSources);
   const hasMigrateModelsLink =
-    PLUGIN_REPLACEMENT.isEnabled && canReplaceSources;
+    PLUGIN_REPLACEMENT.isEnabled && canReplaceSources && !isWithinIframe();
 
   return (
     <Alert

@@ -1,13 +1,13 @@
 import { useDisclosure, useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { useLayoutEffect, useState } from "react";
 import { t } from "ttag";
 
 import { useSearchQuery } from "metabase/api";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { ListErrorState } from "metabase/common/components/ListErrorState";
-import { useLocation } from "metabase/router";
+import { useLocation, useNavigate } from "metabase/router";
 import { Card, Flex, Stack } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type { CardId } from "metabase-types/api";
 
 import S from "./MigrateModelsPage.module.css";
@@ -18,6 +18,7 @@ import { getParsedParams } from "./utils";
 
 export function MigrateModelsPage() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { data, isLoading, error } = useSearchQuery({
     models: ["dataset"],
     context: "model-migration",
@@ -26,19 +27,16 @@ export function MigrateModelsPage() {
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
   const { modelId } = getParsedParams(location);
-  const [selectedCardId, setSelectedCardId] = useState<CardId | undefined>(
-    modelId,
-  );
   const searchResults = data?.data ?? [];
-  const selectedSearchResult = searchResults.find(
-    (result) => result.id === selectedCardId,
+  const isSelectedModelListed = searchResults.some(
+    (result) => result.id === modelId,
   );
 
-  useLayoutEffect(() => {
-    if (!isLoading && selectedCardId != null && selectedSearchResult == null) {
-      setSelectedCardId(undefined);
-    }
-  }, [isLoading, selectedCardId, selectedSearchResult]);
+  const handleSelect = (cardId: CardId | undefined) => {
+    navigate(Urls.transformMigrateModels({ modelId: cardId }), {
+      replace: true,
+    });
+  };
 
   return (
     <Flex
@@ -58,18 +56,18 @@ export function MigrateModelsPage() {
             <ModelTable
               searchResults={searchResults}
               isLoading={isLoading}
-              onSelect={(result) => setSelectedCardId(Number(result.id))}
+              onSelect={(result) => handleSelect(Number(result.id))}
             />
           )}
         </Card>
       </Stack>
-      {selectedCardId != null && (
+      {modelId != null && isSelectedModelListed && (
         <ModelSidebar
-          cardId={selectedCardId}
+          cardId={modelId}
           containerWidth={containerWidth}
           onResizeStart={startResizing}
           onResizeStop={stopResizing}
-          onClose={() => setSelectedCardId(undefined)}
+          onClose={() => handleSelect(undefined)}
         />
       )}
     </Flex>
