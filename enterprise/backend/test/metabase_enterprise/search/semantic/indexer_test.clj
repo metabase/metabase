@@ -220,18 +220,17 @@
                         :indexer_last_seen Instant/EPOCH}
         step-ex        (volatile! nil)                      ; holds an exception to be thrown during the step function
         indexing-state (semantic.indexer/init-indexing-state metadata-row)
-        call-counter   (atom {:idle 0 :step 0})
-        ;; the ceiling for each wait on the loop thread, which only a hung loop reaches
-        wait-ms        10000
+        call-counts    (atom {:idle 0 :step 0})
+        timeout-ms     10000
         two-steps      (CountDownLatch. 2)
-        first-start    (promise)]
+        start-time     (promise)]
     (mt/with-dynamic-fn-redefs [semantic.indexer/on-indexing-idle (fn [_]
-                                                                    (swap! call-counter update :idle inc)
+                                                                    (swap! call-counts update :idle inc)
                                                                     (when (.isInterrupted (Thread/currentThread))
                                                                       (throw (InterruptedException.))))
                                 semantic.indexer/indexing-step    (fn [& _]
-                                                                    (deliver first-start (:start-time @indexing-state))
-                                                                    (swap! call-counter update :step inc)
+                                                                    (deliver start-time (:start-time @indexing-state))
+                                                                    (swap! call-counts update :step inc)
                                                                     (.countDown two-steps)
                                                                     (when-some [ex @step-ex] (throw ex))
                                                                     (when (.isInterrupted (Thread/currentThread))
@@ -243,19 +242,19 @@
                                      indexing-state)]
         (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
           (testing "called repeatedly"
-            (is (.await two-steps wait-ms TimeUnit/MILLISECONDS)
-                (str "calls " @call-counter
+            (is (.await two-steps timeout-ms TimeUnit/MILLISECONDS)
+                (str "calls " @call-counts
                      ", alive " (.isAlive thread)
                      ", threw " (some-> @caught-ex ex-message))))
           (testing "start time set before the first step"
-            (is (inst? @first-start)))
+            (is (inst? (deref start-time timeout-ms nil))))
           (testing "called 1 to 1"
-            (let [{:keys [idle step]} @call-counter]
+            (let [{:keys [idle step]} @call-counts]
               (is (<= (dec idle) step (inc idle)))))
           (testing "exceptions are bubbled out of loop, will not loop forever"
             (let [ex (Exception. (str "Error: " (u/generate-nano-id)))]
               (vreset! step-ex ex)
-              (is (.join thread (Duration/ofMillis wait-ms)) "loop exits")
+              (is (.join thread (Duration/ofMillis timeout-ms)) "loop exits")
               (is (= (ex-message ex) (ex-message @caught-ex)))))))
       (testing "loop interruptible"
         ;; so the loop can only exit by being interrupted
@@ -267,7 +266,7 @@
                                        indexing-state)]
           (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
             (.interrupt thread)
-            (is (.join thread (Duration/ofMillis wait-ms)))
+            (is (.join thread (Duration/ofMillis timeout-ms)))
             (is (nil? @caught-ex))))))))
 
 (deftest indexing-loop-exit-test
