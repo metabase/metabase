@@ -30,7 +30,7 @@ describe("ModelActionsAlert", () => {
     setup();
 
     expect(
-      screen.getByText(/Model actions will stop working/),
+      screen.getByText(/Model actions won't be supported/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", {
@@ -58,7 +58,7 @@ describe("ModelActionsAlert", () => {
     setup({ isEmbedded: true });
 
     expect(
-      screen.getByText(/Model actions will stop working/),
+      screen.getByText(/Model actions won't be supported/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByText(/An admin can/)).not.toBeInTheDocument();

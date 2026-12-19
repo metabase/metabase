@@ -21,7 +21,7 @@ export function ModelActionsAlert() {
       data-testid="model-actions-alert"
     >
       <Stack gap="md" align="flex-start">
-        {t`Model actions will stop working in a future release. Use data actions instead: a data action writes to your database without a model, and lives in a folder of its own.`}
+        {t`Model actions won't be supported in a future release. Use data actions instead: a data action writes to your database without a model, and lives in a folder of its own.`}
         {hasMigrateLink && (
           <Link to={Urls.dataStudioMigrateModelActions()} variant="brand">
             {t`Move your model actions to data actions`}
