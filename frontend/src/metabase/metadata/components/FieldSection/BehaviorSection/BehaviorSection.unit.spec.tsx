@@ -1,7 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupDatabaseEndpoints } from "__support__/server-mocks";
+import {
+  setupDatabaseEndpoints,
+  setupUpdateFieldEndpointError,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import type { Field } from "metabase-types/api";
@@ -25,13 +28,18 @@ type SetupOpts = {
   field?: Field;
   canSearchIndex?: boolean;
   disabled?: boolean;
+  hasUpdateError?: boolean;
 };
 
 function setup({
   field = NAME_FIELD,
   canSearchIndex = true,
   disabled = false,
+  hasUpdateError = false,
 }: SetupOpts = {}) {
+  if (hasUpdateError) {
+    setupUpdateFieldEndpointError(field.id);
+  }
   const table = createMockTable({ id: 1, db_id: 1, fields: [field] });
   setupDatabaseEndpoints(createMockDatabase({ id: 1, tables: [table] }));
 
@@ -111,10 +119,7 @@ describe("BehaviorSection", () => {
   });
 
   it("shows an error toast when enabling record search fails", async () => {
-    setup();
-    fetchMock.modifyRoute(`field-${NAME_FIELD.id}-put`, {
-      response: { status: 500 },
-    });
+    setup({ hasUpdateError: true });
 
     await userEvent.click(getSearchSwitch());
 

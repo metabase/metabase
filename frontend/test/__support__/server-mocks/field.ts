@@ -77,6 +77,10 @@ export function setupRemappedFieldValueEndpoint(
   });
 }
 
+export function setupUpdateFieldEndpointError(fieldId: FieldId) {
+  fetchMock.put(`path:/api/field/${fieldId}`, { status: 500 });
+}
+
 export function setupUnauthorizedFieldEndpoint(field: Field) {
   fetchMock.get(`path:/api/field/${field.id}`, {
     status: 403,
