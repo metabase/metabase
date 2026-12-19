@@ -181,7 +181,7 @@ describe("PaletteResults", () => {
     });
     expect(
       within(option).getByRole("link", { name: "Count of orders" }),
-    ).toHaveAttribute("href", "/metric/2");
+    ).toHaveAttribute("href", "/metric/2-count-of-orders");
   });
 
   it("should link a data app search result to its app", async () => {

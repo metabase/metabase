@@ -83,25 +83,26 @@ type ActionTabsProps = {
 };
 
 function ActionTabs({ action }: ActionTabsProps) {
-  const actionId = action.id;
   const tabs: PillTab[] = [
-    { label: t`Definition`, to: Urls.dataStudioAction(actionId) },
+    { label: t`Definition`, to: Urls.dataStudioAction(action) },
     {
       label: t`Fields`,
-      to: Urls.dataStudioActionFields(actionId),
+      to: Urls.dataStudioActionFields(action),
       isSelected: (pathname: string) =>
-        pathname.startsWith(Urls.dataStudioActionFields(actionId)),
+        Urls.stripSlugs(pathname).startsWith(
+          Urls.stripSlugs(Urls.dataStudioActionFields(action)),
+        ),
     },
-    { label: t`Run`, to: Urls.dataStudioActionRun(actionId) },
-    { label: t`Settings`, to: Urls.dataStudioActionSettings(actionId) },
+    { label: t`Run`, to: Urls.dataStudioActionRun(action) },
+    { label: t`Settings`, to: Urls.dataStudioActionSettings(action) },
     ...(PLUGIN_DATA_TESTING.isEnabled && action.type === "query"
-      ? [{ label: t`Tests`, to: Urls.dataStudioActionTestList(actionId) }]
+      ? [{ label: t`Tests`, to: Urls.dataStudioActionTestList(action) }]
       : []),
     ...(PLUGIN_DEPENDENCIES.isEnabled
       ? [
           {
             label: t`Dependencies`,
-            to: Urls.dataStudioActionDependencies(actionId),
+            to: Urls.dataStudioActionDependencies(action),
           },
         ]
       : []),

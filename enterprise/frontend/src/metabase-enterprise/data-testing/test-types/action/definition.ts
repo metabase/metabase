@@ -26,9 +26,17 @@ function useListActionTestsBySubjectQuery(
 }
 
 const ACTION_TEST_URLS: DataTestUrls<ActionTest> = {
-  getTestUrl: (test) => Urls.dataStudioActionTest(test.action_id, test.id),
+  getTestUrl: (test) =>
+    Urls.dataStudioActionTest(
+      { id: test.action_id, name: test.action?.name },
+      test.id,
+    ),
   getTestRunsUrl: (test, params) =>
-    Urls.dataStudioActionTestRuns(test.action_id, test.id, params),
+    Urls.dataStudioActionTestRuns(
+      { id: test.action_id, name: test.action?.name },
+      test.id,
+      params,
+    ),
 };
 
 export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {

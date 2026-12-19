@@ -23,7 +23,7 @@ export function ActionDependenciesPage() {
       <ActionHeader action={action} />
       <ActionDependenciesContent
         action={action}
-        baseUrl={Urls.dataStudioActionDependencies(action.id)}
+        baseUrl={Urls.dataStudioActionDependencies(action)}
       />
     </PageContainer>
   );

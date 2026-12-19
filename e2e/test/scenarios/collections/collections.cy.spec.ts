@@ -599,7 +599,10 @@ describe("scenarios > collections > entity id support", () => {
 
     cy.log("/collection/entity/${entity_id}/move");
     cy.visit(`/collection/entity/${FIRST_COLLECTION_ENTITY_ID}/move`);
-    cy.url().should("contain", `/collection/${FIRST_COLLECTION_ID}/move`);
+    cy.url().should(
+      "contain",
+      `/collection/${FIRST_COLLECTION_ID}-first-collection/move`,
+    );
 
     H.main().findByText("First collection").should("be.visible");
     H.modal().findByText('Move "First collection"?').should("be.visible");

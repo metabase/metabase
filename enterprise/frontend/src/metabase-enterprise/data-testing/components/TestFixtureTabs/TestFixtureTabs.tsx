@@ -5,16 +5,16 @@ import {
   PillTabNavigation,
 } from "metabase/common/components/PillTabNavigation";
 import * as Urls from "metabase/urls";
-import type { TestFixtureId } from "metabase-types/api";
+import type { TestFixture } from "metabase-types/api";
 
 type TestFixtureTabsProps = {
-  fixtureId: TestFixtureId;
+  fixture: TestFixture;
 };
 
-export function TestFixtureTabs({ fixtureId }: TestFixtureTabsProps) {
+export function TestFixtureTabs({ fixture }: TestFixtureTabsProps) {
   const tabs: PillTab[] = [
-    { label: t`Rows`, to: Urls.dataStudioTestFixture(fixtureId) },
-    { label: t`Used by`, to: Urls.dataStudioTestFixtureTests(fixtureId) },
+    { label: t`Rows`, to: Urls.dataStudioTestFixture(fixture) },
+    { label: t`Used by`, to: Urls.dataStudioTestFixtureTests(fixture) },
   ];
   return <PillTabNavigation tabs={tabs} />;
 }

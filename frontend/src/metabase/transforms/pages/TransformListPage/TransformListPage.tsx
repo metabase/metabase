@@ -92,7 +92,10 @@ const getRowHref = (row: Row<TreeNode>) => {
     return null;
   }
   if (row.original.nodeType === "transform" && row.original.transformId) {
-    return Urls.transform(row.original.transformId);
+    return Urls.transform({
+      id: row.original.transformId,
+      name: row.original.name,
+    });
   }
   if (row.original.nodeType === "library" && row.original.url) {
     return row.original.url;

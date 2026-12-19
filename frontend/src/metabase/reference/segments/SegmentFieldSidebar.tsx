@@ -5,6 +5,7 @@ import { Breadcrumbs } from "metabase/common/components/Breadcrumbs";
 import CS from "metabase/css/core/index.css";
 import S from "metabase/reference/components/Sidebar.module.css";
 import { SidebarItem } from "metabase/reference/components/SidebarItem";
+import * as Urls from "metabase/urls";
 import type { FieldId, SegmentId } from "metabase-types/api";
 
 interface SegmentFieldSidebarProps {
@@ -26,8 +27,11 @@ const SegmentFieldSidebar = ({
         <Breadcrumbs
           className={CS.py4}
           crumbs={[
-            [t`Segments`, "/reference/segments"],
-            [segmentName, `/reference/segments/${segmentId}`],
+            [t`Segments`, Urls.referenceSegments()],
+            [
+              segmentName,
+              Urls.referenceSegment({ id: segmentId, name: segmentName }),
+            ],
             [fieldName],
           ]}
           inSidebar={true}
@@ -35,8 +39,11 @@ const SegmentFieldSidebar = ({
         />
       </div>
       <SidebarItem
-        key={`/reference/segments/${segmentId}/fields/${fieldId}`}
-        href={`/reference/segments/${segmentId}/fields/${fieldId}`}
+        key="details"
+        href={Urls.referenceSegmentField(
+          { id: segmentId, name: segmentName },
+          fieldId,
+        )}
         icon="document"
         name={t`Details`}
       />

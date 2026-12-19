@@ -135,7 +135,7 @@ export function getEntityIdRoutes(): RouteObject[] {
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetCardQuery(), { id: entityId }),
         // This route has always landed on the bare address, and the query builder moves a model or a metric to its own page.
-        getUrl: (card) => `/question/${card.id}`,
+        getUrl: (card) => Urls.card({ ...card, type: "question" }),
       }),
     },
     {
@@ -151,7 +151,7 @@ export function getEntityIdRoutes(): RouteObject[] {
       element: createEntityRedirect({
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetDashboardQuery(), { id: entityId }),
-        getUrl: (dashboard) => `/dashboard/${dashboard.id}`,
+        getUrl: (dashboard) => Urls.dashboard(dashboard),
         getSearchAndHash: getDashboardSearchAndHash,
         handOver: (dashboard, dispatch) => {
           dispatch(setPrefetchedDashboard(dashboard));
@@ -163,7 +163,7 @@ export function getEntityIdRoutes(): RouteObject[] {
       element: createEntityRedirect({
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetCollectionQuery(), { id: entityId }),
-        getUrl: (collection) => `/collection/${collection.id}`,
+        getUrl: (collection) => Urls.collection({ ...collection, type: null }),
       }),
     },
     {
@@ -210,7 +210,7 @@ export function getEntityIdRoutes(): RouteObject[] {
       element: createEntityRedirect({
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetTransformQuery(), entityId),
-        getUrl: (transform) => Urls.transform(transform.id),
+        getUrl: (transform) => Urls.transform(transform),
       }),
     },
     ...(PLUGIN_DATA_TESTING.isEnabled
@@ -223,7 +223,8 @@ export function getEntityIdRoutes(): RouteObject[] {
                   PLUGIN_DATA_TESTING.useLazyGetTransformTestQuery(),
                   entityId,
                 ),
-              getUrl: (test) => Urls.transformTest(test.transform_id, test.id),
+              getUrl: (test) =>
+                Urls.transformTest({ id: test.transform_id }, test.id),
             }),
           },
         ]
@@ -233,7 +234,7 @@ export function getEntityIdRoutes(): RouteObject[] {
       element: createEntityRedirect({
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetSnippetQuery(), entityId),
-        getUrl: (snippet) => Urls.dataStudioSnippet(snippet.id),
+        getUrl: (snippet) => Urls.dataStudioSnippet(snippet),
       }),
     },
     {
@@ -241,7 +242,7 @@ export function getEntityIdRoutes(): RouteObject[] {
       element: createEntityRedirect({
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetActionQuery(), { id: entityId }),
-        getUrl: (action) => Urls.dataStudioAction(action.id),
+        getUrl: (action) => Urls.dataStudioAction(action),
       }),
     },
     {
@@ -250,7 +251,7 @@ export function getEntityIdRoutes(): RouteObject[] {
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetSegmentQuery(), entityId),
         // The address names the table, which the response includes.
-        getUrl: ({ id, table }) => {
+        getUrl: ({ id, name, table }) => {
           if (!table) {
             return undefined;
           }
@@ -259,6 +260,7 @@ export function getEntityIdRoutes(): RouteObject[] {
             schemaName: table.schema,
             tableId: table.id,
             segmentId: id,
+            segmentName: name,
           });
         },
       }),
@@ -269,7 +271,7 @@ export function getEntityIdRoutes(): RouteObject[] {
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetMeasureQuery(), entityId),
         // The address names the table, which the response includes.
-        getUrl: ({ id, table }) => {
+        getUrl: ({ id, name, table }) => {
           if (!table) {
             return undefined;
           }
@@ -278,6 +280,7 @@ export function getEntityIdRoutes(): RouteObject[] {
             schemaName: table.schema,
             tableId: table.id,
             measureId: id,
+            measureName: name,
           });
         },
       }),

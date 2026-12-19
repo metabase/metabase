@@ -52,7 +52,7 @@ type SetupOpts = {
 
 function setup({
   response = createMockListDataTestRunsResponse(),
-  initialRoute = Urls.transformTestRuns(1, 2),
+  initialRoute = Urls.transformTestRuns({ id: 1 }, 2),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
@@ -136,7 +136,7 @@ describe("TransformTestRunsPage", () => {
         total: 60,
         offset: 25,
       }),
-      initialRoute: Urls.transformTestRuns(1, 2, { page: 1 }),
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, { page: 1 }),
     });
 
     await screen.findByText("26 - 26");
@@ -195,7 +195,7 @@ describe("TransformTestRunsPage", () => {
 
   it("requests the runs matching the filters in the URL", async () => {
     setup({
-      initialRoute: Urls.transformTestRuns(1, 2, {
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, {
         statuses: ["failed", "error"],
         startTime: "past7days",
       }),
@@ -209,7 +209,7 @@ describe("TransformTestRunsPage", () => {
 
   it("filters by status and goes back to the first page", async () => {
     const { router } = setup({
-      initialRoute: Urls.transformTestRuns(1, 2, { page: 1 }),
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, { page: 1 }),
     });
 
     await userEvent.click(await screen.findByLabelText("Status"));
@@ -221,7 +221,9 @@ describe("TransformTestRunsPage", () => {
 
   it("says no runs were found when filters are set", async () => {
     setup({
-      initialRoute: Urls.transformTestRuns(1, 2, { statuses: ["failed"] }),
+      initialRoute: Urls.transformTestRuns({ id: 1 }, 2, {
+        statuses: ["failed"],
+      }),
     });
 
     expect(await screen.findByText("No runs found")).toBeInTheDocument();

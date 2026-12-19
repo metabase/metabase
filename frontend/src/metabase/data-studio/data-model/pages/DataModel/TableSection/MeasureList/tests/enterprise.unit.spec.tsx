@@ -37,7 +37,7 @@ describe("MeasureList", () => {
       screen.getByRole("listitem", { name: "Total Revenue" }),
     ).toHaveAttribute(
       "href",
-      "/data-studio/data/database/1/schema/1:PUBLIC/table/1/measures/1",
+      "/data-studio/data/database/1/schema/1:PUBLIC/table/1/measures/1-total-revenue",
     );
   });
 

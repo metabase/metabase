@@ -90,7 +90,7 @@ describe("getItemUrl", () => {
     });
 
     expect(getItemUrl(segment)).toBe(
-      Urls.dataStudioPublishedTableSegment(5, 7),
+      Urls.dataStudioPublishedTableSegment(5, { id: 7, name: "Segment" }),
     );
   });
 
@@ -101,13 +101,15 @@ describe("getItemUrl", () => {
       data: createMockRemoteSyncActionData({ id: 2, model_id: 3 }),
     });
 
-    expect(getItemUrl(action)).toBe(Urls.action({ id: 3 }, 2));
+    expect(getItemUrl(action)).toBe(
+      Urls.action({ id: 3 }, { id: 2, name: "Action" }),
+    );
   });
 
   it("links an action without a model to Data Studio", () => {
     expect(
       getItemUrl(createMockRemoteSyncDirtyItem({ id: 2, model: "action" })),
-    ).toBe(Urls.dataStudioAction(2));
+    ).toBe(Urls.dataStudioAction({ id: 2 }));
   });
 
   it("links a data app to Data Studio by its slug", () => {

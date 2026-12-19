@@ -18,7 +18,7 @@ export function TransformLink({ test }: TransformLinkProps) {
   return (
     <Group gap="sm" wrap="nowrap">
       <FixedSizeIcon name="transform" c="core-brand" />
-      <Anchor component={ForwardRefLink} to={Urls.transform(transform.id)}>
+      <Anchor component={ForwardRefLink} to={Urls.transform(transform)}>
         {transform.name}
       </Anchor>
     </Group>

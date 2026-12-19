@@ -61,9 +61,9 @@ function MetricOverviewPageBody({
 
   useEffect(() => {
     if (!isMetricLoading && !hasDimensions) {
-      navigate(urls.about(card.id), { replace: true });
+      navigate(urls.about(card), { replace: true });
     }
-  }, [card.id, isMetricLoading, hasDimensions, urls, navigate]);
+  }, [card, isMetricLoading, hasDimensions, urls, navigate]);
 
   if (isMetricLoading) {
     return (

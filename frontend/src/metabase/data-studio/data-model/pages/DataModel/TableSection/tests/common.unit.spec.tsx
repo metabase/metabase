@@ -244,7 +244,7 @@ describe("TableSection", () => {
 
       expect(
         screen.getByRole("link", { name: /Orders transform/ }),
-      ).toHaveAttribute("href", "/data-studio/transforms/12");
+      ).toHaveAttribute("href", "/data-studio/transforms/12-orders-transform");
       expect(
         screen.queryByText("Transform does not exist anymore"),
       ).not.toBeInTheDocument();

@@ -5,6 +5,7 @@ import Settings from "metabase/utils/settings";
 import {
   getCollectorHostUrl,
   initMetaplow,
+  sanitizeAnalyticsPathname,
   trackMetaplowEvent,
   trackMetaplowPageView,
 } from "./metaplow";
@@ -211,6 +212,19 @@ describe("metaplow", () => {
 
       const { payload } = getSentPayload();
       expect(payload.url).toBe(`${ANON_ORIGIN}/admin/settings/general`);
+    });
+  });
+
+  describe("sanitizeAnalyticsPathname", () => {
+    it.each([
+      ["/data-studio/transforms/12-secret-name", "/data-studio/transforms/12"],
+      [
+        "/data-studio/transforms/12-secret-name/run",
+        "/data-studio/transforms/12/run",
+      ],
+      ["/metric/5-secret-name/overview", "/metric/5/overview"],
+    ])("removes entity name from %s", (pathname, expected) => {
+      expect(sanitizeAnalyticsPathname(pathname)).toBe(expected);
     });
   });
 });

@@ -28,8 +28,12 @@ function getSegmentId(test: SegmentTest) {
   return test.segment_id;
 }
 
+function getSegmentOpts(test: SegmentTest) {
+  return { id: test.segment_id, name: test.segment?.name };
+}
+
 function useSegmentTestUrlsByTest() {
-  return useTableItemTestUrlsByTest("segment", getSegmentId);
+  return useTableItemTestUrlsByTest("segment", getSegmentOpts);
 }
 
 export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {

@@ -46,7 +46,7 @@ type SetupOpts = {
 };
 
 function setup({
-  initialRoute = Urls.dataStudioMetricTestRuns(1, 2),
+  initialRoute = Urls.dataStudioMetricTestRuns({ id: 1 }, 2),
   canRun = true,
   test = createMockCardTest({
     id: 2,
@@ -130,14 +130,18 @@ describe("CardTestRunsPage", () => {
   });
 
   it("shows a loading indicator while the test loads", async () => {
-    setup({ initialRoute: Urls.dataStudioMetricTestRuns(1, SLOW_TEST_ID) });
+    setup({
+      initialRoute: Urls.dataStudioMetricTestRuns({ id: 1 }, SLOW_TEST_ID),
+    });
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
     expect(screen.queryByTestId("card-test-runs")).not.toBeInTheDocument();
   });
 
   it("shows the error when the test can't be loaded", async () => {
-    setup({ initialRoute: Urls.dataStudioMetricTestRuns(1, MISSING_TEST_ID) });
+    setup({
+      initialRoute: Urls.dataStudioMetricTestRuns({ id: 1 }, MISSING_TEST_ID),
+    });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
   });
@@ -225,7 +229,7 @@ describe("CardTestRunsPage", () => {
   });
 
   it("selects the Runs tab on a runs URL that ends in a slash", async () => {
-    setup({ initialRoute: `${Urls.dataStudioMetricTestRuns(1, 2)}/` });
+    setup({ initialRoute: `${Urls.dataStudioMetricTestRuns({ id: 1 }, 2)}/` });
 
     expect(await screen.findByRole("tab", { name: "Runs" })).toHaveAttribute(
       "aria-selected",

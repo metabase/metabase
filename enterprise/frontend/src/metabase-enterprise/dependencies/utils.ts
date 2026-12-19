@@ -185,7 +185,7 @@ function getCardLinkUrl(
     collection != null &&
     isLibraryRootOrSubCollection(collection);
   return isLibraryMetric
-    ? Urls.dataStudioMetric(id)
+    ? Urls.dataStudioMetric({ id, name })
     : Urls.card({ id, name, type });
 }
 
@@ -193,6 +193,7 @@ type TableLocation = Pick<Table, "id" | "db_id" | "schema">;
 
 function getSegmentUrl(
   segmentId: SegmentId,
+  segmentName: string | undefined,
   table: TableLocation | null | undefined,
 ): string | null {
   return table != null
@@ -201,12 +202,14 @@ function getSegmentUrl(
         schemaName: table.schema,
         tableId: table.id,
         segmentId,
+        segmentName,
       })
     : null;
 }
 
 function getMeasureUrl(
   measureId: MeasureId,
+  measureName: string | undefined,
   table: TableLocation | null | undefined,
 ): string | null {
   return table != null
@@ -215,6 +218,7 @@ function getMeasureUrl(
         schemaName: table.schema,
         tableId: table.id,
         measureId,
+        measureName,
       })
     : null;
 }
@@ -241,7 +245,7 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
     case "transform":
       return {
         label: t`View this transform`,
-        url: Urls.transform(node.id),
+        url: Urls.transform({ id: node.id, name: node.data.name }),
       };
     case "dashboard":
       return {
@@ -251,7 +255,7 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
     case "document":
       return {
         label: t`View this document`,
-        url: Urls.document({ id: node.id }),
+        url: Urls.document({ id: node.id, name: node.data.name }),
       };
     case "sandbox":
       if (node.data.table != null) {
@@ -266,22 +270,28 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
       }
       return null;
     case "segment": {
-      const url = getSegmentUrl(node.id, node.data.table);
+      const url = getSegmentUrl(node.id, node.data.name, node.data.table);
       return url != null ? { label: t`View this segment`, url } : null;
     }
     case "measure": {
-      const url = getMeasureUrl(node.id, node.data.table);
+      const url = getMeasureUrl(node.id, node.data.name, node.data.table);
       return url != null ? { label: t`View this measure`, url } : null;
     }
     case "snippet":
       return {
         label: t`View this SQL snippet`,
-        url: Urls.dataStudioSnippet(node.id),
+        url: Urls.dataStudioSnippet({ id: node.id, name: node.data.name }),
       };
     case "action":
       return node.data.model_id == null &&
         !isInDataAppCollection(node.data.collection)
-        ? { label: t`View this action`, url: Urls.dataStudioAction(node.id) }
+        ? {
+            label: t`View this action`,
+            url: Urls.dataStudioAction({
+              id: node.id,
+              name: node.data.name,
+            }),
+          }
         : null;
     case "data-app":
       return {
@@ -291,17 +301,27 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
     case "transform-test":
       return {
         label: t`View this test`,
-        url: Urls.transformTest(node.data.transform_id, node.id),
+        url: Urls.transformTest(
+          { id: node.data.transform_id, name: node.data.transform?.name },
+          node.id,
+        ),
       };
     case "card-test":
       return node.data.card?.type === "metric"
         ? {
             label: t`View this test`,
-            url: Urls.dataStudioMetricTest(node.data.card_id, node.id),
+            url: Urls.dataStudioMetricTest(
+              { id: node.data.card_id, name: node.data.card?.name },
+              node.id,
+            ),
           }
         : null;
     case "segment-test": {
-      const url = getSegmentUrl(node.data.segment_id, node.data.segment?.table);
+      const url = getSegmentUrl(
+        node.data.segment_id,
+        node.data.segment?.name,
+        node.data.segment?.table,
+      );
       return url != null
         ? { label: t`View this test`, url: Urls.dataTest(url, node.id) }
         : null;
@@ -312,11 +332,18 @@ export function getNodeLink(node: DependencyNode): NodeLink | null {
         !isInDataAppCollection(node.data.action.collection)
         ? {
             label: t`View this test`,
-            url: Urls.dataStudioActionTest(node.data.action_id, node.id),
+            url: Urls.dataStudioActionTest(
+              { id: node.data.action_id, name: node.data.action.name },
+              node.id,
+            ),
           }
         : null;
     case "measure-test": {
-      const url = getMeasureUrl(node.data.measure_id, node.data.measure?.table);
+      const url = getMeasureUrl(
+        node.data.measure_id,
+        node.data.measure?.name,
+        node.data.measure?.table,
+      );
       return url != null
         ? { label: t`View this test`, url: Urls.dataTest(url, node.id) }
         : null;
@@ -463,7 +490,7 @@ export function getNodeLocationInfo(
             links: [
               {
                 label: node.data.transform.name,
-                url: Urls.transform(node.data.transform.id),
+                url: Urls.transform(node.data.transform),
               },
             ],
           }
@@ -479,7 +506,8 @@ export function getNodeLocationInfo(
     }
     case "segment-test": {
       const segment = node.data.segment;
-      const url = segment && getSegmentUrl(segment.id, segment.table);
+      const url =
+        segment && getSegmentUrl(segment.id, segment.name, segment.table);
       return segment != null && url != null
         ? { icon: "segment", links: [{ label: segment.name, url }] }
         : null;
@@ -493,14 +521,15 @@ export function getNodeLocationInfo(
             links: [
               {
                 label: node.data.action.name,
-                url: Urls.dataStudioAction(node.data.action.id),
+                url: Urls.dataStudioAction(node.data.action),
               },
             ],
           }
         : null;
     case "measure-test": {
       const measure = node.data.measure;
-      const url = measure && getMeasureUrl(measure.id, measure.table);
+      const url =
+        measure && getMeasureUrl(measure.id, measure.name, measure.table);
       return measure != null && url != null
         ? { icon: "ruler", links: [{ label: measure.name, url }] }
         : null;

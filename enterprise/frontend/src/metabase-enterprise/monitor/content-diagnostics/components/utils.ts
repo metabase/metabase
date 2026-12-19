@@ -111,9 +111,11 @@ function getTargetUrl(entity: ContentDiagnosticsEntityTarget): string {
       Urls.dashboard({ id: entity.id, name: entity.name }),
     )
     .with({ entity_type: "document" }, (entity) =>
-      Urls.document({ id: entity.id }),
+      Urls.document({ id: entity.id, name: entity.name }),
     )
-    .with({ entity_type: "transform" }, (entity) => Urls.transform(entity.id))
+    .with({ entity_type: "transform" }, (entity) =>
+      Urls.transform({ id: entity.id, name: entity.name }),
+    )
     .with({ entity_type: "collection" }, (entity) =>
       entity.namespace === "transforms"
         ? Urls.transformList({ collectionId: entity.id })

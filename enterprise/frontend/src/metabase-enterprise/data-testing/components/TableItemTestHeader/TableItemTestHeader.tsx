@@ -39,8 +39,8 @@ export function TableItemTestHeader({
     <DataTestHeader
       testType={kind}
       test={test}
-      testUrl={urls.getTestUrl(item.id, test.id)}
-      runsUrl={urls.getTestRunsUrl(item.id, test.id)}
+      testUrl={urls.getTestUrl(item, test.id)}
+      runsUrl={urls.getTestRunsUrl(item, test.id)}
       selectedTab={selectedTab}
       run={run}
       renderBreadcrumbs={(testBreadcrumbs) => (
@@ -49,7 +49,7 @@ export function TableItemTestHeader({
           entityName={item.name}
           newEntityLabel={TABLE_ITEMS[kind].getNewItemLabel()}
           tableListUrl={urls.itemListUrl}
-          entityUrl={urls.getTestListUrl(item.id)}
+          entityUrl={urls.getTestListUrl(item)}
         >
           {testBreadcrumbs}
         </Breadcrumbs>

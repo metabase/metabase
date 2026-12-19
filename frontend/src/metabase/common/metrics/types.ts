@@ -8,14 +8,19 @@ export interface DimensionWithDefinition {
   definition: LibMetric.MetricDefinition;
 }
 
+export type MetricUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
 export interface MetricUrls {
-  about: (cardId: CardId) => string;
-  overview: (cardId: CardId) => string;
-  query: (cardId: CardId) => string;
-  dimensions: (cardId: CardId) => string;
-  dependencies: (cardId: CardId) => string;
-  history: (cardId: CardId) => string;
-  tests?: (cardId: CardId) => string;
+  about: (opts: MetricUrlOpts) => string;
+  overview: (opts: MetricUrlOpts) => string;
+  query: (opts: MetricUrlOpts) => string;
+  dimensions: (opts: MetricUrlOpts) => string;
+  dependencies: (opts: MetricUrlOpts) => string;
+  history: (opts: MetricUrlOpts) => string;
+  tests?: (opts: MetricUrlOpts) => string;
   database?: (databaseId: DatabaseId) => string;
   table?: (databaseId: DatabaseId, tableId: TableId) => string;
 }

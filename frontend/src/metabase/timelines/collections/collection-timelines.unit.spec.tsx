@@ -437,7 +437,7 @@ describe("collection timelines", () => {
         );
 
         await findHeading("Releases");
-        expect(pathname()).toBe("/collection/root/timelines/2");
+        expect(pathname()).toBe("/collection/root/timelines/2-releases");
         expect(await screen.findByText("RC2")).toBeInTheDocument();
         await waitFor(() =>
           expect(screen.queryByText("RC1")).not.toBeInTheDocument(),
@@ -573,7 +573,9 @@ describe("collection timelines", () => {
         await userEvent.click(screen.getByRole("button", { name: "Delete" }));
 
         await findHeading("Archived events");
-        expect(pathname()).toBe("/collection/root/timelines/2/archive");
+        expect(pathname()).toBe(
+          "/collection/root/timelines/2-releases/archive",
+        );
         expect(await screen.findByText("RC1")).toBeInTheDocument();
         await waitFor(() =>
           expect(screen.queryByText("RC2")).not.toBeInTheDocument(),
@@ -735,7 +737,7 @@ describe("collection timelines", () => {
       await userEvent.click(screen.getByRole("button", { name: "Create" }));
 
       await findHeading("Launches");
-      expect(pathname()).toBe("/collection/root/timelines/100");
+      expect(pathname()).toBe("/collection/root/timelines/100-launches");
       expect(
         screen.getByRole("button", { name: "Create event" }),
       ).toBeInTheDocument();

@@ -64,7 +64,7 @@ describe("DataTestInputsSection", () => {
     const card = screen.getByLabelText("public.orders");
     expect(
       await within(card).findByRole("link", { name: "Two orders" }),
-    ).toHaveAttribute("href", "/data-studio/test-fixtures/7");
+    ).toHaveAttribute("href", "/data-studio/test-fixtures/7-two-orders");
     expect(
       within(card).getByText(/2 rows of test fixture/),
     ).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe("DataTestInputsSection", () => {
     const fixtureCard = screen.getByLabelText("public.orders");
     expect(
       await within(fixtureCard).findByRole("link", { name: "Three orders" }),
-    ).toHaveAttribute("href", "/data-studio/test-fixtures/7");
+    ).toHaveAttribute("href", "/data-studio/test-fixtures/7-three-orders");
     expect(
       within(fixtureCard).getByText(/3 rows of test fixture/),
     ).toBeInTheDocument();

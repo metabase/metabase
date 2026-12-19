@@ -110,7 +110,7 @@ function QueryActionViewPage({
         action={action}
         databases={databases}
         canEdit={canEditQuery}
-        editUrl={Urls.dataStudioActionEdit(action.id)}
+        editUrl={Urls.dataStudioActionEdit(action)}
       />
     </PageContainer>
   );
@@ -151,7 +151,7 @@ function QueryActionEditPage({ action, databases }: QueryActionEditPageProps) {
     trackDataActionQueryUpdated(action.id);
     sendSuccessToast(t`Action updated`);
     isSavedRef.current = true;
-    navigate(Urls.dataStudioAction(action.id));
+    navigate(Urls.dataStudioAction(action));
   };
 
   return (
@@ -167,7 +167,7 @@ function QueryActionEditPage({ action, databases }: QueryActionEditPageProps) {
               isSaving={isSaving}
               alwaysVisible
               onSave={handleSave}
-              onCancel={() => navigate(Urls.dataStudioAction(action.id))}
+              onCancel={() => navigate(Urls.dataStudioAction(action))}
             />
           }
         />

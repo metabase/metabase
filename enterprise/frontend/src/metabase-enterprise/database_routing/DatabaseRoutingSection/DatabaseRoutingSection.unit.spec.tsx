@@ -1411,9 +1411,9 @@ describe("DatabaseRoutingSection anonymous reach list", () => {
         "/dashboard/11-quarterly-revenue",
       );
       expect(hrefOf("Signups by week")).toBe("/question/12-signups-by-week");
-      expect(hrefOf("Launch notes")).toBe("/document/13");
+      expect(hrefOf("Launch notes")).toBe("/document/13-launch-notes");
       expect(hrefOf("Clean orders")).toBe("/model/14-clean-orders");
-      expect(hrefOf("Revenue")).toBe("/metric/15");
+      expect(hrefOf("Revenue")).toBe("/metric/15-revenue");
     });
 
     it("should say which anonymous surfaces reach the database through it", async () => {

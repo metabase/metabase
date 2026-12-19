@@ -73,7 +73,7 @@ export function InfoSection({ node }: InfoSectionProps) {
           <Anchor
             component={Link}
             className={CS.textWrap}
-            to={Urls.transform(transform.id)}
+            to={Urls.transform(transform)}
             target="_blank"
           >
             <Group gap="sm" wrap="nowrap">

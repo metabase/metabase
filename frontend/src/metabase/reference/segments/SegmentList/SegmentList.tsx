@@ -15,6 +15,7 @@ import S from "metabase/reference/components/List/List.module.css";
 import { ListItem } from "metabase/reference/components/ListItem";
 import { getDocsUrl } from "metabase/selectors/settings";
 import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
+import * as Urls from "metabase/urls";
 
 import ReferenceHeader from "../../components/ReferenceHeader";
 
@@ -63,7 +64,7 @@ export function SegmentList({ style }: SegmentListProps) {
                     key={segment.id}
                     name={segment.name}
                     description={segment.description}
-                    url={`/reference/segments/${segment.id}`}
+                    url={Urls.referenceSegment(segment)}
                     icon={modelIconMap.segment}
                   />
                 ))}

@@ -637,10 +637,10 @@ describe("SearchApp", () => {
       await userEvent.click(searchApp.getByText("Count of orders"));
       expect(
         await screen.findByRole("heading", {
-          name: "Metric page 2",
+          name: "Metric page 2-count-of-orders",
         }),
       ).toBeInTheDocument();
-      expect(router.location.pathname).toBe("/metric/2");
+      expect(router.location.pathname).toBe("/metric/2-count-of-orders");
     });
   });
 

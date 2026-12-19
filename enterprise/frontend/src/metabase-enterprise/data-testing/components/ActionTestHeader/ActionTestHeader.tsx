@@ -27,15 +27,13 @@ export function ActionTestHeader({
     <DataTestHeader
       testType="action"
       test={test}
-      testUrl={Urls.dataStudioActionTest(action.id, test.id)}
-      runsUrl={Urls.dataStudioActionTestRuns(action.id, test.id)}
+      testUrl={Urls.dataStudioActionTest(action, test.id)}
+      runsUrl={Urls.dataStudioActionTestRuns(action, test.id)}
       selectedTab={selectedTab}
       run={run}
       renderBreadcrumbs={(testBreadcrumbs) => (
         <ActionBreadcrumbs action={action}>
-          <Link to={Urls.dataStudioActionTestList(action.id)}>
-            {action.name}
-          </Link>
+          <Link to={Urls.dataStudioActionTestList(action)}>{action.name}</Link>
           {testBreadcrumbs}
         </ActionBreadcrumbs>
       )}

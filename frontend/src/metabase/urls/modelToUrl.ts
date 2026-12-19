@@ -81,13 +81,13 @@ export function modelToUrl(item: UrlableModel): string {
     case "user":
       return NOT_FOUND_URL;
     case "transform":
-      return transform(item.id);
+      return transform(item);
     case "indexed-entity":
       // Unjustified type cast. FIXME
       return indexedEntity(item as IndexedEntity);
     case "action":
       if (item.model_id != null) {
-        return action({ id: item.model_id }, item.id);
+        return action({ id: item.model_id }, item);
       }
       return NOT_FOUND_URL;
     case "segment":
@@ -97,7 +97,7 @@ export function modelToUrl(item: UrlableModel): string {
       return NOT_FOUND_URL;
     case "measure":
       if (item.table_id != null) {
-        return dataStudioPublishedTableMeasure(item.table_id, item.id);
+        return dataStudioPublishedTableMeasure(item.table_id, item);
       }
       return NOT_FOUND_URL;
     case "exploration":

@@ -46,7 +46,7 @@ type SetupOpts = {
 
 function setup({
   test = createMockActionTest({ id: 2, action_id: 1, name: "Refunds" }),
-  initialRoute = Urls.dataStudioActionTestRuns(1, 2),
+  initialRoute = Urls.dataStudioActionTestRuns({ id: 1 }, 2),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
@@ -120,7 +120,9 @@ describe("ActionTestRunsPage", () => {
   });
 
   it("shows a loading indicator while the test loads", async () => {
-    setup({ initialRoute: Urls.dataStudioActionTestRuns(1, SLOW_TEST_ID) });
+    setup({
+      initialRoute: Urls.dataStudioActionTestRuns({ id: 1 }, SLOW_TEST_ID),
+    });
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
     expect(screen.queryByTestId("action-test-runs")).not.toBeInTheDocument();

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { useTableItemTestUrls } from "../../hooks/use-table-item-test-urls";
-import type { TableItemKind } from "../../table-items";
+import type { TableItemKind, TableItemUrlOpts } from "../../table-items";
 import type { DataTest, DataTestUrls } from "../../types";
 
 const UNROUTED_TEST_URLS = {
@@ -11,7 +11,7 @@ const UNROUTED_TEST_URLS = {
 
 export function useTableItemTestUrlsByTest<T extends DataTest>(
   kind: TableItemKind,
-  getItemId: (test: T) => number,
+  getItem: (test: T) => TableItemUrlOpts,
 ): DataTestUrls<T> {
   const urls = useTableItemTestUrls(kind);
 
@@ -20,9 +20,9 @@ export function useTableItemTestUrlsByTest<T extends DataTest>(
       return UNROUTED_TEST_URLS;
     }
     return {
-      getTestUrl: (test) => urls.getTestUrl(getItemId(test), test.id),
+      getTestUrl: (test) => urls.getTestUrl(getItem(test), test.id),
       getTestRunsUrl: (test, params) =>
-        urls.getTestRunsUrl(getItemId(test), test.id, params),
+        urls.getTestRunsUrl(getItem(test), test.id, params),
     };
-  }, [urls, getItemId]);
+  }, [urls, getItem]);
 }

@@ -11,6 +11,7 @@ import { Link } from "metabase/common/components/Link";
 import type { ModalComponentProps } from "metabase/common/components/ModalRoute";
 import { Box, Button, Modal } from "metabase/ui";
 import { parseNumberParam } from "metabase/urls";
+import * as Urls from "metabase/urls";
 
 import S from "./ModelPersistenceLogJobs.module.css";
 
@@ -45,7 +46,10 @@ export function ModelPersistenceLogJobModal({
         <Modal.Footer>
           <Button
             component={Link}
-            to={`/model/${persistedModel.card_id}/query`}
+            to={Urls.modelEditor({
+              id: persistedModel.card_id,
+              name: persistedModel.card_name,
+            })}
           >{t`Edit model`}</Button>
           <Button
             variant="filled"

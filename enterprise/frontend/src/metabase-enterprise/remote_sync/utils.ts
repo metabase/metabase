@@ -248,15 +248,21 @@ export function getItemUrl(item: RemoteSyncItemOrDirtyItem): string | null {
         : null;
     case "segment":
       return item.data
-        ? Urls.dataStudioPublishedTableSegment(item.data.table_id, item.id)
+        ? Urls.dataStudioPublishedTableSegment(item.data.table_id, {
+            id: item.id,
+            name: item.data.name,
+          })
         : null;
     case "measure":
       return item.data
-        ? Urls.dataStudioPublishedTableMeasure(item.data.table_id, item.id)
+        ? Urls.dataStudioPublishedTableMeasure(item.data.table_id, {
+            id: item.id,
+            name: item.data.name,
+          })
         : null;
     case "transformtest":
       return item.data
-        ? Urls.transformTest(item.data.transform_id, item.id)
+        ? Urls.transformTest({ id: item.data.transform_id }, item.id)
         : null;
     case "cardtest":
     case "actiontest":
@@ -265,14 +271,17 @@ export function getItemUrl(item: RemoteSyncItemOrDirtyItem): string | null {
       return null;
     case "action":
       return item.data?.model_id != null
-        ? Urls.action({ id: item.data.model_id }, item.id)
-        : Urls.dataStudioAction(item.id);
+        ? Urls.action(
+            { id: item.data.model_id, name: item.data.model?.name },
+            { id: item.id, name: item.data.name },
+          )
+        : Urls.dataStudioAction({ id: item.id, name: item.data?.name });
     case "dataapp":
       return item.data ? Urls.dataStudioDataApp(item.data.slug) : null;
     case "customvizplugin":
       return Urls.customViz();
     case "nativequerysnippet":
-      return Urls.dataStudioSnippet(item.id);
+      return Urls.dataStudioSnippet({ id: item.id, name: item.data?.name });
     case "glossary":
       return Urls.dataStudioGlossary();
     case "pythonlibrary":

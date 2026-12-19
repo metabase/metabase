@@ -7,7 +7,7 @@ import { getUserCanWriteMeasures } from "metabase/common/data-studio/selectors";
 import { useSelector } from "metabase/redux";
 import { Button, Group, Icon, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { Table, TableId } from "metabase-types/api";
+import type { Measure, Table, TableId } from "metabase-types/api";
 
 import S from "../TableSection.module.css";
 
@@ -19,12 +19,13 @@ type MeasureListProps = {
 
 export function MeasureList({ table }: MeasureListProps) {
   const measures = table.measures ?? [];
-  const getMeasureHref = (measureId: number) =>
+  const getMeasureHref = (measure: Measure) =>
     Urls.dataStudioDataModelMeasure({
       databaseId: table.db_id,
       schemaName: table.schema,
       tableId: table.id,
-      measureId,
+      measureId: measure.id,
+      measureName: measure.name,
     });
   const canWriteMeasures = useSelector((state) =>
     getUserCanWriteMeasures(state, table.collection != null),
@@ -71,7 +72,7 @@ export function MeasureList({ table }: MeasureListProps) {
             <MeasureItem
               key={measure.id}
               measure={measure}
-              href={getMeasureHref(measure.id)}
+              href={getMeasureHref(measure)}
             />
           ))}
         </Stack>

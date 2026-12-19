@@ -18,7 +18,7 @@ export function CardLink({ test }: CardLinkProps) {
   return (
     <Group gap="sm" wrap="nowrap">
       <FixedSizeIcon name="metric" c="core-brand" />
-      <Anchor component={ForwardRefLink} to={Urls.dataStudioMetric(card.id)}>
+      <Anchor component={ForwardRefLink} to={Urls.dataStudioMetric(card)}>
         {card.name}
       </Anchor>
     </Group>

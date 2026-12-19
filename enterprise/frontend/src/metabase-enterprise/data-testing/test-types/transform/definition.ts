@@ -24,9 +24,17 @@ function useListTransformTestsBySubjectQuery(
 }
 
 const TRANSFORM_TEST_URLS: DataTestUrls<TransformTest> = {
-  getTestUrl: (test) => Urls.transformTest(test.transform_id, test.id),
+  getTestUrl: (test) =>
+    Urls.transformTest(
+      { id: test.transform_id, name: test.transform?.name },
+      test.id,
+    ),
   getTestRunsUrl: (test, params) =>
-    Urls.transformTestRuns(test.transform_id, test.id, params),
+    Urls.transformTestRuns(
+      { id: test.transform_id, name: test.transform?.name },
+      test.id,
+      params,
+    ),
 };
 
 export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {

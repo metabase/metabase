@@ -171,7 +171,10 @@ export function getRowUrl(
   }
 
   if (question.type() === "model") {
-    return `/model/${question.slug()}/detail/${rowId}`;
+    return Urls.modelDetail(
+      { id: question.id(), name: question.displayName() ?? undefined },
+      String(rowId),
+    );
   }
 
   if (typeof table?.id === "number") {

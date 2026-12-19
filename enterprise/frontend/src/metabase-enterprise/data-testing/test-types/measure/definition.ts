@@ -28,8 +28,12 @@ function getMeasureId(test: MeasureTest) {
   return test.measure_id;
 }
 
+function getMeasureOpts(test: MeasureTest) {
+  return { id: test.measure_id, name: test.measure?.name };
+}
+
 function useMeasureTestUrlsByTest() {
-  return useTableItemTestUrlsByTest("measure", getMeasureId);
+  return useTableItemTestUrlsByTest("measure", getMeasureOpts);
 }
 
 export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {

@@ -407,7 +407,7 @@ describe("transform pages with read-only remote sync", () => {
     await openTab("Run");
 
     expect(router.location.pathname).toBe(
-      `/data-studio/transforms/${TRANSFORM_ID}/run`,
+      `/data-studio/transforms/${TRANSFORM_ID}-read-only-transform/run`,
     );
     expect(await screen.findByLabelText("Tags")).toBeDisabled();
   });
@@ -432,7 +432,7 @@ describe("transform pages with read-only remote sync", () => {
     await openTab("Settings");
 
     expect(router.location.pathname).toBe(
-      `/data-studio/transforms/${TRANSFORM_ID}/settings`,
+      `/data-studio/transforms/${TRANSFORM_ID}-read-only-transform/settings`,
     );
     expect(await screen.findByTestId("schema-link")).toHaveTextContent(
       TARGET_SCHEMA,
@@ -472,7 +472,7 @@ describe("transform pages with read-only remote sync", () => {
 
     await waitFor(() =>
       expect(router.location.pathname).toBe(
-        `/data-studio/transforms/${TRANSFORM_ID}`,
+        `/data-studio/transforms/${TRANSFORM_ID}-read-only-transform`,
       ),
     );
 
@@ -657,7 +657,9 @@ describe("new transform page (GDGT-2429)", () => {
     );
 
     await waitFor(() =>
-      expect(router.location.pathname).toBe("/data-studio/transforms/9"),
+      expect(router.location.pathname).toBe(
+        "/data-studio/transforms/9-gdgt-2429-transform",
+      ),
     );
     const [createCall] = fetchMock.callHistory.calls("path:/api/transform", {
       method: "POST",
