@@ -157,7 +157,7 @@ describe("TypeFilterContent", () => {
     ]);
   });
 
-  it("should say so when the search has no results", async () => {
+  it("should say so when there are no types to filter by", async () => {
     setupSearchEndpoints([]);
 
     renderWithProviders(
@@ -166,7 +166,7 @@ describe("TypeFilterContent", () => {
     );
 
     expect(
-      await screen.findByText("No types match this search."),
+      await screen.findByText("No types to filter by."),
     ).toBeInTheDocument();
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
   });
@@ -183,7 +183,7 @@ describe("TypeFilterContent", () => {
       await screen.findByText("Couldn't load the types."),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("No types match this search."),
+      screen.queryByText("No types to filter by."),
     ).not.toBeInTheDocument();
   });
 

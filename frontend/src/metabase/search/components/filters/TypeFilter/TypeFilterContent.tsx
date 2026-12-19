@@ -61,7 +61,7 @@ export const TypeFilterContent: SearchFilterDropdown<"type">["ContentComponent"]
             {error != null ? (
               <Text c="text-secondary">{t`Couldn't load the types.`}</Text>
             ) : typeFilters.length === 0 && !isFetching ? (
-              <Text c="text-secondary">{t`No types match this search.`}</Text>
+              <Text c="text-secondary">{t`No types to filter by.`}</Text>
             ) : null}
             {typeFilters.map((model) => {
               // A selected type competes with other types for the shared cap, unlike on the page.
