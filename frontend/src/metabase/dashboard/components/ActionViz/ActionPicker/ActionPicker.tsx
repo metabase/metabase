@@ -28,7 +28,11 @@ import {
 import type { Card, WritebackAction } from "metabase-types/api";
 
 import S from "./ActionPicker.module.css";
-import { getDataActions, getModelActions, sortAndGroupActions } from "./utils";
+import {
+  getDataActions,
+  getModelActions,
+  sortAndGroupModelActions,
+} from "./utils";
 
 type ActionPickerModel = Pick<Card, "id" | "name" | "database_id">;
 
@@ -51,8 +55,8 @@ export function ActionPicker({
       [models],
     ) ?? [];
 
-  const actionsByModel = useMemo(
-    () => sortAndGroupActions(modelActions),
+  const modelActionsByModel = useMemo(
+    () => sortAndGroupModelActions(modelActions),
     [modelActions],
   );
 
@@ -62,14 +66,14 @@ export function ActionPicker({
         <ModelActionPicker
           key={model.id}
           model={model}
-          actions={actionsByModel[model.id] ?? []}
+          modelActions={modelActionsByModel[model.id] ?? []}
           onClick={onClick}
           currentAction={currentAction}
         />
       ))}
       {dataActions.length > 0 && (
         <DataActionPicker
-          actions={dataActions}
+          dataActions={dataActions}
           onClick={onClick}
           currentAction={currentAction}
         />
@@ -88,18 +92,18 @@ export function ActionPicker({
 
 function DataActionPicker({
   onClick,
-  actions,
+  dataActions,
   currentAction,
 }: {
   onClick: (newValue: WritebackAction) => void;
-  actions: WritebackAction[];
+  dataActions: WritebackAction[];
   currentAction?: WritebackAction;
 }) {
   return (
     <Box className={S.modelCollapseSection}>
       <Box component="h4" px="lg" pt="md">{t`Data actions`}</Box>
       <Box component="ul" px="lg" py="sm">
-        {actions.map((action) => (
+        {dataActions.map((action) => (
           <ActionItem
             key={action.id}
             action={action}
@@ -162,12 +166,12 @@ function ActionItem({
 function ModelActionPicker({
   onClick,
   model,
-  actions,
+  modelActions,
   currentAction,
 }: {
   onClick: (newValue: WritebackAction) => void;
   model: ActionPickerModel;
-  actions: WritebackAction[];
+  modelActions: WritebackAction[];
   currentAction?: WritebackAction;
 }) {
   const isAdmin = useSelector(getUserIsAdmin);
@@ -208,9 +212,9 @@ function ModelActionPicker({
         header={<h4>{model.name}</h4>}
         initialState={hasCurrentAction ? "expanded" : "collapsed"}
       >
-        {actions.length ? (
+        {modelActions.length ? (
           <Box component="ul" px="lg" py="sm">
-            {actions.map((action) => (
+            {modelActions.map((action) => (
               <ActionItem
                 key={action.id}
                 action={action}

@@ -3,7 +3,11 @@ import {
   createMockQueryAction,
 } from "metabase-types/api/mocks";
 
-import { getDataActions, getModelActions, sortAndGroupActions } from "./utils";
+import {
+  getDataActions,
+  getModelActions,
+  sortAndGroupModelActions,
+} from "./utils";
 
 const testActions = [
   createMockQueryAction({ id: 2, name: "Bear Action", model_id: 1 }),
@@ -14,9 +18,9 @@ const testActions = [
 ];
 
 describe("Actions > ActionPicker", () => {
-  describe("sortAndGroupActions", () => {
+  describe("sortAndGroupModelActions", () => {
     it("should sort actions by name within each model", () => {
-      const sortedGroupedActions = sortAndGroupActions(testActions);
+      const sortedGroupedActions = sortAndGroupModelActions(testActions);
 
       expect(sortedGroupedActions).toEqual({
         1: [testActions[4], testActions[0]],

@@ -4,14 +4,14 @@ import type { Collection, WritebackAction } from "metabase-types/api";
 
 import type { ModelActionMap } from "./types";
 
-export const sortAndGroupActions = (
-  actions?: WritebackAction[],
+export const sortAndGroupModelActions = (
+  modelActions?: WritebackAction[],
 ): ModelActionMap => {
-  if (!actions) {
+  if (!modelActions) {
     return {};
   }
 
-  const sortedActions = _.sortBy(actions, (a: WritebackAction) =>
+  const sortedActions = _.sortBy(modelActions, (a: WritebackAction) =>
     a.name.toLowerCase(),
   );
   const sortedGroupedActions = _.groupBy(sortedActions, "model_id");
