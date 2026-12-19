@@ -64,10 +64,7 @@ export function getArgumentColumnFilter(
 
 const TYPED_COLUMN_PLACEHOLDER = /^\[(Text|Number|Date)(?: \d+)?\]$/;
 
-/**
- * Tests the columns that fit a column placeholder of a snippet, from the type that its name
- * starts with, as in `[Number 2]`. Null for a placeholder of any column, like `[Column]`.
- */
+/** Tests the columns that fit a typed snippet placeholder like `[Number 2]`, or null for others. */
 export function getPlaceholderColumnFilter(
   placeholder: string,
 ): ColumnFilter | null {

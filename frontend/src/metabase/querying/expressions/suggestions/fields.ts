@@ -1,8 +1,6 @@
 import type { CompletionContext } from "@codemirror/autocomplete";
-import type { EditorState } from "@codemirror/state";
 
 import { getColumnIcon } from "metabase/common/utils/columns";
-import { isNotNull } from "metabase/utils/types";
 import { isEmpty } from "metabase/utils/validate";
 import * as Lib from "metabase-lib";
 
@@ -49,25 +47,26 @@ export function suggestFields({
   const matchToken = referenceTokenMatcher(columns);
   const matchAllColumns = fuzzyMatcher(columns);
 
-  function getFittingColumns(state: EditorState, pos: number) {
-    if (!hasCodeAssistance) {
-      return columns;
-    }
-    const filters = [
-      getArgumentColumnFilter(state.doc.toString(), pos),
-      getSelectedPlaceholderColumnFilter(state),
-    ].filter(isNotNull);
-    return filters.length > 0
-      ? columns.filter((option) => filters.every((fits) => fits(option.column)))
+  function getFittingColumns(source: string, pos: number) {
+    const fits = hasCodeAssistance
+      ? getArgumentColumnFilter(source, pos)
+      : null;
+    return !isEmpty(fits)
+      ? columns.filter((option) => fits(option.column))
       : columns;
   }
 
   return function (context: CompletionContext): CompletionResult | null {
     const source = context.state.doc.toString();
-    const fittingColumns = getFittingColumns(context.state, context.pos);
+    const fittingColumns = getFittingColumns(source, context.pos);
 
     if (hasCodeAssistance && isOnPlaceholder(context.state)) {
-      return suggestForPlaceholder(context, fittingColumns);
+      const { from, to } = context.state.selection.main;
+      const fits = getPlaceholderColumnFilter(context.state.sliceDoc(from, to));
+      const placeholderColumns = !isEmpty(fits)
+        ? fittingColumns.filter((option) => fits(option.column))
+        : fittingColumns;
+      return suggestForPlaceholder(context, placeholderColumns);
     }
 
     const token = matchToken(source, context.pos);
@@ -130,14 +129,6 @@ function getMatchedText(
     return option.displayLabel ?? option.label;
   }
   return name;
-}
-
-function getSelectedPlaceholderColumnFilter(state: EditorState) {
-  if (!isOnPlaceholder(state)) {
-    return null;
-  }
-  const { from, to } = state.selection.main;
-  return getPlaceholderColumnFilter(state.sliceDoc(from, to));
 }
 
 /** A placeholder isn't a search word: every fitting column can replace it. */

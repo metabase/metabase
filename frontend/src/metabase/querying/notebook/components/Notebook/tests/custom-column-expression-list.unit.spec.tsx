@@ -96,12 +96,9 @@ async function setup({
 }
 
 const PANEL = { name: "List of expressions" };
-const NUMBER_COLUMN_OPTIONS = [
-  "ID",
-  "Price",
-  "Rating",
-  "Open list of expressions",
-];
+const LIST_OPTION = "Open list of expressions";
+const NUMBER_COLUMN_OPTIONS = ["ID", "Price", "Rating", LIST_OPTION];
+const TEXT_COLUMN_OPTIONS = ["Category", "Ean", "Title", "Vendor", LIST_OPTION];
 const UNSUPPORTED_TOOLTIP = "Not supported for this database";
 
 function getPanel() {
@@ -288,9 +285,11 @@ describe("Notebook > custom column editor > list of expressions", () => {
 
     expect(getEditorValue()).toBe(`concat([Text 1], " ", [Text 2])`);
     expect(getSelectedText()).toBe("[Text 1]");
+    expect(await waitForCompletions()).toEqual(TEXT_COLUMN_OPTIONS);
 
     await pressKey("Tab");
     expect(getSelectedText()).toBe("[Text 2]");
+    expect(await waitForCompletions()).toEqual(TEXT_COLUMN_OPTIONS);
   });
 
   it("suggests the columns of the type that each placeholder of a snippet names", async () => {
@@ -325,9 +324,17 @@ describe("Notebook > custom column editor > list of expressions", () => {
     await userEvent.click(getSnippet("Label empty and filled values"));
 
     expect(getSelectedText()).toBe("[Column]");
-    expect(await waitForCompletions()).toEqual(
-      expect.arrayContaining(["Created At", "Price", "Title"]),
-    );
+    expect(await waitForCompletions()).toEqual([
+      "Category",
+      "Created At",
+      "Ean",
+      "ID",
+      "Price",
+      "Rating",
+      "Title",
+      "Vendor",
+      LIST_OPTION,
+    ]);
   });
 
   it("opens the list, not the details, around a function that a custom column can't use", async () => {
