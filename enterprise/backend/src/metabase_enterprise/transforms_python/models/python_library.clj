@@ -59,11 +59,11 @@
                 (perms/user-has-transforms-permission-anywhere? (perms/user-info api/*current-user-id*)))))
 
 (defn current-user-can-write?
-  "Whether the current user may create or change PythonLibrary rows: transforms don't sync or synced content is not
-  read-only where they work, they are a superuser or an entitled data analyst, and they have the transforms permission
-  on some Database."
+  "Whether the current user may create or change PythonLibrary rows: transforms don't sync in this worktree or synced
+  content is not read-only where they work, they are a superuser or an entitled data analyst, and they have the
+  transforms permission on some Database."
   []
-  (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
+  (and (remote-sync/transforms-writable?)
        (can-access?)))
 
 (methodical/defmethod t2/batched-hydrate [:model/PythonLibrary :can_read]

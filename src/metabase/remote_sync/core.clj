@@ -24,7 +24,8 @@
   synced-content-official?
   synced-models
   synced-name
-  transforms-synced?]
+  transforms-synced?
+  transforms-writable?]
  [remote-sync.worktrees
   delete-checkouts!
   ensure-built-ins!

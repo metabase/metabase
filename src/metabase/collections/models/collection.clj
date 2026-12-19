@@ -388,7 +388,8 @@
   []
   (if (remote-sync/current-worktree-read-only?)
     (let [synced-namespaces (remote-synced-namespaces {:library-synced?    (remote-sync/library-synced?)
-                                                       :transforms-synced? (remote-sync/transforms-synced?)})]
+                                                       :transforms-synced? (or (mdb/non-default-worktree?)
+                                                                               (remote-sync/transforms-synced?))})]
       (fn [{collection-namespace :namespace, :keys [is_remote_synced]}]
         (not (or (contains? synced-namespaces (some-> collection-namespace keyword))
                  (boolean is_remote_synced)))))

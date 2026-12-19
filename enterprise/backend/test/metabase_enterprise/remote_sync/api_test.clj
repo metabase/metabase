@@ -10,6 +10,7 @@
    [metabase-enterprise.remote-sync.task.auto-import :as auto-import]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase-enterprise.transforms-python.models.python-library :as python-library]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
@@ -1323,3 +1324,39 @@
                                       {:new_branch "stashed" :message "Stash"})))
          (is (= before (task-count)))
          (is (not-any? #{"stashed"} (:items (mt/user-http-request :crowberto :get 200 "ee/remote-sync/branches")))))))))
+
+(deftest read-only-worktree-keeps-transforms-read-only-test
+  (testing "worktree of read-only instance keeps its transforms read-only while main app syncs no transforms"
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (mt/with-additional-premium-features #{:transforms}
+            (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree :model/TransformTag]
+              (mt/with-temp [:model/Transform {transform-id :id} {:name "Main transform"}]
+                (with-open [repo (remote-sync.tu/repository!)]
+                  (protocol/create-branch! repo "feature" (protocol/version repo "main"))
+                  (sync/push! repo "feature" nil {:force? true :message "Push transforms"}))
+                (mt/with-temporary-setting-values [git-sync-transforms false]
+                  (let [worktree-id       (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                                     {:branch "feature"}))
+                        opts              (worktree.tu/worktree-request-options worktree-id)
+                        {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                    (remote-sync.tu/wait-for-task! task_id opts)
+                    (mt/with-temporary-setting-values [git-sync-type :read-only]
+                      (let [worktree-transform-id (mdb/with-worktree-scope worktree-id
+                                                    (t2/select-one-pk :model/Transform :name "Main transform"))]
+                        (is (some? worktree-transform-id))
+                        (mt/user-http-request :crowberto :delete 403 (str "transform/" worktree-transform-id) opts)
+                        (mt/user-http-request :crowberto :post 403 "transform-tag" opts {:name "Worktree tag"})
+                        (mt/user-http-request :crowberto :post 403 "collection" opts
+                                              {:name "Worktree folder" :namespace "transforms"})
+                        (is (false? (mdb/with-worktree-scope worktree-id
+                                      (mt/with-current-user (mt/user->id :crowberto)
+                                        (python-library/current-user-can-write?)))))
+                        (is (= {:is_dirty false}
+                               (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))))
+                    (testing "main app still edits its transforms"
+                      (is (true? (mt/with-current-user (mt/user->id :crowberto)
+                                   (python-library/current-user-can-write?))))
+                      (mt/user-http-request :crowberto :post 200 "transform-tag" {:name "Main tag"})
+                      (is (t2/exists? :model/Transform :id transform-id)))))))))))))
