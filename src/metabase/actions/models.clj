@@ -71,8 +71,9 @@
    :out (comp with-string-field-keys mi/json-out-with-keywordization)})
 
 (def ^:private transform-action-parameters
-  "Like `parameters/transform-parameters`, but normalizes against `::actions.schema/action.parameters`: an implicit
-  action's parameters carry the annotations [[implicit-action-parameters]] computes them with."
+  "Like `parameters/transform-parameters`, but normalizes against `::actions.schema/action.parameters`, which keeps the
+  `:is-auto-increment` of an implicit action's parameters. Normalizing drops their namespaced annotations, which
+  [[select-actions]] computes again from the Fields."
   {:in  (comp mi/json-in #(lib/normalize ::actions.schema/action.parameters %))
    :out (comp (mi/catch-normalization-exceptions #(lib/normalize ::actions.schema/action.parameters %))
               mi/json-out-with-keywordization)})
@@ -1108,7 +1109,7 @@
                          :made_public_by_id      serialization/user-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :model_id               (serialization/fk-transform :model/Card)
-                         :parameters             actions.serialization/parameters-transform
+                         :parameters             serialization/parameters-transform
                          :parameter_mappings     serialization/parameter-mappings-transform
                          :visualization_settings serialization/visualization-settings-transform}
    :children            {:query    :model/QueryAction

@@ -472,7 +472,8 @@
               _          (is (every? ::action/field-id parameters))
               _          (action/update-action! action-id {:parameters parameters} nil)
               exported   (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id action-id)))]
-          (testing "export leaves out the Field ids, which are computed when the action is read"
+          (testing "saving drops the namespaced keys, so export leaves out the Field ids, which are computed when the action is read"
+            (is (not-any? qualified-keyword? (mapcat keys (:parameters (t2/select-one :model/Action :id action-id)))))
             (is (= (map :id parameters) (map :id (:parameters exported))))
             (is (not-any? ::action/field-id (:parameters exported))))
           (testing "import takes a file of an older release that holds the Field ids"

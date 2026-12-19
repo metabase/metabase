@@ -10,7 +10,6 @@ name: Older field ids
 parameters:
 - id: total
   type: number
-  metabase.actions.models/pk?: false
 query: []
 type: implicit
 serdes/meta:
