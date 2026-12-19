@@ -6,7 +6,10 @@ import * as Lib from "metabase-lib";
 
 import { EDITOR_FK_SYMBOLS, formatIdentifier } from "../identifier";
 
-import { getArgumentColumnFilter } from "./argument-type";
+import {
+  getArgumentColumnFilter,
+  getPlaceholderColumnFilter,
+} from "./argument-type";
 import { isOnPlaceholder } from "./placeholders";
 import type { CompletionResult, ExpressionSuggestion } from "./types";
 import { fuzzyMatcher, hasLettersInOrder, referenceTokenMatcher } from "./util";
@@ -58,7 +61,12 @@ export function suggestFields({
     const fittingColumns = getFittingColumns(source, context.pos);
 
     if (hasCodeAssistance && isOnPlaceholder(context.state)) {
-      return suggestForPlaceholder(context, fittingColumns);
+      const { from, to } = context.state.selection.main;
+      const fits = getPlaceholderColumnFilter(context.state.sliceDoc(from, to));
+      const placeholderColumns = !isEmpty(fits)
+        ? fittingColumns.filter((option) => fits(option.column))
+        : fittingColumns;
+      return suggestForPlaceholder(context, placeholderColumns);
     }
 
     const token = matchToken(source, context.pos);

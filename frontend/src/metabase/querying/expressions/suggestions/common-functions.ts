@@ -17,13 +17,14 @@ import type { CompletionResult } from "./types";
 import { expressionClauseCompletion } from "./util";
 
 /** Most useful first. */
-export const COMMON_FUNCTIONS: readonly Lib.DefinedClauseName[] = [
-  "case",
-  "coalesce",
-  "datetime-diff",
-  "concat",
-  "round",
-];
+export const COMMON_FUNCTIONS: Record<
+  Lib.ExpressionMode,
+  readonly Lib.DefinedClauseName[]
+> = {
+  expression: ["case", "coalesce", "datetime-diff", "concat", "round"],
+  filter: ["contains", "in", "time-interval", "is-null", "between"],
+  aggregation: ["count", "sum", "count-where", "distinct", "share"],
+};
 
 type Options = {
   expressionMode: Lib.ExpressionMode;
@@ -32,7 +33,7 @@ type Options = {
 
 export function suggestCommonFunctions({ expressionMode, database }: Options) {
   const supported = getSupportedClauses({ expressionMode, database });
-  const options = COMMON_FUNCTIONS.flatMap((name) => {
+  const options = COMMON_FUNCTIONS[expressionMode].flatMap((name) => {
     const clause = supported.find((clause) => clause.name === name);
     return !isEmpty(clause)
       ? [

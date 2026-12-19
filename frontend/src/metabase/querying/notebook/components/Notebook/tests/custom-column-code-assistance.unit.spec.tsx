@@ -40,9 +40,15 @@ import { Notebook } from "../Notebook";
 
 registerVisualizations();
 
+type SetupOpts = {
+  features?: DatabaseFeature[];
+  step?: "Custom column" | "Filter" | "Summarize";
+};
+
 async function setup({
   features = [...COMMON_DATABASE_FEATURES, "datetime-diff"],
-}: { features?: DatabaseFeature[] } = {}) {
+  step = "Custom column",
+}: SetupOpts = {}) {
   setupDatabasesEndpoints([createSampleDatabase({ features })]);
   setupAdhocQueryEndpoint(() => createMockDataset());
   mockGetBoundingClientRect();
@@ -62,7 +68,10 @@ async function setup({
       updateQuestion={async () => undefined}
     />,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Custom column" }));
+  await userEvent.click(screen.getByRole("button", { name: step }));
+  if (step !== "Custom column") {
+    await userEvent.click(await screen.findByText("Custom Expression"));
+  }
   await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
 }
 
@@ -189,5 +198,34 @@ describe("Notebook > custom column editor > code assistance", () => {
 
     await typeText("datetimeDiff(");
     expect(getEditorValue()).toBe("datetimeDiff()");
+  });
+});
+
+describe("Notebook > custom filter and summary editors > code assistance", () => {
+  it("should suggest common filter functions in an empty formula", async () => {
+    await setup({ step: "Filter" });
+
+    expect(await waitForCompletions()).toEqual([
+      "contains",
+      "in",
+      "interval",
+      "isNull",
+      "between",
+    ]);
+  });
+
+  it("should suggest common summary functions in an empty formula, and still find other functions", async () => {
+    await setup({ step: "Summarize" });
+
+    expect(await waitForCompletions()).toEqual([
+      "Count",
+      "Sum",
+      "CountIf",
+      "Distinct",
+      "Share",
+    ]);
+
+    await typeText("Media");
+    expect(await waitForCompletions()).toContain("Median");
   });
 });
