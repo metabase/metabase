@@ -1,0 +1,16 @@
+# An implicit action whose parameters hold the Field ids that the action editor saved.
+name: Older field ids
+entity_id: older_action_field_id
+creator_id: user@example.com
+type: implicit
+implicit:
+- kind: row/create
+  table_id: [Fixture Database, PUBLIC, ORDERS]
+parameters:
+- id: total
+  type: number
+  metabase.actions.models/field-id: 73
+  metabase.actions.models/pk?: false
+query: []
+serdes/meta:
+- {id: older_action_field_id, label: older_field_ids, model: Action}
