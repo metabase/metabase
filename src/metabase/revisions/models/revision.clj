@@ -353,14 +353,7 @@
   (or (normalized-or-nil model snapshot)
       (stripped model snapshot)))
 
-(mu/defn revision-vs-current :- [:map {:closed true}
-                                 [:revision [:map {:closed true}
-                                             [:id        pos-int?]
-                                             [:timestamp some?]
-                                             [:user      :map]
-                                             [:object    :map]]]
-                                 [:current  :map]
-                                 [:diff     [:maybe :map]]]
+(mu/defn revision-vs-current :- ::revisions.schema/revision-vs-current
   "The Revision `revision` of the `model` row `instance`, with the user who made it and the snapshot it recorded under
   `:object`; the snapshot of `instance` now, under `:current`; and the diff from the first to the second, in the shape
   of the diffs of the history."

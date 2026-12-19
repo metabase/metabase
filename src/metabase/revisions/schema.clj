@@ -61,3 +61,18 @@
   have revision history for all cards/dashboards."
   [:map
    [:last-edit-info {:optional true} ::last-edit-info]])
+
+(mr/def ::revision-vs-current
+  "A Revision of an object, with the snapshot it recorded; the snapshot of the object now; and the diff between them."
+  [:map {:closed true}
+   [:revision [:map {:closed true}
+               [:id        ms/PositiveInt]
+               [:timestamp ms/TemporalInstant]
+               [:user      [:map {:closed true}
+                            [:id          ::lib.schema.id/user]
+                            [:first_name  [:maybe :string]]
+                            [:last_name   [:maybe :string]]
+                            [:common_name [:maybe :string]]]]
+               [:object    :map]]]
+   [:current  :map]
+   [:diff     [:maybe :map]]])
