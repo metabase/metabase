@@ -223,14 +223,6 @@
         ;; A ceiling for each wait on the loop thread, which only a hung loop reaches.
         ;; A loaded CI runner can take longer than 100 ms to start a thread.
         wait-ms        10000
-        wait-for-calls (fn []
-                         (let [ocalls   @call-counter
-                               max-wait (u/deadline-in wait-ms)]
-                           (loop []
-                             (cond
-                               (not= ocalls @call-counter) true
-                               (u/deadline-passed? max-wait) false
-                               :else (recur)))))
         step-called    (promise)
         idle-called    (promise)]
     (mt/with-dynamic-fn-redefs [semantic.indexer/on-indexing-idle (fn [_]
@@ -255,7 +247,7 @@
           (testing "start time set"
             (is (inst? (:start-time @indexing-state))))
           (testing "called repeatedly"
-            (is (wait-for-calls)))
+            (is (tu/poll-until wait-ms (<= 2 (:step @call-counter)))))
           (testing "called 1 to 1"
             (let [{:keys [idle step]} @call-counter
                   lower (dec idle)
@@ -267,14 +259,17 @@
               (is (.join thread (Duration/ofMillis wait-ms)) "loop exits")
               (is (= (ex-message ex) (ex-message @caught-ex)))))))
       (testing "loop interruptible"
+        ;; so the loop can only exit by being interrupted
+        (vreset! step-ex nil)
         (with-open [loop-thread
                     (open-loop-thread! pgvector
                                        index-metadata
                                        index
                                        indexing-state)]
-          (let [{:keys [^Thread thread]} @loop-thread]
+          (let [{:keys [caught-ex ^Thread thread]} @loop-thread]
             (.interrupt thread)
-            (is (.join thread (Duration/ofMillis wait-ms)))))))))
+            (is (.join thread (Duration/ofMillis wait-ms)))
+            (is (nil? @caught-ex))))))))
 
 (deftest indexing-loop-exit-test
   (let [pgvector       (semantic.env/get-pgvector-datasource!)
