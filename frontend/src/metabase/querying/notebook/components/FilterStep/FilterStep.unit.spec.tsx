@@ -155,6 +155,36 @@ describe("FilterStep", () => {
     expect(screen.getByText("Total is greater than 20")).toBeInTheDocument();
   });
 
+  it("should show the add button instead of the prompt beside a new filter draft, and the prompt again after Cancel", async () => {
+    setupWithQueryUpdates({ query: createQueryWithExpression(ORDERS_ID) });
+    const prompt = "Add filters to narrow your answer";
+
+    await userEvent.click(screen.getByText(prompt));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(screen.getByText("New filter")).toBeInTheDocument();
+    expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("button", { name: prompt })).getByLabelText(
+        "add icon",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Cancel" }),
+    );
+    expect(screen.queryByText("New filter")).not.toBeInTheDocument();
+    expect(screen.getByText(prompt)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText(prompt));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    await typeExpressionAndSubmit("[[Total] > 10");
+    expect(
+      await screen.findByText("Total is greater than 10"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: prompt })).toBeInTheDocument();
+  });
+
   describe("custom columns", () => {
     it("should add a date range filter to a custom column", async () => {
       const { getRecentQuery, getRecentFilter } = setupWithQueryUpdates({

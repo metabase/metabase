@@ -5,10 +5,12 @@ import { Box, Popover, useStablePopoverPosition } from "metabase/ui";
 import { PreventPopoverExitProvider } from "metabase/ui/components/utils/PreventPopoverExit";
 
 import S from "./ClausePopover.module.css";
+import { useFocusAfterClose } from "./use-focus-after-close";
 
 interface ClausePopoverProps {
   isInitiallyOpen?: boolean;
   disabled?: boolean;
+  returnFocus?: boolean;
   renderItem: (open: () => void, hasPopover?: boolean) => JSX.Element | string;
   renderPopover: (close: () => void) => JSX.Element | null;
 }
@@ -18,12 +20,14 @@ const noop = () => {};
 export function ClausePopover({
   isInitiallyOpen = false,
   disabled = false,
+  returnFocus = false,
   renderItem,
   renderPopover,
 }: ClausePopoverProps) {
   const [isOpen, setIsOpen] = useState(isInitiallyOpen);
   const stablePositionProps = useStablePopoverPosition("bottom-start");
   const { active } = useDndContext();
+  const targetRef = useFocusAfterClose<HTMLDivElement>(returnFocus && isOpen);
 
   const handleOpen = useCallback(() => {
     setIsOpen(true);
@@ -59,7 +63,7 @@ export function ClausePopover({
         classNames={{ dropdown: S.dropdown }}
         disabled={!hasPopover}
       >
-        <Popover.Target>
+        <Popover.Target ref={targetRef}>
           {renderItem(disabled ? noop : handleOpen, hasPopover)}
         </Popover.Target>
         <Popover.Dropdown data-testid="clause-popover">
