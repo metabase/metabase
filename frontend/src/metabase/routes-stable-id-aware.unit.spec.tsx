@@ -1240,6 +1240,30 @@ describe("entity ID routes", () => {
     ).toHaveLength(0);
   });
 
+  it.each([
+    ["trash", /^\/collection\/5(-[^/]*)?\/timelines$/],
+    [undefined, /^\/collection\/5-marketing\/timelines$/],
+  ] as const)(
+    "redirects collection sub-path of type %s by entity ID to routed path",
+    async (type, expectedPath) => {
+      const entityId = createMockEntityId("HyB3nRtqb7pBPhFG26evI");
+      const collection = createMockCollection({
+        id: 5,
+        name: "Marketing",
+        entity_id: entityId,
+        ...(type ? { type } : {}),
+      });
+      setupCollectionByEntityIdEndpoint(entityId, collection);
+      const { router } = setup({
+        initialRoute: `/collection/entity/${entityId}/timelines`,
+      });
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toMatch(expectedPath),
+      );
+    },
+  );
+
   it("opens a model by its entity ID and caches it under its numeric ID", async () => {
     const model = createMockCard({
       id: 7,

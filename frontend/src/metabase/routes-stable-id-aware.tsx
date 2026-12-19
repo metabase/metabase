@@ -163,7 +163,7 @@ export function getEntityIdRoutes(): RouteObject[] {
       element: createEntityRedirect({
         useEntityQuery: (entityId) =>
           useRequestedEntity(useLazyGetCollectionQuery(), { id: entityId }),
-        getUrl: (collection) => Urls.collection(collection),
+        getUrl: (collection) => Urls.collection({ ...collection, type: null }),
       }),
     },
     {
