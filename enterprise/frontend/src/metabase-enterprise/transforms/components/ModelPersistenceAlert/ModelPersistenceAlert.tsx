@@ -4,14 +4,15 @@ import { Link } from "metabase/common/components/Link";
 import type { ModelPersistenceAlertProps } from "metabase/plugins";
 import { PLUGIN_REPLACEMENT } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { Alert, Icon, Stack } from "metabase/ui";
+import { Alert, Icon, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { isWithinIframe } from "metabase/utils/iframe";
 
 export function ModelPersistenceAlert({ modelId }: ModelPersistenceAlertProps) {
   const canReplaceSources = useSelector(PLUGIN_REPLACEMENT.canReplaceSources);
-  const hasMigrateModelsLink =
-    PLUGIN_REPLACEMENT.isEnabled && canReplaceSources && !isWithinIframe();
+  const hasReplacementHint = PLUGIN_REPLACEMENT.isEnabled && !isWithinIframe();
+  const hasMigrateModelsLink = hasReplacementHint && canReplaceSources;
+  const hasAdminMessage = hasReplacementHint && !canReplaceSources;
 
   return (
     <Alert
@@ -28,6 +29,13 @@ export function ModelPersistenceAlert({ modelId }: ModelPersistenceAlertProps) {
               ? t`Convert this model to a transform`
               : t`Convert models to transforms`}
           </Link>
+        )}
+        {hasAdminMessage && (
+          <Text size="sm" c="text-secondary">
+            {modelId != null
+              ? t`An admin can replace this model with a transform in the Data Studio dependency graph.`
+              : t`An admin can replace models with transforms in the Data Studio dependency graph.`}
+          </Text>
         )}
       </Stack>
     </Alert>

@@ -80,12 +80,34 @@ describe("ModelPersistenceAlert", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("has no link for non-admins", () => {
+  it("tells non-admins that an admin can replace models", () => {
     setup({ isAdmin: false });
     expect(
-      screen.getByText(/Model persistence is being replaced by transforms/),
+      screen.getByText(
+        "An admin can replace models with transforms in the Data Studio dependency graph.",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("tells non-admins that an admin can replace this model", () => {
+    setup({ modelId: 10, isAdmin: false });
+    expect(
+      screen.getByText(
+        "An admin can replace this model with a transform in the Data Studio dependency graph.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("has no admin message for non-admins without the replacement feature", () => {
+    setup({ isAdmin: false, hasReplacementFeature: false });
+    expect(screen.queryByText(/An admin can replace/)).not.toBeInTheDocument();
+  });
+
+  it("has no admin message for non-admins in interactive embedding", () => {
+    setup({ isAdmin: false, isEmbedded: true });
+    expect(screen.queryByText(/An admin can replace/)).not.toBeInTheDocument();
   });
 
   it("has no link in interactive embedding", () => {
@@ -94,5 +116,6 @@ describe("ModelPersistenceAlert", () => {
       screen.getByText(/Model persistence is being replaced by transforms/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByText(/An admin can replace/)).not.toBeInTheDocument();
   });
 });
