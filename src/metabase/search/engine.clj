@@ -223,10 +223,16 @@
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
 
 (defn warn-in-place-configured!
-  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling."
+  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling, with how to stop using
+  it. The value can come from `MB_SEARCH_ENGINE`, or from an app DB row stored before the setting became read-only,
+  which nothing can now change, but which the environment variable overrides."
   []
   (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
-    (log/warn (str in-place-deprecation " Unset MB_SEARCH_ENGINE to use the default engine."))))
+    (log/warn (str in-place-deprecation
+                   (if (= :env (settings/configured-search-engine-source))
+                     " Unset MB_SEARCH_ENGINE to use the default engine."
+                     (str " It is configured in the app database, where it can no longer be changed. Set"
+                          " MB_SEARCH_ENGINE to appdb, which overrides it, to use the app database index."))))))
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.
