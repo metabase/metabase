@@ -241,6 +241,7 @@
      :converted-timezone
      :description
      :display-name
+     :fk-target-field-id
      :id
      :semantic-type
      :settings
@@ -682,8 +683,11 @@
              (resolve-nonexistent-deduplicated-column-name query stage-number id-or-name)
              ;; if we STILL can't find a match, return made-up fallback metadata.
              (fallback-metadata id-or-name))]
-    (when col
-      (merge-metadata [col (additional-metadata-from-source-card query stage-number col)]))))
+    (when-some [col (when col
+                      (merge-metadata [col (additional-metadata-from-source-card query stage-number col)]))]
+      (cond-> col
+        (and (:lib/from-model? col) (not= (:semantic-type col) :type/FK))
+        (assoc :fk-target-field-id nil)))))
 
 (mu/defn resolve-field-ref :- ::lib.metadata.calculation/visible-column
   "Resolve metadata for a `:field` ref. This is part of the implementation

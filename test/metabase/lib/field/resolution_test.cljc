@@ -1926,3 +1926,19 @@
                  :name                    "Products__ID"
                  :lib/source-column-alias "Products__ID"
                  :base-type               :type/Integer})))))))
+
+(deftest ^:parallel model-fk-target-follows-semantic-type-test
+  (testing "a column of a model that is not an FK has no FK target in the stage over it, as the model has none"
+    (let [query (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          mp    (lib.tu/metadata-provider-with-card-from-query
+                 meta/metadata-provider 1 query
+                 {:type            :model
+                  :result-metadata (mapv #(cond-> %
+                                            (= (:name %) "USER_ID") (assoc :semantic-type      :type/Category
+                                                                           :fk-target-field-id nil))
+                                         (sort-by :id (lib/returned-columns query)))})
+          query (-> (lib/query mp (meta/table-metadata :orders))
+                    (assoc-in [:stages 0 :qp/stage-had-source-card] 1)
+                    (lib/breakout (meta/field-metadata :orders :user-id)))]
+      (is (= [:type/Category nil]
+             ((juxt :semantic-type :fk-target-field-id) (first (lib/returned-columns query))))))))
