@@ -1503,6 +1503,7 @@
  [metabase.lib.card
   ->card-metadata-columns
   card->underlying-query
+  match-returned-columns
   model-preserved-keys]
  [lib.column-group
   columns-group-columns
@@ -1592,7 +1593,6 @@
   metadata-provider?
   metadata-providerable?]
  [metabase.lib.metadata.result-metadata
-  match-returned-columns
   normalize-result-metadata-column]
  [lib.native
   add-parameters-for-template-tags

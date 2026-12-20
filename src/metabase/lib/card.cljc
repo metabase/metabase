@@ -222,6 +222,19 @@
   (cond-> [:description :display-name :semantic-type :fk-target-field-id :settings :visibility-type :lib/source-display-name]
     native-model? (conj :id)))
 
+(defn match-returned-columns
+  "For each of the newly returned columns `cols`, the returned column of `stored-cols` it stands for, or nil: the one
+  with the same desired column alias, or else the one with the same name when either has no alias."
+  [stored-cols cols]
+  (let [by-alias (m/index-by :lib/desired-column-alias (filter :lib/desired-column-alias stored-cols))
+        by-name  (m/index-by :name stored-cols)]
+    (mapv (fn [col]
+            (or (get by-alias (:lib/desired-column-alias col))
+                (let [stored-col (get by-name (:name col))]
+                  (when (not-every? :lib/desired-column-alias [col stored-col])
+                    stored-col))))
+          cols)))
+
 ;;; TODO (Cam 6/13/25) -- duplicated/overlapping responsibility
 ;;; with [[metabase.lib.field.resolution/previous-stage-metadata]] as well
 ;;; as [[metabase.lib.metadata.result-metadata/merge-model-metadata]] -- find a way to deduplicate these
@@ -254,8 +267,8 @@
      (not-empty model-cols)
 
      :else ; both not empty
-     (let [name->model-col (m/index-by :name model-cols)]
-       (mapv (fn [result-col]
+     (let [matched-model-cols (match-returned-columns model-cols result-cols)]
+       (mapv (fn [result-col matched-model-col]
                (merge
                 result-col
                 ;; if the result col is aggregating something in the source column then don't flow display name and what
@@ -264,7 +277,7 @@
                                (not= (:lib/source result-col) :source/aggregations))
                            (or (not model-columns-only?)
                                (:lib/from-model? result-col)))
-                  (when-let [model-col (get name->model-col (:name result-col))]
+                  (when-let [model-col matched-model-col]
                     (let [model-col (-> (u/select-non-nil-keys model-col (model-preserved-keys native-model?))
                                         (assoc :lib/from-model? true))]
                       ;; For the model's own query, preserve the user-customized display name as-is.
@@ -278,7 +291,8 @@
                           (cond-> model-col
                             temporal-unit (update :display-name lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit)
                             binning       (update :display-name lib.binning/ensure-ends-with-binning binning semantic-type)))))))))
-             result-cols)))))
+             result-cols
+             matched-model-cols)))))
 
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
   "Get a normalized version of the saved metadata associated with Card metadata."
