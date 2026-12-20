@@ -5,7 +5,7 @@
   line-height: 1;
 }
 
-.parts > * {
+.parts[data-node-view-content] > * {
   display: inline-flex;
   align-items: center;
 }
