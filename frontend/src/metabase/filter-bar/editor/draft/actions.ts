@@ -100,27 +100,16 @@ export const pickColumn = (
     });
     return;
   }
-  const adapter = getContext(editor).getAdapter();
-  const operators = adapter.tree(targetTree).operators(column);
   const columnPart: ColumnPart = { type: "column", column, targetTree };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
-  const parts = draft ? readDraft(draft) : null;
-  if (!draft || !parts?.edited) {
+  if (!draft || !readDraft(draft).edited) {
     insertDraftWithColumn(editor, range, columnPart);
     return;
   }
-  const previous = parts.operator?.operator;
-  const keepsOperator = operators
-    .flat()
-    .some(({ operator }) => operator === previous?.operator);
   placeDraftInput(
     editor,
     draft,
-    {
-      column: columnPart,
-      operator: keepsOperator ? parts.operator : null,
-      values: keepsOperator ? parts.values : [],
-    },
+    { column: columnPart, operator: null, values: [] },
     null,
   );
 };
