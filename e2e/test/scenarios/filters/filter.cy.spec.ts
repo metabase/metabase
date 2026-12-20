@@ -1127,6 +1127,46 @@ describe(
       cy.wait("@dataset");
       H.assertQueryBuilderRowCount(2);
     });
+
+    it("should filter by empty values of unsupported data types in the filter bar (metabase#45252,metabase#38111)", () => {
+      H.getTableId({ name: "many_data_types" }).then((tableId) => {
+        H.openTable({
+          database: WRITABLE_DB_ID,
+          table: tableId,
+          mode: "notebook",
+        });
+      });
+
+      H.filter({ mode: "notebook" });
+      H.addFilterBarFilter({ column: "Binary", operator: "empty" });
+      H.visualize();
+      cy.wait("@dataset");
+      H.assertQueryBuilderRowCount(0);
+
+      H.focusFilterBar();
+      H.blurFilterBar();
+      H.editFilterPillPart("Binary empty", "empty");
+      H.popover().findByText("not empty").click();
+      H.blurFilterBar();
+      cy.wait("@dataset");
+      H.filterPill("Binary not empty").should("be.visible");
+      H.assertQueryBuilderRowCount(2);
+
+      H.focusFilterBar();
+      H.addFilterBarFilter({ column: "Binary", operator: "empty" });
+      cy.wait("@dataset");
+      H.assertQueryBuilderRowCount(0);
+
+      cy.log("json column");
+      removeFilterBarPill("Binary empty");
+      cy.wait("@dataset");
+      H.assertQueryBuilderRowCount(2);
+      H.focusFilterBar();
+      H.addFilterBarFilter({ column: "Jsonb", operator: "not empty" });
+      cy.wait("@dataset");
+      H.filterPill("Jsonb not empty").should("be.visible");
+      H.assertQueryBuilderRowCount(2);
+    });
   },
 );
 
@@ -1155,6 +1195,11 @@ function assertPillValues({
   cy.realPress("Escape");
   cy.get(H.POPOVER_ELEMENT).should("not.exist");
 }
+
+const removeFilterBarPill = (text: string) => {
+  H.filterPill(text).findByLabelText("Remove filter").click();
+  H.queryBuilderFiltersPanel().find(".ProseMirror").should("be.focused").blur();
+};
 
 function stringFilterPicker() {
   return cy.findByTestId("string-filter-picker");
