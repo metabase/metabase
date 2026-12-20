@@ -7,11 +7,11 @@ import {
   commitDraftAtCaret,
   findDraftAt,
   getEditedPill,
-  readTokens,
+  readTrees,
   returnToOperator,
   updateDraftValues,
 } from "../../editor";
-import { emptyTree, removeFilter, tokensToTrees } from "../../model";
+import { emptyTree, removeFilter } from "../../model";
 import type { FilterBarAdapter, FilterTree, KeyHandler } from "../../types";
 import type { ValuePickerView } from "../FilterPopover/types";
 
@@ -33,8 +33,7 @@ export const useValuePicker = <F>(
   ): FilterTree<F> | undefined => {
     const draft = findDraftAt(editor.state.selection.$from);
     const editedPill = draft ? getEditedPill<F>(draft.node) : null;
-    const result = tokensToTrees(readTokens<F>(editor));
-    const tree = result.type === "ok" ? result.trees.at(treeIndex) : undefined;
+    const tree = readTrees<F>(editor)?.at(treeIndex);
     return editedPill && tree
       ? (removeFilter(tree, editedPill.filter) ?? emptyTree())
       : undefined;

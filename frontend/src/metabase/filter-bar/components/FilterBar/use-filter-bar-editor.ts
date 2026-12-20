@@ -8,7 +8,6 @@ import {
   type EditorContext,
   exitDraftAtCaret,
   hasFocusedValuePicker,
-  normalizeDocument,
   readTokens,
 } from "../../editor";
 import { isPillToken } from "../../model";
@@ -30,7 +29,7 @@ export const useFilterBarEditor = <F>({
 }: FilterBarProps<F>) => {
   const [suggestion, setSuggestion] = useState<DraftSuggestion<F> | null>(null);
   const { error, showError, settleErrors, resetErrors } = useFilterErrors();
-  const { initialContent, emit, setValue } = useHostSync({
+  const { initialContent, emit, setValue, normalize } = useHostSync({
     defaultValue,
     adapter,
     onChange,
@@ -62,7 +61,7 @@ export const useFilterBarEditor = <F>({
 
   const settleDocument = (editor: Editor) => {
     exitDraftAtCaret(editor, "commit");
-    normalizeDocument<F>(editor);
+    normalize(editor);
     settleErrors(editor);
   };
 
@@ -76,7 +75,7 @@ export const useFilterBarEditor = <F>({
       showError(editor);
     },
     onBlur: ({ editor }) => {
-      if (!hasFocusedValuePicker(editor)) {
+      if (!hasFocusedValuePicker(editor) && !externalEditor.isOpen) {
         settleDocument(editor);
       }
     },
@@ -120,10 +119,13 @@ export const useFilterBarEditor = <F>({
     suggestion,
     popoverKeyHandlerRef,
     dismissPopover: ({ refocus }: { refocus: boolean }) => {
-      if (
-        externalEditor.close(editor, { refocus }) ||
-        !hasFocusedValuePicker(editor)
-      ) {
+      if (externalEditor.close(editor, { refocus })) {
+        if (!refocus) {
+          settleDocument(editor);
+        }
+        return;
+      }
+      if (!hasFocusedValuePicker(editor)) {
         return;
       }
       if (refocus) {

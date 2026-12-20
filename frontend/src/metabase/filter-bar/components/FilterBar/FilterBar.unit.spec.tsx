@@ -216,6 +216,19 @@ const click = (element: Element) => userEvent.click(element);
 
 const blur = () => click(document.body);
 
+const toggleLastConnector = async () => {
+  act(() => {
+    const editor = checkNotNull(getTiptapEditor());
+    editor.view.focus();
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "connector") {
+        editor.commands.setNodeSelection(pos);
+      }
+    });
+  });
+  await userEvent.keyboard("{Enter}");
+};
+
 describe("FilterBar", () => {
   describe("pills", () => {
     it("shows a comparison operator by its key", async () => {
@@ -389,6 +402,25 @@ describe("FilterBar", () => {
       expect(onChange).toHaveBeenLastCalledWith([
         and(leaf(mockSegment("A")), leaf(mockSegment("B"))),
       ]);
+    });
+
+    it("puts an and inside an or in parentheses on blur", async () => {
+      await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+      expect(within(getEditor()).queryByText("(")).not.toBeInTheDocument();
+
+      await blur();
+
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      expect(within(getEditor()).getByText(")")).toBeInTheDocument();
     });
 
     it("calls onChange once with the rest when a pill is removed", async () => {
@@ -661,6 +693,87 @@ describe("FilterBar", () => {
         screen.queryByText("Editor for custom-expression"),
       ).not.toBeInTheDocument();
       expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the filters before it when the bar adds parentheses", async () => {
+      const { onChange } = await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+      act(() => {
+        checkNotNull(getTiptapEditor()).commands.focus("end");
+      });
+
+      await click(screen.getByText("Custom expression"));
+      await click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["A", "B", "C", "Big orders"]);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+            leaf(mockSegment("Big orders")),
+          ),
+        ),
+      ]);
+    });
+
+    it("replaces the edited filter when the bar adds parentheses", async () => {
+      const { onChange } = await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockExpression("[Total] > 10")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+
+      await editPill(2);
+      await click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["A", "B", "Big orders"]);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(leaf(mockSegment("B")), leaf(mockSegment("Big orders"))),
+        ),
+      ]);
+    });
+
+    it("adds parentheses when it closes on a click outside the bar", async () => {
+      await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+      act(() => {
+        checkNotNull(getTiptapEditor()).commands.focus("end");
+      });
+      await click(screen.getByText("Custom expression"));
+      await click(screen.getByRole("textbox", { name: "Expression" }));
+      expect(within(getEditor()).queryByText("(")).not.toBeInTheDocument();
+
+      await blur();
+
+      expect(
+        screen.queryByText("Editor for custom-expression"),
+      ).not.toBeInTheDocument();
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
     });
 
     it("opens the column's external editor instead of a draft", async () => {

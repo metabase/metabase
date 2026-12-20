@@ -2,8 +2,14 @@ import type { Editor } from "@tiptap/core";
 import { useCallback, useRef, useState } from "react";
 import { useLatest } from "react-use";
 
-import { readTokens, replaceDocument, tokensToContent } from "../../editor";
-import { isSameTokensByTree, tokensToTrees, treesToTokens } from "../../model";
+import {
+  normalizeDocument,
+  readTokens,
+  readTrees,
+  replaceDocument,
+  tokensToContent,
+} from "../../editor";
+import { isSameTokensByTree, treesToTokens } from "../../model";
 import type { FilterBarAdapter, FilterTrees } from "../../types";
 
 type HostSyncOptions<F> = {
@@ -26,30 +32,54 @@ export const useHostSync = <F>({
   const onChangeRef = useLatest(onChange);
   const onReplaceRef = useLatest(onReplace);
 
+  const sync = useCallback(
+    (editor: Editor, trees = readTrees<F>(editor)) => {
+      if (!trees) {
+        return undefined;
+      }
+      const nextTokens = treesToTokens(trees, adapterRef.current);
+      const isChanged = !isSameTokensByTree(
+        syncedTokensRef.current,
+        nextTokens,
+      );
+      const isDocumentStale = !isSameTokensByTree(
+        readTokens<F>(editor),
+        nextTokens,
+      );
+      syncedTokensRef.current = nextTokens;
+      return { trees, nextTokens, isChanged, isDocumentStale };
+    },
+    [adapterRef],
+  );
+
   const emit = useCallback(
     (editor: Editor) => {
-      const result = tokensToTrees(readTokens<F>(editor));
-      if (result.type !== "ok") {
-        return;
-      }
-      const tokens = treesToTokens(result.trees, adapterRef.current);
-      if (!isSameTokensByTree(syncedTokensRef.current, tokens)) {
-        syncedTokensRef.current = tokens;
+      const result = sync(editor);
+      if (result?.isChanged) {
         onChangeRef.current(result.trees);
       }
     },
-    [adapterRef, onChangeRef],
+    [sync, onChangeRef],
   );
 
   const setValue = useCallback(
-    (editor: Editor, value: FilterTrees<F>) => {
-      const tokens = treesToTokens(value, adapterRef.current);
-      syncedTokensRef.current = tokens;
-      replaceDocument(editor, tokens, { emitUpdate: false });
+    (editor: Editor, value?: FilterTrees<F>) => {
+      const result = sync(editor, value);
+      if (result?.isDocumentStale) {
+        replaceDocument(editor, result.nextTokens, { emitUpdate: false });
+      }
       onReplaceRef.current(editor);
     },
-    [adapterRef, onReplaceRef],
+    [sync, onReplaceRef],
   );
 
-  return { initialContent, emit, setValue };
+  const normalize = useCallback(
+    (editor: Editor) => {
+      normalizeDocument<F>(editor);
+      setValue(editor);
+    },
+    [setValue],
+  );
+
+  return { initialContent, emit, setValue, normalize };
 };

@@ -13,7 +13,6 @@ import {
   type BoolOp,
   type FilterTree,
   type FilterTrees,
-  PRECEDENCE,
   isEmptyTree,
   isLeafTree,
 } from "./tree";
@@ -44,8 +43,7 @@ const treeToTokens = <F>(
     children.map((child) => treeToTokens(child, treeAdapter, node.type)),
     () => boolOpToken(node.type),
   );
-  const needsParens =
-    parentType !== undefined && PRECEDENCE[node.type] < PRECEDENCE[parentType];
+  const needsParens = parentType !== undefined && parentType !== node.type;
 
   return needsParens ? [openToken(), ...tokens, closeToken()] : tokens;
 };
