@@ -313,6 +313,16 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("shows a tooltip on the clear button", async () => {
+      await setup({ value: [leaf(mockFilter("id", "=", "1"))] });
+
+      await userEvent.hover(screen.getByLabelText("Clear all filters"));
+
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Clear all filters",
+      );
+    });
+
     it("shows the clear button once a pill is added", async () => {
       await setup();
       await focusBar();

@@ -2,7 +2,7 @@ import { EditorContent } from "@tiptap/react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { ActionIcon, Flex, Icon, Text } from "metabase/ui";
+import { ActionIcon, Flex, Icon, Text, Tooltip } from "metabase/ui";
 
 import type { FilterBarProps } from "../../types";
 import { FilterPopover } from "../FilterPopover/FilterPopover";
@@ -57,15 +57,17 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
         onDismiss={dismissPopover}
       />
       {hasFilters && (
-        <ActionIcon
-          my="-xxs"
-          size="md"
-          variant="subtle"
-          aria-label={t`Clear all filters`}
-          onClick={clear}
-        >
-          <Icon name="trash" />
-        </ActionIcon>
+        <Tooltip label={t`Clear all filters`}>
+          <ActionIcon
+            my="-xxs"
+            size="md"
+            variant="subtle"
+            aria-label={t`Clear all filters`}
+            onClick={clear}
+          >
+            <Icon name="trash" />
+          </ActionIcon>
+        </Tooltip>
       )}
     </Flex>
   );
