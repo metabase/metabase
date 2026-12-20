@@ -78,6 +78,7 @@ export interface VisualizationProps {
   headerIcon?: IconProps | null;
   errorIcon?: IconName | null;
   actionButtons?: ReactNode;
+  hasCardLevelFilters?: boolean;
   fontFamily: string;
   isFullscreen: boolean;
   isQueryBuilder: boolean;

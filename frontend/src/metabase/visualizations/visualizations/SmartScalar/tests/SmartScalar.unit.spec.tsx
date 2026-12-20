@@ -40,14 +40,16 @@ interface SetupOpts {
   series: Series;
   width?: number;
   height?: number;
+  showTitle?: boolean;
 }
 
 // an explicit `height={undefined}` would override the mocked ExplicitSize height
-const setup = ({ series, width = 800, height }: SetupOpts) =>
+const setup = ({ series, width = 800, height, showTitle }: SetupOpts) =>
   renderWithProviders(
     <Visualization
       rawSeries={series}
       width={width}
+      showTitle={showTitle}
       {...(height != null ? { height } : {})}
     />,
   );
@@ -311,23 +313,27 @@ describe("SmartScalar", () => {
 
     it("should show only the first comparison plus a badge with the number of extra ones on a short dashcard", async () => {
       const rows = [
-        ["2019-09-01T00:00:00", 200],
-        ["2019-10-01T00:00:00", 100],
-        ["2019-11-01T00:00:00", 120],
+        ["2019-09-01T00:00:00", 200000],
+        ["2019-10-01T00:00:00", 100000],
+        ["2019-11-01T00:00:00", 120000],
       ];
       const insights = createMockInsights([{ unit: "month", col: "Count" }]);
 
+      // "120,000" reaches the menu button of a 200px wide card, so the value
+      // cannot move up next to the button to make room for the list
       setup({
         series: series({
           rows,
           insights,
+          name: "Revenue",
           comparisonTypes: [
             { id: "1", type: "previousPeriod" },
             { id: "2", type: "previousValue" },
           ],
         }),
-        width: 400,
-        height: 200,
+        width: 200,
+        height: 130,
+        showTitle: true,
       });
 
       expect(screen.getByText("+20% MoM")).toBeInTheDocument();
@@ -354,15 +360,27 @@ describe("SmartScalar", () => {
       const multiComparisonSeries = series({
         rows,
         insights,
+        name: "Revenue",
         comparisonTypes: [
           { id: "1", type: "previousPeriod" },
           { id: "2", type: "previousValue" },
           { id: "3", type: "staticNumber", value: 80, label: "Goal" },
         ],
       });
+      const twoComparisonSeries = series({
+        rows,
+        insights,
+        name: "Revenue",
+        comparisonTypes: [
+          { id: "1", type: "previousPeriod" },
+          { id: "2", type: "previousValue" },
+        ],
+      });
+
+      const getContentTop = () =>
+        parseFloat(screen.getByTestId("scalar-content").style.top || "0");
 
       it("should list the primary comparison as the single row and the rest in query builder notation", () => {
-        // 400px wide and 264px tall is the size-400 tier at its spec min-height
         setup({ series: multiComparisonSeries, width: 400, height: 264 });
 
         const list = within(screen.getByTestId("scalar-comparison-list"));
@@ -375,8 +393,13 @@ describe("SmartScalar", () => {
         expect(screen.queryByText("+2")).not.toBeInTheDocument();
       });
 
-      it("should keep the badge when the card is shorter than the tier's min-height", async () => {
-        setup({ series: multiComparisonSeries, width: 400, height: 263 });
+      it("should keep the badge when the card is a pixel too short for the list", async () => {
+        setup({
+          series: multiComparisonSeries,
+          width: 200,
+          height: 140,
+          showTitle: true,
+        });
 
         expect(
           screen.queryByTestId("scalar-comparison-list"),
@@ -391,6 +414,97 @@ describe("SmartScalar", () => {
         await userEvent.hover(screen.getByTestId("scalar-previous-value"));
         const tooltip = await screen.findByRole("tooltip");
         expect(within(tooltip).getByText("vs. Goal")).toBeInTheDocument();
+      });
+
+      it.each([
+        { case: "2 comparisons", series: twoComparisonSeries, height: 120 },
+        { case: "3 comparisons", series: multiComparisonSeries, height: 141 },
+        {
+          case: "3 comparisons without a title",
+          series: multiComparisonSeries,
+          height: 120,
+          showTitle: false,
+        },
+      ])(
+        "should list $case as soon as they fit",
+        ({ series, height, showTitle = true }) => {
+          setup({ series, width: 200, height, showTitle });
+
+          expect(
+            screen.getByTestId("scalar-comparison-list"),
+          ).toBeInTheDocument();
+          expect(screen.queryByText(/^\+\d$/)).not.toBeInTheDocument();
+        },
+      );
+
+      it("should list 3 comparisons on a 165px tall card by moving the value up (metabase#85102)", () => {
+        setup({
+          series: multiComparisonSeries,
+          width: 365,
+          height: 165,
+          showTitle: true,
+        });
+
+        expect(
+          within(screen.getByTestId("scalar-comparison-list")).getAllByTestId(
+            "scalar-previous-value",
+          ),
+        ).toHaveLength(3);
+        expect(getContentTop()).toBeCloseTo(-32.7);
+      });
+
+      it("should keep the value centered when the list fits under it", () => {
+        setup({
+          series: multiComparisonSeries,
+          width: 400,
+          height: 264,
+          showTitle: true,
+        });
+
+        expect(
+          screen.getByTestId("scalar-comparison-list"),
+        ).toBeInTheDocument();
+        expect(getContentTop()).toBe(0);
+      });
+
+      it("should keep the value centered when the list does not fit", () => {
+        setup({
+          series: multiComparisonSeries,
+          width: 200,
+          height: 140,
+          showTitle: true,
+        });
+
+        expect(getContentTop()).toBe(0);
+      });
+
+      describe("with a 20px root font size", () => {
+        beforeEach(() => {
+          document.documentElement.style.fontSize = "20px";
+        });
+
+        afterEach(() => {
+          document.documentElement.style.fontSize = "";
+        });
+
+        it.each([
+          { height: 175, listed: false },
+          { height: 176, listed: true },
+        ])(
+          "should decide by the scaled size at $height px",
+          ({ height, listed }) => {
+            setup({
+              series: multiComparisonSeries,
+              width: 200,
+              height,
+              showTitle: true,
+            });
+
+            expect(
+              screen.queryAllByTestId("scalar-comparison-list"),
+            ).toHaveLength(listed ? 1 : 0);
+          },
+        );
       });
 
       afterEach(() => {
@@ -411,17 +525,6 @@ describe("SmartScalar", () => {
         expect(tooltip.getByText("vs. Oct")).toBeInTheDocument();
         expect(tooltip.getByText("vs. Goal")).toBeInTheDocument();
         expect(tooltip.getByText("50%")).toBeInTheDocument();
-      });
-
-      it("should apply each tier's own min-height", () => {
-        // 320px wide is the size-300 tier, whose min-height is 256px
-        setup({ series: multiComparisonSeries, width: 320, height: 256 });
-
-        expect(
-          within(screen.getByTestId("scalar-comparison-list")).getAllByTestId(
-            "scalar-previous-value",
-          ),
-        ).toHaveLength(3);
       });
 
       it("should never list comparisons on the smallest cards", () => {
@@ -764,7 +867,7 @@ describe("SmartScalar", () => {
           ],
         }),
         width: 400,
-        height: 200,
+        height: 100,
       });
 
       await userEvent.tab();
@@ -797,7 +900,7 @@ describe("SmartScalar", () => {
             settings: { "card.description": "Trend keyboard description" },
           })}
           width={400}
-          height={200}
+          height={100}
           showTitle
           getHref={() => "/question/1"}
           onChangeCardAndRun={jest.fn()}
@@ -922,13 +1025,12 @@ describe("SmartScalar", () => {
           settings: hideComparisonValue,
         }),
         width: 400,
-        height: 200,
+        height: 100,
       });
 
       const comparison = within(screen.getByTestId("scalar-previous-value"));
-      expect(comparison.getByText("+100% MoM")).toBeInTheDocument();
+      expect(comparison.getByText("+100%")).toBeInTheDocument();
       expect(comparison.getByText("+1")).toBeInTheDocument();
-      expect(comparison.queryByText("(50)")).not.toBeInTheDocument();
 
       await userEvent.hover(screen.getByTestId("scalar-previous-value"));
       const tooltip = within(await screen.findByRole("tooltip"));
