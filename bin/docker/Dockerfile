@@ -25,7 +25,7 @@ COPY blocked.certs /app/certs/
 RUN cat /app/certs/blocked.certs >> /opt/java/openjdk/lib/security/blocked.certs
 
 # add Metabase jar & add our run script to the image
-COPY ./metabase.jar ./run_metabase.sh /app/
+COPY ./metabase.jar ./run_metabase.sh ./java_opts.sh /app/
 
 # expose our default runtime port
 EXPOSE 3000
