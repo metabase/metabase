@@ -19,6 +19,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.secrets.core :as secret]
    [metabase.secrets.models.secret :as models.secret]
@@ -1102,11 +1103,15 @@
   [:model/Measure :model/Segment :model/Field :model/Action :model/Transform :model/CacheConfig :model/Card])
 
 (defn- delete-followers!
-  "Delete the rows of each of `models`, in order, that belong to the Database rows `databases`."
+  "Delete the rows of each of `models`, in order, that belong to the Database rows `databases`. Every worktree shares a
+  Database, so the rows of a model that each worktree keeps for itself (`:hook/worktree-id`) are deleted in every
+  worktree, through the same write functions; those of a shared model once."
   [models databases]
   (doseq [model models]
     (t2/resolve-model model)
-    (delete-for-databases! model databases)))
+    (if (isa? model :hook/worktree-id)
+      (remote-sync/call-in-every-worktree #(delete-for-databases! model databases))
+      (delete-for-databases! model databases))))
 
 (mu/defn call-locking-databases
   "Call `thunk` in a transaction that first locks the Database rows with the ids `(database-ids)` returns, as their
@@ -1136,7 +1141,8 @@
 
 (mu/defn delete-databases! :- :nil
   "Delete the Databases with `database-ids` in one transaction, after their Secrets and what else belongs to them (see
-  [[delete-for-databases!]]), publishing their delete event and telling their drivers before their own statements."
+  [[delete-for-databases!]]) in every worktree, publishing their delete event and telling their drivers before their
+  own statements."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (mdb/delete-batched! :model/Database (distinct database-ids)
                        {:before-delete delete-database-content-and-publish!}))

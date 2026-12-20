@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [mb.hawk.assert-exprs.approximately-equal :as =?]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
@@ -21,6 +22,7 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.request.core :as request]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.secrets.core :as secret]
@@ -1557,6 +1559,48 @@
             (database/delete-databases! [db-id])))
         (is (= [transform-id] @deleted))
         (is (not (t2/exists? :model/Transform :id transform-id)))))))
+
+(defn- deleted-ids-by-topic
+  "A map from each delete topic of `published`, pairs of topic and event, to the ids of the rows its events delete."
+  [published]
+  (reduce (fn [acc [topic event]]
+            (update acc topic (fnil into #{}) (map (comp :id :previous-object)) (:changes event)))
+          {}
+          published))
+
+(deftest delete-databases-deletes-every-worktrees-content-test
+  (testing "deleting a Database deletes the Measures, Segments and Transforms on it of every worktree through their
+           delete functions, which publish their delete events, not only those of the worktree it is deleted in"
+    (when config/ee-available?
+      (worktree.tu/with-worktree [worktree-id]
+        (let [db-id    (first (create-test-databases! "Worktree Content" 1))
+              table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active true})
+              mp       (lib-be/application-database-metadata-provider db-id)
+              query    (lib/query mp (lib.metadata/table mp table-id))
+              insert!  (fn []
+                         [(t2/insert-returning-pk! :model/Measure {:name "M" :table_id table-id
+                                                                   :creator_id (mt/user->id :crowberto)
+                                                                   :definition (lib/aggregate query (lib/count))})
+                          (t2/insert-returning-pk! :model/Segment {:name "S" :table_id table-id
+                                                                   :creator_id (mt/user->id :crowberto)
+                                                                   :definition (lib/filter query (lib/= 1 1))})
+                          (t2/insert-returning-pk! :model/Transform
+                                                   (merge (mt/with-temp-defaults :model/Transform)
+                                                          {:source {:type  :query
+                                                                    :query (lib/native-query mp "SELECT 1")}}))])
+              [main-measure main-segment main-transform] (insert!)
+              [wt-measure wt-segment wt-transform]       (mdb/with-worktree-scope worktree-id (insert!))]
+          (doseq [scope [mdb/default-worktree-id worktree-id]]
+            (testing (format "worktree %d holds one Segment of its own on the Table" scope)
+              (is (= 1 (mdb/with-worktree-scope scope (t2/count :model/Segment :table_id table-id))))))
+          (let [deleted (deleted-ids-by-topic
+                         (events.tu/published-events! #(database/delete-databases! [db-id])))]
+            (is (= {:event/measure-delete   #{main-measure wt-measure}
+                    :event/segment-delete   #{main-segment wt-segment}
+                    :event/transform-delete #{main-transform wt-transform}}
+                   (select-keys deleted [:event/measure-delete :event/segment-delete :event/transform-delete])))
+            (is (= #{db-id} (:event/database-delete deleted))
+                "the Database's own delete event is published once")))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp-scheduler!

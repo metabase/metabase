@@ -7,6 +7,9 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
@@ -26,7 +29,9 @@
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent Executors)))
@@ -1164,3 +1169,75 @@
           (testing "rebuilding includes writes made while another locale was active"
             @(search.worktree/request-index-build! {:rebuild? true})
             (is (contains? (cards) (str card-id)))))))))
+
+(defn- in-index?
+  "Whether the index `table` holds the `search-model` document with `id`."
+  [table search-model id]
+  (contains? (indexed-ids table search-model) (str id)))
+
+(defn- insert!
+  "Insert, committed, a row of `model`, which the deletes below need since a transaction that never commits queues none
+  of their search work, and return its id. A worktree's delete removes the rows made in its scope."
+  [model row]
+  (t2/insert-returning-pk! model (merge (mt/with-temp-defaults model) row)))
+
+(defn- insert-worktree-content!
+  "Insert, committed, a Segment, a Measure and a Card on the Table `table-id` in this thread's worktree, and index them
+  there. Returns their ids."
+  [table-id]
+  (let [db-id (t2/select-one-fn :db_id :model/Table :id table-id)
+        mp    (lib-be/application-database-metadata-provider db-id)
+        query (lib/query mp (lib.metadata/table mp table-id))
+        ids   [(insert! :model/Segment {:name "Worktree fanout segment" :definition (lib/filter query (lib/= 1 1))})
+               (insert! :model/Measure {:name "Worktree fanout measure" :definition (lib/aggregate query (lib/count))})
+               (insert! :model/Card {:name "Worktree fanout card" :database_id db-id :table_id table-id
+                                     :dataset_query query})]]
+    (run! (fn [[model id]] (written! model id))
+          (map vector [:model/Segment :model/Measure :model/Card] ids))
+    ids))
+
+(deftest ^:synchronized main-table-delete-reaches-worktree-segments-and-measures-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (mt/initialize-if-needed! :test-users)
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (let [table-id (insert! :model/Table {:db_id (mt/id) :name "worktree_fanout_table"})]
+        (try
+          (do-with-worktree-index!
+           (fn [_worktree-id]
+             (let [[segment-id measure-id] (insert-worktree-content! table-id)
+                   wt-index                (search.index/active-table)]
+               (testing "the worktree's index holds its Segment and Measure on the Table"
+                 (is (= [true true]
+                        [(in-index? wt-index "segment" segment-id) (in-index? wt-index "measure" measure-id)])))
+               (mdb/with-default-worktree-scope
+                 (table/delete-tables! [table-id]))
+               (testing "main deleting the Table removes them"
+                 (is (= [false false]
+                        [(in-index? wt-index "segment" segment-id) (in-index? wt-index "measure" measure-id)]))))))
+          (finally
+            (t2/delete! :model/Table :id table-id)))))))
+
+(deftest ^:synchronized main-database-delete-reaches-worktree-content-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (mt/initialize-if-needed! :test-users)
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (let [db-id    (insert! :model/Database {:name "Worktree fanout database"})
+            table-id (insert! :model/Table {:db_id db-id :name "worktree_fanout_db_table"})]
+        (try
+          (do-with-worktree-index!
+           (fn [_worktree-id]
+             (let [[segment-id measure-id card-id] (insert-worktree-content! table-id)
+                   wt-index                        (search.index/active-table)
+                   held                            #(vector (in-index? wt-index "segment" segment-id)
+                                                            (in-index? wt-index "measure" measure-id)
+                                                            (in-index? wt-index "card" card-id))]
+               (testing "the worktree's index holds its Segment, Measure and Card on the Database"
+                 (is (= [true true true] (held))))
+               (mdb/with-default-worktree-scope
+                 (database/delete-databases! [db-id]))
+               (testing "main deleting the Database removes them"
+                 (is (= [false false false] (held)))))))
+          (finally
+            (t2/delete! :model/Database :id db-id)))))))

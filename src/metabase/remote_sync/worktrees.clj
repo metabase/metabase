@@ -30,6 +30,20 @@
   []
   [default-worktree])
 
+(defn call-in-every-worktree
+  "Calls `thunk` in the worktree this thread works in, then in each other worktree, for a write to a row every worktree
+  shares whose effects on each worktree's own rows must take their write functions, not a foreign key's cascade; once
+  when this thread works in every worktree at once. Returns nil; an exception stops it, and fails the write."
+  [thunk]
+  (if-let [current (mdb/worktree-id)]
+    (do (thunk)
+        (doseq [{:keys [id]} (worktrees)
+                :when        (not= current id)]
+          (mdb/with-worktree-scope id
+            (thunk))))
+    (thunk))
+  nil)
+
 (defenterprise worktree
   "The worktree with `worktree-id`, or nil."
   metabase-enterprise.remote-sync.models.remote-sync-worktree
