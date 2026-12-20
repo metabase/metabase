@@ -84,7 +84,6 @@
     padding: 0 0.125rem;
     border-radius: var(--mantine-radius-xxs);
     background-color: var(--mb-color-background_surface-secondary);
-    color: var(--mb-color-text-primary);
     font-family: inherit;
     font-weight: 500;
     line-height: 1rem;
