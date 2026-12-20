@@ -169,6 +169,18 @@
       (finally
         (tx/destroy-db! db-type db-def)))))
 
+(defn- create-source-db-and-dump!
+  [db-type source-db-def h2-filename version]
+  (let [data-source (get-data-source db-type source-db-def)]
+    (try
+      (log/info "creating database" (:database-name source-db-def))
+      (create-current-database! db-type source-db-def data-source)
+      (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
+        (fabricate-per-major-version-history!))
+      (migrate-down-then-up-and-create-dump! source-db-def h2-filename version)
+      (finally
+        (tx/destroy-db! db-type source-db-def)))))
+
 (defn- down-migrate-and-load-dump!
   "Roll back `downgrade-offset` major versions from the latest Liquibase major version, migrate back up via
   [[dump-to-h2/dump-to-h2!]], and load the resulting dump into a fresh database."
@@ -179,26 +191,14 @@
             current-version (or @current-major-version
                                 (throw (ex-info "Couldn't determine current major version" {})))
             version         (- current-version downgrade-offset)
-            db-type         driver/*driver*
             suffix          (subs (str (random-uuid)) 0 8)
             source-db-def   {:database-name (format "load-test-source-%d-%s" downgrade-offset suffix)}
-            target-db-name  (format "load-test-target-%d-%s" downgrade-offset suffix)
-            data-source     (get-data-source db-type source-db-def)]
+            target-db-name  (format "load-test-target-%d-%s" downgrade-offset suffix)]
         ;; migrate as a release of the current major: every deployment a development build makes records the same dev
         ;; version, which `migrate down` refuses to roll back from
         (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag (format "v0.%d.0" current-version))]
-          (try
-            (log/info "creating database" (:database-name source-db-def))
-            (create-current-database! db-type source-db-def data-source)
-            (mdb.connection/with-application-db (mdb.connection/application-db db-type data-source)
-              (fabricate-per-major-version-history!))
-            (migrate-down-then-up-and-create-dump! source-db-def h2-filename version)
-            (finally
-              (tx/destroy-db! db-type source-db-def)))
+          (create-source-db-and-dump! driver/*driver* source-db-def h2-filename version)
           (load-dump! target-db-name h2-filename version))))))
-
-;; One `deftest` per supported downgrade offset (0..3) so CI shards and parallel workers can run them concurrently.
-;; Intentionally omits `^:parallel` because `down-migrate-and-load-dump!` redefines `config/mb-version-info`.
 
 (deftest down-migrate-and-load-dump-current-test
   (down-migrate-and-load-dump! 0))

@@ -35,6 +35,10 @@
     (spit f content)
     f))
 
+(defn- found-test-symbols
+  [options]
+  (into #{} (map symbol) (test-runner/find-tests options)))
+
 (deftest ^:parallel skip-tests-file-test
   (testing "names in :skip-tests-file join the ignored vars, and the option itself is not passed on"
     (let [file (doto (File/createTempFile "skip-tests" ".txt") .deleteOnExit)]
@@ -62,35 +66,45 @@
     (is (test-runner/may-have-only-tags? file [:mb/driver-tests]))
     (is (not (test-runner/may-have-only-tags? file [:mb/driver-tests :mb/transforms-python-test :mb/upload-tests])))))
 
-;; Not ^:parallel: `find-tests` invokes `clojure.core/require`, which is not thread-safe across concurrent tests.
 (deftest find-tests-only-directory-prefilters-only-tags-test
   (call-with-temp-dir
    "test-runner-only-tags"
-   (fn [dir]
+   (fn [root]
      (let [expected-test 'metabase.app-db.force-migration-test/force-migration-test
-           _tagged-file  (temp-file dir "tagged_test.clj"
-                                    "(ns ^:mb/app-db-migrations-test metabase.app-db.force-migration-test)\n")
-           ;; Names a namespace not on the classpath, so attempting to load it throws FileNotFoundException.
-           _untagged     (temp-file dir "untagged_test.clj"
-                                    "(ns metabase.not-on-classpath-untagged-test)\n")]
+           dir           (io/file root "standard")
+           non-test-dir  (io/file root "non_test_suffix")]
+       (temp-file dir "tagged_test.clj"
+                  "(ns ^:mb/app-db-migrations-test metabase.app-db.force-migration-test)\n")
+       (temp-file dir "untagged_test.clj"
+                  "(ns metabase.not-on-classpath-untagged-test)\n")
+       (temp-file non-test-dir "schema_migrations_test/impl.clj"
+                  "(ns ^:mb/app-db-migrations-test metabase.app-db.force-migration-test)\n")
+       (temp-file non-test-dir "helper/impl.clj"
+                  "(ns metabase.not-on-classpath-untagged-helper)\n")
        (testing "control: without :only-tags, an untagged namespace in :only directory is loaded"
          (is (thrown? java.io.FileNotFoundException
                       (doall (test-runner/find-tests {:only (str dir)})))))
-       (testing ":only directory string skips files lacking the text of :only-tags and returns the exact tagged test vars"
+       (testing ":only directory string skips files lacking the text of :only-tags and returns matching test vars"
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only      (str dir)
-                                                          :only-tags [:mb/app-db-migrations-test]}))))))
+                (found-test-symbols {:only      (str dir)
+                                     :only-tags [:mb/app-db-migrations-test]}))))
        (testing ":only java.io.File directory skips files lacking the text of :only-tags"
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only      dir
-                                                          :only-tags [:mb/app-db-migrations-test]}))))))
+                (found-test-symbols {:only      dir
+                                     :only-tags [:mb/app-db-migrations-test]}))))
        (testing ":only collection of directories skips files lacking the text of :only-tags"
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only      [(str dir)]
-                                                          :only-tags [:mb/app-db-migrations-test]}))))))
+                (found-test-symbols {:only      [(str dir)]
+                                     :only-tags [:mb/app-db-migrations-test]}))))
        (testing ":only directory skips files that only contain a subset of multiple :only-tags"
          (is (empty? (test-runner/find-tests {:only      (str dir)
-                                              :only-tags [:mb/app-db-migrations-test :mb/upload-tests]}))))))))
+                                              :only-tags [:mb/app-db-migrations-test :mb/upload-tests]}))))
+       (testing "non-_test.clj files are discovered when tagged and skipped when untagged"
+         (is (thrown? java.io.FileNotFoundException
+                      (doall (test-runner/find-tests {:only (str non-test-dir)}))))
+         (is (= #{expected-test}
+                (found-test-symbols {:only      (str non-test-dir)
+                                     :only-tags [:mb/app-db-migrations-test]}))))))))
 
 (deftest find-tests-single-file-bypasses-tag-text-prefilter-and-respects-filters-test
   (call-with-temp-dir
@@ -99,17 +113,13 @@
      (let [expected-test        'metabase.app-db.force-migration-test/force-migration-test
            excluded-dir         (io/file root "src")
            sibling-dir          (io/file root "src_extra")
-           ;; File has NO tag text, yet names a real namespace whose metadata carries ^:mb/app-db-migrations-test
-           ;; (simulating a macro-generated tag without literal tag text in the file).
            macro-tagged-file    (temp-file sibling-dir "macro_tagged_test.clj"
                                            "(ns metabase.app-db.force-migration-test)\n")
-           ;; Real namespace without ^:mb/app-db-migrations-test metadata (negative control).
            untagged-real-file   (temp-file sibling-dir "untagged_real_test.clj"
                                            "(ns metabase.test.test-runner-test)\n")
-           ;; File inside an excluded directory naming a non-existent ns (throws if loaded).
-           excluded-single-file (temp-file excluded-dir "excluded_single_test.clj"
-                                           "(ns ^:mb/app-db-migrations-test metabase.not-on-classpath-excluded-single-test)\n")
-           ;; File whose namespace does not match default :namespace-pattern (throws if loaded).
+           excluded-single-file (temp-file
+                                 excluded-dir "excluded_single_test.clj"
+                                 "(ns ^:mb/app-db-migrations-test metabase.not-on-classpath-excluded-single-test)\n")
            non-matching-ns-file (temp-file sibling-dir "other_ns_test.clj"
                                            "(ns other.not-on-classpath-test)\n")]
        (testing "control: directory mode skips a file lacking literal tag text"
@@ -118,9 +128,9 @@
                                               :exclude-directories [(str excluded-dir)]}))))
        (testing "explicit single file with :only-tags bypasses text pre-filtering so macro-tagged tests still run"
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only                (str macro-tagged-file)
-                                                          :only-tags           [:mb/app-db-migrations-test]
-                                                          :exclude-directories [(str excluded-dir)]}))))))
+                (found-test-symbols {:only                (str macro-tagged-file)
+                                     :only-tags           [:mb/app-db-migrations-test]
+                                     :exclude-directories [(str excluded-dir)]}))))
        (testing "explicit single file still applies real Hawk :only-tags metadata filtering"
          (is (empty? (test-runner/find-tests {:only                (str untagged-real-file)
                                               :only-tags           [:mb/app-db-migrations-test]
@@ -140,10 +150,10 @@
                                               :exclude-directories [(str excluded-dir)]})))
          (testing "control: matching :namespace-pattern loads the single file"
            (is (= #{expected-test}
-                  (set (map symbol (test-runner/find-tests {:only                (str macro-tagged-file)
-                                                            :only-tags           [:mb/app-db-migrations-test]
-                                                            :namespace-pattern   #"^metabase\.app-db\..*"
-                                                            :exclude-directories [(str excluded-dir)]})))))))))))
+                  (found-test-symbols {:only                (str macro-tagged-file)
+                                       :only-tags           [:mb/app-db-migrations-test]
+                                       :namespace-pattern   #"^metabase\.app-db\..*"
+                                       :exclude-directories [(str excluded-dir)]})))))))))
 
 (deftest find-tests-excluded-directory-boundaries-and-normalization-test
   (call-with-temp-dir
@@ -154,17 +164,14 @@
            sibling-dir     (io/file root "src_extra")
            gitlibs-dir     (io/file root ".gitlibs/libs/some-lib/test")
            not-gitlibs-dir (io/file root ".gitlibs/libs_extra/test")]
-       ;; Broken namespaces in excluded dirs throw FileNotFoundException if ever loaded.
        (temp-file excluded-dir "excluded_test.clj"
                   "(ns ^:mb/app-db-migrations-test metabase.not-on-classpath-in-excluded-dir-test)\n")
        (temp-file gitlibs-dir "gitlibs_test.clj"
                   "(ns ^:mb/app-db-migrations-test metabase.not-on-classpath-in-gitlibs-test)\n")
-       ;; Valid tagged test in prefix-colliding sibling directories.
        (temp-file sibling-dir "sibling_test.clj"
                   "(ns ^:mb/app-db-migrations-test metabase.app-db.force-migration-test)\n")
        (temp-file not-gitlibs-dir "libs_extra_test.clj"
                   "(ns ^:mb/app-db-migrations-test metabase.app-db.force-migration-test)\n")
-
        (testing "excluded directory is skipped with exact, trailing-dot, and parent-segment paths"
          (doseq [target [(str excluded-dir)
                          (str excluded-dir "/.")
@@ -175,34 +182,30 @@
              (is (empty? (test-runner/find-tests {:only                target
                                                   :only-tags           [:mb/app-db-migrations-test]
                                                   :exclude-directories [(str excluded-dir)]}))))))
-
-       (testing "sibling directory sharing a string prefix (src_extra vs src) is NOT excluded"
+       (testing "sibling directory sharing a string prefix (src_extra vs src) is not excluded"
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only                (str sibling-dir)
-                                                          :exclude-directories [(str excluded-dir)]})))))
+                (found-test-symbols {:only                (str sibling-dir)
+                                     :exclude-directories [(str excluded-dir)]})))
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only                (str sibling-dir)
-                                                          :only-tags           [:mb/app-db-migrations-test]
-                                                          :exclude-directories [(str excluded-dir)]}))))))
-
-       (testing "scanning a parent directory skips nested excluded subdirectories while discovering sibling directories"
+                (found-test-symbols {:only                (str sibling-dir)
+                                     :only-tags           [:mb/app-db-migrations-test]
+                                     :exclude-directories [(str excluded-dir)]}))))
+       (testing "scanning a parent directory skips nested excluded subdirectories while discovering siblings"
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only                (str root)
-                                                          :exclude-directories [(str excluded-dir)
-                                                                                (str not-gitlibs-dir)]})))))
+                (found-test-symbols {:only                (str root)
+                                     :exclude-directories [(str excluded-dir)
+                                                           (str not-gitlibs-dir)]})))
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only                (str root)
-                                                          :only-tags           [:mb/app-db-migrations-test]
-                                                          :exclude-directories [(str excluded-dir)
-                                                                                (str not-gitlibs-dir)]}))))))
-
-       (testing ".gitlibs/libs is excluded while .gitlibs/libs_extra is NOT excluded"
+                (found-test-symbols {:only                (str root)
+                                     :only-tags           [:mb/app-db-migrations-test]
+                                     :exclude-directories [(str excluded-dir)
+                                                           (str not-gitlibs-dir)]}))))
+       (testing ".gitlibs/libs is excluded while .gitlibs/libs_extra is not excluded"
          (is (empty? (test-runner/find-tests {:only                (str gitlibs-dir)
                                               :exclude-directories []})))
          (is (= #{expected-test}
-                (set (map symbol (test-runner/find-tests {:only                (str not-gitlibs-dir)
-                                                          :exclude-directories []}))))))
-
+                (found-test-symbols {:only                (str not-gitlibs-dir)
+                                     :exclude-directories []}))))
        (testing "default relative :exclude-directories excludes ./test_config and absolute test_config paths"
          (doseq [target ["./test_config"
                          (.getAbsolutePath (io/file "test_config"))]]
@@ -239,103 +242,125 @@
            (is (not (re-find #"(?m)^Excluding directory " out)))
            (is (not (re-find #"(?m)^Looking for test namespaces in directory " out)))))))))
 
+(defn- ignored-node?
+  [node]
+  (or (n/whitespace-or-comment? node)
+      (= (n/tag node) :uneval)))
+
+(defn- significant-children
+  [node]
+  (remove ignored-node? (n/children node)))
+
+(defn- safe-sexpr
+  [node]
+  (try (n/sexpr node)
+       (catch Exception _ nil)))
+
+(defn- token-string
+  [node]
+  (when (and node (= (n/tag node) :token))
+    (n/string node)))
+
 (defn- comment-form?
   [node]
   (and (= (n/tag node) :list)
-       (let [head (first (remove n/whitespace-or-comment? (n/children node)))]
-         (and head
-              (= (n/tag head) :token)
-              (= "comment" (n/string head))))))
+       (= "comment" (token-string (first (significant-children node))))))
 
-(defn- extract-ci-tags-from-node
-  "Return all `ci-only-tags` referenced anywhere inside non-comment AST `node`, including reader-expanded
-  namespaced maps (`#:mb{:driver-tests true}`) and `(keyword \"mb\" \"...\")` calls."
+(defn- namespaced-map-ci-tags
   [node]
-  (let [t (n/tag node)]
-    (cond
-      (or (#{:whitespace :newline :comma :comment :uneval} t)
-          (comment-form? node))
-      nil
+  (let [[qualifier-node map-node] (significant-children node)]
+    (when (and qualifier-node
+               map-node
+               (= (n/tag qualifier-node) :map-qualifier)
+               (= (n/string qualifier-node) ":mb")
+               (= (n/tag map-node) :map))
+      (for [k     (take-nth 2 (significant-children map-node))
+            :let  [v (safe-sexpr k)]
+            :when (and (keyword? v) (nil? (namespace v)))
+            :let  [qualified (keyword "mb" (name v))]
+            :when (ci-only-tags-set qualified)]
+        qualified))))
 
-      (= t :token)
-      (let [v (try (n/sexpr node) (catch Exception _ nil))]
-        (when (ci-only-tags-set v)
-          [v]))
+(defn- keyword-call-ci-tags
+  [node children]
+  (when (and (= (n/tag node) :list)
+             (#{"keyword" "clojure.core/keyword"} (token-string (first children)))
+             (= 3 (count children)))
+    (let [ns-arg   (safe-sexpr (second children))
+          name-arg (safe-sexpr (nth children 2))]
+      (when (and (= ns-arg "mb") (string? name-arg))
+        (when-let [tag (ci-only-tags-set (keyword "mb" name-arg))]
+          [tag])))))
 
-      (= t :namespaced-map)
-      (let [[qualifier-node map-node] (remove n/whitespace-or-comment? (n/children node))
-            own (when (and qualifier-node
-                           map-node
-                           (= (n/tag qualifier-node) :map-qualifier)
-                           (= (n/string qualifier-node) ":mb")
-                           (= (n/tag map-node) :map))
-                  (for [k     (take-nth 2 (remove n/whitespace-or-comment? (n/children map-node)))
-                        :let  [v (try (n/sexpr k) (catch Exception _ nil))]
-                        :when (and (keyword? v)
-                                   (nil? (namespace v))
-                                   (ci-only-tags-set (keyword "mb" (name v))))]
-                    (keyword "mb" (name v))))]
-        (concat own (when map-node (extract-ci-tags-from-node map-node))))
-
-      (n/inner? node)
-      (let [children (remove n/whitespace-or-comment? (n/children node))
-            kw-call  (when (= t :list)
-                       (let [head (first children)]
-                         (when (and head
-                                    (= (n/tag head) :token)
-                                    (#{"keyword" "clojure.core/keyword"} (n/string head))
-                                    (= 3 (count children)))
-                           (let [ns-arg   (try (n/sexpr (second children)) (catch Exception _ nil))
-                                 name-arg (try (n/sexpr (nth children 2)) (catch Exception _ nil))]
-                             (when (and (= ns-arg "mb")
-                                        (string? name-arg)
-                                        (ci-only-tags-set (keyword "mb" name-arg)))
-                               [(keyword "mb" name-arg)])))))]
-        (concat kw-call (mapcat extract-ci-tags-from-node children)))
-
-      :else
-      nil)))
+(defn- node-ci-tags
+  "All [[ci-only-tags]] referenced in non-comment AST `node`, including `#:mb{...}` maps and `(keyword \"mb\" ...)`."
+  [node]
+  (when-not (or (ignored-node? node) (comment-form? node))
+    (case (n/tag node)
+      :token
+      (when-let [tag (ci-only-tags-set (safe-sexpr node))]
+        [tag])
+      :namespaced-map
+      (let [[_ map-node] (significant-children node)]
+        (concat (namespaced-map-ci-tags node)
+                (when map-node (node-ci-tags map-node))))
+      (when (n/inner? node)
+        (let [children (significant-children node)]
+          (concat (keyword-call-ci-tags node children)
+                  (mapcat node-ci-tags children)))))))
 
 (defn- dynamic-tag-introducing-forms
-  "Find `defmacro` or `alter-meta!` forms inside `node` that reference any tag in `ci-only-tags`. Such forms would
-  attach CI tags to caller tests whose files lack the literal tag text."
+  "Find `defmacro` or `alter-meta!` forms inside `node` that reference any tag in [[ci-only-tags]]."
   [node]
-  (when-not (or (#{:whitespace :newline :comma :comment :uneval} (n/tag node))
-                (comment-form? node))
-    (when (n/inner? node)
-      (let [children (remove n/whitespace-or-comment? (n/children node))
-            head     (when (= (n/tag node) :list) (first children))
-            head-str (when (and head (= (n/tag head) :token)) (n/string head))]
-        (if (#{"defmacro" "clojure.core/defmacro" "alter-meta!" "clojure.core/alter-meta!"} head-str)
-          (when-let [tags (seq (distinct (extract-ci-tags-from-node node)))]
-            [{:form head-str, :tags (vec tags)}])
-          (mapcat dynamic-tag-introducing-forms children))))))
+  (when (and (not (ignored-node? node))
+             (not (comment-form? node))
+             (n/inner? node))
+    (let [children (significant-children node)
+          head-str (when (= (n/tag node) :list) (token-string (first children)))]
+      (if (#{"defmacro" "clojure.core/defmacro" "alter-meta!" "clojure.core/alter-meta!"} head-str)
+        (let [tags (into [] (distinct) (node-ci-tags node))]
+          (when (seq tags)
+            [{:form head-str, :tags tags}]))
+        (mapcat dynamic-tag-introducing-forms children)))))
+
+(defn- self-test-file?
+  [^File file]
+  (str/ends-with? (str/replace (.getPath file) "\\" "/")
+                  "metabase/test/test_runner_test.clj"))
+
+(defn- file-ci-tag-report
+  [^File file]
+  (let [text (slurp file)]
+    (when (some #(str/includes? text %) ci-tag-names)
+      (let [tree      (r.parser/parse-string-all text)
+            tags      (into [] (distinct) (node-ci-tags tree))
+            missing   (into [] (remove #(test-runner/text-has-only-tags? text [%])) tags)
+            dyn-forms (vec (dynamic-tag-introducing-forms tree))]
+        {:file       file
+         :tags       tags
+         :missing    missing
+         :dyn-forms  dyn-forms
+         :self-file? (self-test-file? file)}))))
+
+(defn- record-file-report
+  [acc {:keys [file tags missing dyn-forms self-file?]}]
+  (cond-> acc
+    (not self-file?)
+    (update :tag-counts #(reduce (fn [m tag] (update m tag (fnil inc 0))) % tags))
+    (seq missing)
+    (update :violations conj {:file (str file), :reason :missing-tag-text, :tags missing})
+    (seq dyn-forms)
+    (update :violations conj {:file (str file), :reason :dynamic-tag-form, :forms dyn-forms})))
 
 (defn- scan-files-for-ci-tag-violations
-  "Scan Clojure source `files` independently of `(all-ns)` and return `{:tag-counts {...} :violations [...]}`.
-  Reports any file that references a CI tag without containing its literal text (e.g. `#:mb{:driver-tests true}` or
-  `(keyword \"mb\" \"driver-tests\")`), or defines a `defmacro`/`alter-meta!` referencing a CI tag."
+  "Scan Clojure source `files` and return `{:tag-counts {...} :violations [...]}`. Reports any file that references a
+  tag in [[ci-only-tags]] without containing its literal text, or defines a `defmacro` or `alter-meta!` referencing
+  one."
   [files]
-  (reduce (fn [acc ^File file]
-            (let [text (slurp file)]
-              (if-not (some #(str/includes? text %) ci-tag-names)
-                acc
-                (let [tree        (r.parser/parse-file-all file)
-                      tags        (vec (distinct (extract-ci-tags-from-node tree)))
-                      missing     (when (seq tags)
-                                    (vec (remove #(test-runner/may-have-only-tags? file [%]) tags)))
-                      dyn-forms   (vec (dynamic-tag-introducing-forms tree))
-                      self-file?  (str/ends-with? (str/replace (.getPath file) "\\" "/")
-                                                  "metabase/test/test_runner_test.clj")]
-                  (cond-> acc
-                    (not self-file?)
-                    (update :tag-counts #(reduce (fn [m tag] (update m tag (fnil inc 0))) % tags))
-
-                    (seq missing)
-                    (update :violations conj {:file (str file), :reason :missing-tag-text, :tags missing})
-
-                    (seq dyn-forms)
-                    (update :violations conj {:file (str file), :reason :dynamic-tag-form, :forms dyn-forms}))))))
+  (reduce (fn [acc file]
+            (if-let [report (file-ci-tag-report file)]
+              (record-file-report acc report)
+              acc))
           {:tag-counts {}, :violations []}
           files))
 
@@ -354,18 +379,36 @@
   (call-with-temp-dir
    "test-runner-tag-guard"
    (fn [dir]
-     (let [valid-file        (temp-file dir "valid_test.clj"
-                                        "(ns ^:mb/app-db-migrations-test metabase.valid-test)\n(deftest ^:mb/driver-tests a-test)\n")
-           comment-only-file (temp-file dir "comment_only_test.clj"
-                                        "(ns metabase.comment-only-test)\n(comment (defmacro bad [n] `(deftest ^:mb/driver-tests ~n)))\n#_(alter-meta! *ns* assoc :mb/upload-tests true)\n")
-           ns-map-file       (temp-file dir "ns_map_test.clj"
-                                        "(ns ^#:mb{:app-db-migrations-test true} metabase.ns-map-test)\n")
-           kw-call-file      (temp-file dir "kw_call_test.clj"
-                                        "(ns metabase.kw-call-test)\n(def k (keyword \"mb\" \"upload-tests\"))\n")
-           macro-file        (temp-file dir "macro_helper.clj"
-                                        "(ns metabase.macro-helper)\n(defmacro def-mig-test [n & body] `(deftest ^:mb/app-db-migrations-test ~n ~@body))\n")
-           alter-meta-file   (temp-file dir "alter_meta_helper.clj"
-                                        "(ns metabase.alter-meta-helper)\n(defn tag-ns! [] (alter-meta! *ns* assoc :mb/driver-tests true))\n")]
+     (let [valid-file        (temp-file
+                              dir "valid_test.clj"
+                              (str "(ns ^:mb/app-db-migrations-test metabase.valid-test)\n"
+                                   "(deftest ^:mb/driver-tests a-test)\n"))
+           comment-only-file (temp-file
+                              dir "comment_only_test.clj"
+                              (str "(ns metabase.comment-only-test)\n"
+                                   "(comment (defmacro bad [n] `(deftest ^:mb/driver-tests ~n)))\n"
+                                   "#_(alter-meta! *ns* assoc :mb/upload-tests true)\n"))
+           ns-map-file       (temp-file
+                              dir "ns_map_test.clj"
+                              "(ns ^#:mb{:app-db-migrations-test true} metabase.ns-map-test)\n")
+           kw-call-file      (temp-file
+                              dir "kw_call_test.clj"
+                              "(ns metabase.kw-call-test)\n(def k (keyword \"mb\" \"upload-tests\"))\n")
+           macro-file        (temp-file
+                              dir "macro_helper.clj"
+                              (str "(ns metabase.macro-helper)\n"
+                                   "(defmacro def-mig-test [n & body]\n"
+                                   "  `(deftest ^:mb/app-db-migrations-test ~n ~@body))\n"))
+           alter-meta-file   (temp-file
+                              dir "alter_meta_helper.clj"
+                              (str "(ns metabase.alter-meta-helper)\n"
+                                   "(defn tag-ns! [] (alter-meta! *ns* assoc :mb/driver-tests true))\n"))
+           uneval-ns-map     (temp-file
+                              dir "uneval_ns_map_test.clj"
+                              "(ns ^#:mb{#_:x :driver-tests true} metabase.uneval-ns-map-test)\n")
+           uneval-kw-call    (temp-file
+                              dir "uneval_kw_call_test.clj"
+                              "(ns metabase.uneval-kw-call-test)\n(def k (#_x keyword \"mb\" \"upload-tests\"))\n")]
        (testing "positive control: literal CI tags and commented-out forms pass with zero violations"
          (is (= {:tag-counts {:mb/app-db-migrations-test 1, :mb/driver-tests 1}
                  :violations []}
@@ -389,17 +432,26 @@
          (is (=? {:violations [{:file   (str alter-meta-file)
                                 :reason :dynamic-tag-form
                                 :forms  [{:form "alter-meta!", :tags [:mb/driver-tests]}]}]}
-                 (scan-files-for-ci-tag-violations [alter-meta-file]))))))))
+                 (scan-files-for-ci-tag-violations [alter-meta-file]))))
+       (testing "catches namespaced-map metadata and keyword calls containing #_ uneval forms"
+         (is (=? {:violations [{:file   (str uneval-ns-map)
+                                :reason :missing-tag-text
+                                :tags   [:mb/driver-tests]}]}
+                 (scan-files-for-ci-tag-violations [uneval-ns-map])))
+         (is (=? {:violations [{:file   (str uneval-kw-call)
+                                :reason :missing-tag-text
+                                :tags   [:mb/upload-tests]}]}
+                 (scan-files-for-ci-tag-violations [uneval-kw-call]))))))))
 
 (deftest ^:parallel loaded-tagged-tests-have-tag-text-test
   (testing "Every test source file across all test directories with a CI tag must contain its literal tag text"
-    (let [files                        (mapcat ns.find/find-sources-in-dir (repo-test-directories))
+    (let [files                           (mapcat ns.find/find-sources-in-dir (repo-test-directories))
           {:keys [tag-counts violations]} (scan-files-for-ci-tag-violations files)]
-      (testing "premise: whole-suite scan finds real test files for every CI tag independently of (all-ns)"
+      (testing "premise: whole-suite scan finds real test files for every CI tag"
         (doseq [tag ci-only-tags]
           (testing (str tag)
             (is (pos? (get tag-counts tag 0))))))
-      (testing "no test file hides a CI tag behind namespaced-map metadata, keyword construction, defmacro, or alter-meta!"
+      (testing "no test file hides a CI tag behind namespaced-map metadata, keyword, defmacro, or alter-meta!"
         (is (= [] violations)))))
   (testing "Each loaded test with a CI tag must also have that text in its file"
     (doseq [the-ns (all-ns)
