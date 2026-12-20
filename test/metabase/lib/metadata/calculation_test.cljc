@@ -358,6 +358,24 @@
         (is (= #{}
                (joined-table-ids (with-field {:fk-target-field-id nil, :semantic-type nil}) "USER_ID" user-id)))))))
 
+(deftest ^:parallel remapped-columns-follow-field-test
+  (testing "a column's Field remap is returned when the card's metadata says the column is not an FK"
+    (doseq [card-type [:model :question]]
+      (testing card-type
+        (let [mp    (lib.tu/remap-metadata-provider meta/metadata-provider
+                                                    (meta/id :orders :user-id) (meta/id :people :name))
+              query (lib/query mp (meta/table-metadata :orders))
+              mp    (lib.tu/metadata-provider-with-card-from-query
+                     mp 1 query
+                     {:type            card-type
+                      :result-metadata (mapv #(cond-> %
+                                                (= (:name %) "USER_ID") (assoc :semantic-type      :type/Category
+                                                                               :fk-target-field-id nil))
+                                             (sort-by :id (lib/returned-columns query)))})
+              query (lib/query mp (lib.metadata/card mp 1))]
+          (is (= "NAME"
+                 (:name (last (lib/returned-columns query -1 -1 {:include-remaps? true}))))))))))
+
 (def cols-fns [lib/visible-columns lib/filterable-columns lib/breakoutable-columns lib/orderable-columns])
 
 (deftest ^:parallel inherited-temporal-unit-stage-propagation-test

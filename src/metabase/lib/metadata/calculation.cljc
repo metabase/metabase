@@ -747,7 +747,8 @@
         options)))))
 
 (mu/defn remapped-columns :- [:maybe ::visible-columns]
-  "Given a seq of columns, return metadata for any remapped columns, if the `:include-remaps?` option is set."
+  "Given a seq of columns, return metadata for any remapped columns, if the `:include-remaps?` option is set. The
+  remap and FK target are those of each column's Field, as in the query processor."
   [query                                  :- ::lib.schema/query
    stage-number                           :- :int
    source-cols                            :- [:maybe [:sequential ::lib.schema.metadata/column]]
@@ -756,11 +757,14 @@
              (lib.util/first-stage? query stage-number))
     (let [existing-ids (into #{} (keep :id) source-cols)]
       (for [column source-cols
-            :let   [fk-id (:fk-target-field-id column)]
+            :let   [field (when (number? (:id column))
+                            (lib.metadata/field query (:id column)))
+                    fk-id (:fk-target-field-id field)]
             :when  fk-id
             :let   [fk-field (lib.metadata/field query fk-id)]
             :when  (not (contains? #{:sensitive :retired} (:visibility-type fk-field)))
-            :let   [remapped (lib.metadata/remapped-field query column)]
+            :let   [remapped (some->> field :lib/external-remap :field-id
+                                      (lib.metadata/field query))]
             :when  (and remapped
                         (not (false? (:active remapped)))
                         (not (contains? #{:sensitive :retired} (:visibility-type remapped)))
@@ -771,7 +775,7 @@
           :lib/source-column-alias ((some-fn :lib/source-column-alias :name) remapped)}
          ;; if a remap is of a joined column then we should do the remap in the join itself; columns with
          ;; `:lib/source` `:source/joins` need to have a join alias.
-         (select-keys column [:lib/join-alias]))))))
+         (select-keys column [:lib/join-alias :lib/card-id]))))))
 
 (mu/defn primary-keys :- [:sequential ::lib.schema.metadata/column]
   "Returns a list of primary keys for the source table of this query."
