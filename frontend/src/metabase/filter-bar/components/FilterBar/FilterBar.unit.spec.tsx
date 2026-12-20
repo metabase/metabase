@@ -1268,6 +1268,31 @@ describe("FilterBar", () => {
       await waitFor(() => expect(getEditor()).toHaveFocus());
     });
 
+    it("loses the focus on Escape outside a pill and shows the columns when focused again", async () => {
+      const { focus } = await setup();
+      await focus();
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+
+      await userEvent.keyboard("{Escape}");
+
+      await waitFor(() => expect(getEditor()).not.toHaveFocus());
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+
+      await focus();
+
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+    });
+
+    it("keeps the focus on Escape in a pill being edited", async () => {
+      await setup({ value: [leaf(mockFilter("id", "=", "1"))] });
+      await editPill(0);
+
+      await userEvent.keyboard("{Escape}");
+
+      expect(getEditor()).toHaveFocus();
+      expect(getPillTexts()).toHaveLength(1);
+    });
+
     it("puts the caret in the first tree when the last trees are empty", async () => {
       await setup({ value: [leaf(mockSegment("A")), and()], autoFocus: true });
 

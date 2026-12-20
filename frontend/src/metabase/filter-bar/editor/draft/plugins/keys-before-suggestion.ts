@@ -88,7 +88,7 @@ export const createDraftKeysBeforeSuggestion = () =>
       ArrowDown: ({ editor }) => editSelectedPill(editor),
       Escape: ({ editor }) => {
         const draft = findDraftAt(editor.state.selection.$from);
-        return draft ? finishPartEdit(editor, draft) : false;
+        return draft ? finishPartEdit(editor, draft) : editor.commands.blur();
       },
       Backspace: ({ editor }) => removeLastValue(editor),
       ",": ({ editor }) => advanceValues(editor, ","),
