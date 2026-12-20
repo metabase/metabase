@@ -66,7 +66,10 @@ RUN cat /app/certs/blocked.certs >> /opt/java/openjdk/lib/security/blocked.certs
 
 # add Metabase script and uberjar
 COPY --from=builder /home/node/target/uberjar/metabase.jar /app/
-COPY bin/docker/run_metabase.sh bin/docker/java_opts.sh /app/
+COPY bin/docker/run_metabase.sh bin/docker/java_opts.sh bin/docker/train_aot_cache.sh /app/
+
+# build the AOT cache that makes startup faster (see train_aot_cache.sh)
+RUN /app/train_aot_cache.sh
 
 # expose our default runtime port
 EXPOSE 3000

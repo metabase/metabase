@@ -8,6 +8,13 @@ fi
 # shellcheck source=SCRIPTDIR/java_opts.sh
 source "$(dirname "$0")/java_opts.sh"
 
+# Start from the AOT cache made at build time (train_aot_cache.sh), which roughly halves startup time.
+# If the JVM can't use it, for example because JAVA_OPTS changes the module options, it logs an error
+# and starts without it. Set MB_AOT_CACHE=false to skip it. Options in JAVA_OPTS take precedence.
+if [ "$MB_AOT_CACHE" != "false" ] && [ -f /app/metabase.aot ]; then
+    JAVA_OPTS="-XX:AOTCache=/app/metabase.aot ${JAVA_OPTS}"
+fi
+
 if [ ! -z "$JAVA_TIMEZONE" ]; then
     JAVA_OPTS="${JAVA_OPTS} -Duser.timezone=${JAVA_TIMEZONE}"
 fi

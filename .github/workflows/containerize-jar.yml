@@ -89,7 +89,9 @@ jobs:
     name: containerize (${{ inputs.edition }})
     needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['containerize-jar - containerize'] }}
-    timeout-minutes: 15
+    # The image build runs Metabase once to make its AOT cache (bin/docker/train_aot_cache.sh), and the
+    # arm64 build does that under QEMU, which takes several minutes.
+    timeout-minutes: 30
     outputs:
       full_image: ${{ steps.image.outputs.full_image }}
       digest: ${{ steps.build.outputs.digest }}

@@ -25,7 +25,10 @@ COPY blocked.certs /app/certs/
 RUN cat /app/certs/blocked.certs >> /opt/java/openjdk/lib/security/blocked.certs
 
 # add Metabase jar & add our run script to the image
-COPY ./metabase.jar ./run_metabase.sh ./java_opts.sh /app/
+COPY ./metabase.jar ./run_metabase.sh ./java_opts.sh ./train_aot_cache.sh /app/
+
+# build the AOT cache that makes startup faster (see train_aot_cache.sh)
+RUN /app/train_aot_cache.sh
 
 # expose our default runtime port
 EXPOSE 3000
