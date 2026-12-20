@@ -962,7 +962,8 @@
                     :model/DashboardCard
                     :model/Field
                     :model/ModerationReview
-                    :model/Query}}
+                    :model/Query
+                    :model/Table}}
 
   data-apps
   {:team       "Data Apps"
