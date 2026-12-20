@@ -11,7 +11,15 @@ import {
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Box, Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
+import {
+  Box,
+  Flex,
+  Icon,
+  Kbd,
+  Popover,
+  Text,
+  useStablePopoverPosition,
+} from "metabase/ui";
 
 import {
   type DraftPick,
@@ -113,6 +121,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   const view = getPopoverView(props);
   const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
   const [dropdown, setDropdown] = useState<HTMLDivElement | null>(null);
+  const stablePosition = useStablePopoverPosition("bottom-start");
 
   // we can't use Popover's onClickOutside here, because we have to tell apart
   // clicks on the bar from other outside clicks
@@ -142,7 +151,9 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   return (
     <Popover
       opened={view !== null}
-      position="bottom-start"
+      position={stablePosition.position}
+      middlewares={stablePosition.middlewares}
+      onClose={stablePosition.onClose}
       offset={{ mainAxis: 8, crossAxis: -8 }}
       trapFocus={isFocusedPicker}
       returnFocus={false}
