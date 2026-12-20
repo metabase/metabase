@@ -1325,6 +1325,74 @@ describe("View Header | Summarize sidebar entry point", () => {
   });
 });
 
+describe("View Header | Legacy filters in embedding", () => {
+  const FILTERED_CARD = getAdHocQuestionCard(FILTERED_GUI_QUESTION);
+
+  beforeEach(() => {
+    window.overrideIsWithinIframe = true;
+  });
+
+  it("does not offer to filter an archived question", () => {
+    setup({
+      card: getSavedGUIQuestionCard({
+        ...FILTERED_GUI_QUESTION,
+        archived: true,
+      }),
+      queryBuilderMode: "view",
+    });
+    expect(
+      screen.queryByTestId("question-filter-header"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("filters-visibility-control"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show filters in notebook mode", () => {
+    setup({ card: FILTERED_CARD, queryBuilderMode: "notebook" });
+    expect(screen.queryByText("Total is less than 50")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+  });
+
+  it("shows filters of a saved question collapsed by default", () => {
+    setup({
+      card: getSavedGUIQuestionCard(FILTERED_GUI_QUESTION),
+      queryBuilderMode: "view",
+    });
+    expect(
+      screen.getByTestId("filters-visibility-control"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Total is less than 50")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+  });
+
+  it("hides filters while the formula bar is open and restores them on close", async () => {
+    const { viewTitleHeaderProps, storeInitialState } = buildSetup({
+      card: FILTERED_CARD,
+      queryBuilderMode: "view",
+    });
+    renderWithProviders(
+      <FormulaBarSlotProvider>
+        <FormulaBarControls />
+        <ViewTitleHeader {...viewTitleHeaderProps} />
+      </FormulaBarSlotProvider>,
+      { withRouter: true, storeInitialState },
+    );
+    expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+    expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Open formula" }));
+    expect(screen.queryByText("Total is less than 50")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tax is not empty")).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Close formula" }),
+    );
+    expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
+    expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
+  });
+});
+
 describe("View Header | Filter bar", () => {
   const FILTER_COUNT = 2;
 

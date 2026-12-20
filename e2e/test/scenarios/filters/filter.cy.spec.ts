@@ -712,7 +712,7 @@ describe("scenarios > filters", () => {
   });
 
   describe("layout", () => {
-    it("filter pill should not overflow the window width when the filter string is very long (metabase#44435)", () => {
+    const assertLongPillFitsWindow = () => {
       // The string must not contain spaces.
       const longString = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(10);
 
@@ -740,6 +740,16 @@ describe("scenarios > filters", () => {
         const pillWidth = $pill[0].getBoundingClientRect().width;
         cy.window().its("innerWidth").should("be.gt", pillWidth);
       });
+    };
+
+    it("filter pill should not overflow the window width when the filter string is very long (metabase#44435)", () => {
+      assertLongPillFitsWindow();
+    });
+
+    it("legacy filter pill should not overflow the window width when the filter string is very long (metabase#44435)", () => {
+      H.mockFullAppEmbedding();
+
+      assertLongPillFitsWindow();
     });
 
     it("user shouldn't need to scroll to add filter (metabase#14307)", () => {

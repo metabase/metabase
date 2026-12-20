@@ -136,6 +136,23 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
     });
   });
 
+  it("legacy filter popover should render within the viewport and not cover the button that invoked it (metabase#15502-1, metabase#15502-2)", () => {
+    H.mockFullAppEmbedding();
+
+    cy.viewport(1280, 720);
+    H.openOrdersTable({ mode: "notebook" });
+    H.filter({ mode: "notebook" });
+    H.popover().isRenderedWithinViewport();
+
+    cy.log("the issue happens when the popover opens for the second time");
+    H.queryBuilderHeader().click();
+    H.popover({ skipVisibilityCheck: true }).should("not.exist");
+    H.getNotebookStep("filter")
+      .findByText("Add filters to narrow your answer")
+      .click();
+    H.popover().isRenderedWithinViewport();
+  });
+
   it("should prompt to join with a model if the question is based on a model", () => {
     H.createQuestion({
       name: "Products model",

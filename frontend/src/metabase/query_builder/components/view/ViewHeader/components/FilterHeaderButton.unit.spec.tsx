@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { createMockMetadata } from "__support__/metadata";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import * as Lib from "metabase-lib";
 import {
   DEFAULT_TEST_QUERY,
@@ -150,6 +150,7 @@ function setup({
       onExpand={onExpand}
       onCollapse={onCollapse}
     />,
+    { withKBar: true },
   );
 
   return { onExpand, onCollapse };
@@ -190,6 +191,13 @@ describe("FilterHeaderButton", () => {
       "data-expanded",
       "false",
     );
+  });
+
+  it("should open the filter picker with the F key and focus its search", async () => {
+    setup({ question: QUESTION_WITHOUT_FILTERS });
+    await userEvent.keyboard("f");
+    const popover = await screen.findByRole("dialog");
+    expect(within(popover).getByPlaceholderText("Find...")).toHaveFocus();
   });
 
   it("should not offer the columns of an extra filtering stage for a pivot table", async () => {

@@ -1181,6 +1181,218 @@ describe("QueryBuilder", () => {
     });
   });
 
+  describe("legacy filter picker in embedding", () => {
+    const PRODUCTS_CARD = createMockUnsavedCard({
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+        }),
+      ),
+    });
+
+    beforeEach(() => {
+      window.overrideIsWithinIframe = true;
+    });
+
+    afterEach(() => {
+      delete window.overrideIsWithinIframe;
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("should show the values and the operators of a between filter when its pill is clicked (metabase#14726)", async () => {
+      const card = createMockUnsavedCard({
+        display: "table",
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [
+              {
+                source: { type: "table", id: ORDERS_ID },
+                filters: [
+                  {
+                    type: "operator",
+                    operator: "between",
+                    args: [
+                      { type: "column", name: "ID" },
+                      { type: "literal", value: 96 },
+                      { type: "literal", value: 97 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        ),
+      });
+      await setup({ card, syncWindowLocation: true });
+
+      const filtersPanel = await screen.findByTestId("qb-filters-panel");
+      await userEvent.click(
+        within(filtersPanel).getByText("ID is between 96 and 97"),
+      );
+      const popover = await screen.findByRole("dialog");
+      expect(within(popover).getByDisplayValue("96")).toBeInTheDocument();
+      expect(within(popover).getByDisplayValue("97")).toBeInTheDocument();
+
+      await userEvent.click(within(popover).getByText("Between"));
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).getByText("Is not")).toBeInTheDocument();
+      expect(within(menu).getByText("Greater than")).toBeInTheDocument();
+      expect(within(menu).getByText("Less than")).toBeInTheDocument();
+    });
+
+    it.each([
+      {
+        issue: "metabase#21973",
+        tableId: PEOPLE_ID,
+        operator: "max" as const,
+        columnName: "NAME",
+        breakoutName: "SOURCE",
+        aggregationName: "Max of Name",
+        filterOperator: "Starts with",
+      },
+      {
+        issue: "metabase#22154",
+        tableId: PRODUCTS_ID,
+        operator: "min" as const,
+        columnName: "VENDOR",
+        breakoutName: "CATEGORY",
+        aggregationName: "Min of Vendor",
+        filterOperator: "Ends with",
+      },
+    ])(
+      "should filter $aggregationName as text ($issue)",
+      async ({
+        tableId,
+        operator,
+        columnName,
+        breakoutName,
+        aggregationName,
+        filterOperator,
+      }) => {
+        const card = createMockUnsavedCard({
+          display: "table",
+          dataset_query: Lib.toJsQuery(
+            Lib.createTestQuery(SAMPLE_PROVIDER, {
+              stages: [
+                {
+                  source: { type: "table", id: tableId },
+                  aggregations: [
+                    {
+                      type: "operator",
+                      operator,
+                      args: [{ type: "column", name: columnName }],
+                    },
+                  ],
+                  breakouts: [{ type: "column", name: breakoutName }],
+                },
+              ],
+            }),
+          ),
+        });
+        await setup({ card, syncWindowLocation: true });
+
+        await userEvent.click(
+          await screen.findByTestId("question-filter-header"),
+        );
+        const popover = await screen.findByRole("dialog");
+        await userEvent.click(within(popover).getByText("Summaries"));
+        await userEvent.click(within(popover).getByText(aggregationName));
+        await userEvent.click(
+          await within(popover).findByLabelText("Filter operator"),
+        );
+        await userEvent.click(
+          within(await screen.findByRole("menu")).getByText(filterOperator),
+        );
+
+        expect(
+          await within(popover).findByPlaceholderText("Enter some text"),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("focuses the filter search and shows the running query after going back (metabase#54817, metabase#57398)", async () => {
+      setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+      setupFieldValuesEndpoint({
+        ...PRODUCT_VENDOR_VALUES,
+        has_more_values: false,
+      });
+      const { router } = await setup({
+        card: PRODUCTS_CARD,
+        syncWindowLocation: true,
+      });
+
+      await userEvent.click(
+        await screen.findByTestId("question-filter-header"),
+      );
+      const popover = await screen.findByRole("dialog");
+      expect(within(popover).getByPlaceholderText("Find...")).toHaveFocus();
+
+      await userEvent.click(within(popover).getByText("Category"));
+      await userEvent.click(await within(popover).findByText("Widget"));
+      await userEvent.click(
+        within(popover).getByLabelText("Add another filter"),
+      );
+
+      await userEvent.click(await within(popover).findByText("Vendor"));
+      await userEvent.click(await within(popover).findByText("Vendor 3"));
+      await userEvent.click(
+        within(popover).getByLabelText("Add another filter"),
+      );
+
+      const filtersPanel = await screen.findByTestId("qb-filters-panel");
+      expect(
+        await within(filtersPanel).findByText("Vendor is Vendor 3"),
+      ).toBeInTheDocument();
+
+      const response = defer<Dataset>();
+      fetchMock.modifyRoute("dataset-post", {
+        response: () => response.promise,
+      });
+      const requestCountBeforeBack = fetchMock.callHistory.calls(
+        "path:/api/dataset",
+        { method: "POST" },
+      ).length;
+
+      act(() => router.back());
+
+      expect(
+        await within(
+          await screen.findByTestId("query-builder-main"),
+        ).findByTestId("loading-indicator"),
+      ).toBeInTheDocument();
+      const panelAfterBack = await screen.findByTestId("qb-filters-panel");
+      expect(
+        within(panelAfterBack).getByText("Category is Widget"),
+      ).toBeInTheDocument();
+      expect(
+        within(panelAfterBack).queryByText("Vendor is Vendor 3"),
+      ).not.toBeInTheDocument();
+
+      const runCalls = fetchMock.callHistory.calls("path:/api/dataset", {
+        method: "POST",
+      });
+      expect(runCalls.length).toBe(requestCountBeforeBack + 1);
+      const runBody: unknown = JSON.parse(
+        String(runCalls[runCalls.length - 1].options.body),
+      );
+      expect(runBody).toMatchObject({
+        stages: [
+          {
+            "source-table": PRODUCTS_ID,
+            filters: [["=", expect.anything(), expect.anything(), "Widget"]],
+          },
+        ],
+      });
+
+      response.resolve(createMockDataset());
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("loading-indicator"),
+        ).not.toBeInTheDocument(),
+      );
+    });
+  });
+
   describe("filter pills and the filter bar", () => {
     it("should show the values and the operators of a between filter when its pill is clicked (metabase#14726)", async () => {
       const card = createMockUnsavedCard({
