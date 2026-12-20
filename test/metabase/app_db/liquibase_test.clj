@@ -18,12 +18,17 @@
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
+   (java.io File FileOutputStream)
+   (java.net URI URL URLClassLoader)
+   (java.nio.file FileSystem FileSystemNotFoundException FileSystems)
    (java.sql Connection)
+   (java.util.jar JarEntry JarOutputStream)
    (javax.sql DataSource)
    (liquibase Liquibase)
    (liquibase.database.core MySQLDatabase)
    (liquibase.datatype DataTypeFactory)
    (liquibase.lockservice LockServiceFactory)
+   (liquibase.resource ClassLoaderResourceAccessor Resource ResourceAccessor ResourceAccessor$SearchOptions)
    (liquibase.sql Sql)
    (liquibase.sqlgenerator SqlGenerator SqlGeneratorChain)
    (liquibase.statement ColumnConstraint)
@@ -336,3 +341,49 @@
                                                    (assert (zero? (alength remark-sqls))))))))
                                          (range 8))]
       (is (every? nil? (mapv deref futures))))))
+
+(defn- write-jar!
+  "Write a jar at `path` with an empty entry for each of `entry-names`."
+  [^String path entry-names]
+  (with-open [out (JarOutputStream. (FileOutputStream. path))]
+    (doseq [^String entry-name entry-names]
+      (.putNextEntry out (JarEntry. entry-name))
+      (.closeEntry out))))
+
+(defn- changelog-paths
+  "The paths `accessor` finds for the changelog file and, as our `includeAll` does, under `migrations`."
+  [^ResourceAccessor accessor]
+  (let [options (doto (ResourceAccessor$SearchOptions.)
+                  (.setRecursive true)
+                  (.setMaxDepth 2)
+                  (.setTrimmedEndsWithFilter ".yaml"))]
+    {:changelog  (mapv #(.getPath ^Resource %) (.getAll accessor "liquibase.yaml"))
+     :migrations (sort (map #(.getPath ^Resource %) (.search accessor "migrations" options)))}))
+
+(deftest jar-resource-accessor-test
+  (testing "Changelogs in a jar are read through a zip filesystem that closing the accessor frees"
+    (mt/with-temp-file [jar-path "liquibase-resource-accessor-test.jar"]
+      (write-jar! jar-path ["liquibase.yaml"
+                            "migrations/001_update_migrations.yaml"
+                            "migrations/2026/20260703_example.yaml"
+                            "migrations/2026/deeper/ignored.yaml"
+                            "migrations/notes.txt"])
+      (let [jar-uri (URI. (str "jar:" (.toURI (File. ^String jar-path))))
+            jar-fs  #(try (FileSystems/getFileSystem jar-uri) (catch FileSystemNotFoundException _ nil))]
+        (with-open [classloader (URLClassLoader. (into-array URL [(.toURL (File. ^String jar-path))]) nil)]
+          (let [expected (with-open [accessor (ClassLoaderResourceAccessor. classloader)]
+                           (changelog-paths accessor))]
+            (is (some? (jar-fs))
+                "Liquibase's own accessor leaves the jar's filesystem open")
+            (.close ^FileSystem (jar-fs))
+            (is (= {:changelog  ["liquibase.yaml"]
+                    :migrations ["migrations/001_update_migrations.yaml" "migrations/2026/20260703_example.yaml"]}
+                   expected))
+            (let [accessor (#'liquibase/resource-accessor classloader)]
+              (with-open [^ResourceAccessor accessor accessor]
+                (is (not (instance? ClassLoaderResourceAccessor accessor)))
+                (is (= expected (changelog-paths accessor))
+                    "it finds and names the changelogs as Liquibase's accessor does"))
+              (is (nil? (jar-fs)))
+              (is (thrown? Exception (changelog-paths accessor))
+                  "a closed accessor reads nothing"))))))))

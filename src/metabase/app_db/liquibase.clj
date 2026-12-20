@@ -12,6 +12,7 @@
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.util :as u]
+   [metabase.util.files :as u.files]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -19,6 +20,7 @@
    [toucan2.connection :as t2.conn])
   (:import
    (java.io StringWriter)
+   (java.nio.file FileSystem)
    (java.sql Connection)
    (java.util List Map)
    (javax.sql DataSource)
@@ -31,7 +33,7 @@
    (liquibase.database.jvm JdbcConnection)
    (liquibase.exception LockException)
    (liquibase.lockservice LockService LockServiceFactory)
-   (liquibase.resource ClassLoaderResourceAccessor)))
+   (liquibase.resource AbstractPathResourceAccessor ClassLoaderResourceAccessor PathResource ResourceAccessor)))
 
 (set! *warn-on-reflection* true)
 
@@ -121,10 +123,39 @@
     (liquibase.h2/h2-database liquibase-conn)
     (.findCorrectDatabaseImplementation (DatabaseFactory/getInstance) liquibase-conn)))
 
-(defn- liquibase ^Liquibase [^Connection conn ^Database database]
+(defn- jar-resource-accessor
+  "A resource accessor over the jar at `jar-path`, on a zip filesystem of its own that `.close` closes."
+  ^ResourceAccessor [^String jar-path]
+  ;; A closed zip filesystem still holds the jar's central directory, so `.close` also lets go of it. Something may
+  ;; keep the accessor itself: threads started while Liquibase runs inherit its scope, which holds the accessor.
+  (let [fs (volatile! (u.files/nio-fs jar-path))]
+    (proxy [AbstractPathResourceAccessor] []
+      (getRootPath []
+        (.getPath ^FileSystem @fs "/" (u/varargs String)))
+      (createResource [path path-to-add]
+        (PathResource. path-to-add path))
+      (close []
+        (when-let [^FileSystem open-fs @fs]
+          (vreset! fs nil)
+          (.close open-fs))))))
+
+(defn- resource-accessor
+  "The resource accessor Liquibase reads the changelogs in `classloader` through. Close it once Liquibase is done.
+
+  When the changelogs are in a jar, as in the uberjar, Liquibase's own `ClassLoaderResourceAccessor` opens the jar with
+  the URI form of `FileSystems/newFileSystem`, which registers the filesystem in a JDK-wide map, and never closes it.
+  Over the uberjar that filesystem's index holds about 100 MB of heap for the life of the process. Read the jar
+  through a filesystem of our own instead, so closing the accessor frees it. It lists and names the changelogs just as
+  Liquibase's accessor does, so the filenames recorded in the changelog table stay the same."
+  ^ResourceAccessor [^ClassLoader classloader]
+  (if-let [jar-path (u.files/jar-holding (.getResource classloader changelog-file))]
+    (jar-resource-accessor jar-path)
+    (ClassLoaderResourceAccessor. classloader)))
+
+(defn- liquibase ^Liquibase [^Connection conn ^Database database ^ResourceAccessor accessor]
   (u/prog1 (Liquibase.
             ^String (decide-liquibase-file conn database)
-            (ClassLoaderResourceAccessor. (classloader/the-classloader))
+            accessor
             database)
     (.setObjectQuotingStrategy (.getDatabaseChangeLog <>) ObjectQuotingStrategy/QUOTE_ALL_OBJECTS)))
 
@@ -139,17 +170,20 @@
              (.checkLiquibaseTables liquibase false (.getDatabaseChangeLog liquibase) nil nil)
              (.setShowSummaryOutput liquibase UpdateSummaryOutputEnum/LOG)
              (f liquibase))]
-    (binding [t2.conn/*current-connectable* conn-or-data-source
-              mdb.worktree/*scope*            {:type :all}]
-      (if (instance? Connection conn-or-data-source)
-        (f* (->> conn-or-data-source liquibase-connection database (liquibase conn-or-data-source)))
-        ;; closing the `LiquibaseConnection`/`Database` closes the parent JDBC `Connection`, so only use it in combination
-        ;; with `with-open` *if* we are opening a new JDBC `Connection` from a JDBC spec. If we're passed in a `Connection`,
-        ;; it's safe to assume the caller is managing its lifecycle.
-        (with-open [conn           (.getConnection ^javax.sql.DataSource conn-or-data-source)
-                    liquibase-conn (liquibase-connection conn)
-                    database       (database liquibase-conn)]
-          (f* (liquibase conn database)))))))
+    (with-open [accessor (resource-accessor (classloader/the-classloader))]
+      (binding [t2.conn/*current-connectable* conn-or-data-source
+                mdb.worktree/*scope*            {:type :all}]
+        (if (instance? Connection conn-or-data-source)
+          (f* (liquibase conn-or-data-source
+                         (-> conn-or-data-source liquibase-connection database)
+                         accessor))
+          ;; closing the `LiquibaseConnection`/`Database` closes the parent JDBC `Connection`, so only use it in
+          ;; combination with `with-open` *if* we are opening a new JDBC `Connection` from a JDBC spec. If we're passed
+          ;; in a `Connection`, it's safe to assume the caller is managing its lifecycle.
+          (with-open [conn           (.getConnection ^javax.sql.DataSource conn-or-data-source)
+                      liquibase-conn (liquibase-connection conn)
+                      database       (database liquibase-conn)]
+            (f* (liquibase conn database accessor))))))))
 
 (defmacro with-liquibase
   "Execute body with an instance of a `Liquibase` bound to `liquibase-binding`.
