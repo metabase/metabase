@@ -82,6 +82,7 @@ export const createNodesDefinitions = ({
       selectable: false,
       addAttributes: () => ({
         pill: { default: null, rendered: false },
+        originTreeIndex: { default: null, rendered: false },
       }),
       renderHTML: () => ["span", 0],
     }),
@@ -157,9 +158,10 @@ export const thenContent = (): JSONContent => ({ type: "then" });
 const draftContent = <F>(
   content: JSONContent[],
   editedPill: PillToken<F> | null = null,
+  originTreeIndex: number | null = null,
 ): JSONContent => ({
   type: "draft",
-  attrs: { pill: editedPill },
+  attrs: { pill: editedPill, originTreeIndex },
   content,
 });
 
@@ -176,9 +178,12 @@ export const draftNode = <F>(
   schema: Schema<any, any>,
   content: JSONContent[],
   editedPill: PillToken<F> | null = null,
+  originTreeIndex: number | null = null,
 ): DraftNode =>
   // We know draftContent produces a DraftNode
-  schema.nodeFromJSON(draftContent(content, editedPill)) as DraftNode;
+  schema.nodeFromJSON(
+    draftContent(content, editedPill, originTreeIndex),
+  ) as DraftNode;
 
 const DRAFT_PART_TYPES = ["column", "operator", "values"];
 

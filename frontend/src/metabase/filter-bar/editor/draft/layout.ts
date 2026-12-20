@@ -4,7 +4,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import type { PillToken } from "../../model";
-import { getTreeIndexAt, placeNode } from "../document";
+import { getOriginTreeIndex, getTreeIndexAt, placeNode } from "../document";
 import {
   columnContent,
   draftNode,
@@ -97,15 +97,16 @@ const insertDraft = <F>(
   editor: Editor,
   range: Range,
   { content, caretIndex }: DraftLayout,
-  targetTree: number,
+  draftTreeIndex: number,
   pill: PillToken<F> | null = null,
 ) => {
-  const node = draftNode(editor.state.schema, content, pill);
+  const { doc, schema } = editor.state;
+  const node = draftNode(schema, content, pill, getOriginTreeIndex(doc, range));
   return placeNode(
     editor,
     range,
     node,
-    targetTree,
+    draftTreeIndex,
     1 + getCaretOffset(node.children, caretIndex),
   );
 };
@@ -119,7 +120,7 @@ export const insertDraftWithColumn = (
     editor,
     range,
     caretAtEnd([columnContent(column), inputContent()]),
-    column.targetTree,
+    getTreeIndexAt(editor.state.doc, range.from),
   );
 
 export const insertDraftWithText = (

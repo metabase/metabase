@@ -48,7 +48,7 @@ describe("placePill", () => {
     const { editor, placeC } = setup({ tokensByTree: [[A], [B]] });
     placeC(3, 0);
     expect(getTokensByTree(editor)).toEqual([[A, C], [B]]);
-    expect(editor.state.selection.from).toBe(2);
+    expect(editor.state.selection.from).toBe(4);
   });
 
   it("adds the missing then before a pill of a new tree", () => {
