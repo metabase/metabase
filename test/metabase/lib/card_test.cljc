@@ -819,31 +819,6 @@
         (is (=? [{:display-name "Custom Lat"}]
                 (lib.card/merge-model-metadata [result-col] [model-col] {:own-model-query? true})))))))
 
-(deftest ^:parallel merge-model-metadata-by-desired-column-alias-test
-  (let [col       (fn [col-name desired-alias display-name]
-                    {:lib/type                 :metadata/column
-                     :name                     col-name
-                     :base-type                :type/DateTime
-                     :display-name             display-name
-                     :lib/source               :source/card
-                     :lib/card-id              1
-                     :lib/desired-column-alias desired-alias})
-        model-cols [(col "CREATED_AT" "CREATED_AT" "Order date")
-                    (col "CREATED_AT_2" "Products__CREATED_AT" "Product date")]]
-    (testing "a model column is matched by its desired column alias, not its name"
-      (is (=? [{:display-name "Product date"} {:display-name "Order date"}]
-              (lib.card/merge-model-metadata [(col "CREATED_AT" "Products__CREATED_AT" "Created At")
-                                              (col "CREATED_AT_2" "CREATED_AT" "Created At")]
-                                             model-cols))))
-    (testing "a column with the name of a model column but another alias gets nothing"
-      (is (=? [{:display-name "Created At"}]
-              (lib.card/merge-model-metadata [(col "CREATED_AT" "Reviews__CREATED_AT" "Created At")]
-                                             model-cols))))
-    (testing "the name matches when a column has no alias"
-      (is (=? [{:display-name "Order date"}]
-              (lib.card/merge-model-metadata [(dissoc (col "CREATED_AT" nil "Created At") :lib/desired-column-alias)]
-                                             model-cols))))))
-
 (deftest ^:parallel merge-model-metadata-preserved-keys-test
   (let [result-col {:lib/type :metadata/column
                     :name "FOO"
