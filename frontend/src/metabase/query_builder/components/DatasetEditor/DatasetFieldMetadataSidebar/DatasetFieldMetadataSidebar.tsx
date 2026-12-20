@@ -21,8 +21,9 @@ import {
   FormTextInput,
   FormTextarea,
 } from "metabase/forms";
-import { Box, Radio, Stack, Tabs } from "metabase/ui";
+import { Alert, Box, Icon, Radio, Stack, Tabs } from "metabase/ui";
 import { color } from "metabase/ui/colors";
+import { formatNumber } from "metabase/utils/formatting";
 import {
   ColumnSettings,
   type ColumnSettingsProps,
@@ -94,6 +95,8 @@ const getVisibilityTypeOptions = () =>
   );
 
 const VIEW_AS_FIELDS = ["view_as", "link_text", "link_url"];
+
+const MAX_INDEXED_RECORDS = 25000;
 
 const HIDDEN_COLUMN_FORMATTING_OPTIONS = new Set([
   "column_title",
@@ -408,18 +411,26 @@ function DatasetFieldMetadataSidebarInner({
               </Tabs>
 
               {canIndex && (
-                <FormSwitch
-                  name="should_index"
-                  label={t`Surface individual records in search by matching against this column`}
-                  mx="1.5rem"
-                  fw="bold"
-                  maw="300px"
-                  onChange={handleShouldIndexChange}
-                  labelPosition="left"
-                  classNames={{
-                    label: DatasetFieldMetadataSidebarS.IndexSwitchLabel,
-                  }}
-                />
+                <Stack gap="md" mx="1.5rem" maw="300px">
+                  <FormSwitch
+                    name="should_index"
+                    label={t`Surface individual records in search by matching against this column`}
+                    fw="bold"
+                    onChange={handleShouldIndexChange}
+                    labelPosition="left"
+                    classNames={{
+                      label: DatasetFieldMetadataSidebarS.IndexSwitchLabel,
+                    }}
+                  />
+                  <Alert
+                    size="compact"
+                    variant="light"
+                    icon={<Icon name="info" />}
+                    data-testid="model-index-alert"
+                  >
+                    {t`Searching for individual records won't be supported in a future release, because it can search at most ${formatNumber(MAX_INDEXED_RECORDS)} records of a model. Use a question with a dropdown filter instead: pick a value from the list to see its record.`}
+                  </Alert>
+                </Stack>
               )}
             </Form>
           );

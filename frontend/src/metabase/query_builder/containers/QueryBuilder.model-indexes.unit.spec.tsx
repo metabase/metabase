@@ -163,6 +163,22 @@ describe("QueryBuilder > model indexes", () => {
   });
 
   describe("indexing a column in the metadata editor", () => {
+    it("warns under the index switch that record search won't be supported", async () => {
+      setupStatefulModelIndexEndpoints({
+        modelId: MODEL_ID,
+        nextIndexId: CREATED_INDEX_ID,
+      });
+      const { store } = await setupModelPage();
+
+      await editTitleMetadata(store);
+
+      expect(getIndexToggle()).toBeInTheDocument();
+      expect(screen.getByTestId("model-index-alert")).toHaveTextContent(
+        "Searching for individual records won't be supported in a future release, because it can search at most 25,000 records of a model. Use a question with a dropdown filter instead: pick a value from the list to see its record.",
+      );
+      await waitForQueryToFinish(store);
+    });
+
     it("creates, deletes and re-creates the index of the second column", async () => {
       setupStatefulModelIndexEndpoints({
         modelId: MODEL_ID,
