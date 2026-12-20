@@ -1394,6 +1394,19 @@ describe("View Header | Filter bar", () => {
     expect(getEditor()).toHaveFocus();
   });
 
+  it("toggles a bar without the focus from Shift+F", async () => {
+    await setupFilterBar({ card: getSavedGUIQuestionCard() });
+
+    await userEvent.keyboard("{Shift>}F{/Shift}");
+
+    expect(getFilterButton()).toHaveTextContent("Hide filters");
+    expect(getEditor()).not.toHaveFocus();
+
+    await userEvent.keyboard("{Shift>}F{/Shift}");
+
+    expect(getFilterButton()).toHaveTextContent(/^Filter$/);
+  });
+
   it("collapses an open bar from the button", async () => {
     await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
 

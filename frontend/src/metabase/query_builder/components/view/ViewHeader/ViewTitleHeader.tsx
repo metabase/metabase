@@ -120,7 +120,7 @@ export function ViewTitleHeader({
   const isFormulaBarOpen = useIsFormulaBarOpen();
   const [
     areFiltersExpanded,
-    { turnOn: expandFilters, turnOff: collapseFilters },
+    { turnOn: expandFilters, turnOff: collapseFilters, toggle: toggleFilters },
   ] = useToggle(!question?.isSaved());
 
   const isFilterBarEnabled = useIsQueryFilterBarEnabled();
@@ -229,6 +229,7 @@ export function ViewTitleHeader({
           areFiltersExpanded={areFiltersExpanded}
           onExpandFilters={handleExpandFilters}
           onCollapseFilters={collapseFilters}
+          onToggleFilters={toggleFilters}
           onFocusFilters={handleFocusFilters}
         />
       </ViewSection>
