@@ -747,8 +747,8 @@
         options)))))
 
 (mu/defn remapped-columns :- [:maybe ::visible-columns]
-  "Given a seq of columns, return metadata for any remapped columns, if the `:include-remaps?` option is set. The
-  remap and FK target are those of each column's Field, as in the query processor."
+  "Metadata for the external remap of each column in `source-cols` whose Field has an FK target and a remap, when the
+  `:include-remaps?` option is set and `stage-number` is the first stage."
   [query                                  :- ::lib.schema/query
    stage-number                           :- :int
    source-cols                            :- [:maybe [:sequential ::lib.schema.metadata/column]]

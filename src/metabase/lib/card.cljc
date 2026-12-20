@@ -234,7 +234,8 @@
     preserve user-customized names). When false (default), aggregation columns are skipped because the computed name
     (e.g. 'Sum of Price') is better than the model's custom name when the model is used as a source for an outer query.
   - `:model-columns-only?` — when true, only result cols with `:lib/from-model?` are merged, so a column of a later stage
-    or a join with the same name as a model column keeps its own metadata."
+    or a column joined from a table or a question keeps its own metadata even when it shares a model column's name;
+    a column joined from another model is still merged."
   ([result-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]
     model-cols  :- [:maybe [:sequential ::lib.schema.metadata/column]]]
    (merge-model-metadata result-cols model-cols {}))
