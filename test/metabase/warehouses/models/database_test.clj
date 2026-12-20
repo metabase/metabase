@@ -1593,14 +1593,15 @@
           (doseq [scope [mdb/default-worktree-id worktree-id]]
             (testing (format "worktree %d holds one Segment of its own on the Table" scope)
               (is (= 1 (mdb/with-worktree-scope scope (t2/count :model/Segment :table_id table-id))))))
-          (let [deleted (deleted-ids-by-topic
-                         (events.tu/published-events! #(database/delete-databases! [db-id])))]
+          (let [published (events.tu/published-events! #(database/delete-databases! [db-id]))
+                deleted   (deleted-ids-by-topic published)]
             (is (= {:event/measure-delete   #{main-measure wt-measure}
                     :event/segment-delete   #{main-segment wt-segment}
                     :event/transform-delete #{main-transform wt-transform}}
                    (select-keys deleted [:event/measure-delete :event/segment-delete :event/transform-delete])))
-            (is (= #{db-id} (:event/database-delete deleted))
-                "the Database's own delete event is published once")))))))
+            (testing "the Database's own delete event is published once"
+              (is (= [:event/database-delete] (filterv #{:event/database-delete} (map first published))))
+              (is (= #{db-id} (:event/database-delete deleted))))))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp-scheduler!
