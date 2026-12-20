@@ -14,13 +14,11 @@
    [metabase.driver.sql.query-processor.deprecated :as sql.qp.deprecated]
    [metabase.driver.sql.query-processor.format :as sql.qp.format]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
-   [metabase.query-processor.util.persisted-cache :as qp.persisted]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
@@ -2179,8 +2177,6 @@
     honeysql-form
     (query->keys-in-application-order inner-query))))
 
-(declare apply-clauses)
-
 (defn needs-cte-for-duplicate-cols?
   "Determines if the source query has ambiguous columns names"
   [source-metadata]
@@ -2192,64 +2188,6 @@
          (every? string? desired-aliases)
          (> (count source-aliases) 1)
          (not (apply distinct? source-aliases)))))
-
-(defn- resolve-persisted-source-sql
-  "If `source-query` came from a card with a valid persisted cache, independently look up the cache from the metadata
-  provider and return the native SQL. Returns nil if no cache exists, or if persisted cache use has been disabled for
-  this query (e.g. due to sandboxing or connection impersonation — see
-  [[metabase.query-processor.middleware.persistence/substitute-persisted-query]])."
-  [source-query]
-  (when-not (:qp/skip-persisted-cache source-query)
-    (when-let [card-id (:qp/stage-is-from-source-card source-query)]
-      (let [mp   (driver-api/metadata-provider)
-            card (lib.metadata.protocols/card mp card-id)]
-        (when-let [persisted-info (:lib/persisted-info card)]
-          (when (qp.persisted/can-substitute? card persisted-info)
-            (qp.persisted/persisted-info-native-query
-             (:id (lib.metadata.protocols/database mp))
-             persisted-info)))))))
-
-(defn- apply-source-query
-  "Handle a `:source-query` clause by adding a recursive `SELECT` or native query. If the source query has ambiguous
-  column names, use a `WITH` statement to rename the source columns. At the time of this writing, all source queries
-  are aliased as `__mb_source`."
-  [driver honeysql-form {{:keys [native params] :as source-query} :source-query
-                         source-metadata :source-metadata}]
-  (let [table-alias (->honeysql driver (h2x/identifier :table-alias source-query-alias))
-        persisted-sql (resolve-persisted-source-sql source-query)
-        source-clause (cond
-                        persisted-sql
-                        (sql-source-query persisted-sql nil)
-
-                        native
-                        (sql-source-query native params)
-
-                        :else
-                        (apply-clauses driver {} source-query))
-        desired-aliases (mapv :lib/desired-column-alias source-metadata)]
-    (merge
-     honeysql-form
-     (if (needs-cte-for-duplicate-cols? source-metadata)
-       ;; HoneySQL cannot expand [::h2x/identifier :table "__mb_source"] in the with alias.
-       ;; This is ok since we control the alias.
-       {:with [[[source-query-alias {:columns (mapv #(h2x/identifier :field %) desired-aliases)}]
-                source-clause]]
-        :from [[table-alias]]}
-       {:from [[source-clause [table-alias]]]}))))
-
-(defn- apply-clauses
-  "Like [[apply-top-level-clauses]], but handles `source-query` as well, which needs to be handled in a special way
-  because it is aliased."
-  [driver honeysql-form {:keys [source-query], :as inner-query}]
-  (binding [*inner-query* inner-query]
-    (if source-query
-      (apply-top-level-clauses
-       driver
-       (apply-source-query driver honeysql-form inner-query)
-       inner-query
-       ;; don't try to do anything with the source query recursively.
-       (remove (partial = :source-query)))
-      (apply-top-level-clauses driver honeysql-form inner-query))))
 
 (defmulti apply-cte-hoist?
   "True iff a UNION ALL pivot compiled for `driver` should hoist the shared pre-pivot subquery into a
