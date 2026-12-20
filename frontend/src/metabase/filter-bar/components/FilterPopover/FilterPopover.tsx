@@ -2,6 +2,7 @@ import { useClickOutside } from "@mantine/hooks";
 import type { Editor } from "@tiptap/core";
 import {
   Fragment,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type Ref,
@@ -126,6 +127,12 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
     [dropdown],
   );
 
+  const handleDropdownKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      onDismiss({ refocus: true });
+    }
+  };
+
   const handlePickerMouseDown = (event: MouseEvent) => {
     if (!isFocusedPicker) {
       event.preventDefault();
@@ -140,8 +147,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
       trapFocus={isFocusedPicker}
       returnFocus={false}
       closeOnClickOutside={false}
-      // only Escape, as clicks outside are handled above
-      onDismiss={() => onDismiss({ refocus: true })}
+      closeOnEscape={false}
     >
       <Popover.Target>
         <AnchorTarget
@@ -158,7 +164,12 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
           }
         />
       </Popover.Target>
-      <Popover.Dropdown ref={setDropdown} className={S.dropdown} p={0}>
+      <Popover.Dropdown
+        ref={setDropdown}
+        className={S.dropdown}
+        p={0}
+        onKeyDown={handleDropdownKeyDown}
+      >
         <PopoverContext>
           {match(view)
             .with({ type: "externalEditor" }, ({ content }) => content)

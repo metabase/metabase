@@ -57,6 +57,14 @@ const renderMockExternalEditor = ({
   <>
     <span>{`Editor for ${editor}`}</span>
     {column && <span>{`New filter on ${column.label}`}</span>}
+    <input
+      aria-label="Expression"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+        }
+      }}
+    />
     <button
       type="button"
       onClick={() => onChange({ type: "segment", name: "Big orders" })}
@@ -803,6 +811,33 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
       expect(getPillTexts()).toEqual([]);
       expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("closes on Escape", async () => {
+      await setup();
+      await openExternalEditor();
+
+      act(() => {
+        screen.getByRole("button", { name: "Apply" }).focus();
+      });
+      await userEvent.keyboard("{Escape}");
+
+      expect(
+        screen.queryByText("Editor for custom-expression"),
+      ).not.toBeInTheDocument();
+      await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
+    it("stays open on Escape that the editor handles itself", async () => {
+      await setup();
+      await openExternalEditor();
+
+      await click(screen.getByRole("textbox", { name: "Expression" }));
+      await userEvent.keyboard("{Escape}");
+
+      expect(
+        screen.getByText("Editor for custom-expression"),
+      ).toBeInTheDocument();
     });
   });
 
