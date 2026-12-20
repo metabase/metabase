@@ -783,8 +783,9 @@
 
 (mu/defn implicitly-joinable-columns :- ::visible-columns
   "Columns that are implicitly joinable from some other columns in `cols`. To be joinable, the column has to
-  have (1) appropriate FK metadata, i.e. have an `:fk-target-field-id` pointing to another Field, and (2) have a numeric
-  `:id`, i.e. be a real database column that can be used in a JOIN condition. (I think we only include this information
+  have (1) appropriate FK metadata, i.e. have an `:fk-target-field-id`, and (2) have a numeric `:id`, i.e. be a real
+  database column that can be used in a JOIN condition. The join goes to the FK target of that column's Field, as in
+  the query processor, not to the column's own `:fk-target-field-id`. (I think we only include this information
   for Databases that support FKs and joins, so I don't think we need to do an additional DB feature check here.)
 
   Does not include columns from any Tables that are already explicitly joined.
@@ -807,14 +808,15 @@
                                             (map :table-id))
                                   cols)
          fk-fields (into [] (filter (every-pred :fk-target-field-id (comp number? :id) (or fk-column? any?))) cols)
+         id->fk-field (m/index-by :id (lib.metadata/bulk-metadata
+                                       query :metadata/column (into #{} (map :id) fk-fields)))
+         fk-target-id (comp :fk-target-field-id id->fk-field :id)
          id->target-fields (m/index-by :id (lib.metadata/bulk-metadata
-                                            query :metadata/column (into #{} (map :fk-target-field-id) fk-fields)))
+                                            query :metadata/column (into #{} (keep fk-target-id) fk-fields)))
          target-fields (into []
-                             (comp (keep (fn [{source-field-id :id
-                                               :keys [fk-target-field-id]
-                                               :as   source}]
+                             (comp (keep (fn [{source-field-id :id :as source}]
                                            ;; the target field might not exist
-                                           (when-let [target (id->target-fields fk-target-field-id)]
+                                           (when-let [target (some-> (fk-target-id source) id->target-fields)]
                                              (assoc target
                                                     ::fk-field-id   source-field-id
                                                     ::fk-field-name (lib.field.util/inherited-column-name source)

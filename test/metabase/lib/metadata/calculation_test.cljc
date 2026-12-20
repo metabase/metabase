@@ -323,6 +323,41 @@
                              :lib/source :source/implicitly-joinable}))
                   (lib/visible-columns query))))))))
 
+(deftest ^:parallel implicitly-joinable-columns-follow-field-fk-target-test
+  (letfn [(joined-table-ids [mp column-name tweaks]
+            (let [base  (lib.tu/as-model (:orders/native (lib.tu/mock-cards)))
+                  model (assoc base :result-metadata (mapv (fn [col]
+                                                             (cond-> col
+                                                               (= (:name col) column-name) (merge tweaks)))
+                                                           (:result-metadata base)))
+                  query (lib/query (lib.tu/metadata-provider-with-mock-card mp model) model)]
+              (into #{}
+                    (comp (filter #(= :source/implicitly-joinable (:lib/source %)))
+                          (map :table-id))
+                    (lib/visible-columns query))))]
+    (testing "a column's FK target that differs from its Field's gives the Field's target"
+      (is (= #{(meta/id :people)}
+             (joined-table-ids meta/metadata-provider "USER_ID" {:id                 (meta/id :orders :user-id)
+                                                                 :semantic-type      :type/FK
+                                                                 :fk-target-field-id (meta/id :products :id)}))))
+    (testing "a column's FK target on a Field without one gives no columns"
+      (is (= #{}
+             (joined-table-ids meta/metadata-provider "QUANTITY" {:id                 (meta/id :orders :quantity)
+                                                                  :semantic-type      :type/FK
+                                                                  :fk-target-field-id (meta/id :products :id)}))))
+    (testing "a Field changed after the card was saved gives the Field's current target"
+      (let [user-id {:id                 (meta/id :orders :user-id)
+                     :semantic-type      :type/FK
+                     :fk-target-field-id (meta/id :people :id)}
+            with-field (fn [field-changes]
+                         (lib.tu/merged-mock-metadata-provider
+                          meta/metadata-provider
+                          {:fields [(merge {:id (meta/id :orders :user-id)} field-changes)]}))]
+        (is (= #{(meta/id :products)}
+               (joined-table-ids (with-field {:fk-target-field-id (meta/id :products :id)}) "USER_ID" user-id)))
+        (is (= #{}
+               (joined-table-ids (with-field {:fk-target-field-id nil, :semantic-type nil}) "USER_ID" user-id)))))))
+
 (def cols-fns [lib/visible-columns lib/filterable-columns lib/breakoutable-columns lib/orderable-columns])
 
 (deftest ^:parallel inherited-temporal-unit-stage-propagation-test
