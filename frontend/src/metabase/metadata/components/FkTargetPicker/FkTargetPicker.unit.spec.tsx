@@ -46,6 +46,7 @@ interface SetupOpts {
   value?: FieldId | null;
   disabled?: boolean;
   isLoading?: boolean;
+  withModelLabel?: boolean;
 }
 
 function setup({
@@ -54,6 +55,7 @@ function setup({
   value = null,
   disabled,
   isLoading,
+  withModelLabel,
 }: SetupOpts = {}) {
   const onChange = jest.fn();
 
@@ -64,6 +66,7 @@ function setup({
       value={value}
       disabled={disabled}
       isLoading={isLoading}
+      withModelLabel={withModelLabel}
       onChange={onChange}
     />,
   );
@@ -72,6 +75,26 @@ function setup({
 }
 
 describe("FkTargetPicker", () => {
+  it("should explain the target in a tooltip on the label for a model column", async () => {
+    setup({ withModelLabel: true });
+
+    expect(
+      screen.getByRole("combobox", { name: "Foreign key target" }),
+    ).toBeInTheDocument();
+    await userEvent.hover(screen.getByRole("img", { name: "info icon" }));
+    expect(
+      await screen.findByText(/Joins to related tables use the foreign key/),
+    ).toBeInTheDocument();
+  });
+
+  it("should show no label by default", () => {
+    setup();
+
+    expect(
+      screen.queryByRole("img", { name: "info icon" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("should be disabled when there are no idFields", async () => {
     setup({ idFields: [] });
 

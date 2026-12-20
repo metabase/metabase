@@ -6,9 +6,13 @@ import {
   getFieldDisplayName,
 } from "metabase/metadata/utils/field";
 import {
+  Group,
+  Icon,
   Select,
   SelectItemWithDescription,
   type SelectProps,
+  Tooltip,
+  rem,
 } from "metabase/ui";
 import { isFK } from "metabase-lib/v1/types/utils/isa";
 import type { Field, FieldId } from "metabase-types/api";
@@ -28,6 +32,7 @@ interface Props extends Omit<SelectProps, "data" | "value" | "onChange"> {
   idFields: Field[];
   value: FieldId | null;
   isLoading?: boolean;
+  withModelLabel?: boolean;
   onChange: (value: FieldId | null) => void;
 }
 
@@ -38,6 +43,7 @@ export const FkTargetPicker = ({
   comboboxProps,
   disabled,
   isLoading,
+  withModelLabel,
   onChange,
   ...props
 }: Props) => {
@@ -98,6 +104,7 @@ export const FkTargetPicker = ({
       }}
       data={data}
       disabled={disabled || isLoading || !hasIdFields}
+      label={withModelLabel ? <ModelLabel /> : undefined}
       filter={({ options, search }) => {
         const query = search.toLowerCase().trim();
 
@@ -143,6 +150,20 @@ export const FkTargetPicker = ({
     />
   );
 };
+
+function ModelLabel() {
+  return (
+    <Group component="span" gap="xs" wrap="nowrap">
+      {t`Foreign key target`}
+      <Tooltip
+        label={t`Clicking a value of this column opens its record in the target table. Joins to related tables use the foreign key of the database column this column maps to, not this setting.`}
+        maw={rem(300)}
+      >
+        <Icon name="info" />
+      </Tooltip>
+    </Group>
+  );
+}
 
 function getData(comparableIdFields: Field[], includeSchema: boolean) {
   return comparableIdFields
