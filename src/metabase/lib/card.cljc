@@ -232,16 +232,20 @@
   - `:native-model?`    — when true, also overrides `:id` from model metadata.
   - `:own-model-query?` — when true, aggregation columns are also merged (the model's own aggregation results should
     preserve user-customized names). When false (default), aggregation columns are skipped because the computed name
-    (e.g. 'Sum of Price') is better than the model's custom name when the model is used as a source for an outer query."
+    (e.g. 'Sum of Price') is better than the model's custom name when the model is used as a source for an outer query.
+  - `:model-columns-only?` — when true, only result cols with `:lib/from-model?` are merged, so a column of a later stage
+    or a join with the same name as a model column keeps its own metadata."
   ([result-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]
     model-cols  :- [:maybe [:sequential ::lib.schema.metadata/column]]]
    (merge-model-metadata result-cols model-cols {}))
   ([result-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]
     model-cols  :- [:maybe [:sequential ::lib.schema.metadata/column]]
-    {:keys [native-model? own-model-query?]
-     :or   {native-model? false, own-model-query? false}} :- [:map {:closed true}
-                                                              [:native-model?    {:optional true} :boolean]
-                                                              [:own-model-query? {:optional true} :boolean]]]
+    {:keys [native-model? own-model-query? model-columns-only?]
+     :or   {native-model? false, own-model-query? false, model-columns-only? false}}
+    :- [:map {:closed true}
+        [:native-model?       {:optional true} :boolean]
+        [:own-model-query?    {:optional true} :boolean]
+        [:model-columns-only? {:optional true} :boolean]]]
    (cond
      (empty? model-cols)
      (not-empty result-cols)
@@ -256,8 +260,10 @@
                 result-col
                 ;; if the result col is aggregating something in the source column then don't flow display name and what
                 ;; not because the calculated one e.g. 'Sum of ____' is going to be better than '____'
-                (when (or own-model-query?
-                          (not= (:lib/source result-col) :source/aggregations))
+                (when (and (or own-model-query?
+                               (not= (:lib/source result-col) :source/aggregations))
+                           (or (not model-columns-only?)
+                               (:lib/from-model? result-col)))
                   (when-let [model-col (get name->model-col (:name result-col))]
                     (let [model-col (-> (u/select-non-nil-keys model-col (model-preserved-keys native-model?))
                                         (assoc :lib/from-model? true))]

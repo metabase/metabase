@@ -24,6 +24,7 @@
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.join :as lib.join]
    [metabase.lib.join.util :as lib.join.util]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.options :as lib.options]
@@ -416,9 +417,14 @@
             ;; directly. When true, aggregation columns are merged and temporal/binning
             ;; suffixes are NOT re-appended (preserving user-customized names).
             ;; When absent/false, this is an outer query using the model as source.
-            own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))]
-        (lib.card/merge-model-metadata cols model-metadata {:native-model?    native-model?
-                                                            :own-model-query? own-model-query?})))))
+            own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))
+            over-model?      (boolean (some (fn [{card-id :qp/stage-had-source-card}]
+                                              (when card-id
+                                                (= :model (:type (lib.metadata/card query card-id)))))
+                                            (:stages query)))]
+        (lib.card/merge-model-metadata cols model-metadata {:native-model?       native-model?
+                                                            :own-model-query?    own-model-query?
+                                                            :model-columns-only? (and over-model? (not own-model-query?))})))))
 
 (defn- add-source-and-desired-aliases [query cols]
   (into []

@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.lib.card :as lib.card]
    [metabase.lib.card-test]
@@ -653,3 +654,56 @@
          clojure.lang.ExceptionInfo
          #"disallowed key"
          (qp.preprocess/preprocess (assoc (mt/mbql-query venues) :a/b 1))))))
+
+(deftest ^:parallel model-metadata-only-for-model-columns-test
+  (testing "Model metadata goes only to the model's columns, not to later columns with the same name (#8, #9, #10)"
+    (let [mp          meta/metadata-provider
+          orders      (lib/query mp (meta/table-metadata :orders))
+          native      (lib/native-query mp "SELECT ID, TOTAL FROM ORDERS")
+          edit        (fn [cols edits]
+                        (mapv #(merge % (edits (:name %))) cols))
+          mbql-meta   (edit (qp.preprocess/query->expected-cols orders)
+                            {"TOTAL"      {:display_name "Grand total", :semantic_type :type/Currency, :description "Model total"}
+                             "CREATED_AT" {:display_name "Order date"}})
+          native-meta [{:name "ID", :display_name "ID", :base_type :type/BigInteger}
+                       {:name "TOTAL", :display_name "Grand total", :base_type :type/Float, :id (meta/id :orders :total)}]
+          mp          (lib.tu/mock-metadata-provider
+                       mp
+                       {:cards [{:id 1, :type :model, :name "MBQL model", :database-id (meta/id)
+                                 :dataset-query orders, :result-metadata mbql-meta}
+                                {:id 2, :type :model, :name "Native model", :database-id (meta/id)
+                                 :dataset-query native, :result-metadata native-meta}]})
+          over        (fn [card-id]
+                        (lib/query mp (lib.metadata/card mp card-id)))
+          col         (fn [query col-name]
+                        (m/find-first #(= (:name %) col-name) (lib/visible-columns query)))
+          with-total  (fn [query]
+                        (-> query
+                            (lib/with-fields [(col query "ID")])
+                            (lib/expression "TOTAL" (lib/+ (col query "ID") 1))))
+          cols        (fn [card-id query]
+                        (qp.preprocess/query->expected-cols
+                         (assoc-in query [:info :metadata/model-metadata] (:result-metadata (lib.metadata/card mp card-id)))))
+          by-name     (fn [cols col-name]
+                        (m/find-first #(= (:name %) col-name) cols))]
+      (testing "a model column keeps the model's metadata"
+        (is (=? {:display_name "Grand total", :semantic_type :type/Currency, :description "Model total"}
+                (by-name (cols 1 (over 1)) "TOTAL")))
+        (is (=? {:display_name "Grand total", :id (meta/id :orders :total)}
+                (by-name (cols 2 (over 2)) "TOTAL"))))
+      (doseq [[label card-id query] [["MBQL model" 1 (with-total (over 1))]
+                                     ["native model" 2 (with-total (over 2))]
+                                     ["MBQL model, later stage" 1 (with-total (lib/append-stage (over 1)))]]]
+        (testing (str "an expression named like a model column: " label)
+          (is (= {:display_name "TOTAL"}
+                 (-> (by-name (cols card-id query) "TOTAL")
+                     (select-keys [:display_name :semantic_type :description :id]))))))
+      (testing "a joined column named like a model column"
+        (let [query (over 1)
+              query (-> query
+                        (lib/with-fields [(col query "TOTAL")])
+                        (lib/join (-> (lib/join-clause (meta/table-metadata :products)
+                                                       [(lib/= (col query "PRODUCT_ID") (meta/field-metadata :products :id))])
+                                      (lib/with-join-fields [(meta/field-metadata :products :created-at)]))))]
+          (is (=? {:display_name "Products → Created At", :id (meta/id :products :created-at)}
+                  (by-name (cols 1 query) "CREATED_AT"))))))))
