@@ -112,6 +112,25 @@ describe("QueryFilterBar adapter", () => {
     expect(() => JSON.stringify(Lib.toJsQuery(newQuery))).not.toThrow();
   });
 
+  it("shows the table of an implicitly joined column in an opaque pill", () => {
+    const query = createQuery();
+    const { query: filteredQuery, filter } = createQueryWithNumberFilter({
+      query,
+      column: columnFinder(query, Lib.filterableColumns(query, 0))(
+        "PRODUCTS",
+        "ID",
+      ),
+      values: [1, 2],
+    });
+
+    expect(
+      createQueryAdapter(filteredQuery, [0]).tree(0).toPill(filter),
+    ).toMatchObject({
+      type: "opaque",
+      displayName: "Product → ID is 2 selections",
+    });
+  });
+
   it("shows a custom expression filter as opaque with the function icon", () => {
     const query = createQuery();
     const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));

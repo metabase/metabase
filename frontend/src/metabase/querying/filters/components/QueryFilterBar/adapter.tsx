@@ -137,7 +137,11 @@ const toPill = (
   stageIndex: number,
   filter: Lib.FilterClause,
 ): PillContent => {
-  const { displayName } = Lib.displayInfo(query, stageIndex, filter);
+  const { longDisplayName: displayName } = Lib.displayInfo(
+    query,
+    stageIndex,
+    filter,
+  );
   if (Lib.isSegmentFilter(query, stageIndex, filter)) {
     return { type: "opaque", displayName, icon: "segment" };
   }
