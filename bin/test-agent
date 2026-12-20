@@ -14,12 +14,17 @@
 #   bin/test-agent :only '[metabase.foo-test/some-test]'
 #   bin/test-agent --oss :only '[metabase.foo-test]'   # run without EE extensions
 #   bin/test-agent --drivers=mysql,h2,postgres :module enterprise/workspaces  # run driver tests
+#   bin/test-agent --app-db=postgres :only '[metabase.foo-test]'  # use a Postgres app DB
 #   bin/test-agent                          # runs all tests (rarely what you want)
 #
 # Options:
 #   --oss             Run without enterprise extensions (uses :oss:oss-dev instead of :ee:ee-dev)
 #   --drivers=LIST    Add driver aliases (:drivers:drivers-dev) and set DRIVERS=LIST.
 #                     LIST is a comma-separated list of driver names, e.g. mysql,h2,postgres.
+#                     This sets the drivers tests query, not the app DB.
+#   --app-db=NAME     Use the app DB of the deps.edn alias :db/NAME, such as postgres-oldest or
+#                     mysql-latest: a container started by `./bin/mage start-db`. A bare postgres,
+#                     mysql or mariadb means the -latest one. Without it, tests use an H2 app DB.
 #
 # Any extra arguments are forwarded directly to the clojure test command.
 # The :test alias uses port 0 (OS-assigned random port) so parallel runs never collide.
@@ -32,6 +37,7 @@ export HAWK_MODE=cli/ci
 INCLUDE_OSS=false
 INCLUDE_DRIVERS=false
 DRIVERS_VAL=""
+APP_DB=""
 args=()
 for arg in "$@"; do
   if [[ "$arg" == "--oss" ]]; then
@@ -39,6 +45,8 @@ for arg in "$@"; do
   elif [[ "$arg" == --drivers=* ]]; then
     INCLUDE_DRIVERS=true
     DRIVERS_VAL="${arg#--drivers=}"
+  elif [[ "$arg" == --app-db=* ]]; then
+    APP_DB="${arg#--app-db=}"
   else
     args+=("$arg")
   fi
@@ -53,6 +61,19 @@ fi
 if $INCLUDE_DRIVERS; then
   ALIASES="${ALIASES}:drivers:drivers-dev"
   export DRIVERS="$DRIVERS_VAL"
+fi
+
+if [[ -n "$APP_DB" ]]; then
+  case "$APP_DB" in
+    postgres|mysql|mariadb) APP_DB="${APP_DB}-latest" ;;
+  esac
+  DEPS_EDN="$(dirname "$0")/../deps.edn"
+  if ! grep -q "^  :db/${APP_DB}\b" "$DEPS_EDN"; then
+    echo "test-agent: no :db/${APP_DB} alias in deps.edn. Choose one of:" >&2
+    grep -o '^  :db/[a-z0-9-]*' "$DEPS_EDN" | sed 's/^  :db\//  /' >&2
+    exit 2
+  fi
+  ALIASES="${ALIASES}:db/${APP_DB}"
 fi
 
 # Filter noise and strip ANSI escape sequences
