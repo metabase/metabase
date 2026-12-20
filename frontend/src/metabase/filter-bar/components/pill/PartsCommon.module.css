@@ -2,8 +2,6 @@
   display: inline-flex;
   align-items: center;
   padding-right: var(--mantine-spacing-xxs);
-  border-right: 0.5px solid
-    var(--filter-bar-pill-divider-color, var(--mb-color-border-neutral));
   line-height: 1;
 }
 
@@ -57,7 +55,6 @@
 
 .parts[data-text] {
   padding-right: 0;
-  border-right: none;
 }
 
 .parts[data-text] .input {
