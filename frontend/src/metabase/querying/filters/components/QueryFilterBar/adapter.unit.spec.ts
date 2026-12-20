@@ -1,4 +1,5 @@
 import { createMockMetadata } from "__support__/metadata";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
   SAMPLE_PROVIDER,
@@ -91,6 +92,25 @@ describe("QueryFilterBar adapter", () => {
       );
     },
   );
+
+  it("keeps integers outside the JS number range next to regular ones", () => {
+    const { query, filter } = createQueryWithNumberFilter();
+    const adapter = createQueryAdapter(query, [0]).tree(0);
+    const pill = adapter.toPill(filter);
+    if (pill.type !== "parts") {
+      throw new Error("Expected a pill with parts");
+    }
+    const values = ["1", "-9223372036854775808"];
+
+    const newFilter = checkNotNull(adapter.toFilter({ ...pill.parts, values }));
+
+    expect(adapter.toPill(newFilter)).toMatchObject({
+      type: "parts",
+      parts: { values },
+    });
+    const newQuery = Lib.filter(query, 0, newFilter);
+    expect(() => JSON.stringify(Lib.toJsQuery(newQuery))).not.toThrow();
+  });
 
   it("shows a custom expression filter as opaque with the function icon", () => {
     const query = createQuery();
