@@ -2693,3 +2693,29 @@
         (testing "Reviews.ID is now returned by the query"
           (is (some #(= (:id %) (meta/id :reviews :id))
                     (lib/returned-columns query-with-reviews-id))))))))
+
+(deftest ^:parallel renamed-joined-model-column-display-name-test
+  (testing "A model column from a join inside the model keeps its edited display name, as the query processor returns it (#69327)"
+    (let [mp         meta/metadata-provider
+          card-query (lib/join (lib/query mp (meta/table-metadata :orders))
+                               (meta/table-metadata :products))
+          metadata   (mapv #(cond-> %
+                              (= (:id %) (meta/id :products :title)) (assoc :display-name "Title"))
+                           (lib/returned-columns card-query))]
+      (doseq [[card-type expected] {:model    "Title"
+                                    :question "Products → Title"}]
+        (testing card-type
+          (let [mp    (lib.tu/mock-metadata-provider
+                       mp
+                       {:cards [{:id              1
+                                 :type            card-type
+                                 :database-id     (meta/id)
+                                 :name            "Orders + Products"
+                                 :dataset-query   card-query
+                                 :result-metadata metadata}]})
+                query (lib/query mp (lib.metadata/card mp 1))
+                title (m/find-first #(= (:id %) (meta/id :products :title))
+                                    (lib/breakoutable-columns query))]
+            (is (= [expected expected]
+                   [(lib/display-name query -1 title :long)
+                    (:long-display-name (lib/display-info query -1 title))]))))))))

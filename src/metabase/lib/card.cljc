@@ -192,10 +192,12 @@
 (mu/defn- card-cols* :- [:maybe [:sequential ::lib.schema.metadata/column]]
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card                  :- ::lib.schema.metadata/card]
-  (when-let [cols (or (not-empty (:fields card))
-                      (not-empty (updated-result-metadata metadata-providerable card))
-                      (not-empty (infer-returned-columns metadata-providerable card)))]
-    (->card-metadata-columns metadata-providerable card cols)))
+  (let [saved-cols (or (not-empty (:fields card))
+                       (not-empty (updated-result-metadata metadata-providerable card)))]
+    (when-let [cols (or saved-cols
+                        (not-empty (infer-returned-columns metadata-providerable card)))]
+      (cond->> (->card-metadata-columns metadata-providerable card cols)
+        (and saved-cols (= (:type card) :model)) (mapv #(assoc % :lib/from-model? true))))))
 
 (mu/defn- source-model-card :- [:maybe ::lib.schema.metadata/card]
   "If `card` itself has a source card that is a Model, return that source card."
