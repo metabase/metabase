@@ -1,7 +1,12 @@
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { editPill, getPillTexts, typeText } from "__support__/filter-bar";
+import {
+  editPill,
+  focusBar,
+  getPillTexts,
+  typeText,
+} from "__support__/filter-bar";
 import { createMockMetadata } from "__support__/metadata";
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
 import { act, renderWithProviders, screen } from "__support__/ui";
@@ -9,9 +14,11 @@ import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
+import type { CardDisplayType } from "metabase-types/api";
 import {
   ORDERS,
   ORDERS_ID,
+  PRODUCTS,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -21,20 +28,95 @@ const metadata = createMockMetadata({
   databases: [createSampleDatabase()],
 });
 
+/**
+ * Stage 0: Count of Orders by User.Source, filtered by Orders.Quantity > 4
+ * Stage 1: Count by User.Source, filtered by Count > 5
+ * Stage 2: Count by user.Source, filtered by User.Source = "Organic"
+ */
+const TEST_MULTISTAGE_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, {
+  stages: [
+    {
+      source: { type: "table", id: ORDERS_ID },
+      aggregations: [{ type: "operator", operator: "count" }],
+      filters: [
+        {
+          type: "operator",
+          operator: ">",
+          args: [
+            { type: "column", name: "QUANTITY" },
+            { type: "literal", value: 4 },
+          ],
+        },
+      ],
+      breakouts: [
+        { type: "column", sourceFieldId: ORDERS.USER_ID, name: "SOURCE" },
+      ],
+    },
+    {
+      breakouts: [{ type: "column", name: "SOURCE" }],
+      filters: [
+        {
+          type: "operator",
+          operator: ">",
+          args: [
+            { type: "column", name: "count" },
+            { type: "literal", value: 5 },
+          ],
+        },
+      ],
+    },
+    {
+      filters: [
+        {
+          type: "operator",
+          operator: "=",
+          args: [
+            { type: "column", name: "SOURCE" },
+            { type: "literal", value: "Organic" },
+          ],
+        },
+      ],
+    },
+  ],
+});
+
+const TEST_AGGREGATED_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, {
+  stages: [
+    {
+      source: { type: "table", id: ORDERS_ID },
+      aggregations: [{ type: "operator", operator: "count" }],
+      breakouts: [
+        {
+          type: "column",
+          sourceFieldId: ORDERS.PRODUCT_ID,
+          fieldId: PRODUCTS.CATEGORY,
+        },
+      ],
+    },
+  ],
+});
+
 type SetupOpts = {
   isExpanded?: boolean;
+  initialQuery?: Lib.Query;
+  display?: CardDisplayType;
 };
 
-const setup = async ({ isExpanded = true }: SetupOpts = {}) => {
+const setup = async ({
+  isExpanded = true,
+  initialQuery = TEST_MULTISTAGE_QUERY,
+  display = "table",
+}: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Lib.Query]>();
 
   setupDatabaseEndpoints(createSampleDatabase());
 
   const WrappedFilterHeader = () => {
-    const [query, setQuery] = useState(TEST_MULTISTAGE_QUERY);
+    const [query, setQuery] = useState(initialQuery);
 
     const question = Question.create({
       metadata,
+      display,
       dataset_query: Lib.toJsQuery(query),
     });
 
@@ -98,56 +180,21 @@ describe("QuestionFilterBarHeader", () => {
       ["User → Source is Organic"],
     ]);
   });
-});
 
-/**
- * Stage 0: Count of Orders by User.Source, filtered by Orders.Quantity > 4
- * Stage 1: Count by User.Source, filtered by Count > 5
- * Stage 2: Count by user.Source, filtered by User.Source = "Organic"
- */
-const TEST_MULTISTAGE_QUERY = Lib.createTestQuery(SAMPLE_PROVIDER, {
-  stages: [
-    {
-      source: { type: "table", id: ORDERS_ID },
-      aggregations: [{ type: "operator", operator: "count" }],
-      filters: [
-        {
-          type: "operator",
-          operator: ">",
-          args: [
-            { type: "column", name: "QUANTITY" },
-            { type: "literal", value: 4 },
-          ],
-        },
-      ],
-      breakouts: [
-        { type: "column", sourceFieldId: ORDERS.USER_ID, name: "SOURCE" },
-      ],
-    },
-    {
-      breakouts: [{ type: "column", name: "SOURCE" }],
-      filters: [
-        {
-          type: "operator",
-          operator: ">",
-          args: [
-            { type: "column", name: "count" },
-            { type: "literal", value: 5 },
-          ],
-        },
-      ],
-    },
-    {
-      filters: [
-        {
-          type: "operator",
-          operator: "=",
-          args: [
-            { type: "column", name: "SOURCE" },
-            { type: "literal", value: "Organic" },
-          ],
-        },
-      ],
-    },
-  ],
+  it("should not offer the summaries for a pivot table", async () => {
+    await setup({ initialQuery: TEST_AGGREGATED_QUERY, display: "pivot" });
+
+    await focusBar();
+
+    expect(screen.getByText("Orders")).toBeInTheDocument();
+    expect(screen.queryByText("Summaries")).not.toBeInTheDocument();
+  });
+
+  it("should offer the summaries for other displays", async () => {
+    await setup({ initialQuery: TEST_AGGREGATED_QUERY, display: "table" });
+
+    await focusBar();
+
+    expect(screen.getByText("Summaries")).toBeInTheDocument();
+  });
 });

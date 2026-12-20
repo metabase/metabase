@@ -26,10 +26,12 @@ export const QuestionFilterBarHeader = ({
   updateQuestion,
 }: QuestionFilterBarHeaderProps) => {
   const { handleChange } = useAutoRun({ question, updateQuestion });
-  const query = useMemo(
-    () => Lib.ensureFilterStage(question.query()),
-    [question],
-  );
+  const query = useMemo(() => {
+    const query = question.query();
+    return question.display() === "pivot"
+      ? query
+      : Lib.ensureFilterStage(query);
+  }, [question]);
 
   if (!expanded) {
     return null;
