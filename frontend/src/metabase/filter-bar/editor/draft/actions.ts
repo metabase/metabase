@@ -1,7 +1,12 @@
 import type { Editor, Range } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
 
-import type { FilterColumn, FilterOperator } from "../../types";
+import type { PillToken } from "../../model";
+import {
+  type FilterColumn,
+  type FilterOperator,
+  isPartsPillContent,
+} from "../../types";
 import { getContext } from "../context";
 import { getTreeIndexAt, insertPill, placePill } from "../document";
 import { getEditedPill, getPillToken, pillContent } from "../nodes/nodes";
@@ -83,6 +88,13 @@ export const exitDraftAtCaret = (editor: Editor, mode: ExitDraftMode) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (draft) {
     editor.view.dispatch(exitDraft(editor, editor.state.tr, draft, mode));
+  }
+};
+
+export const commitDraftAtCaret = (editor: Editor) => {
+  const draft = findDraftAt(editor.state.selection.$from);
+  if (draft) {
+    commitDraft(editor, draft);
   }
 };
 
@@ -168,6 +180,30 @@ export const pickOperator = (
   }
 };
 
+const upsertDraftPill = <F>(
+  editor: Editor,
+  range: Range,
+  pill: PillToken<F>,
+  targetTree: number,
+  step: DraftStep | null,
+) => {
+  if (!isPartsPillContent(pill.content)) {
+    return false;
+  }
+  const { column, operator, values } = pill.content.parts;
+  return insertPillDraft(
+    editor,
+    range,
+    pill,
+    {
+      column: { type: "column", column, targetTree },
+      operator: { type: "operator", operator },
+      values,
+    },
+    step,
+  );
+};
+
 export const editPill = (
   editor: Editor,
   pos: number,
@@ -192,16 +228,11 @@ export const editPill = (
     });
     return true;
   }
-  const { column, operator, values } = token.content.parts;
-  return insertPillDraft(
+  return upsertDraftPill(
     editor,
     { from: pos, to: pos + node.nodeSize },
     token,
-    {
-      column: { type: "column", column, targetTree },
-      operator: { type: "operator", operator },
-      values,
-    },
+    targetTree,
     step,
   );
 };
