@@ -156,7 +156,7 @@ function ModelLabel() {
     <Group component="span" gap="xs" wrap="nowrap">
       {t`Foreign key target`}
       <Tooltip
-        label={t`Clicking a value of this column opens its record in the target table. Joins to related tables use the foreign key of the database column this column maps to, not this setting.`}
+        label={t`Clicking a value of this column opens the matching record in the target table, and joins to that table suggest this column as the join key. Columns of related tables offered without a join follow the foreign key of the database column this column maps to, not this setting.`}
         maw={rem(300)}
       >
         <Icon name="info" />

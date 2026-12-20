@@ -83,7 +83,7 @@ describe("FkTargetPicker", () => {
     ).toBeInTheDocument();
     await userEvent.hover(screen.getByRole("img", { name: "info icon" }));
     expect(
-      await screen.findByText(/Joins to related tables use the foreign key/),
+      await screen.findByText(/offered without a join follow the foreign key/),
     ).toBeInTheDocument();
   });
 
