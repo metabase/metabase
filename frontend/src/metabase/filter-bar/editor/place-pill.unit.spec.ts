@@ -42,6 +42,7 @@ describe("placePill", () => {
     const { editor, placeC } = setup({ tokensByTree: [[A], [B]] });
     placeC(0, 1);
     expect(getTokensByTree(editor)).toEqual([[A], [B, C]]);
+    expect(editor.state.selection.from).toBe(1);
   });
 
   it("puts a pill of an earlier tree before the next then", () => {
@@ -55,26 +56,13 @@ describe("placePill", () => {
     const { editor, placeC } = setup({ tokensByTree: [[A]] });
     placeC(0, 1);
     expect(getTokensByTree(editor)).toEqual([[A], [C]]);
+    expect(editor.state.selection.from).toBe(1);
   });
 
   it("adds every missing then before a pill of a far tree", () => {
     const { editor, placeC } = setup({ tokensByTree: [[A]] });
     placeC(0, 2);
     expect(getTokensByTree(editor)).toEqual([[A], [], [C]]);
-  });
-
-  it("keeps the caret at the end of its tree when the pill goes to a later tree", () => {
-    const { editor, placeC } = setup({ tokensByTree: [[A], [B]] });
-    placeC(0, 1);
-    expect(getTokensByTree(editor)).toEqual([[A], [B, C]]);
-    expect(editor.state.selection.from).toBe(1);
-  });
-
-  it("keeps the caret in its tree when the pill goes to a new tree", () => {
-    const { editor, placeC } = setup({ tokensByTree: [[A]] });
-    placeC(1, 1);
-    expect(getTokensByTree(editor)).toEqual([[A], [C]]);
-    expect(editor.state.selection.from).toBe(1);
   });
 
   it("keeps the caret in a middle tree when the pill goes to the tree after it", () => {

@@ -541,10 +541,28 @@ describe("draft actions", () => {
       ]);
       expect(editor.state.selection.from).toBe(1);
     });
+
+    it("keeps the caret after an edited pill of a later tree", () => {
+      const { editor } = setupEditor({
+        tokensByTree: [
+          [mockPill(ROW_FILTER)],
+          [mockPill(mockFilter("count", "=", "5"))],
+        ],
+      });
+      editPill(editor, 2);
+      type(editor, "6");
+      commitDraft(editor, getCaretDraft(editor));
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(ROW_FILTER)],
+        [mockPill(mockFilter("count", "=", "5", "6"))],
+      ]);
+      expect(editor.state.selection.from).toBe(3);
+    });
   });
 
   describe("pick external editor", () => {
-    it("opens the editor where the draft was when its tree is left empty", () => {
+    it("opens the editor of a later tree column where the draft was", () => {
       const { editor, openExternalEditor } = setupEditor({
         tokensByTree: [[mockPill(mockFilter("id", ">", "1"))]],
       });
