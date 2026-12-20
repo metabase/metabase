@@ -5,7 +5,15 @@ import { c, msgid, t } from "ttag";
 import { skipToken, useListSubscriptionsQuery } from "metabase/api";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Sidebar } from "metabase/common/components/Sidebar";
-import { hasMapping } from "metabase/parameters/utils/dashboards";
+import {
+  type CardQuestionBuilder,
+  useQuestionFromCardBuilder,
+} from "metabase/metadata-store";
+import {
+  getDashboardQuestions,
+  hasMapping,
+} from "metabase/parameters/utils/dashboards";
+import { getParameterMappingOptions } from "metabase/parameters/utils/mapping-options";
 import { canUseLinkedFilters } from "metabase/parameters/utils/linked-filters";
 import { useSelector } from "metabase/redux";
 import { Tabs, Text } from "metabase/ui";
@@ -14,9 +22,14 @@ import { slugify } from "metabase/utils/formatting";
 import { isFilterParameter } from "metabase-lib/v1/parameters/utils/parameter-type";
 import { parameterHasNoDisplayValue } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
+  BaseDashboardCard,
+  CardId,
+  DashboardCard,
+  DashboardTabId,
   IconName,
   Parameter,
   ParameterId,
+  QuestionDashboardCard,
   TemporalUnit,
   ValuesQueryType,
   ValuesSourceConfig,
@@ -95,6 +108,27 @@ export const ParameterSidebar = (): JSX.Element | null => {
           )
         : [],
     [parameterId, subscriptions],
+  );
+
+  const buildQuestion = useQuestionFromCardBuilder();
+  const coverage = useMemo(
+    () =>
+      dashboard && parameter && isFilterParameter(parameter)
+        ? getFilterCoverage(
+            parameter,
+            dashboard.dashcards,
+            selectedTabId,
+            editingParameterInlineDashcard,
+            buildQuestion,
+          )
+        : null,
+    [
+      buildQuestion,
+      dashboard,
+      editingParameterInlineDashcard,
+      parameter,
+      selectedTabId,
+    ],
   );
 
   const embeddedParameterVisibility = useSelector((state) =>
@@ -238,26 +272,6 @@ export const ParameterSidebar = (): JSX.Element | null => {
     parameter.required && parameterHasNoDisplayValue(parameter.default);
   const parameterHasMapping = hasMapping(parameter, dashboard);
 
-  const questionCards = isFilterParameter(parameter)
-    ? dashboard.dashcards
-        .filter(isQuestionDashCard)
-        .filter(
-          (card) =>
-            selectedTabId == null || card.dashboard_tab_id === selectedTabId,
-        )
-    : [];
-  const questionCardCount = questionCards.length;
-  const connectedQuestionCardCount = questionCards.filter((dashcard) =>
-    [dashcard.card, ...(dashcard.series ?? [])].every((card) =>
-      dashcard.parameter_mappings?.some(
-        (mapping) =>
-          mapping.parameter_id === parameter.id &&
-          mapping.card_id === card.id &&
-          mapping.target != null,
-      ),
-    ),
-  ).length;
-
   return (
     <Sidebar
       onClose={closeSidebar}
@@ -286,14 +300,14 @@ export const ParameterSidebar = (): JSX.Element | null => {
         )}
 
         <Tabs.Panel pr="lg" pl="lg" value="settings" key="settings">
-          {questionCardCount > 0 && (
+          {coverage != null && coverage.total > 0 && (
             <Text size="sm" c="text-secondary" mt="md">
               {c(
-                "Number of question cards on the current dashboard tab with all series connected to the filter.",
+                "Number of question cards on the current dashboard tab with every series that can use the filter connected to it.",
               ).ngettext(
-                msgid`${connectedQuestionCardCount} of ${questionCardCount} question card fully connected`,
-                `${connectedQuestionCardCount} of ${questionCardCount} question cards fully connected`,
-                questionCardCount,
+                msgid`${coverage.connected} of ${coverage.total} question card fully connected`,
+                `${coverage.connected} of ${coverage.total} question cards fully connected`,
+                coverage.total,
               )}
             </Text>
           )}
@@ -369,3 +383,71 @@ const getTabs = (parameter: Parameter): Tab[] => {
 
   return tabs;
 };
+
+/**
+ * Counts the question cards on the selected tab that the filter can apply to,
+ * and how many of them are fully connected. A card or series with no mapping
+ * options is left out, matching the "No valid fields" state of the mapping UI,
+ * unless it is already mapped. A card with several series is fully connected
+ * when every series that can use the filter is mapped to it.
+ */
+function getFilterCoverage(
+  parameter: Parameter,
+  dashcards: DashboardCard[],
+  selectedTabId: DashboardTabId | null | undefined,
+  parameterDashcard: BaseDashboardCard | null | undefined,
+  buildQuestion: CardQuestionBuilder,
+) {
+  const questionDashcards = dashcards
+    .filter(isQuestionDashCard)
+    .filter(
+      (dashcard) =>
+        selectedTabId == null || dashcard.dashboard_tab_id === selectedTabId,
+    );
+  const questions = getDashboardQuestions(questionDashcards, buildQuestion);
+
+  let total = 0;
+  let connected = 0;
+
+  for (const dashcard of questionDashcards) {
+    const mappableCards = [dashcard.card, ...(dashcard.series ?? [])].filter(
+      (card) =>
+        isCardMapped(dashcard, parameter, card.id) ||
+        getParameterMappingOptions(
+          questions[card.id],
+          parameter,
+          card,
+          dashcard,
+          parameterDashcard,
+        ).length > 0,
+    );
+
+    if (mappableCards.length > 0) {
+      total++;
+      if (
+        mappableCards.every((card) =>
+          isCardMapped(dashcard, parameter, card.id),
+        )
+      ) {
+        connected++;
+      }
+    }
+  }
+
+  return { total, connected };
+}
+
+function isCardMapped(
+  dashcard: QuestionDashboardCard,
+  parameter: Parameter,
+  cardId: CardId,
+) {
+  return (
+    dashcard.parameter_mappings?.some(
+      (mapping) =>
+        mapping.parameter_id === parameter.id &&
+        mapping.card_id === cardId &&
+        mapping.target != null,
+    ) ?? false
+  );
+}

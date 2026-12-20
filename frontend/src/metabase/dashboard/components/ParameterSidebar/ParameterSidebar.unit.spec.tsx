@@ -3,12 +3,17 @@ import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import { setupSubscriptionsEndpoint } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
+import { createMockEntitiesState } from "__support__/store";
 import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockUiParameter } from "metabase-lib/v1/parameters/mock";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
+  DashboardCard,
   DashboardParameterMapping,
   DashboardSubscription,
 } from "metabase-types/api";
@@ -19,8 +24,13 @@ import {
   createMockDashboardSubscription,
   createMockParameter,
 } from "metabase-types/api/mocks";
+import { ORDERS, createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import { ParameterSidebar } from "./ParameterSidebar";
+
+const ORDERS_QUERY = Lib.toJsQuery(
+  Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+);
 
 interface SetupOpts {
   initialParameter: UiParameter;
@@ -116,58 +126,158 @@ async function clickRemove() {
 }
 
 describe("ParameterSidebar", () => {
-  it("counts fully connected question cards on the selected tab", () => {
-    setupSubscriptionsEndpoint([]);
+  describe("filter coverage", () => {
     const parameter = createMockUiParameter({
       id: "period",
-      type: "date/range",
+      type: "date/all-options",
       sectionId: "date",
     });
     const mapping: Omit<DashboardParameterMapping, "card_id"> = {
       parameter_id: parameter.id,
-      target: ["variable", ["template-tag", "period"]],
+      target: ["dimension", ["field", ORDERS.CREATED_AT, null]],
     };
-    const dashboard = createMockDashboard({
-      dashcards: [
-        createMockDashboardCard({
-          id: 1,
-          dashboard_tab_id: 10,
-          card_id: 1,
-          card: createMockCard({ id: 1 }),
-          parameter_mappings: [{ ...mapping, card_id: 1 }],
-        }),
-        createMockDashboardCard({
-          id: 2,
-          dashboard_tab_id: 10,
-          card_id: 2,
-          card: createMockCard({ id: 2 }),
-          series: [createMockCard({ id: 3 })],
-          parameter_mappings: [{ ...mapping, card_id: 2 }],
-        }),
-        createMockDashboardCard({
-          id: 4,
-          dashboard_tab_id: 20,
-          card_id: 4,
-          card: createMockCard({ id: 4 }),
-          parameter_mappings: [{ ...mapping, card_id: 4 }],
-        }),
-      ],
+    const ordersCard = (id: number) =>
+      createMockCard({ id, dataset_query: ORDERS_QUERY });
+    // A native query without template tags has no fields a filter can map to,
+    // so the mapping UI shows "No valid fields" for it.
+    const unmappableCard = (id: number) =>
+      createMockCard({
+        id,
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestNativeQuery(SAMPLE_PROVIDER, { query: "SELECT 1" }),
+        ),
+      });
+
+    const renderCoverage = (
+      dashcards: DashboardCard[],
+      selectedTabId: number | null,
+    ) => {
+      setupSubscriptionsEndpoint([]);
+      renderWithProviders(
+        <MockDashboardContext
+          dashboard={createMockDashboard({ dashcards })}
+          selectedTabId={selectedTabId}
+          parameters={[parameter]}
+          editingParameter={parameter}
+        >
+          <ParameterSidebar />
+        </MockDashboardContext>,
+        {
+          storeInitialState: createMockState({
+            entities: createMockEntitiesState({
+              databases: [createSampleDatabase()],
+            }),
+          }),
+        },
+      );
+    };
+
+    it("counts fully connected question cards on the selected tab", () => {
+      renderCoverage(
+        [
+          createMockDashboardCard({
+            id: 1,
+            dashboard_tab_id: 10,
+            card_id: 1,
+            card: ordersCard(1),
+            parameter_mappings: [{ ...mapping, card_id: 1 }],
+          }),
+          createMockDashboardCard({
+            id: 2,
+            dashboard_tab_id: 10,
+            card_id: 2,
+            card: ordersCard(2),
+            series: [ordersCard(3)],
+            parameter_mappings: [{ ...mapping, card_id: 2 }],
+          }),
+          createMockDashboardCard({
+            id: 4,
+            dashboard_tab_id: 20,
+            card_id: 4,
+            card: ordersCard(4),
+            parameter_mappings: [{ ...mapping, card_id: 4 }],
+          }),
+        ],
+        10,
+      );
+
+      expect(
+        screen.getByText("1 of 2 question cards fully connected"),
+      ).toBeInTheDocument();
     });
 
-    renderWithProviders(
-      <MockDashboardContext
-        dashboard={dashboard}
-        selectedTabId={10}
-        parameters={[parameter]}
-        editingParameter={parameter}
-      >
-        <ParameterSidebar />
-      </MockDashboardContext>,
-    );
+    it("leaves out cards that have no field the filter can map to", () => {
+      renderCoverage(
+        [
+          createMockDashboardCard({
+            id: 1,
+            dashboard_tab_id: 10,
+            card_id: 1,
+            card: ordersCard(1),
+            parameter_mappings: [{ ...mapping, card_id: 1 }],
+          }),
+          createMockDashboardCard({
+            id: 2,
+            dashboard_tab_id: 10,
+            card_id: 2,
+            card: unmappableCard(2),
+          }),
+          createMockDashboardCard({
+            id: 3,
+            dashboard_tab_id: 10,
+            card_id: 3,
+            card: ordersCard(3),
+            series: [unmappableCard(4)],
+            parameter_mappings: [{ ...mapping, card_id: 3 }],
+          }),
+        ],
+        10,
+      );
 
-    expect(
-      screen.getByText("1 of 2 question cards fully connected"),
-    ).toBeInTheDocument();
+      expect(
+        screen.getByText("2 of 2 question cards fully connected"),
+      ).toBeInTheDocument();
+    });
+
+    it("counts every question card on a dashboard without tabs", () => {
+      renderCoverage(
+        [
+          createMockDashboardCard({
+            id: 1,
+            dashboard_tab_id: undefined,
+            card_id: 1,
+            card: ordersCard(1),
+            parameter_mappings: [{ ...mapping, card_id: 1 }],
+          }),
+          createMockDashboardCard({
+            id: 2,
+            dashboard_tab_id: undefined,
+            card_id: 2,
+            card: ordersCard(2),
+          }),
+        ],
+        null,
+      );
+
+      expect(
+        screen.getByText("1 of 2 question cards fully connected"),
+      ).toBeInTheDocument();
+    });
+
+    it("hides the count when no card can be mapped to the filter", () => {
+      renderCoverage(
+        [
+          createMockDashboardCard({
+            id: 1,
+            card_id: 1,
+            card: unmappableCard(1),
+          }),
+        ],
+        null,
+      );
+
+      expect(screen.queryByText(/fully connected/)).not.toBeInTheDocument();
+    });
   });
 
   it("should not update the label if the slug is duplicated with another parameter", async () => {
