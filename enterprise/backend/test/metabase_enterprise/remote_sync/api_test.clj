@@ -1313,6 +1313,19 @@
          (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:collection_id dashboard))))
          (mt/user-http-request :crowberto :put 200 (str "dashboard/" (:id dashboard)) {:name "Main x-ray edit"}))))))
 
+(deftest read-only-worktree-x-ray-save-refuses-synced-container-test
+  (do-with-read-only-pulled-worktree!
+   (fn [worktree-id opts]
+     (let [container       (mt/with-temporary-setting-values [git-sync-type :read-write]
+                             (mt/user-http-request :crowberto :post 200 "collection" opts
+                                                   {:name "Automatically Generated Dashboards"}))
+           dashboard-count #(mdb/with-worktree-scope worktree-id
+                              (t2/count :model/Dashboard :collection_id (:id container)))]
+       (is (true? (:is_remote_synced container)))
+       (testing "x-ray save in worktree of read-only instance refuses synced container"
+         (mt/user-http-request :crowberto :post 403 "dashboard/save" opts {:name "Worktree x-ray"})
+         (is (zero? (dashboard-count))))))))
+
 (deftest read-only-worktree-refuses-stash-test
   (do-with-read-only-pulled-worktree!
    (fn [worktree-id opts]

@@ -705,9 +705,9 @@
                                    (if api/*is-superuser?*
                                      "/"
                                      (collection/children-location
-                                      (dashboards-rest.db/personal-collection-for-user api/*current-user-id*)))))
-        dashboard (dashboards.write/save-transient-dashboard! dashboard parent-collection-id)]
-    dashboard))
+                                      (dashboards-rest.db/personal-collection-for-user api/*current-user-id*)))))]
+    (api/create-check :model/Dashboard (assoc dashboard :collection_id parent-collection-id))
+    (dashboards.write/save-transient-dashboard! dashboard parent-collection-id)))
 
 ;;; ------------------------------------- Chain-filtering param value endpoints --------------------------------------
 
