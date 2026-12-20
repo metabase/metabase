@@ -752,7 +752,7 @@
   "Refreshes the stored result metadata of the unarchived models and questions whose only source is `table`, and
   invalidates the persisted cache of those models."
   [table]
-  ;; NOTE: For unarchived cards, this selection must match `cards-based-on-upload`.
+  ;; NOTE: This must cover every unarchived card that `cards-based-on-upload` marks.
   (when-let [models (->> (upload.db/unarchived-uploadable-cards-for-table (:id table))
                          (filter (comp #{(:id table)} based-on-upload/only-table-id))
                          seq)]

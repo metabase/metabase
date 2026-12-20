@@ -52,6 +52,13 @@
        (not-any? (fn [stage-idx]
                    (lib/joins query stage-idx)))))
 
+(defn- unsummarized-single-stage?
+  "Whether `query` has one stage, with no aggregations and no breakouts."
+  [query]
+  (and (= 1 (lib/stage-count query))
+       (empty? (lib/aggregations query))
+       (empty? (lib/breakouts query))))
+
 (def uploadable-card-types
   "The Card types that can be based on an upload."
   #{:model :question})
@@ -107,8 +114,9 @@
   [:id :dataset_query :query_type :table_id :is_upload])
 
 (mu/defn cards-based-on-upload
-  "The `:based_on_upload` table id of each of `models` that has one, keyed by card id. Assumes each item of `models`
-  represents a model or a question."
+  "The `:based_on_upload` table id of each of `models` that has one, keyed by card id: the uploaded table that the card
+  reads with one stage, no joins, no aggregations and no breakouts, when the user can upload to it. Assumes each item
+  of `models` represents a model or a question."
   [models :- [:sequential ::based-on-upload-input]]
   (let [table-ids             (->> models
                                    ;; as an optimization when listing collection items (GET /api/collection/items),
@@ -120,9 +128,10 @@
         has-uploadable-table? (comp (uploadable-table-ids table-ids) :table_id)]
     (into {}
           (keep (fn [model]
-                  ;; NOTE: For unarchived cards, this must match the selection of `invalidate-cached-cards!`.
-                  ;; If not, it will mean that the user could modify the table via a given model's page without seeing it update.
+                  ;; NOTE: `invalidate-cached-cards!` must refresh every unarchived card that this marks.
+                  ;; If not, it will mean that the user could modify the table via a given card's page without seeing it update.
                   (when-let [table-id (when (has-uploadable-table? model)
                                         (only-table-id model))]
-                    [(:id model) table-id])))
+                    (when (unsummarized-single-stage? (:dataset_query model))
+                      [(:id model) table-id]))))
           models)))

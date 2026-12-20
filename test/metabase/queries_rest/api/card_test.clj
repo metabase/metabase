@@ -5019,6 +5019,24 @@
               (testing "\nQuestions based on uploads have based_on_upload=<table-id> too"
                 (mt/with-temp [:model/Card question (assoc card-defaults :type :question)]
                   (is (= table-id (:based_on_upload (request question))))))
+              (mt/with-temp [:model/Field {field-id :id} {:table_id table-id, :name "ID", :base_type :type/Integer}]
+                (let [mp    (lib-be/application-database-metadata-provider db-id)
+                      query (lib/query mp (lib.metadata/table mp table-id))
+                      field (lib.metadata/field mp field-id)]
+                  (testing "\nQuestions that filter the upload table have based_on_upload=<table-id>"
+                    (mt/with-temp [:model/Card question (assoc card-defaults
+                                                               :type          :question
+                                                               :dataset_query (lib/filter query (lib/> field 1)))]
+                      (is (= table-id (:based_on_upload (request question))))))
+                  (doseq [[desc summarized-query] {"an aggregation" (lib/aggregate query (lib/count))
+                                                   "a breakout"     (lib/breakout query field)
+                                                   "two stages"     (lib/append-stage query)}]
+                    (testing (format "\nIf the card's query has %s, based_on_upload should be nil" desc)
+                      (doseq [card-type [:question :model]]
+                        (mt/with-temp [:model/Card card' (assoc card-defaults
+                                                                :type          card-type
+                                                                :dataset_query summarized-query)]
+                          (is (nil? (:based_on_upload (request card'))))))))))
               (testing "If one of the criteria for appends is not met, based_on_upload should be nil."
                 (testing "\nIf the card is based on another card, which is based on the table, based_on_upload should be nil"
                   (mt/with-temp [:model/Card card' (assoc card-defaults
