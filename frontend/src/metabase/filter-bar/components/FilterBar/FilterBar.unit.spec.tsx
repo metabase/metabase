@@ -1039,6 +1039,51 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("applies the draft values and keeps the picker open", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+      const getPickerProps = () =>
+        checkNotNull(renderValuePicker.mock.lastCall)[0];
+      const pickValues = async (values: string[]) => {
+        await act(async () =>
+          getPickerProps().onChange({ values, shouldCommit: false }),
+        );
+        await act(async () => getPickerProps().onApply());
+      };
+
+      await pickValues(["paid"]);
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+      ]);
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(getPickerProps()).toMatchObject({ parts: { values: ["paid"] } });
+
+      await pickValues(["refunded"]);
+
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "refunded")),
+      ]);
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+
+      await blur();
+
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(getPillTexts()).toEqual(["Statusisrefunded"]);
+    });
+
+    it("does not apply a draft without values", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await act(async () => renderValuePicker.mock.lastCall?.[0].onApply());
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+    });
+
     it("commits the draft with the picked values", async () => {
       const { onChange, renderValuePicker } = await setup();
       await goToValues(PICKER_COLUMN, "is");

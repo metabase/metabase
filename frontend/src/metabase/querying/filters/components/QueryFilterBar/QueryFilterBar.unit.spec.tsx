@@ -1031,9 +1031,11 @@ describe("QueryFilterBar", () => {
       expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "15");
     });
 
-    it("sets the value by dragging the slider", async () => {
+    it("applies the filter when the slider is released and keeps it open", async () => {
       setupHistogram();
-      const { getNewQuery } = await setup({ query: createAutoRunQuery() });
+      const { getNewQuery, onChange } = await setup({
+        query: createAutoRunQuery(),
+      });
       await goToValues("tax", "greater than");
       const track = await screen.findByTestId("histogram-slider");
       jest
@@ -1042,15 +1044,43 @@ describe("QueryFilterBar", () => {
 
       fireEvent.mouseDown(track, { clientX: 50, clientY: 5 });
       fireEvent.mouseMove(document, { clientX: 100, clientY: 5 });
-      fireEvent.mouseUp(document);
-
       await waitFor(() =>
         expect(screen.getByRole("slider")).toHaveAttribute(
           "aria-valuenow",
           "10",
         ),
       );
+      expect(onChange).not.toHaveBeenCalled();
+
+      fireEvent.mouseUp(document);
+
+      await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Tax is greater than 10",
+      ]);
+      expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "10");
+
       await userEvent.keyboard("{Enter}");
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(getPillTexts()).toEqual(["Tax>10"]);
+    });
+
+    it("applies the filter on a click on the slider", async () => {
+      setupHistogram();
+      const { getNewQuery, onChange } = await setup({
+        query: createAutoRunQuery(),
+      });
+      await goToValues("tax", "greater than");
+      const track = await screen.findByTestId("histogram-slider");
+      jest
+        .spyOn(track, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(0, 0, 200, 10));
+
+      fireEvent.mouseDown(track, { clientX: 100, clientY: 5 });
+      fireEvent.mouseUp(document);
+
+      await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
       expect(getFilterNames(getNewQuery(), 0)).toEqual([
         "Tax is greater than 10",
       ]);

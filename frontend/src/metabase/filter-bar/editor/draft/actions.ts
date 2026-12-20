@@ -41,14 +41,19 @@ export const commitFilter = <F>(
 ) =>
   placePill(editor, range, toPillToken(editor, filter, targetTree), targetTree);
 
-export const commitDraft = (editor: Editor, draft: DraftPos) => {
+export const commitDraft = (
+  editor: Editor,
+  draft: DraftPos,
+  keepOpen = false,
+) => {
   const parts = getCompleteParts(readDraft(draft));
   if (!parts) {
     return false;
   }
   const pill = getDraftPill(editor, draft, parts);
   if (pill) {
-    placePill(editor, getDraftRange(draft), pill, parts.targetTree);
+    const apply = keepOpen ? upsertDraftPill : placePill;
+    apply(editor, getDraftRange(draft), pill, parts.targetTree);
   }
   return true;
 };
@@ -91,10 +96,10 @@ export const exitDraftAtCaret = (editor: Editor, mode: ExitDraftMode) => {
   }
 };
 
-export const commitDraftAtCaret = (editor: Editor) => {
+export const commitDraftAtCaret = (editor: Editor, keepOpen = false) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (draft) {
-    commitDraft(editor, draft);
+    commitDraft(editor, draft, keepOpen);
   }
 };
 
@@ -185,7 +190,7 @@ const upsertDraftPill = <F>(
   range: Range,
   pill: PillToken<F>,
   targetTree: number,
-  step: DraftStep | null,
+  step: DraftStep | null = "value",
 ) => {
   if (!isPartsPillContent(pill.content)) {
     return false;
