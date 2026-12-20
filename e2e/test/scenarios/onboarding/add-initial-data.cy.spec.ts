@@ -281,9 +281,8 @@ describe("Add data modal", () => {
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("qb-header")
-        .should("contain", "Our analytics")
-        .and("contain", "Foo Bar");
+      H.appBar().should("contain", "Our analytics");
+      cy.findByTestId("qb-header").should("contain", "Foo Bar");
 
       H.tableInteractiveHeader()
         .should("contain", "Header1")
@@ -364,9 +363,8 @@ describe("Add data modal", () => {
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("qb-header")
-        .should("contain", "Second collection")
-        .and("contain", "Foo Bar");
+      H.appBar().should("contain", "Second collection");
+      cy.findByTestId("qb-header").should("contain", "Foo Bar");
 
       H.tableInteractiveHeader()
         .should("contain", "Header1")
