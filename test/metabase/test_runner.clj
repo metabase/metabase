@@ -1,7 +1,8 @@
 ;; grandfathered two-segment ns; deps.edn aliases invoke metabase.test-runner/find-and-run-tests-cli
 #_{:clj-kondo/ignore [:metabase/namespace-name]}
 (ns metabase.test-runner
-  "The only purpose of this namespace is to make sure all of the other stuff below gets loaded."
+  "Metabase's test runner on top of Hawk: loads the test support code, replaces Hawk's test discovery (driver
+  directories, `:exclude-directories`, the `:only-tags` text pre-filter) and parses Metabase-only options."
   (:require
    [clojure.edn :as edn]
    [clojure.java.classpath :as classpath]
@@ -118,33 +119,36 @@
 
 (defn- file-namespace
   [file namespace-pattern]
-  (let [[_ nom] (try (ns.file/read-file-ns-decl file)
-                     (catch Exception _ nil))]
-    (when (and (symbol? nom)
-               (include-namespace? nom namespace-pattern))
-      nom)))
+  (let [[_ ns-symbol] (try (ns.file/read-file-ns-decl file)
+                           (catch Exception e
+                             (if (= :reader-exception (:type (ex-data e)))
+                               nil
+                               (throw e))))]
+    (when (and (symbol? ns-symbol)
+               (include-namespace? ns-symbol namespace-pattern))
+      ns-symbol)))
 
-(defn- dir-source-namespaces
-  [dir namespace-pattern excluded]
-  (for [file  (ns.find/find-sources-in-dir dir)
+(defn- directory-file-namespaces
+  [directory namespace-pattern excluded]
+  (for [file  (ns.find/find-sources-in-dir directory)
         :when (not (excluded-file? file excluded))
-        :let  [nom (file-namespace file namespace-pattern)]
-        :when nom]
-    [file nom]))
+        :let  [ns-symbol (file-namespace file namespace-pattern)]
+        :when ns-symbol]
+    [file ns-symbol]))
 
 (defn- directory-source-namespaces
   [directories {:keys [namespace-pattern exclude-directories]}]
   (let [excluded (excluded-paths exclude-directories)]
-    (for [dir   directories
-          :when (not (excluded-file? dir excluded))
-          entry (dir-source-namespaces dir namespace-pattern excluded)]
+    (for [directory directories
+          :when     (not (excluded-file? directory excluded))
+          entry     (directory-file-namespaces directory namespace-pattern excluded)]
       entry)))
 
 (defn- filter-tagged-namespaces
   [files only-tags]
-  (let [namespaces (for [[file nom] files
-                         :when      (may-have-only-tags? file only-tags)]
-                     nom)]
+  (let [namespaces (for [[file ns-symbol] files
+                         :when            (may-have-only-tags? file only-tags)]
+                     ns-symbol)]
     (log/infof "Loading %d of %d test namespaces: the others do not contain the text of %s."
                (count namespaces) (count files) (pr-str only-tags))
     namespaces))
@@ -161,21 +165,20 @@
   (apply println args))
 
 (defn- find-tests-in-file
-  [^java.io.File file {:keys [namespace-pattern exclude-directories], :as options}]
-  (when-not (excluded-file? file (excluded-paths exclude-directories))
-    (when-let [nom (file-namespace file namespace-pattern)]
-      (hawk/find-tests nom options))))
+  [^java.io.File file options]
+  (when-let [ns-symbol (file-namespace file nil)]
+    (hawk/find-tests ns-symbol options)))
 
 (defn- find-tests-in-directory
-  [^java.io.File dir {:keys [only-tags namespace-pattern exclude-directories], :as options}]
-  (let [path (normalized-path dir)]
+  [^java.io.File directory {:keys [only-tags namespace-pattern exclude-directories], :as options}]
+  (let [path (normalized-path directory)]
     (when-not (gitlibs-path? path)
       (let [excluded (excluded-paths exclude-directories)]
         (if (path-excluded? path excluded)
-          (print-discovery-line "Excluding directory" (pr-str (str dir)))
+          (print-discovery-line "Excluding directory" (pr-str (str directory)))
           (do
-            (print-discovery-line "Looking for test namespaces in directory" (str dir))
-            (let [files      (dir-source-namespaces dir namespace-pattern excluded)
+            (print-discovery-line "Looking for test namespaces in directory" (str directory))
+            (let [files      (directory-file-namespaces directory namespace-pattern excluded)
                   namespaces (if (seq only-tags)
                                (filter-tagged-namespaces files only-tags)
                                (map second files))]
