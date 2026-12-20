@@ -3,7 +3,7 @@ import { Editor } from "@tiptap/core";
 import type { Token } from "../../model";
 import { createTestExtensions, editPillAt, pill } from "../../test-utils";
 import { tokensToContent } from "../document";
-import { insertDraftWithColumn } from "../draft/layout";
+import { insertPillDraft } from "../draft/layout";
 import { isThenNode } from "../nodes/types";
 
 const A = pill("A");
@@ -57,14 +57,23 @@ describe("hidden then", () => {
 
   it("shows the then of a tree with only a draft in it", () => {
     const { editor } = setup({ tokensByTree: [[A]] });
-    insertDraftWithColumn(
+    insertPillDraft(
       editor,
       { from: 1, to: 1 },
+      B,
       {
-        type: "column",
-        column: { value: "count", label: "Count", icon: "sum" },
-        targetTree: 1,
+        column: {
+          type: "column",
+          column: { value: "count", label: "Count", icon: "sum" },
+          targetTree: 1,
+        },
+        operator: {
+          type: "operator",
+          operator: { operator: "=", displayName: "is", valueKind: "multi" },
+        },
+        values: [],
       },
+      "value",
     );
     expect(countThens(editor)).toBe(1);
     expect(countHidden(editor)).toBe(0);

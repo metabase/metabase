@@ -63,9 +63,24 @@ describe("placePill", () => {
     expect(getTokensByTree(editor)).toEqual([[A], [], [C]]);
   });
 
-  it("puts the caret after the pill", () => {
-    const { editor, placeC } = setup({ tokensByTree: [[A]] });
+  it("keeps the caret at the end of its tree when the pill goes to a later tree", () => {
+    const { editor, placeC } = setup({ tokensByTree: [[A], [B]] });
     placeC(0, 1);
+    expect(getTokensByTree(editor)).toEqual([[A], [B, C]]);
+    expect(editor.state.selection.from).toBe(1);
+  });
+
+  it("keeps the caret in its tree when the pill goes to a new tree", () => {
+    const { editor, placeC } = setup({ tokensByTree: [[A]] });
+    placeC(1, 1);
+    expect(getTokensByTree(editor)).toEqual([[A], [C]]);
+    expect(editor.state.selection.from).toBe(1);
+  });
+
+  it("keeps the caret in a middle tree when the pill goes to the tree after it", () => {
+    const { editor, placeC } = setup({ tokensByTree: [[A], [B]] });
+    placeC(3, 2);
+    expect(getTokensByTree(editor)).toEqual([[A], [B], [C]]);
     expect(editor.state.selection.from).toBe(3);
   });
 });

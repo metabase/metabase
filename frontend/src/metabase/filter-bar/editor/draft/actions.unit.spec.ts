@@ -486,6 +486,63 @@ describe("draft actions", () => {
     });
   });
 
+  describe("column of a later tree", () => {
+    const ROW_FILTER = mockFilter("id", ">", "1");
+    const COUNT_FILTER = mockFilter("count", ">", "5");
+    const AFTER_ROW_PILL = { from: 1, to: 1 };
+
+    const setupLaterTreeDraft = () => {
+      const testEditor = setupEditor({
+        tokensByTree: [[mockPill(ROW_FILTER)]],
+      });
+      const { editor } = testEditor;
+      pickColumn(editor, AFTER_ROW_PILL, COUNT, 1);
+      pickOperator(editor, AFTER_ROW_PILL, GREATER);
+      type(editor, "5");
+      return testEditor;
+    };
+
+    it("keeps the draft in the caret tree", () => {
+      const { editor } = setupEditor({
+        tokensByTree: [[mockPill(ROW_FILTER)]],
+      });
+      pickColumn(editor, AFTER_ROW_PILL, COUNT, 1);
+      expect(findDraft(editor)).toEqual({ pos: 1, text: "" });
+      expect(getTokensByTree(editor)).toEqual([[mockPill(ROW_FILTER)]]);
+    });
+
+    it("puts the pill into its tree and keeps the caret in the caret tree", () => {
+      const { editor } = setupLaterTreeDraft();
+      commitDraft(editor, getCaretDraft(editor));
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(ROW_FILTER)],
+        [mockPill(COUNT_FILTER)],
+      ]);
+      expect(editor.state.selection.from).toBe(1);
+    });
+
+    it("keeps the caret in the caret tree after the filter was applied with the draft open", () => {
+      const { editor } = setupLaterTreeDraft();
+      commitDraft(editor, getCaretDraft(editor), true);
+      expect(findDraft(editor)?.pos).toBe(2);
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(ROW_FILTER)],
+        [mockPill(COUNT_FILTER)],
+      ]);
+
+      commitDraft(editor, getCaretDraft(editor), true);
+      commitDraft(editor, getCaretDraft(editor));
+
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(ROW_FILTER)],
+        [mockPill(COUNT_FILTER)],
+      ]);
+      expect(editor.state.selection.from).toBe(1);
+    });
+  });
+
   describe("pick external editor", () => {
     it("opens the editor where the draft was when its tree is left empty", () => {
       const { editor, openExternalEditor } = setupEditor({

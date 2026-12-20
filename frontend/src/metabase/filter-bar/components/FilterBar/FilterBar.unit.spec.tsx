@@ -878,8 +878,10 @@ describe("FilterBar", () => {
       ]);
     });
 
-    it("moves the draft after then once a Summaries column is picked", async () => {
-      await setup({ value: [leaf(mockSegment("Active users"))] });
+    it("offers the first tree columns again after a Summaries filter is added", async () => {
+      const { onChange } = await setup({
+        value: [leaf(mockSegment("Active users"))],
+      });
       act(() => {
         const editor = checkNotNull(getTiptapEditor());
         editor.view.focus();
@@ -888,11 +890,14 @@ describe("FilterBar", () => {
       await typeText("count");
       await userEvent.keyboard("{Enter}");
 
-      const then = within(getEditor()).getByText("then");
-      const draft = within(getEditor()).getByText("Count");
-      expect(then.compareDocumentPosition(draft)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
+      await typeText("is empty");
+      await userEvent.keyboard("{Enter}");
+
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockSegment("Active users")),
+        leaf(mockFilter("count", "is-empty")),
+      ]);
+      expect(screen.getByText("Subtotal")).toBeInTheDocument();
     });
 
     it.each(["{ArrowUp}", "{ArrowUp}{ArrowDown}{ArrowUp}"])(
