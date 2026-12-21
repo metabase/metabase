@@ -71,7 +71,7 @@ export const METABOT_PROFILES = {
   },
   doctor: {
     get label() {
-      return t`Troubleshooting`;
+      return t`Help Assistant`;
     },
     get name() {
       return t`AI assistant`;
