@@ -313,6 +313,31 @@
          (str dir "a_good.yaml")                      (passing-test)}
         (update-keys extra #(str dir %))))
 
+(deftest adhoc-run-with-data-model-test
+  (testing "an archive that holds Table and Field files, as an export with the data model does, runs its tests"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
+              db-name               (:name (mt/db))
+              table-dir             (str "databases/test_data/schemas/" schema "/tables/" name "/")
+              archive               (merge (with-transform {})
+                                           {(str table-dir name ".yaml")
+                                            {:name        name
+                                             :db_id       db-name
+                                             :schema      schema
+                                             :active      true
+                                             :serdes/meta [{:model "Table"}]}
+                                            (str table-dir "fields/name.yaml")
+                                            {:name          "name"
+                                             :table_id      [db-name schema name]
+                                             :base_type     "type/Text"
+                                             :database_type "text"
+                                             :active        true
+                                             :serdes/meta   [{:model "Field"}]}})]
+          (is (=? {:status  "passed"
+                   :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
+                  (post-archive :crowberto 200 archive))))))))
+
 (deftest adhoc-run-unreadable-test-file-test
   (testing "a file that ingestion cannot read is a 422, so the run cannot report `passed` without it"
     (mt/test-driver :postgres

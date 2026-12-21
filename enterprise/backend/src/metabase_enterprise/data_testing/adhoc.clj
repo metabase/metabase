@@ -27,8 +27,9 @@
   [:fn {:error/message "an ingested serialization archive"} #(satisfies? ee.serialization/Ingestable %)])
 
 (mr/def ::key
-  "The `[model entity-id]` key of an entity of an ingestion."
-  [:tuple :keyword :string])
+  "The `[model ref]` key of an entity of an ingestion: its entity id, or a Database's or Setting's name, or the path
+  of a Table or Field, `[db-name schema table-name & field-names]`, whose schema may be nil."
+  [:tuple :keyword [:or :string [:sequential [:maybe :string]]]])
 
 (mr/def ::entity
   "An entity of the archive, with its model under `::model` and the path of its file under `::file`."
