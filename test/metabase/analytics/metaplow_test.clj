@@ -16,7 +16,7 @@
   (:import
    (dev.failsafe CircuitBreaker)
    (java.net ConnectException)
-   (java.util.concurrent CountDownLatch ThreadPoolExecutor TimeUnit)))
+   (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -311,40 +311,54 @@
   (let [stats   (atom {:running 0, :most-running 0, :sent []})
         release (CountDownLatch. 1)
         workers (#'metaplow/start-workers (blocking-worker stats release)
-                                          {:capacity 5, :worker-count 2, :idle-timeout-ms 50})
+                                          {:capacity 5, :worker-count 2})
         status  #(#'metaplow/queue-status workers)]
     (try
-      (testing "No worker threads exist before the first event"
-        (is (= {:queued 0, :active 0, :threads 0} (status))))
+      (testing "Starts idle with zero active workers and an empty queue"
+        (is (= {:queued 0, :active 0} (status))))
       (testing "Events beyond `worker-count` wait in the queue, and events beyond its capacity are dropped"
-        (is (every? true? (map #(#'metaplow/offer workers {:id %}) (range 7))))
+        (is (every? true? (map #(#'metaplow/offer workers {:id %}) (range 2))))
         (is (wait-until #(= 2 (:running @stats))))
-        (is (= {:queued 5, :active 2, :threads 2} (status)))
-        (is (= [2 3 4 5 6]
-               (map (comp :id :payload) (.getQueue ^ThreadPoolExecutor (:executor workers))))
-            "the queue holds the waiting payloads")
-        (is (false? (#'metaplow/offer workers {:id 7}))))
+        ;; The pump takes one event and parks on `permits`; the next 5 fill `queue`.
+        (is (true? (#'metaplow/offer workers {:id 2})))
+        (is (wait-until #(zero? (:queued (status)))))
+        (is (every? true? (map #(#'metaplow/offer workers {:id %}) (range 3 8))))
+        (is (= {:queued 5, :active 2} (status)))
+        (is (= [3 4 5 6 7]
+               (map :id (:queue workers)))
+            "the queue holds the waiting payloads directly")
+        (is (false? (#'metaplow/offer workers {:id 8}))))
       (testing "Once workers free up every queued event is sent, never more than `worker-count` at once"
         (.countDown release)
-        (is (wait-until #(= 7 (count (:sent @stats)))))
-        (is (= (set (range 7)) (set (:sent @stats))))
+        (is (wait-until #(= 8 (count (:sent @stats)))))
+        (is (wait-until #(= {:queued 0, :active 0} (status))))
+        (is (= (set (range 8)) (set (:sent @stats))))
         (is (= 2 (:most-running @stats))))
-      (testing "Idle worker threads exit"
-        (is (wait-until #(zero? (:threads (status))))))
-      (testing "An event after the pool has emptied starts a worker again"
-        (is (true? (#'metaplow/offer workers {:id 8})))
-        (is (wait-until #(= 8 (count (:sent @stats))))))
+      (testing "An event after the queue has drained is sent normally"
+        (is (true? (#'metaplow/offer workers {:id 9})))
+        (is (wait-until #(= 9 (count (:sent @stats)))))
+        (is (wait-until #(= {:queued 0, :active 0} (status)))))
       (finally
         (.countDown release)
         (#'metaplow/stop-workers workers)))))
 
-(deftest ^:parallel workers-are-virtual-threads-test
-  (testing "Workers run on virtual threads"
-    (let [virtual? (promise)
-          workers  (#'metaplow/start-workers (fn [_] (deliver virtual? (.isVirtual (Thread/currentThread)))))]
+(deftest ^:parallel workers-use-fresh-virtual-threads-test
+  (testing "Each send runs on a fresh virtual thread rather than pooling virtual threads"
+    (let [threads (atom [])
+          done    (CountDownLatch. 2)
+          workers (#'metaplow/start-workers (fn [_]
+                                              (swap! threads conj (Thread/currentThread))
+                                              (.countDown done))
+                                            {:worker-count 1})]
       (try
         (#'metaplow/offer workers {:id 1})
-        (is (true? (deref virtual? 1000 ::timeout)))
+        (is (wait-until #(= 1 (count @threads))))
+        (#'metaplow/offer workers {:id 2})
+        (is (true? (.await done 1 TimeUnit/SECONDS)))
+        (let [[^Thread t1 ^Thread t2] @threads]
+          (is (.isVirtual t1))
+          (is (.isVirtual t2))
+          (is (not= t1 t2) "virtual threads should not be reused across events"))
         (finally
           (#'metaplow/stop-workers workers))))))
 
@@ -373,7 +387,7 @@
           (#'metaplow/offer workers {:id i}))
         (is (wait-until #(= 2 (:running @stats))))
         (#'metaplow/stop-workers workers)
-        (is (= {:queued 0, :active 0, :threads 0} (#'metaplow/queue-status workers)))
+        (is (= {:queued 0, :active 0} (#'metaplow/queue-status workers)))
         (is (= [] (:sent @stats)))
         (is (false? (#'metaplow/offer workers {:id 99})))
         (finally
@@ -411,15 +425,19 @@
               workers (#'metaplow/start-workers (blocking-worker stats release) {:capacity 3, :worker-count 2})]
           (try
             (mc/with-bindings {@#'metaplow/workers-component workers}
-              (is (every? true? (map #(#'metaplow/enqueue! {:id %}) (range 5))))
-              (is (false? (#'metaplow/enqueue! {:id 5})))
-              (is (= 1.0 (metric :metabase-metaplow/errors {:stage :enqueue!})))
+              (is (every? true? (map #(#'metaplow/enqueue! {:id %}) (range 2))))
               (is (wait-until #(= 2 (:running @stats))))
+              ;; The pump takes one event and parks on `permits`; the next 3 fill `queue`.
+              (is (true? (#'metaplow/enqueue! {:id 2})))
+              (is (wait-until #(zero? (:queued (#'metaplow/queue-status workers)))))
+              (is (every? true? (map #(#'metaplow/enqueue! {:id %}) (range 3 6))))
+              (is (false? (#'metaplow/enqueue! {:id 6})))
+              (is (= 1.0 (metric :metabase-metaplow/errors {:stage :enqueue!})))
               (pull-gauges!)
               (is (= 3.0 (metric :metabase-metaplow/queue-depth)))
               (is (= 2.0 (metric :metabase-metaplow/active-workers)))
               (.countDown release)
-              (is (wait-until #(= 5 (count (:sent @stats)))))
+              (is (wait-until #(= 6 (count (:sent @stats)))))
               (is (wait-until #(zero? (:active (#'metaplow/queue-status workers)))))
               (pull-gauges!)
               (is (= 0.0 (metric :metabase-metaplow/queue-depth)))

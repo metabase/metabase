@@ -1,9 +1,10 @@
 (ns metabase.analytics.metaplow
   "Sends analytics events to a Metaplow (Umami-compatible) collector.
 
-  `track-event!` builds a payload, offers it onto a bounded send queue, and returns. Up to `worker-count` workers
-  drain the queue and POST each event to the collector's `/api/send` endpoint; they start as events arrive and exit
-  when idle. The HTTP connection pool is sized to match the worker count so workers never contend for slots.
+  `track-event!` builds a payload, offers it onto a bounded send queue, and returns. A single virtual pump thread
+  drains the queue and dispatches up to `worker-count` one-shot virtual threads at once to POST each event to the
+  collector's `/api/send` endpoint. The HTTP connection pool is sized to match the worker count so workers never
+  contend for slots.
 
   Delivery is bounded per event by [[retry-policy]] and across events by [[breaker]]. Failed sends log at debug only;
   the `:metabase-metaplow/errors` counter, labelled by `:stage`, is the operational signal. The breaker's state
@@ -32,7 +33,14 @@
    [metabase.version.core :as version])
   (:import
    (dev.failsafe CircuitBreakerOpenException)
-   (java.util.concurrent LinkedBlockingQueue RejectedExecutionException ThreadPoolExecutor TimeUnit)))
+   (java.util.concurrent
+    BlockingQueue
+    ExecutorService
+    Executors
+    LinkedBlockingQueue
+    RejectedExecutionException
+    Semaphore
+    TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -51,13 +59,10 @@
 (def ^:private queue-size 10000)
 (def ^:private no-retry-status-codes #{400 401 403 410 422})
 
-;; `worker-count` drives both the number of worker threads draining the queue AND the size of the HTTP connection
+;; `worker-count` drives both the number of concurrent workers draining the queue AND the size of the HTTP connection
 ;; pool. Keep them coupled: if the pool is smaller than the worker count, workers contend for connection slots and
 ;; the parallelism is silently capped at the pool size.
 (def ^:private worker-count 50)
-
-;; How long a worker waits for another event before it exits.
-(def ^:private worker-idle-timeout-ms 60000)
 
 (defn- normalize-kw
   [kw]
@@ -115,6 +120,8 @@
                 :throw-exceptions   false
                 :connection-manager @connection-manager})
     (catch Throwable e
+      (when (instance? InterruptedException e)
+        (.interrupt (Thread/currentThread)))
       (analytics/inc! :metabase-metaplow/errors {:stage :send-event!})
       (log/debugf "Connection failure sending Metaplow event: %s" (ex-message e))
       {:status -1})))
@@ -200,59 +207,79 @@
 (def ^:private workers-component
   (system/mutable-component-handle ::workers (constantly nil)))
 
-;; A record rather than a closure, so the payloads waiting in the queue can be read.
-(defrecord SendTask [send! payload]
-  Runnable
-  (run [_]
-    (try
-      (send! payload)
-      (catch Throwable e
-        (log/debug e "Unexpected error sending Metaplow event")))))
+(defn- dispatch-payload
+  "Hand `payload` to a fresh virtual thread on `executor`, releasing `permits` when done."
+  [{:keys [^Semaphore permits ^ExecutorService executor send!]} payload]
+  (try
+    (.execute executor
+              ^Runnable (fn []
+                          (try
+                            (send! payload)
+                            (catch InterruptedException _)
+                            (catch Throwable e
+                              (log/debug e "Unexpected error sending Metaplow event"))
+                            (finally
+                              (.release permits)))))
+    (catch RejectedExecutionException _
+      (.release permits))))
+
+(defn- pump-loop
+  "Drain `queue` on a single virtual thread, taking each payload and acquiring a permit before dispatching so at most
+  `worker-count` senders run at once."
+  [{:keys [^BlockingQueue queue ^Semaphore permits ^ExecutorService executor] :as workers}]
+  (try
+    (while (not (.isShutdown executor))
+      (let [payload (.take queue)]
+        (.acquire permits)
+        (if (.isShutdown executor)
+          (.release permits)
+          (dispatch-payload workers payload))))
+    (catch InterruptedException _)))
 
 (defn- start-workers
   "Workers that call `send!` on each payload [[offer]]ed to them, up to `worker-count` at once. Payloads wait in a
-  queue of `capacity` while every worker is busy, and are dropped when it is full."
+  queue of `capacity` while every worker slot is busy, and are dropped when it is full. Each send runs on its own
+  virtual thread rather than pooling virtual threads."
   ([send!]
    (start-workers send! {}))
-  ([send! {:keys [capacity worker-count idle-timeout-ms]
-           :or   {capacity        queue-size
-                  worker-count    worker-count
-                  idle-timeout-ms worker-idle-timeout-ms}}]
-   ;; Core size = max size with core threads timing out: a new thread per payload until `worker-count` exist, and none
-   ;; once idle. The threads are virtual because a steady trickle of events, handed to the waiting threads in turn,
-   ;; keeps all `worker-count` of them alive.
-   {:send!    send!
-    :executor (doto (ThreadPoolExecutor. (int worker-count)
-                                         (int worker-count)
-                                         (long idle-timeout-ms) TimeUnit/MILLISECONDS
-                                         (LinkedBlockingQueue. (int capacity))
-                                         (-> (Thread/ofVirtual) (.name "metaplow-worker-" 0) .factory))
-                (.allowCoreThreadTimeOut true))}))
+  ([send! {:keys [capacity worker-count]
+           :or   {capacity     queue-size
+                  worker-count worker-count}}]
+   ;; One virtual pump thread bridges the bounded queue to one-shot virtual threads gated by `permits`: waiting
+   ;; payloads stay as data in `queue` instead of parked virtual threads, and virtual threads are never reused.
+   (let [state {:send!        send!
+                :queue        (LinkedBlockingQueue. (int capacity))
+                :permits      (Semaphore. (int worker-count))
+                :worker-count (int worker-count)
+                :executor     (Executors/newThreadPerTaskExecutor
+                               (-> (Thread/ofVirtual) (.name "metaplow-worker-" 0) .factory))}
+         pump  (.start (.name (Thread/ofVirtual) "metaplow-queue-pump")
+                       ^Runnable #(pump-loop state))]
+     (assoc state :pump pump))))
 
 (defn- stop-workers
   "Stop `workers`: queued payloads are dropped and running sends are interrupted."
-  [{:keys [^ThreadPoolExecutor executor]}]
+  [{:keys [^Thread pump ^BlockingQueue queue ^ExecutorService executor]}]
   (.shutdownNow executor)
+  (.interrupt pump)
+  (.clear queue)
+  (.join pump 5000)
   (when-not (.awaitTermination executor 5 TimeUnit/SECONDS)
     (log/warn "The Metaplow workers did not stop within 5s.")))
 
 (defn- offer
   "Hand `payload` to `workers`. Returns false, dropping it, when their queue is full or they are stopped."
-  [{:keys [send! ^ThreadPoolExecutor executor]} payload]
-  (try
-    (.execute executor (->SendTask send! payload))
-    true
-    (catch RejectedExecutionException _
-      false)))
+  [{:keys [^BlockingQueue queue ^ExecutorService executor]} payload]
+  (and (not (.isShutdown executor))
+       (.offer queue payload)))
 
 (defn- queue-status
-  "Counts of payloads waiting, sends running, and worker threads alive; nil if the workers have not been started."
+  "Counts of payloads waiting and sends running; nil if the workers have not been started."
   ([]
    (some-> @workers-component queue-status))
-  ([{:keys [^ThreadPoolExecutor executor]}]
-   {:queued  (.size (.getQueue executor))
-    :active  (.getActiveCount executor)
-    :threads (.getPoolSize executor)}))
+  ([{:keys [^BlockingQueue queue ^Semaphore permits worker-count]}]
+   {:queued (.size queue)
+    :active (- (int worker-count) (.availablePermits permits))}))
 
 (defn- workers
   "The workers, started on the first call."
