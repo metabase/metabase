@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [malli.core :as mc]
    [malli.json-schema :as mjs]
+   [medley.core :as m]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -1830,3 +1831,19 @@
               (map :id (:catalog (skills/build-skill-manifest (profiles/get-profile :internal)
                                                               ["write_dashboard"]
                                                               [])))))))
+
+(deftest chart-column-settings-test
+  (testing "a question that write_dashboard saves from a chart keeps the chart's column settings"
+    (mt/with-model-cleanup [:model/Card :model/Dashboard]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [settings {"[\"name\",\"count\"]" {:number_style "percent"}}
+              memory   (doto (chart-memory)
+                         (swap! assoc-in [:state :charts "A" :visualization_settings :column_settings] settings))]
+          (binding [shared/*memory-atom* memory]
+            (let [{:keys [saved_charts]} (event (call {:name "Formatted" :ops (add-chart-ops ["A" "B"] 0)}))
+                  settings-of            (fn [chart-id]
+                                           (t2/select-one-fn :visualization_settings :model/Card
+                                                             :id (:card_id (m/find-first #(= chart-id (:chart_id %))
+                                                                                         saved_charts))))]
+              (is (= {:column_settings settings} (settings-of "A")))
+              (is (= {} (settings-of "B"))))))))))

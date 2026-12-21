@@ -746,7 +746,7 @@
 ;;; --------------------------------------------------- Charts -----------------------------------------------------
 
 (defn- requested-charts
-  "The charts the ops name, in order, each `{:chart-id :name :dataset_query :display}`.
+  "The charts the ops name, in order, each `{:chart-id :name :dataset_query :display :visualization_settings}`.
   Each must be one [[save-entity/savable-charts]] accepts. A chart that several ops name takes the name from the first."
   [ops]
   (let [ops (->> ops (filter :chart_id) (m/distinct-by :chart_id) vec)]
@@ -797,11 +797,11 @@
         new-charts      (into [] (keep-indexed (fn [i chart] (when-not (nth reused i) chart))) charts)
         cards           (when (seq new-charts)
                           (queries.card/create-cards!
-                           (mapv (fn [{:keys [name dataset_query display]}]
+                           (mapv (fn [{:keys [name dataset_query display visualization_settings]}]
                                    (queries.card/new-card-row {:name                   name
                                                                :dataset_query          dataset_query
                                                                :display                display
-                                                               :visualization_settings {}
+                                                               :visualization_settings (or visualization_settings {})
                                                                :dashboard_id           dashboard-id}
                                                               api/*current-user-id*))
                                  new-charts)))
