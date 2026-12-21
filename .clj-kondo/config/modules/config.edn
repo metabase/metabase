@@ -4696,6 +4696,7 @@
            global-system
            logger
            metabot
+           metabot.llm
            notification
            permissions
            premium-features
@@ -4711,7 +4712,8 @@
            util
            util.config
            warehouses
-           warehouses.schema}}
+           warehouses.schema
+           enterprise/sso}}
 
   enterprise/mfa
   {:team "Security"

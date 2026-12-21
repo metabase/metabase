@@ -24,13 +24,14 @@
   - A secret that an admin puts in a field that is not for secrets, for example a password in the additional options
     of a JDBC connection. A driver error can quote that value, in a task error or in a log line, and the doctor does
     not remove it. Only the fields for secrets get protection.
-  - A part of a secret, for example the token in the path of a webhook URL, and the secret fields inside a JSON
-    setting, such as the API keys in `llm-providers`."
+  - A part of a secret, for example the token in the path of a webhook URL."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.setting-disclosure :as disclosure]
+   [metabase-enterprise.sso.settings :as sso.settings]
    [metabase.channel.core :as channel]
+   [metabase.llm.provider :as llm.provider]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -180,24 +181,48 @@
   a secret: other Metabot tools show email addresses."
   #{:email-smtp-username :email-smtp-username-override})
 
+(def ^:private json-setting-secrets
+  "For each JSON setting that is `:sensitive?` or that the `settings` tool does not show because it is a secret, the
+  function that gives the secrets inside its value. The raw value of a JSON setting is a whole JSON document, such as
+  `[]`. A text can hold that document where it does not quote the setting, and an output does not quote the whole
+  document, so only the secret fields inside it are redacted. A JSON setting that holds no secret gives none."
+  {:llm-providers                    llm.provider/stored-secret-values
+   :oidc-providers                   sso.settings/oidc-client-secrets
+   ;; it holds only the ID of the replication connection of each database
+   :database-replication-connections (constantly nil)})
+
+(defn- secret-setting?
+  "Whether `setting` holds a secret: the `settings` tool does not show it because it is a secret, or it is in
+  [[json-setting-secrets]]. The `sign_in_status` tool reads `oidc-providers`, but not its client secrets."
+  [setting]
+  (or (= :secret (disclosure/disclosure setting))
+      (contains? json-setting-secrets (:name setting))))
+
+(defn- setting-value-secrets
+  "The secrets in the value of `setting`: the value itself, or for a JSON setting the secrets of
+  [[json-setting-secrets]]."
+  [setting]
+  (if (= :json (:type setting))
+    (if-let [secrets (get json-setting-secrets (:name setting))]
+      (secrets)
+      (log/warnf "The doctor does not know the secrets inside the JSON setting %s" (:name setting)))
+    [(setting/get-raw-value setting)]))
+
 (defn- setting-secrets
-  "The stored value of each setting whose value the `settings` tool does not show because it is a secret, also the
-  SMTP password and the Slack app token. It reads the raw value, as a getter can mask it. It reads only a value that
-  the instance stores or gets from an environment variable, so the `:init` of a setting with no value does not make
-  and save a new secret. A `:default` is not read: it is in the source code, so it is no secret. A JSON setting is not
-  read: its raw value is a whole JSON document, such as `[]`, which a text can hold where it does not quote the
-  setting, and an output does not quote the whole document. A value of [[user-name-settings]] that is an email
-  address is not read."
+  "The secrets in the stored value of each [[secret-setting?]], such as the SMTP password, the Slack app token and the
+  API keys of the LLM provider connections. It reads the raw value, as a getter can mask it. It reads only a value
+  that the instance stores or gets from an environment variable, so the `:init` of a setting with no value does not
+  make and save a new secret. A `:default` is not read: it is in the source code, so it is no secret. A value of
+  [[user-name-settings]] that is an email address is not read."
   []
   (for [setting (vals @setting/registered-settings)
-        :when   (and (= :secret (disclosure/disclosure setting))
-                     (not= :json (:type setting)))
-        :let    [value (try
-                         (when (some-> (setting/get-raw-value-source setting) (not= :default))
-                           (setting/get-raw-value setting))
-                         (catch Throwable e
-                           (log/debugf e "The doctor could not read the setting %s" (:name setting))
-                           nil))]
+        :when   (secret-setting? setting)
+        value   (try
+                  (when (some-> (setting/get-raw-value-source setting) (not= :default))
+                    (setting-value-secrets setting))
+                  (catch Throwable e
+                    (log/debugf e "The doctor could not read the setting %s" (:name setting))
+                    nil))
         :when   (and (string? value)
                      (not (and (contains? user-name-settings (:name setting)) (u/email? value))))]
     value))

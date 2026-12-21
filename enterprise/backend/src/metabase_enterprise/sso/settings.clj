@@ -400,6 +400,12 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
             provider))
         (oidc-providers)))
 
+(defn oidc-client-secrets
+  "The client secret of each provider in [[oidc-providers]]. It reads the stored value also when the instance does not
+  have the `:sso-oidc` feature, as the secrets stay stored then."
+  []
+  (keep :client-secret (setting/get-value-of-type :json :oidc-providers)))
+
 (defsetting oidc-configured
   (deferred-tru "Are any OIDC providers configured with required fields?")
   :type    :boolean

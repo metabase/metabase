@@ -5,8 +5,12 @@
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase-enterprise.metabot.doctor.tools.setting-disclosure :as disclosure]
+   [metabase.metabot.self :as metabot.self]
    [metabase.settings.core :as setting]
+   [metabase.sso.oidc.check :as oidc.check]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.json :as json]
@@ -17,6 +21,8 @@
    (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :test-users))
 
 (defn- redact
   "`text` as the function of [[redact/redactor]] for `values` gives it."
@@ -222,30 +228,66 @@
       (is (nil? (setting/db-stored-value :mfa-challenge-signing-key))))))
 
 (setting/defsetting doctor-redact-test-default-secret
-  "A secret setting with a default, for [[secret-values-default-and-json-test]]."
+  "A secret setting with a default, for [[secret-values-default-test]]."
   :sensitive? true
   :visibility :internal
   :export?    false
   :default    "default-secret-1")
 
-(setting/defsetting doctor-redact-test-json-secret
-  "A secret JSON setting, for [[secret-values-default-and-json-test]]."
-  :type       :json
-  :sensitive? true
-  :visibility :internal
-  :export?    false)
-
-(deftest secret-values-default-and-json-test
+(deftest secret-values-default-test
   (testing "the :default of a secret setting is not a secret: it is in the source code"
     (is (= :default (setting/get-raw-value-source :doctor-redact-test-default-secret)))
     (is (not (contains? (set (redact/secret-values)) "default-secret-1"))))
   (testing "a value that the instance stores is a secret"
     (mt/with-temporary-setting-values [doctor-redact-test-default-secret "stored-secret-1"]
-      (is (contains? (set (redact/secret-values)) "stored-secret-1"))))
+      (is (contains? (set (redact/secret-values)) "stored-secret-1")))))
+
+(deftest json-setting-secrets-complete-test
+  (testing "each sensitive or secret JSON setting has a function that gives the secrets inside it"
+    (is (= #{}
+           (set/difference (set (for [setting (vals @setting/registered-settings)
+                                      :when   (and (= :json (:type setting))
+                                                   (or (:sensitive? setting)
+                                                       (= :secret (disclosure/disclosure setting))))]
+                                  (:name setting)))
+                           (set (keys @#'redact/json-setting-secrets)))))))
+
+(deftest secret-values-json-document-test
   (testing "the raw value of a JSON setting is not a secret, so `[]` does not show as [redacted]"
-    (mt/with-temporary-setting-values [doctor-redact-test-json-secret []]
-      (is (= "[]" (setting/get-raw-value :doctor-redact-test-json-secret)))
+    (mt/with-temporary-setting-values [llm-providers []]
+      (is (= :database (setting/get-raw-value-source :llm-providers)))
       (is (not (contains? (set (redact/secret-values)) "[]"))))))
+
+(deftest secret-values-llm-providers-test
+  (testing "the secret fields of an LLM provider connection that the provider API saves are secrets"
+    (mt/with-dynamic-fn-redefs [metabot.self/list-models (constantly {:models [{:id "claude-sonnet-4-6"}]})]
+      (mt/with-temporary-setting-values [llm-providers []]
+        (mt/with-temporary-raw-setting-values [llm-metabot-provider nil]
+          (mt/user-http-request :crowberto :post 200 "llm/providers"
+                                {:type "anthropic" :key "doctor-anthropic" :config {:api-key "sk-ant-doctor-key"}})
+          (let [values (set (redact/secret-values))]
+            (is (contains? values "sk-ant-doctor-key"))
+            (testing "a field that is not secret is not"
+              (is (not (contains? values "doctor-anthropic"))))))))))
+
+(deftest secret-values-oidc-providers-test
+  (testing "the client secret of an OIDC provider that the SSO API saves is a secret"
+    (mt/with-premium-features #{:sso-oidc}
+      (mt/with-dynamic-fn-redefs [oidc.check/check-oidc-configuration (constantly {:ok true})]
+        (mt/with-temporary-setting-values [oidc-providers []]
+          (mt/user-http-request :crowberto :post 200 "ee/sso/oidc"
+                                {:key           "doctor-okta"
+                                 :login-prompt  "Doctor Okta"
+                                 :issuer-uri    "https://doctor.okta.example.com"
+                                 :client-id     "doctor-client-id"
+                                 :client-secret "doctor-client-secret"})
+          (let [values (set (redact/secret-values))]
+            (is (contains? values "doctor-client-secret"))
+            (testing "a field that is not secret is not"
+              (is (not (contains? values "doctor-client-id"))))
+            (testing "the secret stays a secret when the instance loses the feature"
+              (mt/with-premium-features #{}
+                (is (contains? (set (redact/secret-values)) "doctor-client-secret"))))))))))
 
 (deftest tool-output-redacts-test
   (testing "tool-output redacts the whole text with the instance redactor"
