@@ -1,0 +1,22 @@
+creator_id: user@example.com
+definition:
+  database: Fixture Database
+  stages:
+  - aggregation:
+    - - measure
+      - {}
+      - cyclemeas_00000000001
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: cyclemeas_00000000002
+name: Cycle 2
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+serdes/meta:
+- model: Measure

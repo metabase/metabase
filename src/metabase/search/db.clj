@@ -15,6 +15,8 @@
    [metabase.search.appdb.scoring :as search.scoring]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
+   ;; the in-place engine's queries, until the engine is removed (BOT-2874)
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.legacy :as legacy]
    [metabase.search.ingestion.query :as ingestion.query]
    [metabase.search.schema :as search.schema]
@@ -43,7 +45,9 @@
                              :updated_at
                              :with_native_query_vector}
                            (remove #{:id :created_at :updated_at} search.spec/attr-columns))]
-          [column {:optional true} ::funnysql.schema/expr])))
+          ;; with `:ref`, expressions nested in a column reuse the column's compiled expression schema; with a bare
+          ;; keyword, each nested position compiles its own
+          [column {:optional true} [:ref ::funnysql.schema/expr]])))
 
 (def ^:private boolean-columns
   "The ingestion query columns of the attributes typed `:boolean`."
@@ -121,13 +125,15 @@
 
 (mu/defn scored-search-rows
   "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the
-  row is curated when, of the official signals, only those in `counted` count.
+  row is curated when, of the official signals, only those in `counted` count. Kept to the rows `restriction`, a WHERE
+  clause over `search_index`, admits when given.
   The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]
-   counted       :- ::collections.schema/official-signals]
+   counted       :- ::collections.schema/official-signals
+   restriction   :- [:maybe vector?]]
   ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
   ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
   ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
@@ -139,14 +145,18 @@
                                                              #(keyword (str "search_index." (name %)))
                                                              counted)
                                                             :is_curated]]))
+                 restriction                                            (sql.helpers/where restriction)
                  (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
                :max-rows search.config/*db-max-results*)))
 
 (mu/defn distinct-model-rows
-  "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
+  "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`,
+  among the rows `restriction`, a WHERE clause over `search_index`, admits when given."
   [index-table :- [:or :keyword :string]
-   search-ctx  :- search.config/SearchContext]
-  (t2/query (appdb.query/model-set-query index-table search-ctx)))
+   search-ctx  :- search.config/SearchContext
+   restriction :- [:maybe vector?]]
+  (t2/query (cond-> (appdb.query/model-set-query index-table search-ctx)
+              restriction (sql.helpers/where restriction))))
 
 (mu/defn search-index-probe-row
   "A probe row when the `model`/`id` row of the search index `index-table` survives the first `layer-count`
@@ -300,12 +310,14 @@
   [table :- [:or :keyword :string]]
   (t2/delete! table))
 
-(mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`."
-  [table      :- [:or :keyword :string]
-   model      :- [:or :keyword :string]
-   model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! table :model model :model_id [:in %]) model-ids))
+(mu/defn delete-index-batch! :- nat-int?
+  "Delete one batch of search index rows and return the number deleted."
+  [target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]]
+  ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
+  (t2/query-one {:delete-from target
+                 :where       [:and [:= :model model] [:in :model_id ids]]}))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
@@ -356,24 +368,26 @@
            pos?)))
 
 (mu/defn orphan-index-table-names
-  "The `:table_name`s of search index tables in the current schema with no SearchIndexMetadata."
+  "The `:table_name`s of search index tables in the current schema with no SearchIndexMetadata in any worktree."
   []
-  (t2/query {:select [:ist.table_name]
-             :from   [[:information_schema.tables :ist]]
-             :where  [:and
-                      [:= :ist.table_schema (current-schema)]
-                      [:or
-                       [:like [:lower :ist.table_name] "search\\_index\\_\\_%"]
-                       ;; legacy table names
-                       [:in [:lower :ist.table_name]
-                        ["search_index" "search_index_next" "search_index_retired"]]]
-                      ;; Exclude temp tables — they are managed by with-temp-index-table
-                      [:not-like [:lower :ist.table_name] "%\\_temp"]
-                      [:not [:exists ^:allow-subquery {:select [1]
-                                                       :from   [[(t2/table-name :model/SearchIndexMetadata) :sim]]
-                                                       :where  [:and
-                                                                [:= :sim.engine "appdb"]
-                                                                [:= [:lower :sim.index_name] [:lower :ist.table_name]]]}]]]}))
+  (mdb/with-all-worktrees-scope
+    (t2/query {:select [:ist.table_name]
+               :from   [[:information_schema.tables :ist]]
+               :where  [:and
+                        [:= :ist.table_schema (current-schema)]
+                        [:or
+                         [:like [:lower :ist.table_name] "search\\_index\\_\\_%"]
+                         ;; legacy table names
+                         [:in [:lower :ist.table_name]
+                          ["search_index" "search_index_next" "search_index_retired"]]]
+                        ;; Exclude temp tables — they are managed by with-temp-index-table
+                        [:not-like [:lower :ist.table_name] "%\\_temp"]
+                        [:not [:exists ^:allow-subquery
+                               {:select [1]
+                                :from   [[(t2/table-name :model/SearchIndexMetadata) :sim]]
+                                :where  [:and
+                                         [:= :sim.engine "appdb"]
+                                         [:= [:lower :sim.index_name] [:lower :ist.table_name]]]}]]]})))
 
 (mu/defn pg-class-estimate
   "The planner's `:reltuples` and `:relpages` estimate for `table-name` (Postgres only), or nil."
@@ -442,14 +456,16 @@
              :status [:in [:active :pending]]))
 
 (mu/defn delete-expired-pending-index-metadata!
-  "Delete the pending SearchIndexMetadata rows of `lang-code` created before `created-before`."
+  "Delete the pending SearchIndexMetadata rows of `lang-code` created before `created-before`, in every worktree, since
+  a worktree that abandoned its pending index may never create another."
   [lang-code      :- :string
    created-before :- ms/TemporalInstant]
-  (t2/delete! :model/SearchIndexMetadata
-              {:where [:and
-                       [:= :lang_code lang-code]
-                       [:= :status "pending"]
-                       [:< :created_at created-before]]}))
+  (mdb/with-all-worktrees-scope
+    (t2/delete! :model/SearchIndexMetadata
+                {:where [:and
+                         [:= :lang_code lang-code]
+                         [:= :status "pending"]
+                         [:< :created_at created-before]]})))
 
 (mu/defn pending-index-metadata-exists?
   "Whether a pending SearchIndexMetadata row of `engine`, `version`, and `lang-code` exists."
@@ -499,29 +515,91 @@
    lang-code :- :string]
   (t2/select-one-fn :index_name :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :active))
 
+(mu/defn non-default-worktree-ids :- [:set pos-int?]
+  "The ids of the remote sync worktrees other than the default one."
+  []
+  (into #{}
+        (map :id)
+        (t2/query {:select [:id]
+                   :from   [:remote_sync_worktree]
+                   :where  [:<> :id mdb/default-worktree-id]})))
+
+(mu/defn worktree-exists? :- :boolean
+  "Whether the remote sync worktree with `worktree-id` exists."
+  [worktree-id :- pos-int?]
+  (boolean (seq (t2/query {:select [[[:inline 1] :one]]
+                           :from   [:remote_sync_worktree]
+                           :where  [:= :id worktree-id]
+                           :limit  [:inline 1]}))))
+
+(mu/defn indexed-worktree-ids :- [:set pos-int?]
+  "The ids of the remote sync worktrees, other than the default one, with an active or pending index of
+  `engine`, `version` and `lang-code`."
+  [engine    :- :keyword
+   version   :- :string
+   lang-code :- :string]
+  (mdb/with-all-worktrees-scope
+    (into #{}
+          (map :worktree_id)
+          (t2/query {:select-distinct [:worktree_id]
+                     :from            [(t2/table-name :model/SearchIndexMetadata)]
+                     :where           [:and
+                                       [:= :engine (name engine)]
+                                       [:= :version version]
+                                       [:= :lang_code lang-code]
+                                       [:in :status ["active" "pending"]]
+                                       [:not= :worktree_id mdb/default-worktree-id]]}))))
+
+(mu/defn own-table-ids :- [:set pos-int?]
+  "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`,
+  whose search documents can differ between the two."
+  [worktree-id :- pos-int?]
+  (mdb/with-all-worktrees-scope
+    (into #{}
+          (map :table_id)
+          (t2/query {:select-distinct [:table_id]
+                     :from            [(t2/table-name :model/TableUserSettings)]
+                     :where           [:in :worktree_id [mdb/default-worktree-id worktree-id]]}))))
+
+(mu/defn table-settings-worktree-ids :- [:map-of pos-int? [:set pos-int?]]
+  "A map from the id of each Table among `table-ids` with a TableUserSettings row to the ids of the worktrees
+  that have one."
+  [table-ids :- [:sequential pos-int?]]
+  (mdb/with-all-worktrees-scope
+    (reduce (fn [acc {:keys [table_id worktree_id]}]
+              (update acc table_id (fnil conj #{}) worktree_id))
+            {}
+            (mdb/select-batched
+             #(t2/query {:select [:table_id :worktree_id]
+                         :from   [(t2/table-name :model/TableUserSettings)]
+                         :where  [:in :table_id %]})
+             table-ids))))
+
 (mu/defn recent-index-versions
-  "The `:version`s of the `limit` most recently updated SearchIndexMetadata versions."
+  "The `:version`s of the `limit` most recently updated SearchIndexMetadata versions, across every worktree."
   [limit :- ms/PositiveInt]
-  (t2/query {:select   [:version]
-             :from     [(t2/table-name :model/SearchIndexMetadata)]
-             :group-by [:version]
-             ;; use pk as a tie-breaker
-             :order-by [[[:max :updated_at] :desc]
-                        [[:max :id] :desc]]
-             :limit    limit}))
+  (mdb/with-all-worktrees-scope
+    (t2/query {:select   [:version]
+               :from     [(t2/table-name :model/SearchIndexMetadata)]
+               :group-by [:version]
+               ;; use pk as a tie-breaker
+               :order-by [[[:max :updated_at] :desc]
+                          [[:max :id] :desc]]
+               :limit    limit})))
 
 (mu/defn delete-obsolete-index-metadata!
   "Delete the SearchIndexMetadata rows whose version is not in `recent-versions`, or not in `keep-versions` and last
-  updated before `updated-before`."
+  updated before `updated-before`, in every worktree."
   [recent-versions :- [:sequential :string]
    keep-versions   :- [:sequential :string]
    updated-before  :- ms/TemporalInstant]
-  (t2/query-one {:delete-from [(t2/table-name :model/SearchIndexMetadata)]
-                 :where       [:or
-                               [:not-in :version recent-versions]
-                               [:and
-                                [:not-in :version keep-versions]
-                                [:< :updated_at updated-before]]]}))
+  (mdb/with-all-worktrees-scope
+    (t2/query-one {:delete-from [(t2/table-name :model/SearchIndexMetadata)]
+                   :where       [:or
+                                 [:not-in :version recent-versions]
+                                 [:and
+                                  [:not-in :version keep-versions]
+                                  [:< :updated_at updated-before]]]})))
 
 (mu/defn user-common-names
   "A map of User id to common name for the Users with `user-ids`."
@@ -532,10 +610,8 @@
 (mu/defn card-result-metadata
   "A map of Card id to result metadata for the Cards with `card-ids`.
 
-  SELECTs `report_card` directly instead of `:model/Card`, so the `:card_schema` read-time upgrade stays out of it.
-  What search wants is the stored result metadata, so all that is needed from the model is its `:out` transform,
-  applied here. (The upgrade to 22 strips `:ident` keys left by an abandoned experiment; a stale one reaching a
-  search payload is harmless.)"
+  SELECTs `report_card` directly instead of `:model/Card`, so the model's after-select stays out of it. What search
+  wants is the stored result metadata, so all that is needed from the model is its `:out` transform, applied here."
   [card-ids :- [:set ::lib.schema.id/card]]
   (let [result-metadata-out (:out mi/transform-result-metadata)]
     (into {}

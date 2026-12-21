@@ -86,17 +86,6 @@
                       {:skill skill :scope required-scope}))))
   skill)
 
-(defn- split-frontmatter
-  "Split a skill markdown file into [frontmatter-string body-string].
-  Frontmatter is a leading block delimited by lines of `---`.
-  Returns nil when no closed frontmatter block is present."
-  [s]
-  (when (str/starts-with? s "---")
-    (let [after-open (subs s 3)]
-      (when-let [close-idx (str/index-of after-open "\n---")]
-        [(str/trim (subs after-open 0 close-idx))
-         (str/triml (subs after-open (+ close-idx (count "\n---"))))]))))
-
 (defn- resolve-skill
   "Resolve `skill-or-path` — the resource path of a markdown file or a
   fully-specified skill map — into a validated skill map.
@@ -107,9 +96,9 @@
         (let [resource (io/resource skill-or-path)]
           (when-not resource
             (throw (ex-info "Skill resource not found" {:path skill-or-path})))
-          (let [[fm body] (or (split-frontmatter (slurp resource))
-                              (throw (ex-info "Skill file is missing YAML frontmatter"
-                                              {:path skill-or-path})))]
+          (let [[fm body] (yaml/split-frontmatter (slurp resource))]
+            (when-not fm
+              (throw (ex-info "Skill file is missing YAML frontmatter" {:path skill-or-path})))
             (assoc (yaml/parse-string fm) :body (str/trim body)))))
       normalize-skill
       validate-skill!))
@@ -356,11 +345,9 @@
   ([[metabase.metabot.agent.messages/dialect-preload]]) also gates on the active tools.
 
   Invariant: the emitted pair references the `load_skill` tool, which
-  [[metabase.metabot.agent.profiles/get-tools-for-profile]] registers whenever the skill manifest is
-  non-empty — i.e. the profile has any catalog or always-on skill.
-  Any profile that can reach SQL-editor/dialect context also exposes query skills (e.g. the SQL
-  profile inlines the `read-resource` skill via its `:always-on-skills`), so the manifest is non-empty
-  and `load_skill` is always registered when this returns a non-empty preload.
+  [[metabase.metabot.agent.profiles/profile->tools]] registers for every tool set with a SQL-writing tool,
+  the same gate that [[metabase.metabot.agent.messages/dialect-preload]] applies. A profile with `:skills? false`
+  never gets `load_skill`, so registration rejects such a profile when it has a SQL-writing tool.
   The invariant covers only the turn that sends the pair. Later turns replay the stored pair, and their tools
   can lack `load_skill`, as they can for a `load_skill` call that the model made itself."
   [engine]

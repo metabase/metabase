@@ -1,0 +1,38 @@
+name:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+collection_id:
+  unexpected: true
+auto_apply_filters:
+  unexpected: true
+collection_position:
+  unexpected: true
+position:
+  unexpected: true
+embedding_params:
+  unexpected: true
+made_public_by_id:
+  unexpected: true
+public_uuid:
+  unexpected: true
+caveats:
+  unexpected: true
+points_of_interest:
+  unexpected: true
+parameters:
+  unexpected: true
+serdes/meta:
+- model: Dashboard
+dashcards:
+  unexpected: true
+embedding_type:
+  unexpected: true
+tabs:
+  unexpected: true
+width:
+  unexpected: true

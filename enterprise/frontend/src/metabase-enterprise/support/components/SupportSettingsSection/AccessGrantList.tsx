@@ -75,7 +75,7 @@ export const AccessGrantList = (props: AccessGrantListProps) => {
                       <Badge
                         color="brand"
                         variant="outline"
-                        size="sm"
+                        size="lg"
                         title={effectiveEndDate.format("lll")}
                       >
                         {c("{0} is the time until expiration")

@@ -11,14 +11,12 @@ import { $ } from "zx";
 $.verbose = false;
 
 import {
-  closeMilestone,
   getMajorVersion,
   getVersionInfo,
   hasBeenReleased,
   isEnterpriseVersion,
   isValidCommitHash,
   isValidVersionString,
-  openNextMilestones,
   publishRelease,
   versionRequirements,
 } from "./src";
@@ -344,24 +342,6 @@ async function releaseNotes() {
   log(`✅ Published release notes for ${version} to github\n`);
 }
 
-async function updateMilestones() {
-  const { GITHUB_OWNER, GITHUB_REPO } = getGithubCredentials();
-
-  await closeMilestone({
-    github,
-    owner: GITHUB_OWNER,
-    repo: GITHUB_REPO,
-    version,
-  });
-
-  await openNextMilestones({
-    github,
-    owner: GITHUB_OWNER,
-    repo: GITHUB_REPO,
-    version,
-  });
-}
-
 /**************************************************
           MAIN CONTROL FUNCTION
  **************************************************/
@@ -388,7 +368,6 @@ async function updateMilestones() {
         "release notes were not published",
         "version-info.json was not updated",
         "no commit was tagged",
-        "no milestones were updated",
       ].join("\n ❌  ");
 
       log(
@@ -404,7 +383,6 @@ async function updateMilestones() {
     await versionInfo();
     await tag();
     await releaseNotes();
-    await updateMilestones();
 
     log(`✅ Published ${edition} ${version}`);
 
@@ -441,9 +419,5 @@ async function updateMilestones() {
 
   if (step === "release-notes") {
     await releaseNotes();
-  }
-
-  if (step === "update-milestones") {
-    await updateMilestones();
   }
 })();

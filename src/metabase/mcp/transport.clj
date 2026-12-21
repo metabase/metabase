@@ -164,7 +164,7 @@
   Returns a response map or nil for notifications."
   [dispatch-method-fn {:keys [id method params] :as _msg} session-id token-scopes request-context eval-session-id]
   ;; Eval tracing (inert unless MB_AI_EVAL_CAPTURE): establish a session and open a per-request root
-  ;; span; tool/resource/agent-api spans nest under it automatically. Key on the harness-supplied
+  ;; span; tool/resource spans nest under it automatically. Key on the harness-supplied
   ;; `eval-session-id` when given (so it owns the trace file name), else the MCP session's UUID
   ;; correlator so an entire conversation's requests append to one `<uuid>.jsonl`. We key on the UUID
   ;; prefix (not the full `<uuid>.<base64>` id): it's stable across the conversation AND always

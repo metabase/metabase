@@ -11,12 +11,8 @@ import { resolveSavedTheme } from "../utils/resolve-saved-theme";
 export function useSdkIframeEmbedSnippet() {
   const instanceUrl = useSetting("site-url");
   const applicationColors = useSetting("application-colors");
-  const {
-    isSimpleEmbedFeatureAvailable,
-    settings,
-    experience,
-    guestEmbedSignedTokenForSnippet,
-  } = useSdkIframeEmbedSetupContext();
+  const { isSimpleEmbedFeatureAvailable, settings, experience } =
+    useSdkIframeEmbedSetupContext();
   const { data: savedThemes } = useListEmbeddingThemesQuery();
 
   return useMemo(() => {
@@ -40,7 +36,6 @@ export function useSdkIframeEmbedSnippet() {
       settings: { ...settings, theme: derivedTheme },
       instanceUrl,
       experience,
-      guestEmbedSignedTokenForSnippet,
     });
   }, [
     settings,
@@ -49,6 +44,5 @@ export function useSdkIframeEmbedSnippet() {
     instanceUrl,
     experience,
     isSimpleEmbedFeatureAvailable,
-    guestEmbedSignedTokenForSnippet,
   ]);
 }

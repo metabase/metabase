@@ -39,9 +39,15 @@
    [:type {:decode/normalize common/normalize-keyword} [:= :validation-exception-error]]
    [:message :string]])
 
+(mr/def ::test-refusal-error
+  "A saved data test that could not run as written, with a message that says why."
+  [:map {:closed true}
+   [:type {:decode/normalize common/normalize-keyword} [:= :test-refusal]]
+   [:message :string]])
+
 (mr/def ::validate-error-type
   [:enum :missing-column :missing-table-alias :missing-table :missing-card :duplicate-column :syntax-error
-   :validation-exception-error])
+   :validation-exception-error :test-refusal])
 
 (mr/def ::error
   [:multi {:dispatch #(some-> % :type keyword)}
@@ -51,11 +57,12 @@
    [:missing-card               [:ref ::missing-card-error]]
    [:duplicate-column           [:ref ::duplicate-column-error]]
    [:syntax-error               [:ref ::syntax-error]]
-   [:validation-exception-error [:ref ::validation-exception-error]]])
+   [:validation-exception-error [:ref ::validation-exception-error]]
+   [:test-refusal               [:ref ::test-refusal-error]]])
 
 (mr/def ::source-entity-type
   "The type of the source entity causing an error."
-  [:enum :table :card :transform])
+  [:enum :table :card :transform :segment :measure :action])
 
 (mr/def ::source-entity
   "Optional source entity tracking fields for dependency analysis."
@@ -78,4 +85,5 @@
    [:missing-card               [:merge [:ref ::missing-card-error] [:ref ::source-entity] [:ref ::soft]]]
    [:duplicate-column           [:merge [:ref ::duplicate-column-error] [:ref ::source-entity] [:ref ::soft]]]
    [:syntax-error               [:merge [:ref ::syntax-error] [:ref ::source-entity] [:ref ::soft]]]
-   [:validation-exception-error [:merge [:ref ::validation-exception-error] [:ref ::source-entity] [:ref ::soft]]]])
+   [:validation-exception-error [:merge [:ref ::validation-exception-error] [:ref ::source-entity] [:ref ::soft]]]
+   [:test-refusal               [:merge [:ref ::test-refusal-error] [:ref ::source-entity] [:ref ::soft]]]])

@@ -10,7 +10,7 @@
 
 (defsetting enable-password-login
   (deferred-tru "Allow logging in by email and password.")
-  :visibility :public
+  :visibility :admin-write-public-read
   :type       :boolean
   :default    true
   :feature    :disable-password-login
@@ -34,7 +34,7 @@
 (defsetting session-cookies
   (deferred-tru "When set, enforces the use of session cookies for all users which expire when the browser is closed.")
   :type       :boolean
-  :visibility :public
+  :visibility :admin-write-public-read
   :default    false
   :audit      :getter
   :doc "The user login session will always expire after the amount of time defined in MAX_SESSION_AGE (by default 2 weeks).

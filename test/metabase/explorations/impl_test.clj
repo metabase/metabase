@@ -110,6 +110,26 @@
         (testing (str "queries for 2 metrics = " few ", for 12 metrics = " many)
           (is (= few many)))))))
 
+(deftest catalog-query-count-does-not-scale-with-metric-count-test
+  (testing "the catalog runs as many queries for many metrics that store no dimensions as for few"
+    ;; The default dimensions of each metric are computed for the catalog. The metrics are on one table, so reading
+    ;; its columns is the same work however many they are.
+    (doseq [user                   [:crowberto :rasta]
+            [catalog-name catalog] {"research-metric-index" explorations.impl/research-metric-index
+                                    "exploration-data"      explorations.impl/exploration-data}]
+      (testing (str catalog-name " as " (name user))
+        (mt/with-test-user user
+          (let [run-with (fn [n]
+                           (mt/with-model-cleanup [:model/Card]
+                             (let [ids (insert-n-metrics! n)]
+                               (t2/with-call-count [call-count]
+                                 (let [listed (filter #(ids (:id %)) (:metrics (catalog {:metric-ids (vec ids)})))]
+                                   (assert (= n (count listed))
+                                           (str "expected " n " of our metrics, got " (count listed)))
+                                   (call-count))))))]
+            (run-with 1)
+            (is (= (run-with 2) (run-with 6)))))))))
+
 ;;; ----------------------------------- research-candidates / research-groups -----------------------------------
 
 ;; Synthetic hydrated metrics for the Metabot research tools. `region-1` and `region-2` share a
@@ -535,9 +555,9 @@
         (lib/aggregate (lib/count)))))
 
 (defn- wipe-dimensions!
-  "Make sure a metric row stores no dimensions, bypassing Card transforms/hooks."
+  "Make sure a metric row stores no dimension list, bypassing Card transforms/hooks."
   [metric-id]
-  (t2/update! (t2/table-name :model/Card) :id metric-id {:dimensions nil :dimension_mappings nil}))
+  (t2/update! (t2/table-name :model/Card) :id metric-id {:curated_dimensions nil}))
 
 (deftest exploration-data-computes-default-dimensions-test
   (testing "a metric on an MBQL model that stores no dimensions gets its default ones on read, and stores none"
@@ -556,7 +576,9 @@
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
           (is (seq (:dimension_ids mine))
               "response includes the computed dimensions")
-          (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+          (is (= {:curated_dimensions               nil
+                  :dimensions_for_downgrade         nil
+                  :dimension_mappings_for_downgrade nil}
                  (metrics.tu/stored-dimension-list (:id metric)))
               "the computed dimensions are not stored"))))))
 
@@ -582,7 +604,9 @@
           (is (= #{"ID" "NAME" "CATEGORY_ID"}
                  (into #{} (map :name) (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
               "the default dimensions match the model's result_metadata columns")
-          (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+          (is (= {:curated_dimensions               nil
+                  :dimensions_for_downgrade         nil
+                  :dimension_mappings_for_downgrade nil}
                  (metrics.tu/stored-dimension-list (:id metric)))
               "the computed dimensions are not stored"))))))
 
@@ -604,7 +628,9 @@
                 mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
             (is (some? mine) "metric still appears in the response")
             (is (empty? (:dimension_ids mine)))
-            (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+            (is (= {:curated_dimensions               nil
+                    :dimensions_for_downgrade         nil
+                    :dimension_mappings_for_downgrade nil}
                    (metrics.tu/stored-dimension-list (:id metric)))
                 "nothing is stored, and a later read computes the dimensions again")))))))
 

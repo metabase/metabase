@@ -82,6 +82,16 @@ describe("TroubleshootingChat", () => {
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
+  it("says that the answers can be wrong, as the regular Metabot chat does", async () => {
+    setup();
+
+    expect(
+      await screen.findByText(
+        `${METABOT_NAME} isn't perfect. Double-check results.`,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("sends each message to the doctor profile and shows the reply", async () => {
     const agentSpy = mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
     setup();
@@ -249,6 +259,7 @@ describe("TroubleshootingChat", () => {
       await screen.findByRole("button", { name: "connect to a model" }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("metabot-chat-input")).not.toBeInTheDocument();
+    expect(screen.queryByText(/isn't perfect/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Recent conversations" }),
     ).not.toBeInTheDocument();

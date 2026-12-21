@@ -19,7 +19,6 @@
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared :as shared]
-   [metabase.metabot.tools.shared.instructions :as instructions]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
@@ -483,7 +482,7 @@
   ;; A repeated query would only repeat a search, so each list is searched without repeats.
   (let [terms           (vec (distinct term-queries))
         phrases         (vec (distinct semantic-queries))
-        ;; The tool schema caps the lists too; this also covers callers that skip it, such as the Agent API.
+        ;; The tool schema caps the lists too; this also covers callers that skip it.
         _               (when (some #(> (count %) max-queries-per-list) [terms phrases])
                           (throw (ex-info (format (str "Pass at most %d keyword queries and %d semantic queries. "
                                                        "Combine related queries or drop some.")
@@ -824,9 +823,7 @@
             (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
                  "If that also finds nothing, tell the user instead of searching again."))
         "</no-results>"])
-     "</result>"
-     "<instructions>"
-     instructions/search-result-instructions "</instructions>")))
+     "</result>")))
 
 ;; Field-level descriptions surface to the model as JSON-Schema `description`s on the
 ;; tool's input parameters (via `malli.json-schema` in `metabase.metabot.self.claude`).
@@ -1053,10 +1050,19 @@
                      (contains? args :database_id) (assoc :database-id database_id))
                    args)))))
 
+(def ^:private result-rules
+  "How to use search results."
+  (str "Results are ranked, best first. Check that a result fits the request (description, fields) before you use "
+       "it. Prefer verified or curated dashboards, questions and metrics; treat models as a fallback. Only a result "
+       "with `can_write=true` can be a place to save to."))
+
 (def search-tool
   "The general `search` tool."
   (->SearchTool
-   "Find tables, models, metrics, measures, segments, dashboards, documents, and saved questions by topic across the instance. Use it when you don't know where something lives; once you have a hit, drill into it with read_resource rather than searching the same concept again."
+   (str "Find tables, models, metrics, measures, segments, dashboards, documents, and saved questions by topic "
+        "across the instance. Use it when you don't know where something lives; once you have a hit, pass its `uri` "
+        "to read_resource rather than searching the same concept again.\n\n"
+        result-rules)
    search-schema general-entity-types {}))
 
 (def ^:private sql-search-schema
@@ -1070,7 +1076,8 @@
 (def sql-search-tool
   "The SQL `search` tool."
   (->SearchTool
-   "Find SQL-queryable data sources (tables and models) within a specific database by topic."
+   (str "Find SQL-queryable data sources (tables and models) within a specific database by topic.\n\n"
+        "Results are ranked, best first. Check the fields of a result before you use it.")
    sql-search-schema (sorted-set "model" "table") {}))
 
 (def ^:private nlq-search-schema
@@ -1083,5 +1090,6 @@
 (def nlq-search-tool
   "The NLQ `search` tool."
   (->SearchTool
-   "Find NLQ-queryable data sources by topic, or find dashboards and documents as save destinations."
+   (str "Find NLQ-queryable data sources by topic, or find dashboards and documents as save destinations.\n\n"
+        result-rules)
    nlq-search-schema ["metric" "measure" "segment" "model" "question" "table"] {:profile-id "nlq"}))

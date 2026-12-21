@@ -365,9 +365,6 @@
    (next-method query-type model parsed-args honeysql)
    {:select    [:card/collection_id
                 :card/created_at   ; Needed for backfilling :entity_id on demand; see [[metabase.queries.models.card]].
-                ;; :card_schema, :dataset_query and :result_metadata must be selected together, or
-                ;; [[metabase.queries.models.card/upgrade-card-schema-to-latest]] throws.
-                :card/card_schema
                 :card/database_id
                 :card/dataset_query
                 :card/id
@@ -484,9 +481,7 @@
                 :measure/name
                 :measure/description
                 :measure/archived
-                :measure/definition
-                :measure/dimensions
-                :measure/dimension_mappings]
+                :measure/definition]
     :from      [[(t2/table-name :model/Measure) :measure]]
     :left-join [[(t2/table-name :model/Table) :table]
                 [:= :measure/table_id :table/id]]}))

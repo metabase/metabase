@@ -42,10 +42,14 @@ export function getInitialValues(
     markOfficial: settings["git-sync-enabled"]
       ? Boolean(settings["git-sync-mark-official"])
       : true,
+    syncTransforms: settings["git-sync-enabled"]
+      ? Boolean(settings["git-sync-transforms"])
+      : true,
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
-        Boolean(collection.is_remote_synced),
+        Boolean(collection.is_remote_synced) ||
+          (!settings["git-sync-enabled"] && collection.type === "library"),
       ]),
     ),
   };
@@ -79,12 +83,7 @@ export function getSettingsRequest(
       "git-sync-branch-read-only":
         values.type === "read-write" && values.protectMainBranch,
       "git-sync-mark-official": values.markOfficial,
-      collections: canChangeSyncedCollections(
-        values.type,
-        values.protectMainBranch,
-      )
-        ? getCollectionChanges(values, collections)
-        : null,
+      ...getSyncedContentRequest(values, collections),
     }))
     .with("folder", () => ({
       "git-sync-url": values.url,
@@ -92,6 +91,20 @@ export function getSettingsRequest(
       "git-sync-mark-official": values.markOfficial,
     }))
     .exhaustive();
+}
+
+function getSyncedContentRequest(
+  values: SettingsFormValues,
+  collections: CollectionItem[],
+): UpdateRemoteSyncSettingsRequest {
+  if (!canChangeSyncedCollections(values.type, values.protectMainBranch)) {
+    return { collections: null };
+  }
+
+  return {
+    "git-sync-transforms": values.syncTransforms,
+    collections: getCollectionChanges(values, collections),
+  };
 }
 
 function getCollectionChanges(
