@@ -1,7 +1,7 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "Read and page through output"
-summary: "How list and get commands print what they find, and how to narrow it, cap it, and read the rest."
+summary: "How list and get commands print what they find, how to narrow it, cap it, and read the rest, and what a command shows while it waits."
 ---
 
 # Read and page through output
@@ -85,3 +85,9 @@ Pass the answer to `jq` with `printf`: in some shells, `echo` changes the `\n` a
 The list is complete when `has_more` is `false`. Don't stop on a count: `total` can be `null`, and it can be different from the number of items that you can read.
 
 If no item fits in the `--max-bytes` limit, `data` is empty, `has_more` is `true`, and `next_offset` is `null`. Narrow the items with `--fields`, or raise the limit.
+
+## Tell a slow command from a hung one
+
+Some commands that wait on the server draw one line on stderr while they wait: a spinner, what it waits for, how long it has waited, and the state the server last reported, such as a git-sync task's percentage. [`mb lint`](../lint.md#mb-lint) draws it, and so do [`mb ci run`](../ci.md#mb-ci-run) while it reads the lint report, [`mb transform run`](../transform.md#mb-transform-run) with `--wait` or `--sync`, [`mb db sync-schema`](../db.md#mb-db-sync-schema) with `--wait`, [`mb git-sync wait`](../git-sync.md#mb-git-sync-wait), and [`mb git-sync import`](../git-sync.md#mb-git-sync-import), [`export`](../git-sync.md#mb-git-sync-export) and [`stash`](../git-sync.md#mb-git-sync-stash) unless you pass `--no-wait`.
+
+The line is erased before anything else is written, and when the command ends, fails or is interrupted. It's drawn only when the output is text, stderr is a terminal and `TERM` isn't `dumb`. JSON output draws nothing, so what a program reads doesn't change. Output is JSON with `--json` or `--format json`, and when stdout isn't a terminal and you don't pass `--format text`.
