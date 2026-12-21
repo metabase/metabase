@@ -7,6 +7,7 @@ import { t } from "ttag";
 
 import { useToast } from "metabase/common/hooks";
 import { MetabotManagedProviderLimitActions } from "metabase/metabot/components/MetabotManagedProviderLimit";
+import type { MetabotProfileId } from "metabase/metabot/constants";
 import {
   type MetabotAgentDataPartMessage,
   type MetabotAgentId,
@@ -301,6 +302,8 @@ interface AgentMessageProps extends Omit<FlexProps, "onCopy"> {
   debug: boolean;
   readonly: boolean;
   conversationId: string;
+  /** The profile of a conversation that is not in the Metabot state. */
+  profileId?: MetabotProfileId;
   onRetry?: () => void;
   onContinue?: () => void;
   onRefreshConversation?: () => void;
@@ -423,11 +426,17 @@ const MessageActions = ({
   );
 };
 
+const useMetabotName = (
+  conversationId: string,
+  profileId: MetabotProfileId | undefined,
+) => useSelector((state) => getMetabotName(state, conversationId, profileId));
+
 export const AgentMessage = ({
   message,
   debug,
   readonly,
   conversationId,
+  profileId,
   onRetry,
   onContinue,
   onRefreshConversation,
@@ -447,6 +456,7 @@ export const AgentMessage = ({
   chartsAsLinks,
   ...props
 }: AgentMessageProps) => {
+  const metabotName = useMetabotName(conversationId, profileId);
   const messageId = message.externalId ?? "";
   const isFailed =
     message.status.type === "errored" || message.status.type === "aborted";
@@ -498,7 +508,7 @@ export const AgentMessage = ({
   const status = (
     <MessageStatus
       status={message.status}
-      conversationId={conversationId}
+      metabotName={metabotName}
       debug={debug}
       onRetry={onRetry}
       onContinue={onContinue}
@@ -659,14 +669,14 @@ const AgentErroredTurnAlert = ({
 
 const MessageStatus = ({
   status,
-  conversationId,
+  metabotName,
   debug,
   onRetry,
   onContinue,
   onRefreshConversation,
 }: {
   status: MetabotMessageStatus;
-  conversationId: string;
+  metabotName: string;
   debug: boolean;
   onRetry?: () => void;
   onContinue?: () => void;
@@ -685,7 +695,7 @@ const MessageStatus = ({
     ))
     .with({ type: "aborted" }, () => (
       <AbortedTurnAlert
-        conversationId={conversationId}
+        metabotName={metabotName}
         debug={debug}
         onRetry={onRetry}
       />
@@ -693,7 +703,7 @@ const MessageStatus = ({
     .with({ type: "incomplete" }, (status) => (
       <IncompleteTurnAlert
         status={status}
-        conversationId={conversationId}
+        metabotName={metabotName}
         onContinue={onContinue}
       />
     ))
@@ -701,17 +711,14 @@ const MessageStatus = ({
     .exhaustive();
 
 const AbortedTurnAlert = ({
-  conversationId,
+  metabotName,
   debug,
   onRetry,
 }: {
-  conversationId: string;
+  metabotName: string;
   debug: boolean;
   onRetry?: () => void;
 }) => {
-  const metabotName = useSelector((state) =>
-    getMetabotName(state, conversationId),
-  );
   return (
     <AgentTurnAlert
       variant="info"
@@ -733,16 +740,13 @@ const AbortedTurnAlert = ({
 
 const IncompleteTurnAlert = ({
   status,
-  conversationId,
+  metabotName,
   onContinue,
 }: {
   status: MetabotIncompleteMessageStatus;
-  conversationId: string;
+  metabotName: string;
   onContinue?: () => void;
 }) => {
-  const metabotName = useSelector((state) =>
-    getMetabotName(state, conversationId),
-  );
   const message = getIncompleteTurnMessage(
     getIncompleteTurnReason(status),
     metabotName,
@@ -777,6 +781,7 @@ export const Messages = ({
   readonly = false,
   agentId,
   conversationId,
+  profileId,
   onInternalLinkClick,
   getExtraActions,
   renderAfterMessage,
@@ -796,6 +801,8 @@ export const Messages = ({
   readonly?: boolean;
   agentId?: MetabotAgentId;
   conversationId: string;
+  /** The profile of a conversation that is not in the Metabot state. */
+  profileId?: MetabotProfileId;
   onInternalLinkClick?: (navigateToPath: string) => void;
   getExtraActions?: (messageId: string) => ReactNode;
   renderAfterMessage?: (message: MetabotMessage) => ReactNode;
@@ -808,6 +815,7 @@ export const Messages = ({
 }) => {
   const dispatch = useDispatch();
   const [sendToast] = useToast();
+  const metabotName = useMetabotName(conversationId, profileId);
   const [forkingMessageId, setForkingMessageId] = useState<string | null>(null);
 
   const handleFork = useCallback(
@@ -876,6 +884,7 @@ export const Messages = ({
                 debug={debug}
                 readonly={readonly}
                 conversationId={conversationId}
+                profileId={profileId}
                 isStreaming={isDoingScience && isLastMessage}
                 onRetry={
                   isLastMessage &&
@@ -926,7 +935,7 @@ export const Messages = ({
       {feedbackState.modal && (
         <MetabotFeedbackModal
           {...feedbackState.modal}
-          conversationId={conversationId}
+          metabotName={metabotName}
           onClose={() =>
             setFeedbackState((prev) => ({ ...prev, modal: undefined }))
           }

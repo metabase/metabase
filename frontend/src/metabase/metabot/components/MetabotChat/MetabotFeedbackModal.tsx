@@ -5,7 +5,6 @@ import * as Yup from "yup";
 import { Form, FormProvider } from "metabase/forms";
 import { FormSelect } from "metabase/forms/components/FormSelect";
 import { FormTextarea } from "metabase/forms/components/FormTextarea";
-import { getMetabotName } from "metabase/metabot/state";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Button, Modal, Stack, Text } from "metabase/ui";
@@ -39,7 +38,7 @@ interface MetabotFeedbackModalProps {
   onSubmit: (feedback: MetabotFeedback) => void;
   messageId: string;
   positive: boolean;
-  conversationId: string;
+  metabotName: string;
 }
 
 const FeedbackTextLabel = ({ positive }: { positive: boolean }) => {
@@ -62,12 +61,9 @@ export const MetabotFeedbackModal = ({
   onSubmit,
   messageId,
   positive,
-  conversationId,
+  metabotName,
 }: MetabotFeedbackModalProps) => {
   const applicationName = useSelector(getApplicationName);
-  const metabotName = useSelector((state) =>
-    getMetabotName(state, conversationId),
-  );
 
   const handleSubmit = (values: {
     freeform_feedback: string;

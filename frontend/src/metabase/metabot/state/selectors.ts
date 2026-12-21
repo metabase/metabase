@@ -11,6 +11,7 @@ import {
   CONTEXT_FULL_ERROR_CODE,
   CONTEXT_WINDOW_WARNING_PERCENT,
   FIXED_METABOT_ENTITY_IDS,
+  type MetabotProfileId,
   getMetabotProfileName,
 } from "../constants";
 import {
@@ -295,12 +296,17 @@ export const getLongChatNotice = createSelector(
 
 /**
  * The name of the assistant in a conversation: the name of its profile, or
- * the `metabot-name` setting. A conversation that is not in the state, such as
- * a saved one on the AI usage pages, gets the setting.
+ * the `metabot-name` setting. `profileId` gives the profile of a conversation
+ * that is not in the state, such as a saved one on the AI usage pages.
  */
-export const getMetabotName = (state: State, conversationId: string): string =>
+export const getMetabotName = (
+  state: State,
+  conversationId: string,
+  profileId?: MetabotProfileId,
+): string =>
   getMetabotProfileName(
-    getMetabotState(state).conversations[conversationId]?.profileOverride,
+    profileId ??
+      getMetabotState(state).conversations[conversationId]?.profileOverride,
   ) ?? getSetting(state, "metabot-name");
 
 // Only the latest turn can be continued; earlier incomplete turns are history.

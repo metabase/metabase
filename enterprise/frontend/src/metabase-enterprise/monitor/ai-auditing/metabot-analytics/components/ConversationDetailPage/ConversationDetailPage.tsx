@@ -15,6 +15,10 @@ import {
   Messages,
 } from "metabase/metabot/components/MetabotChat/MetabotChatMessage";
 import { getIssueTypeLabel } from "metabase/metabot/components/MetabotChat/feedback-issue-types";
+import {
+  type MetabotProfileId,
+  isMetabotProfileId,
+} from "metabase/metabot/constants";
 import { useBranchableMessages } from "metabase/metabot/hooks";
 import { isTextPart } from "metabase/metabot/state";
 import type {
@@ -179,6 +183,14 @@ export function ConversationDetailPage() {
     return null;
   }
 
+  // The conversation is not in the Metabot state, so the messages get its
+  // profile from here. The check drops a profile that this frontend does not
+  // know, as `renderMetabotProfileLabel` does.
+  const profileId =
+    conversation.profile_id && isMetabotProfileId(conversation.profile_id)
+      ? conversation.profile_id
+      : undefined;
+
   const {
     uncached_tokens,
     cache_read_tokens,
@@ -258,6 +270,7 @@ export function ConversationDetailPage() {
                       feedback={item}
                       messages={conversationMessages}
                       conversationId={convoId}
+                      profileId={profileId}
                     />
                   ))}
                 </Stack>
@@ -288,6 +301,7 @@ export function ConversationDetailPage() {
                   debug
                   readonly
                   conversationId={convoId}
+                  profileId={profileId}
                   onToolCallSelect={handleToolCallSelect}
                   renderPartAside={(message, part) => {
                     const rowKey = getTimelineRowKey(message.id, part?.id);
@@ -420,10 +434,12 @@ function FeedbackCard({
   feedback,
   messages,
   conversationId,
+  profileId,
 }: {
   feedback: ConversationFeedback;
   messages: MetabotMessage[];
   conversationId: string;
+  profileId: MetabotProfileId | undefined;
 }) {
   const agentResponse = useMemo(() => {
     const message = feedback.external_id
@@ -467,6 +483,7 @@ function FeedbackCard({
             readonly
             hideActions
             conversationId={conversationId}
+            profileId={profileId}
             submittedFeedback={undefined}
             bg="background_page-secondary"
             p="lg"
