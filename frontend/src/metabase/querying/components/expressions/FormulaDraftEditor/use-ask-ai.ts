@@ -58,7 +58,6 @@ export function useAskAi({
     mode === "ai" &&
     (hasUnsentPrompt || (isLastRunRemoved && prompt === lastRunPrompt));
 
-  /** Leaves the focus and the cursor of the code to the caller. */
   const showCode = useCallback(() => {
     setSelectedMode("code");
     setError(null);

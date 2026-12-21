@@ -146,7 +146,6 @@ export function FormulaDraftEditor({
         stopGeneration();
       }
       if (isAiMode) {
-        // the hidden code can't take the focus that selects the first field of the snippet
         flushSync(showCode);
       }
       insertInCode(code);
