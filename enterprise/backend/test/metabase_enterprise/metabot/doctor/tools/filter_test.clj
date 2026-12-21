@@ -103,7 +103,10 @@
       (is (line-with (run-tool {:table_id (mt/id :venues) :column "latitude"}) "Visibility: details-only")))))
 
 (deftest dashboard-test
-  (mt/with-temp [:model/Card {sql-card-id :id} {:name "Source list" :dataset_query (table-query :categories)}
+  (mt/with-temp [:model/Collection {collection-id :id} {:name "Lists"}
+                 :model/Card {sql-card-id :id} {:name          "Source list"
+                                                :collection_id collection-id
+                                                :dataset_query (table-query :categories)}
                  :model/Dashboard {dashboard-id :id}
                  {:name       "Sales"
                   :parameters [{:id "p1" :slug "category" :name "Category" :type :string/=}
@@ -136,11 +139,11 @@
         (is (line-with out "- \"Category\" (id \"p1\", string/=): values from the connected columns, default none, connected to 2 of 3 cards"))
         (is (line-with out "- \"Price\" (id \"p2\", number/=): values from a fixed list of 2 values, default set, connected to 0 of 3 cards"))
         (is (line-with out (str "- \"Name\" (id \"p3\", string/=): values from the question \"Source list\" (id "
-                                sql-card-id "), in collection \"root\", default none")))
+                                sql-card-id "), in collection id " collection-id ", default none")))
         (testing "a question that no longer returns the column of the values source: the connected columns"
           (is (line-with out (str "- \"Venue\" (id \"p4\", string/=): values from the question \"Source list\" (id "
-                                  sql-card-id "), in collection \"root\", whose query no longer returns the column "
-                                  "of the values source: the filter uses the connected columns instead"))))
+                                  sql-card-id "), in collection id " collection-id ", whose query no longer returns "
+                                  "the column of the values source: the filter uses the connected columns instead"))))
         (testing "and never a value or a default"
           (is (not (re-find #"secret-a|secret-b|\[2\]" out))))))
     (testing "one filter by slug: its columns grouped by field with the cards, and the cards it misses"
