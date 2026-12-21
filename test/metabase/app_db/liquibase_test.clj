@@ -15,6 +15,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.test :as mt]
+   [metabase.util.files :as u.files]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
@@ -370,7 +371,7 @@
                             "migrations/notes.txt"])
       (let [jar-uri (URI. (str "jar:" (.toURI (File. ^String jar-path))))
             jar-fs  #(try (FileSystems/getFileSystem jar-uri) (catch FileSystemNotFoundException _ nil))]
-        (with-open [classloader (URLClassLoader. (into-array URL [(.toURL (File. ^String jar-path))]) nil)]
+        (with-open [classloader (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar-path)))]) nil)]
           (let [expected (with-open [accessor (ClassLoaderResourceAccessor. classloader)]
                            (changelog-paths accessor))]
             (is (some? (jar-fs))
@@ -379,11 +380,31 @@
             (is (= {:changelog  ["liquibase.yaml"]
                     :migrations ["migrations/001_update_migrations.yaml" "migrations/2026/20260703_example.yaml"]}
                    expected))
-            (let [accessor (#'liquibase/resource-accessor classloader)]
+            (let [opened   (atom nil)
+                  nio-fs   (mt/original-fn #'u.files/nio-fs)
+                  accessor (mt/with-dynamic-fn-redefs [u.files/nio-fs #(reset! opened (nio-fs %))]
+                             (#'liquibase/resource-accessor classloader))
+                  ^FileSystem fs @opened]
               (with-open [^ResourceAccessor accessor accessor]
                 (is (not (instance? ClassLoaderResourceAccessor accessor)))
                 (is (= expected (changelog-paths accessor))
-                    "it finds and names the changelogs as Liquibase's accessor does"))
-              (is (nil? (jar-fs)))
+                    "it finds and names the changelogs as Liquibase's accessor does")
+                (is (.isOpen fs))
+                (is (nil? (jar-fs))
+                    "its filesystem is not registered where others could find it"))
+              (is (not (.isOpen fs))
+                  "closing the accessor closes its filesystem")
               (is (thrown? Exception (changelog-paths accessor))
                   "a closed accessor reads nothing"))))))))
+
+(deftest unrun-migrations-reuses-accessor-test
+  (testing "unrun-migrations given an open Liquibase's accessor reads through it rather than opening another"
+    (let [opened          (atom 0)
+          data-source     (mdb/data-source)
+          resource-access (mt/original-fn #'liquibase/resource-accessor)]
+      (mt/with-dynamic-fn-redefs [liquibase/resource-accessor (fn [classloader]
+                                                                (swap! opened inc)
+                                                                (resource-access classloader))]
+        (liquibase/with-liquibase [liquibase data-source]
+          (liquibase/unrun-migrations data-source (.getResourceAccessor liquibase))))
+      (is (= 1 @opened)))))
