@@ -100,6 +100,16 @@
   :init       (comp str random-uuid)
   :encryption :when-encryption-key-set)
 
+(def ^:private test-setting-init-false-calls (atom 0))
+
+(defsetting test-setting-init-false
+  "Test setting - this only shows up in dev (init false)"
+  :visibility :internal
+  :type       :boolean
+  :init       (fn []
+                (swap! test-setting-init-false-calls inc)
+                false))
+
 (def ^:private ^:dynamic *enabled?* false)
 
 (defsetting test-enabled-setting-no-default
@@ -270,6 +280,16 @@
           (is (some? @value-inside))))
       (testing "after the macro, the setting's initialized value is preserved (not re-initialized)"
         (is (= @value-inside (test-setting-custom-init)))))))
+
+(deftest init-false-is-stored-test
+  (testing "An :init that returns false is stored, so later reads return false without calling it again"
+    (setting/set! :test-setting-init-false nil)
+    (try
+      (reset! test-setting-init-false-calls 0)
+      (is (= [false false] [(test-setting-init-false) (test-setting-init-false)]))
+      (is (= 1 @test-setting-init-false-calls))
+      (finally
+        (setting/set! :test-setting-init-false nil)))))
 
 (def ^:private base-options
   {:setter   :none

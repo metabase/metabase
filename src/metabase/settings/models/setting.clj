@@ -651,7 +651,7 @@
             ;; perhaps another process initialized this setting while we were waiting for the lock
             (read-setting setting)
             (when init
-              (when-let [init-value (init)]
+              (when-some [init-value (init)]
                 (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true))))
           (finally
             (.unlock init-lock)))))))
