@@ -129,7 +129,8 @@
   Each flag says whether what a run reads now, of the subject or of the test and its fixtures, differs from what `run`
   read. Both flags are nil when `run` recorded no hashes. `:test_changed` is also nil for a caller who may not read
   the fixtures the test names. An admin gets the stored revision ids, of pruned Revisions too. For another caller, a
-  revision id is nil when the Revision is gone or the caller may not read it, and a flag is nil without its id."
+  revision id is nil when the Revision is gone or the caller may not read it; a flag is given with a readable id, or,
+  when no id was recorded, when the test still names the subject that the run tested."
   [{test-type :test_type :as run} :- [:map
                                       [:subject_revision_id     [:maybe ms/PositiveInt]]
                                       [:test_revision_id        [:maybe ms/PositiveInt]]
@@ -149,15 +150,22 @@
                                 (when (or api/*is-superuser?* (revisions/revision-readable? id))
                                   id)))
         subject-revision-id (readable-id :subject_revision_id)
-        test-revision-id    (readable-id :test_revision_id)]
+        test-revision-id    (readable-id :test_revision_id)
+        ;; With no recorded Revision there is no snapshot to check, so a flag needs the subject the run tested to be
+        ;; the one the caller reads now.
+        same-subject?       (= (:subject_id run) (get saved-test subject-key))
+        flag?               (fn [recorded-id readable-id]
+                              (boolean (or api/*is-superuser?*
+                                           readable-id
+                                           (and (nil? recorded-id) same-subject?))))]
     (-> run
-        (dissoc :subject_definition_hash :test_definition_hash)
+        (dissoc :subject_id :subject_definition_hash :test_definition_hash)
         (assoc :subject_revision_id subject-revision-id
                :test_revision_id    test-revision-id
-               :subject_changed     (when (or api/*is-superuser?* subject-revision-id)
+               :subject_changed     (when (flag? (:subject_revision_id run) subject-revision-id)
                                       (changed? :subject_definition_hash))
                :test_changed        (when (and (data-testing.fixture/readable-inputs? (:inputs saved-test))
-                                               (or api/*is-superuser?* test-revision-id))
+                                               (flag? (:test_revision_id run) test-revision-id))
                                       (changed? :test_definition_hash))))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail

@@ -52,3 +52,16 @@ databaseChangeLog:
                   name: test_definition_hash
                   type: varchar(64)
                   remarks: SHA-256 in hex of what the run read of its test and the fixtures it names, or null for a run recorded before the column existed
+
+  - changeSet:
+      id: b0tzc9
+      author: escherize
+      comment: Add data_test_run.subject_id
+      changes:
+        - addColumn:
+            tableName: data_test_run
+            columns:
+              - column:
+                  name: subject_id
+                  type: int
+                  remarks: The id of the subject that the run tested, or null for a run recorded before the column existed. No foreign key, since a run outlives its subject

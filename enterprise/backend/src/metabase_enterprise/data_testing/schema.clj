@@ -581,6 +581,7 @@
   The subject's hash covers the keys of it that a run reads; the test's covers its definition, its subject and the
   contents of the fixtures it names."
   [:map {:closed true}
+   [:subject_id              ms/PositiveInt]
    [:subject_revision_id     [:maybe ms/PositiveInt]]
    [:test_revision_id        [:maybe ms/PositiveInt]]
    [:subject_definition_hash ::definition-hash]
@@ -863,7 +864,8 @@
 
   `:subject_changed` and `:test_changed` say whether what a run reads of the subject, or of the test and its fixtures,
   differs now from what this run read. Both are nil for a run that stored no hashes: one from before runs stored what
-  they tested, or one whose storing failed. For a caller who is not an admin, a flag is nil when its id is, and
+  they tested, or one whose storing failed. For a caller who is not an admin, a flag is also nil when its recorded id
+  is withheld, or when no id was recorded and the test no longer names the subject that the run tested; and
   `:test_changed` is nil when the caller may not read the fixtures that the test names."
   [:merge
    ::data-test-run.response

@@ -553,6 +553,7 @@
                                      [:map {:closed true}
                                       [:result                  {:optional true}
                                        [:maybe ::data-testing.schema/stored-run-result]]
+                                      [:subject_id              [:maybe ms/PositiveInt]]
                                       [:subject_revision_id     [:maybe ms/PositiveInt]]
                                       [:test_revision_id        [:maybe ms/PositiveInt]]
                                       [:subject_definition_hash [:maybe ::data-testing.schema/definition-hash]]

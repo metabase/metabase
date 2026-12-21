@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
@@ -1091,3 +1092,51 @@
             (is (= [false true] (map :admin [guessed other]))))
           (testing "the user's answer does not tell whether the readable card has the text of the closed one"
             (is (= (:rasta guessed) (:rasta other)))))))))
+
+(deftest analyst-sees-the-flags-of-a-run-after-a-change-that-records-no-revision-test
+  (testing "on an instance whose content arrives by import, which records no Revision, a reader of the test still learns
+            whether the subject and the test changed"
+    (data-testing.test-util/with-test-features #{:transforms-testing}
+      (mt/with-temp [:model/Card     {card-id :id :as card} {:dataset_query (data-testing.test-util/table-query :venues)}
+                     :model/CardTest card-test              {:card_id      card-id
+                                                             :created_at   created-before-its-runs
+                                                             :inputs       []
+                                                             :expectations [{:type :empty :name "none" :sql "SELECT 1"}]}]
+        (let [run-id  (record-run! :card card card-test)
+              get-run #(mt/user-http-request :rasta :get 200 (str "ee/data-test-run/" run-id))]
+          (testing "premise: neither the card nor its test has a Revision"
+            (is (=? {:subject_revision_id nil :test_revision_id nil} (get-run))))
+          (is (=? {:subject_changed false :test_changed false} (get-run)))
+          (t2/update! :model/Card :id card-id {:dataset_query (lib/limit (data-testing.test-util/table-query :venues) 1)})
+          (is (=? {:subject_changed true :test_changed false} (get-run))))))))
+
+(deftest analyst-gets-no-flag-for-a-transform-moved-from-a-database-they-may-not-query-test
+  (testing "a run that recorded the Revision of a transform's source on a database the analyst may not query tells the
+            analyst neither the Revision nor whether the transform changed"
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-testing :hosting}
+      (let [source (fn [db-id sql] {:type :query :query (lib/native-query (lib-be/application-database-metadata-provider db-id) sql)})]
+        (mt/with-temp [:model/Database      {x-db :id} {}
+                       :model/Database      {y-db :id} {}
+                       :model/Transform     {transform-id :id} {:source (source x-db "SELECT 2")}
+                       :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                                :created_at   created-before-its-runs
+                                                                :inputs       []
+                                                                :expectations [{:type :empty :name "none" :sql "SELECT 1"}]}]
+          (revisions.tu/push-revision! {:object       (t2/select-one :model/Transform :id transform-id)
+                                        :entity       :model/Transform
+                                        :id           transform-id
+                                        :user-id      (mt/user->id :crowberto)
+                                        :is-creation? true})
+          (let [run-id  (record-run! :transform (t2/select-one :model/Transform :id transform-id)
+                                     (t2/select-one :model/TransformTest :id test-id))
+                get-run (fn [user] (mt/user-http-request user :get 200 (str "ee/data-test-run/" run-id)))]
+            (t2/update! :model/Transform :id transform-id {:source (source y-db "SELECT 1")})
+            (testing "an admin is told the Revision, and that the transform changed"
+              (is (=? {:subject_revision_id pos-int? :subject_changed true} (get-run :crowberto))))
+            (mt/with-data-analyst-role! (mt/user->id :rasta)
+              (mt/with-restored-data-perms!
+                (perms/set-database-permission! (perms-group/all-users) y-db :perms/view-data :unrestricted)
+                (perms/set-database-permission! (perms-group/all-users) y-db :perms/create-queries :query-builder-and-native)
+                (perms/set-database-permission! (perms-group/all-users) y-db :perms/transforms :yes)
+                (perms/set-database-permission! (perms-group/all-users) x-db :perms/create-queries :no)
+                (is (=? {:subject_revision_id nil :subject_changed nil} (get-run :rasta)))))))))))

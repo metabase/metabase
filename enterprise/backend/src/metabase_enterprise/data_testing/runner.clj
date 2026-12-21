@@ -187,6 +187,7 @@
   (let [{test-model :model :keys [subject-model]} (data-testing.test-type/spec subject-type)
         hashes                                    (definition-hashes subject-type subject saved-test fixtures)]
     (assoc hashes
+           :subject_id          (:id subject)
            :subject_revision_id (verified-revision-id subject-model (:id subject)
                                                       #(subject-definition subject-type %)
                                                       (:subject_definition_hash hashes))
