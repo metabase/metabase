@@ -80,7 +80,8 @@ export function McpUsagePage() {
               groupId={groupId}
               tenantId={tenantId}
               title={t`Errors by category`}
-              display="pie"
+              display="row"
+              maxCategories={Infinity}
               breakoutColumn="error_category"
               labelMapper={getErrorCategoryChartLabel}
               errorsOnly
