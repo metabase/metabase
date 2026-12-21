@@ -507,6 +507,23 @@
       (finally
         (delete-coordinate! coordinate)))))
 
+(deftest locale-change-does-not-obsolete-a-localeless-lease-test
+  (let [wrong-locale (if (= "zz" (i18n/site-locale-string)) "yy" "zz")
+        changed      (fn [coordinate]
+                       (assoc coordinate :site-locale wrong-locale))
+        semantic     (assoc (coordinate) :engine "semantic", :lang_code "")]
+    (try
+      (testing "a lease whose coordinate names no locale, the semantic engine's, survives a site locale change"
+        (is (= {:acquired? true, :result nil}
+               (lease/do-with-lease (changed semantic) lease/assert-coordinate-current!))))
+      (testing "an app-DB lease names its locale, so the same change aborts it"
+        (is (thrown-with-msg?
+             Exception
+             #"coordinate became obsolete"
+             (lease/do-with-lease (changed (coordinate)) lease/assert-coordinate-current!))))
+      (finally
+        (delete-coordinate! semantic)))))
+
 (deftest stale-owner-is-fenced-test
   (let [coordinate (coordinate)]
     (try

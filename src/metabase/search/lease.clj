@@ -346,11 +346,13 @@
     (throw (lost-ex (:claim *lease-context*)))))
 
 (defn assert-coordinate-current!
-  "Abort if the configured site locale changed after the current lease was acquired."
+  "Abort if the configured site locale changed after the current lease was acquired.
+  A claim with a blank `:lang_code`, as the semantic engine's has, is not compared: its coordinate names no locale."
   []
   (when-let [{:keys [claim]} *lease-context*]
     (let [current-locale (configured-site-locale)]
-      (when-not (= (:site-locale claim) current-locale)
+      (when (and (seq (:lang_code claim))
+                 (not= (:site-locale claim) current-locale))
         (record-event! claim :coordinate-obsolete)
         (throw (ex-info "Search reindex coordinate became obsolete after the site locale changed"
                         {:type ::coordinate-obsolete
