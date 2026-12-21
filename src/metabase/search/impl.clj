@@ -504,11 +504,11 @@
     (merge (response search-ctx ranked page)
            (result-counts search-ctx model-set-fn ranked false))))
 
-(defn- compare-score
-  "Compare maps of scores and results. Returns a negative number, zero, or a positive number.
+(defn- compare-results
+  "Compare two search results by `:score`. Returns a negative number, zero, or a positive number.
   Equal scores are ordered by model, id and model index, so the same search always returns the same order."
-  [{score-1 :score result-1 :result} {score-2 :score result-2 :result}]
-  (let [by-score (compare score-1 score-2)]
+  [result-1 result-2]
+  (let [by-score (compare (:score result-1) (:score result-2))]
     (if (zero? by-score)
       ;; Most models have integer ids and some have string ones, and `compare` throws on a number against a string.
       ;; Indexed entities of two model indexes can share an id, and their model index tells them apart.
@@ -518,16 +518,16 @@
       by-score)))
 
 (defn- top-results
-  "Return up to `max-results` results in descending score order, breaking ties by model, ID and model index ID.
-  The caller must bound the input.
-  The transducer `xf` emits maps with `:score` and `:result` keys."
+  "Return up to `max-results` of the results that the transducer `xf` emits from `reducible-results`, without their
+  `:score`, in descending score order, breaking ties by model, ID and model index ID.
+  The caller must bound the input."
   [reducible-results max-results xf]
   ;; ranked-results already caps the input at *db-max-results*. Sorting that bounded batch
   ;; takes advantage of the score order from AppDB, especially when many rows tie.
   (->> (into [] xf reducible-results)
-       (sort #(compare-score %2 %1))
+       (sort #(compare-results %2 %1))
        (take max-results)
-       (map :result)))
+       (map #(dissoc % :score))))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
@@ -549,8 +549,7 @@
                                (partition-all 500)
                                (mapcat (partial hydrate-checks search-ctx (if (:archived? search-ctx) :archived :read)))
                                (filter (partial check-permissions-for-model search-ctx))
-                               (map (partial normalize-result-more search-ctx))
-                               (map (fn [result] {:score (:score result) :result (dissoc result :score)})))
+                               (map (partial normalize-result-more search-ctx)))
             ranked            (top-results reducible-results search.config/max-filtered-results xf)]
         (vary-meta ranked assoc ::capped? (or (>= @raw-count search.config/*db-max-results*)
                                               (>= (count ranked) search.config/max-filtered-results)))))))
