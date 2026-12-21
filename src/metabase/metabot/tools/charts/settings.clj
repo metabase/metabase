@@ -151,12 +151,12 @@
 
 (defn- lib-columns
   "The columns that the last stage of `query` returns, as lib works them out without the database, less the ones that
-  permissions or a sandbox hide from the current user."
+  permissions or a sandbox hide from the current user.
+  Nil when lib can't work them out, and empty when they are all hidden."
   [query]
   (try
     (some-> (not-empty (lib/returned-columns query))
-            entity-details/permission-filter-columns
-            not-empty)
+            entity-details/permission-filter-columns)
     (catch Exception e
       (log/debug e "Lib could not work out the columns of a chart's query")
       nil)))
@@ -172,8 +172,9 @@
 (defn- result-columns
   "The columns that the normalized `query` returns, as lib column metadata under the names that its results give them,
   or nil when they can't be worked out without running it.
-  An MBQL query's columns come from lib, as for [[metabase.metabot.tools.charts.fit]], and a native query's from the
-  query processor.
+  An MBQL query's columns come only from lib, as for [[metabase.metabot.tools.charts.fit]], since the query processor
+  would return the ones hidden from the user too.
+  A native query's come from the query processor.
   Throws [[query-not-permitted!]] when the current user may not run `query`."
   [query]
   (when query
@@ -181,7 +182,7 @@
       (query-not-permitted! {}))
     (some-> (if (lib/native-only-query? query)
               (query-processor-columns query)
-              (or (lib-columns query) (query-processor-columns query)))
+              (lib-columns query))
             vec)))
 
 (defn- numeric-column?
@@ -240,18 +241,11 @@
           (column-needed! {:available names}))))))
 
 (defn- override->settings
-  "The column settings of the column format `override` for the column `col`.
-  Nil when it needs none: a percentage column that the frontend already shows as a percent needs no `percent` format
-  of its own."
-  [col {:keys [format decimals]}]
-  (let [percent? (= "percent" format)]
-    (not-empty
-     (cond-> {}
-       (and percent? (or (some? decimals)
-                         (not (isa? (:semantic-type col) :type/Percentage))))
-       (assoc :number_style "percent")
-       (some? decimals)
-       (assoc :decimals decimals)))))
+  "The column settings of the column format `override`."
+  [{:keys [format decimals]}]
+  (cond-> {}
+    format   (assoc :number_style format)
+    decimals (assoc :decimals decimals)))
 
 (defn column-settings
   "The `:column_settings` for the column formats `overrides`, which the model gave for the results of `query`: the
@@ -274,12 +268,11 @@
       (when-let [col (some #(when-not (or (nil? cols) (numeric-column? %)) %) resolved)]
         (non-numeric-column! {:column  (:name col)
                               :numeric (mapv :name (filter numeric-column? cols))}))
-      (not-empty
-       (into {}
-             (keep (fn [[col override]]
-                     (when-let [settings (override->settings col override)]
-                       [(lib/column-name->column-settings-key (:name col)) settings])))
-             (map vector resolved overrides))))))
+      (into {}
+            (map (fn [col override]
+                   [(lib/column-name->column-settings-key (:name col)) (override->settings override)])
+                 resolved
+                 overrides)))))
 
 ;;; ----------------------------------------- Settings of a chart ------------------------------------------------
 
