@@ -45,12 +45,11 @@ public final class CompactEe {
         if (version.matches()) {
             name = version.group(1);
         }
-        // v1.66.2 locates its physical JAR from the class of {}, not the sentinel.
-        if (name.equals("clojure/lang/PersistentArrayMap.class")) {
-            return true;
+        if (zstdBootstrap(name)) {
+            return false;
         }
         // Plugin discovery, Instance Analytics and GraalPy read the JAR that holds the sentinel.
-        return name.equals(JarFile.MANIFEST_NAME) || name.equals(".keep-me")
+        return name.endsWith(".class") || name.equals(JarFile.MANIFEST_NAME) || name.equals(".keep-me")
                 || name.startsWith("metabase/") || name.startsWith("metabase_enterprise/")
                 || name.startsWith("instance_analytics/")
                 || name.startsWith("python-sources/") || name.startsWith("META-INF/resources/");
@@ -136,11 +135,15 @@ public final class CompactEe {
                         || !Objects.equals(source.getComment(), inner.getComment())) {
                     throw new IOException("Launcher manifest, class or archive comment differs");
                 }
-                if (lazy && (Files.size(compact) >= Files.size(input)
-                        || outer.getEntry("frontend_client/app/assets/img/favicon.ico") == null
-                        || outer.getEntry("org/postgresql/Driver.class") == null
-                        || inner.getEntry("metabase/core/bootstrap.class") == null)) {
-                    throw new IOException("Lazy JAR did not shrink or required hot/cold entries are missing");
+                if (lazy) {
+                    var favicon = "frontend_client/app/assets/img/favicon.ico";
+                    var driver = "org/postgresql/Driver.class";
+                    if (Files.size(compact) >= Files.size(input)
+                            || outer.getEntry(favicon) == null || inner.getEntry(favicon) != null
+                            || inner.getEntry(driver) == null || outer.getEntry(driver) != null
+                            || inner.getEntry("metabase/core/bootstrap.class") == null) {
+                        throw new IOException("Classes-hot JAR did not shrink or required entries are misplaced");
+                    }
                 }
                 byte[] expected = new byte[64 * 1024];
                 byte[] actual = new byte[expected.length];
@@ -169,7 +172,7 @@ public final class CompactEe {
                     throw new IOException("Unexpected JAR entries");
                 }
                 System.out.printf("%s entry payload and metadata parity: %d entries%n",
-                        lazy ? "Lazy" : "Full", source.size());
+                        lazy ? "Classes-hot" : "Full", source.size());
             }
         } finally {
             Files.deleteIfExists(temp);
