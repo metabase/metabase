@@ -8,6 +8,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.logger.core :as logger]
    [metabase.query-processor :as qp]
+   [metabase.serialization.core :as serialization]
    [metabase.sync.analyze :as sync.analyze]
    [metabase.sync.analyze.test-util :as analyze.tu]
    [metabase.sync.core :as sync]
@@ -944,7 +945,7 @@
               stored   #(t2/select-one-fn :values :model/FieldValues :id fv-id)
               store!   (fn [value updated-at]
                          (t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
-                                     {:values (str "[\"" value "\"]") :updated_at updated-at}))
+                                     {:values (str "[\"" value "\"]") :updated_at updated-at :last_scanned_at nil}))
               routine! #(sync.field-values/update-field-values-for-table! database table {:reason :routine})]
           ;; `people.state` has more than 10 values, so its list stays too large
           (binding [field-values/*distinct-limit* (int 10)]
@@ -970,3 +971,177 @@
                 (store! "XX" (t/offset-date-time))
                 (scan!)
                 (is (= 10 (count (stored))))))))))))
+
+(deftest ^:synchronized scheduled-scan-reads-too-large-lists-weekly-test
+  (testing "the routine scan reads a list that was too large at its last scan once a week"
+    (mt/dataset test-data
+      (let [table        (t2/select-one :model/Table :id (mt/id :people))
+            fv-id        (:id (field-values/get-or-create-full-field-values!
+                               (t2/select-one :model/Field :id (mt/id :people :state))))
+            ;; `people.state` was too large at a scan `age` ago, or at no scan when nil
+            set-scanned! (fn [age]
+                           (t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                                       {:has_more_values true
+                                        :values          "[\"XX\"]"
+                                        :last_used_at    (t/offset-date-time)
+                                        :last_scanned_at (some->> age (t/minus (t/offset-date-time)))}))
+            scan!        #(:probed (sync.field-values/update-field-values-for-table! (driver.u/lib-database (mt/id))
+                                                                                     table
+                                                                                     {:reason :routine}))]
+        (mt/with-temp-vals-in-db :model/FieldValues fv-id {:has_more_values true
+                                                           :values          ["XX"]
+                                                           :last_used_at    (t/offset-date-time)
+                                                           :last_scanned_at nil}
+          ;; stamps the other lists of `people`, so that each scan below leaves out the same ones
+          (scan!)
+          (let [all   (do (set-scanned! (t/days 8)) (scan!))
+                read? #(not= ["XX"] (t2/select-one-fn :values :model/FieldValues :id fv-id))]
+            (testing "scanned 2 days ago: not read"
+              (set-scanned! (t/days 2))
+              (is (= (dec all) (scan!)))
+              (is (not (read?))))
+            (testing "scanned a little less than 7 days ago, as by the scan a week before: read"
+              (set-scanned! (t/minutes (- (* 7 24 60) 5)))
+              (is (= all (scan!)))
+              (is (read?)))
+            (testing "scanned 8 days ago: read"
+              (set-scanned! (t/days 8))
+              (is (= all (scan!)))
+              (is (read?)))
+            (testing "never scanned: read"
+              (set-scanned! nil)
+              (is (= all (scan!)))
+              (is (read?)))
+            (testing "a manual rescan reads it also when it was scanned 2 days ago"
+              (set-scanned! (t/days 2))
+              (sync.field-values/rescan-field-values-for-table! table)
+              (is (read?)))
+            (testing "a sync of the table, for a change of the data, reads it also when it was scanned 2 days ago"
+              (set-scanned! (t/days 2))
+              (sync.field-values/update-field-values-for-table! table)
+              (is (read?)))))))))
+
+(defn- scan-people-state-list!
+  "The full FieldValues of `people.state` after `scan!`. Before it they are `[\"XX\"]` and too large, with `columns` set
+  on top of that. They still have those values afterwards unless `scan!` stored new ones."
+  [columns scan!]
+  (let [fv-id (:id (field-values/get-or-create-full-field-values!
+                    (t2/select-one :model/Field :id (mt/id :people :state))))]
+    (mt/with-temp-vals-in-db :model/FieldValues fv-id (merge {:has_more_values true
+                                                              :values          ["XX"]
+                                                              :updated_at      (t/offset-date-time)
+                                                              :last_used_at    (t/offset-date-time)}
+                                                             columns)
+      (scan!)
+      (t2/select-one :model/FieldValues :id fv-id))))
+
+(defn- routine-scan-of-people! []
+  (sync.field-values/update-field-values-for-table! (driver.u/lib-database (mt/id))
+                                                    (t2/select-one :model/Table :id (mt/id :people))
+                                                    {:reason :routine}))
+
+(defn- ago [amount]
+  (t/minus (t/offset-date-time) amount))
+
+(deftest ^:synchronized routine-scan-reads-lists-that-are-not-too-large-daily-test
+  (testing "the routine scan reads a list scanned 2 days ago that was not too large then"
+    (mt/dataset test-data
+      (is (not= ["XX"] (:values (scan-people-state-list! {:has_more_values false :last_scanned_at (ago (t/days 2))}
+                                                         routine-scan-of-people!)))))))
+
+(deftest ^:synchronized routine-scan-too-large-list-period-boundary-test
+  (testing "the routine scan reads a too-large list again 7 days after its last scan, with a margin of 6 hours"
+    (mt/dataset test-data
+      (let [read? (fn [hours]
+                    (not= ["XX"] (:values (scan-people-state-list! {:last_scanned_at (ago (t/hours hours))}
+                                                                   routine-scan-of-people!))))]
+        (testing "7 days less 7 hours: not read"
+          (is (false? (read? (- (* 7 24) 7)))))
+        (testing "7 days less 5 hours: read"
+          (is (true? (read? (- (* 7 24) 5)))))))))
+
+(deftest ^:synchronized on-demand-scan-reads-recently-scanned-too-large-list-test
+  (testing "an on-demand scan reads a too-large list that was scanned 2 days ago"
+    (mt/dataset test-data
+      (mt/with-temp-vals-in-db :model/Database (mt/id) {:is_on_demand true}
+        (is (not= ["XX"] (:values (scan-people-state-list!
+                                   {:last_scanned_at (ago (t/days 2))}
+                                   #(sync.field-values/update-field-values-for-on-demand-dbs!
+                                     [(mt/id :people :state)])))))))))
+
+(deftest ^:synchronized routine-scan-stores-old-too-large-list-at-weekly-read-test
+  (testing "the routine scan stores a too-large list with values 31 days old only when its weekly read is due"
+    (mt/dataset test-data
+      ;; `people.state` has more than 10 values, so its list stays too large
+      (binding [field-values/*distinct-limit* (int 10)]
+        (let [scan-old-list! (fn [days]
+                               (scan-people-state-list! {:updated_at      (ago (t/days 31))
+                                                         :last_scanned_at (ago (t/days days))}
+                                                        routine-scan-of-people!))]
+          (testing "scanned 2 days ago: not stored, and its last scan stays 2 days ago"
+            (let [{:keys [values last_scanned_at]} (scan-old-list! 2)]
+              (is (= ["XX"] values))
+              (is (t/before? last_scanned_at (ago (t/days 1))))))
+          (testing "scanned 8 days ago: stored"
+            (is (= 10 (count (:values (scan-old-list! 8)))))))))))
+
+(deftest ^:synchronized routine-scan-reads-weekly-when-clocks-differ-test
+  (testing "the routine scan reads a too-large list one week after its last scan, by the application database's clock"
+    (mt/dataset test-data
+      (let [now   (t/zoned-date-time)
+            read? (fn [jvm-now]
+                    (mt/with-dynamic-fn-redefs [field-values/scan-time (constantly (t/offset-date-time now))]
+                      (mt/with-clock jvm-now
+                        (not= ["XX"] (:values (scan-people-state-list!
+                                               {:last_scanned_at (t/offset-date-time
+                                                                  (t/plus (t/minus now (t/days 7)) (t/minutes 5)))}
+                                               routine-scan-of-people!))))))]
+        (testing "control: the JVM clock is the same"
+          (is (true? (read? now))))
+        (testing "the JVM clock is 8 hours behind"
+          (is (true? (read? (t/minus now (t/hours 8))))))))))
+
+(defn- import-people-state-list!
+  "Import the full FieldValues of `people.state` as they are exported, with `columns` in place of the exported ones."
+  [columns]
+  (let [fv       (t2/select-one :model/FieldValues :field_id (mt/id :people :state) :type :full)
+        [entity] (into [] (serialization/export :model/FieldValues [fv]))]
+    (serialization/load :model/FieldValues [(merge entity columns)])))
+
+(deftest ^:synchronized routine-scan-reads-imported-too-large-list-test
+  (testing "the routine scan reads a too-large list that an import stored, also when a scan read the list 2 days ago"
+    (mt/dataset test-data
+      (is (not= ["XX"] (:values (scan-people-state-list!
+                                 {:values ["AA"] :has_more_values false :last_scanned_at (ago (t/days 2))}
+                                 (fn []
+                                   (import-people-state-list! {:values ["XX"] :has_more_values true})
+                                   (is (=? {:values ["XX"] :has_more_values true}
+                                           (t2/select-one :model/FieldValues
+                                                          :field_id (mt/id :people :state) :type :full)))
+                                   (routine-scan-of-people!)))))))))
+
+(deftest ^:synchronized import-clears-the-scan-time-of-new-values-only-test
+  (mt/dataset test-data
+    (let [scan-time-after-import (fn [columns]
+                                   (:last_scanned_at (scan-people-state-list!
+                                                      {:last_scanned_at (ago (t/days 2))}
+                                                      #(import-people-state-list! columns))))]
+      (testing "an import that changes the values or `has_more_values` clears the time of the last scan"
+        (is (nil? (scan-time-after-import {:values ["YY"]})))
+        (is (nil? (scan-time-after-import {:has_more_values false}))))
+      (testing "an import that changes neither keeps it"
+        (is (some? (scan-time-after-import {})))
+        (is (some? (scan-time-after-import {:human_readable_values ["Display"]})))))))
+
+(deftest ^:synchronized export-has-no-scan-time-test
+  (testing "an export of a list does not have the time of its last scan"
+    (mt/dataset test-data
+      (let [exported (atom nil)]
+        (scan-people-state-list! {:last_scanned_at (ago (t/days 2))}
+                                 #(reset! exported (into [] (serialization/export
+                                                             :model/FieldValues
+                                                             [(t2/select-one :model/FieldValues
+                                                                             :field_id (mt/id :people :state)
+                                                                             :type :full)]))))
+        (is (=? [{:values ["XX"]}] @exported))
+        (is (not (contains? (first @exported) :last_scanned_at)))))))

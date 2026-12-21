@@ -12,8 +12,9 @@
 
   * Life cycle
   - Full FieldValues are created by the fingerprint or scanning process.
-    Once it's created the values will be updated by the scanning process that runs daily, except that it keeps a
-    list that is still too large for up to [[kept-too-large-max-age]] (see [[field-values-change]]).
+    Once it's created the values will be updated by the scanning process that runs daily by default. That process
+    reads a list that was too large at its last scan about once a week, and while the list stays too large, stores its
+    values only at the first read after [[kept-too-large-max-age]] (see [[field-values-change]]).
     Only active FieldValues that have a last_used_at within [[active-field-values-cutoff]] will be updated on sync.
     FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]].
   - Advanced FieldValues are created on demand: for example the Sandbox FieldValues are created when a user with
@@ -899,6 +900,15 @@
                        {:before-update prepare-field-values-updates!
                         :after-update  publish-field-values-updates!}))
 
+(mu/defn update-unscanned-field-values! :- :nil
+  "Like [[update-field-values!]], for values that no scan of this instance read, such as those of an import. An update
+  with `:values` or `:has_more_values` also clears `last_scanned_at`, so that the next routine scan reads the list."
+  [updates :- [:sequential ::warehouse-schema.schema/field-values.update]]
+  (update-field-values! (mapv #(cond-> %
+                                 (or (contains? % :values) (contains? % :has_more_values))
+                                 (assoc :last_scanned_at nil))
+                              updates)))
+
 (defn- insert-unless-concurrent!
   "Insert the FieldValues `row` and return the inserted instance, or nil when a concurrent insert stored it first."
   [row]
@@ -999,6 +1009,6 @@
    :storage-paths       warehouse-schema.serialization/field-values-storage-paths
    :import-dependencies warehouse-schema.serialization/field-values-import-dependencies
    :insert!             create-field-values!
-   :update!             #(do (update-field-values! %) %)
+   :update!             #(do (update-unscanned-field-values! %) %)
    :delete!             delete-field-values!
    :rows-by-refs        serialization/field-values-rows-by-refs})
