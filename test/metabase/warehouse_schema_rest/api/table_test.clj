@@ -450,6 +450,31 @@
         (mt/with-premium-features #{:hosting}
           (is (nil? (:transform (mt/user-http-request :crowberto :get 200 (format "table/%d/query_metadata" table-id))))))))))
 
+(deftest get-table-transform-hydration-test
+  (testing "GET /api/table/:id hydrates the :transform that writes the Table"
+    (mt/with-temp [:model/Table     {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "bird_sightings"}
+                   :model/Transform transform {:name            "Bird sightings"
+                                               :source          {:type  :query
+                                                                 :query (lib/native-query (mt/metadata-provider)
+                                                                                          "SELECT 'finch' AS bird")}
+                                               :target          {:type "table" :database (mt/id) :name "bird_sightings"}
+                                               :target_table_id table-id}]
+      (let [get-table (fn [user]
+                        (mt/user-http-request user :get 200 (format "table/%d" table-id)))]
+        (testing "self-hosted without :transforms-basic"
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mt/with-premium-features #{}
+              (testing "a user who can read the Transform gets it"
+                (is (=? {:transform {:id (:id transform)}}
+                        (get-table :crowberto))))
+              (testing "a user who can read the Table but not the Transform gets nil"
+                (is (=? {:transform nil}
+                        (get-table :rasta)))))))
+        (testing "a hosted instance without :transforms-basic does not hydrate it"
+          (mt/with-premium-features #{:hosting}
+            (is (=? {:transform (symbol "nil #_\"key is not present.\"")}
+                    (get-table :crowberto)))))))))
+
 (deftest fk-target-permissions-test
   (testing "GET /api/table/:id/query_metadata"
     (testing (str "Check that FK fields belonging to Tables we don't have permissions for don't come back as hydrated "
