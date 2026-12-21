@@ -308,6 +308,7 @@ export const fetchCardDataAction = createAsyncThunk<
       const inFlight = cardDataCancelControllers[`${dashcard.id},${card.id}`];
       if (
         inFlight &&
+        inFlight.dispatch === dispatch &&
         _.isEqual(inFlight.queryParams, getDatasetQueryParams(datasetQuery))
       ) {
         return;
@@ -355,6 +356,7 @@ export const fetchCardDataAction = createAsyncThunk<
       dashcard.id,
       controller,
       getDatasetQueryParams(datasetQuery),
+      dispatch,
     );
 
     const buildQuestion = selectQuestionFromCardBuilder(getState());
@@ -640,6 +642,8 @@ export const cancelFetchDashboardCardData = createThunkAction(
 type InFlightEntry = {
   controller: AbortController;
   queryParams: ReturnType<typeof getDatasetQueryParams>;
+  // The store that gets the result. Another store, like a remounted SDK provider, must not wait for it.
+  dispatch: unknown;
 };
 
 const cardDataCancelControllers: Record<
@@ -652,9 +656,10 @@ function setFetchCardDataCancel(
   dashcard_id: DashCardId,
   controller: AbortController | null,
   queryParams?: ReturnType<typeof getDatasetQueryParams>,
+  dispatch?: unknown,
 ) {
   cardDataCancelControllers[`${dashcard_id},${card_id}`] = controller
-    ? { controller, queryParams: queryParams! }
+    ? { controller, queryParams: queryParams!, dispatch }
     : null;
 }
 
