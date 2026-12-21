@@ -8,6 +8,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.clickhouse :as clickhouse]
+   [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.driver.clickhouse-qp :as clickhouse-qp]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
@@ -58,12 +59,31 @@
           (is (= "default"
                  (driver.sql/default-schema :clickhouse (driver.u/ensure-lib-database database)))))))))
 
-;; the mt/with-dynamic-redefs macro was renamed to mt/with-dynamic-fn-redefs for 0.53+
-;; as 0.52 is still tested by CI we will check which macro is defined and use that
-(defmacro with-dynamic-redefs [bindings & body]
-  (if (resolve `mt/with-dynamic-redefs)
-    `(mt/with-dynamic-redefs ~bindings ~@body)
-    `(mt/with-dynamic-fn-redefs ~bindings ~@body)))
+(deftest unqualified-names-only-in-default-schema-test
+  (mt/test-driver :clickhouse
+    (let [db-name      (:db (:details (mt/db)))
+          base-details (dissoc (:details (mt/db)) :db :dbname)]
+      (doseq [[details schema expected]
+              [[{:dbname db-name}                  db-name   true]
+               [{:dbname (str db-name ", default")} db-name  true]
+               [{}                                 "default" true]
+               [{:dbname db-name :additional-options "ssl=false"} db-name true]
+               [{:dbname db-name}                  "default" false]
+               ;; the older spelling, which never reaches the JDBC URL
+               [{:db db-name}                      db-name   false]
+               ;; options that put the connection in another database
+               [{:dbname "default" :additional-options (str "database=" db-name)} "default" false]
+               [{:dbname "default" :additional-options (str "ssl=false&data%62ase=" db-name)} "default" false]
+               [{:dbname "default" :additional-options (str "http_header_X-ClickHouse-Database=" db-name)}
+                "default" false]]
+              :let [details (merge base-details details)]]
+        (testing (pr-str (select-keys details [:dbname :db :additional-options]) schema)
+          (is (= expected (driver.sql/unqualified-names-only-in-default-schema? :clickhouse details schema)))
+          (testing "agrees with the database that the connection opens"
+            (is (= expected
+                   (= [{:db schema}]
+                      (jdbc/query (sql-jdbc.conn/connection-details->spec :clickhouse details)
+                                  ["SELECT currentDatabase() AS db"]))))))))))
 
 (deftest ^:parallel expr->columns-test
   (testing "splits a ClickHouse key expression into its top-level columns/expressions (no live DB needed)"
@@ -996,7 +1016,10 @@
                              "toInt64(getSetting('max_execution_time'))")
                         (lib/native-query (mt/metadata-provider))
                         qp/process-query
-                        mt/rows)))))
+                        mt/rows)))
+            (testing "and sync can read the row counts of the tables, with no time limit it cannot set"
+              (is (map? (#'clickhouse-introspection/query-row-count-estimates
+                         :clickhouse (driver.u/ensure-lib-database db) ["default"]))))))
         (finally
           (ctd/exec-statements ["DROP USER IF EXISTS metabase_readonly_user;"
                                 "DROP SETTINGS PROFILE IF EXISTS metabase_readonly_profile;"]

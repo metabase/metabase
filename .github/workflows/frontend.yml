@@ -45,7 +45,8 @@ jobs:
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all')
-      || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
+      || contains(fromJSON(needs.gate.outputs.matched), 'ui_package')
+      || contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-lint-and-type-check'] }}
     timeout-minutes: 25
     steps:
@@ -61,7 +62,8 @@ jobs:
           - name: Lint frontend and E2E sources
             if: >-
               ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
-              || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
+              || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all')
+              || contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
             shell: bash
             run: |
               bun run find-never-defined-css-variables
@@ -72,7 +74,8 @@ jobs:
           - name: Check types and the UI package
             if: >-
               ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
-              || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
+              || contains(fromJSON(needs.gate.outputs.matched), 'ui_package')
+              || contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
             shell: bash
             run: |
               bun run type-check-pure

@@ -1,0 +1,16 @@
+creator_id: user@example.com
+entity_id: older_action_field_id
+implicit:
+- kind: row/create
+  table_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+name: Older field ids
+parameters:
+- id: total
+  type: number
+query: []
+type: implicit
+serdes/meta:
+- model: Action

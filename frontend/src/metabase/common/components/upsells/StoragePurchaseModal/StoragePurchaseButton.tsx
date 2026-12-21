@@ -4,11 +4,11 @@ import { t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { useStoreUrl } from "metabase/common/hooks";
+import { withUtmParams } from "metabase/selectors/settings";
 import { Button } from "metabase/ui";
 
 import { UpsellGem } from "../components/UpsellGem";
 import { trackUpsellClicked, trackUpsellViewed } from "../components/analytics";
-import { useUpsellLink } from "../components/use-upsell-link";
 
 import { useStorageSetup } from "./storage-setup-context";
 
@@ -17,11 +17,10 @@ const CAMPAIGN = "storage";
 export const StoragePurchaseButton = ({ location }: { location: string }) => {
   const { canPurchaseStorage, openPurchaseModal, storageAddOn } =
     useStorageSetup();
-  const storeUrl = useUpsellLink({
-    url: useStoreUrl("account/storage"),
-    campaign: CAMPAIGN,
-    location,
-  });
+  const storeUrl = useStoreUrl(
+    "account/storage",
+    withUtmParams({ campaign: CAMPAIGN, location }),
+  );
 
   useMount(() => {
     if (canPurchaseStorage) {

@@ -80,7 +80,7 @@ export function TrendComparisonRow({
         {showComparisonCount && extraComparisonsCount > 0 && (
           <Badge
             px={6}
-            size="xs"
+            size="sm"
             variant="light"
             c="text-primary"
             flex="0 0 auto"

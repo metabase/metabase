@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [metabase-enterprise.serialization.settings :as serialization.settings]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
+   [metabase.channel.settings :as channel.settings]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
@@ -13,14 +14,21 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:private skipped-settings
+  "Settings an import never sets. A real export never contains the SMTP settings, and setting the server from an
+  archive would send the stored password to it."
+  (into #{:workspaces-enabled}
+        (mapcat keys)
+        [channel.settings/smtp-setting-keys channel.settings/smtp-override-setting-keys]))
+
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips, and never setting `workspaces-enabled`."
+  errors of those it could not set, which it skips, and never setting the [[skipped-settings]]."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (if (= (u/->kebab-case-en (keyword key)) :workspaces-enabled)
+                  (if (skipped-settings (u/->kebab-case-en (keyword key)))
                     (log/warnf "Skipping Setting %s: an import does not set it" key)
                     (setting/set-string! (keyword key) (some-> value str)))
                   nil
@@ -63,7 +71,7 @@
                                        (load-settings! (into [] (keep second) (serdes.ingest/ingested ingestion settings))
                                                        continue-on-error))
                                  (catch Exception e
-                                   (when (some #(= :serialization/query-schema-error (:type (ex-data %)))
+                                   (when (some serialization/schema-error?
                                                (take-while some? (iterate ex-cause e)))
                                      (log/warn (str "Pass continue_on_error to skip the entities whose query this Metabase's query "
                                                     "schema rejects, or set MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION=true to skip "

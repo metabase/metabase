@@ -44,10 +44,11 @@
     {}))
 
 (mu/defn user-sandboxes-with-group-ids
-  "The Sandboxes of the groups of the User with `user-id`, each with the `:group_id` of the membership."
+  "The memberships of the User with `user-id`, with the `:membership_group_id` and any Sandbox for that group.
+  Groups without a Sandbox still appear, with nil Sandbox fields."
   [user-id :- ::lib.schema.id/user]
   (t2/select :model/Sandbox
-             {:select    [[:pgm.group_id :group_id]
+             {:select    [[:pgm.group_id :membership_group_id]
                           [:s.*]]
               :from      [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
               :left-join [[(t2/table-name :model/Sandbox) :s] [:= :s.group_id :pgm.group_id]]
@@ -183,9 +184,7 @@
   "The `:id`, `:dataset_query`, and `:database_id` of the Cards Sandboxes are built on."
   []
   (t2/select :model/Card
-             {:select [:c.id :c.dataset_query :c.database_id :c.card_schema
-                       ;; required alongside :card_schema for the Card schema upgrade
-                       :c.type :c.entity_id :c.result_metadata :c.dimensions :c.dimension_mappings]
+             {:select [:c.id :c.dataset_query :c.database_id]
               :from   [[(t2/table-name :model/Card) :c]]
               :where  [:exists ^:allow-subquery {:select [[[:inline 1]]]
                                                  :from   [[(t2/table-name :model/Sandbox) :s]]

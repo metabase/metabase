@@ -5,6 +5,7 @@ import { useDebounce } from "react-use";
 import { jt, t } from "ttag";
 
 import { useListRecentsQuery, useSearchQuery } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils/errors";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { getCollection } from "metabase/common/collections/utils";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
@@ -183,7 +184,10 @@ export const useCommandPalette = ({
       return [
         {
           id: "search-error",
-          name: t`Could not load search results`,
+          name: getErrorMessage(searchError, t`Could not load search results`),
+          // Like the items around it, it matches whatever was typed, or the
+          // palette would filter it out.
+          keywords: trimmedQuery,
           section: "search",
           disabled: true,
         },

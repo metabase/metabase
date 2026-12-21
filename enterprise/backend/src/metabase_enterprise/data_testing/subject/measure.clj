@@ -19,32 +19,24 @@
 
 (defn check-testable
   "Throws `::data-testing.errors/uncompilable-subject` when `measure` has no query to test: its definition reads back
-  empty, names no table, names a table that no longer exists or that sync has marked inactive, or has other than one
+  empty, names no table, names a table that no longer exists or that sync has marked inactive
+  (`active-table?`, a fn of a table id, says which are active), or has other than one
   aggregation. Nil `measure` passes."
-  [{:keys [definition] :as measure}]
-  (when measure
-    (when (empty? definition)
-      (throw (data-testing.errors/ex
-              ::data-testing.errors/uncompilable-subject
-              (tru "The measure''s definition is empty or unreadable, so there is no query to test.")
-              {})))
-    (let [table-id (lib/primary-source-table-id definition)]
-      (when-not table-id
-        (throw (data-testing.errors/ex
-                ::data-testing.errors/uncompilable-subject
-                (tru "The measure''s definition names no table, so there is no query to test.")
-                {})))
-      (when-not (data-testing.db/active-table-exists? table-id)
-        (throw (data-testing.errors/ex
-                ::data-testing.errors/uncompilable-subject
-                (tru "The measure''s table no longer exists, so there is no query to test.")
-                {}))))
-    (when-not (= 1 (count (lib/aggregations definition)))
-      (throw (data-testing.errors/ex
-              ::data-testing.errors/uncompilable-subject
-              (tru "The measure''s definition has {0} aggregations, and a measure test needs exactly one."
-                   (count (lib/aggregations definition)))
-              {})))))
+  ([measure]
+   (check-testable measure data-testing.db/active-table-exists?))
+  ([{:keys [definition] :as measure} active-table?]
+   (when measure
+     (data-testing.subject/check-table-testable
+      definition active-table?
+      (tru "The measure''s definition is empty or unreadable, so there is no query to test.")
+      (tru "The measure''s definition names no table, so there is no query to test.")
+      (tru "The measure''s table no longer exists, so there is no query to test."))
+     (when-not (= 1 (count (lib/aggregations definition)))
+       (throw (data-testing.errors/ex
+               ::data-testing.errors/uncompilable-subject
+               (tru "The measure''s definition has {0} aggregations, and a measure test needs exactly one."
+                    (count (lib/aggregations definition)))
+               {}))))))
 
 (mu/defn- with-output-column :- ::lib.schema/query
   "`definition`, a query with one aggregation, with that aggregation named [[output-column]] of `driver`."
