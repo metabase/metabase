@@ -12,7 +12,8 @@
 
   * Life cycle
   - Full FieldValues are created by the fingerprint or scanning process.
-    Once it's created the values will be updated by the scanning process that runs daily.
+    Once it's created the values will be updated by the scanning process that runs daily, except that it keeps a
+    list that is still too large for up to [[kept-too-large-max-age]] (see [[field-values-change]]).
     Only active FieldValues that have a last_used_at within [[active-field-values-cutoff]] will be updated on sync.
     FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]].
   - Advanced FieldValues are created on demand: for example the Sandbox FieldValues are created when a user with
@@ -485,12 +486,19 @@
   "How long a list that is too large is kept with `:keep-too-large?` after its values were stored."
   (t/days 30))
 
-(defn- stored-recently?
-  "Whether the values of `existing-fv` were stored less than [[kept-too-large-max-age]] ago."
+(mu/defn- stored-recently? :- :boolean
+  "Whether the `updated_at` of `existing-fv` is less than [[kept-too-large-max-age]] ago."
+  [existing-fv :- [:map [:updated_at {:optional true} [:maybe ms/TemporalInstant]]]]
+  (boolean (some-> (:updated_at existing-fv)
+                   t/instant
+                   (t/after? (t/minus (t/instant) kept-too-large-max-age)))))
+
+(defn- keep-too-large?
+  "Whether a scan that read more values than a list holds keeps `existing-fv` with `:keep-too-large?`."
   [existing-fv]
-  (some-> (:updated_at existing-fv)
-          t/instant
-          (t/after? (t/minus (t/instant) kept-too-large-max-age))))
+  (and (:has_more_values existing-fv)
+       (seq (:values existing-fv))
+       (stored-recently? existing-fv)))
 
 (defn field-values-change
   "What persisting `raw-values`, the raw distinct values of one Field from the warehouse, changes against
@@ -499,59 +507,55 @@
   [[save-field-values-changes!]] writes. A change that keeps a list also says with `:too-large?` whether the Field
   has more values than the list holds.
 
-  With `:keep-too-large?`, a list that has more values than it holds and still does is not stored again while its
-  values are less than 30 days old: which 1,000 values the warehouse returns for such a Field can differ on each read,
-  so storing them again changes nothing a user can rely on, and an update deletes the Field's advanced FieldValues.
-  After 30 days the new values are stored once, so that a kept list does not keep values the table no longer has."
-  ([field existing-fv raw-values]
-   (field-values-change field existing-fv raw-values nil))
-  ([field existing-fv raw-values {:keys [keep-too-large?]}]
-   (let [field-name      (or (:name field) (:id field))
-         row-cap-hit?    (>= (count raw-values) *distinct-limit*)
-         {values        :values
-          char-cap-hit? :has_more_values} (limit-values raw-values)
-         has-more-values (boolean (or row-cap-hit? char-cap-hit?))]
-     (cond
-       (empty? values)
-       {:result ::fv-deleted
-        :delete (u/the-id field)}
+  With `:keep-too-large?`, a stored list with `has_more_values` is not stored again when the Field still has more
+  values than the list holds, while the list's `updated_at` is less than [[kept-too-large-max-age]] ago; after that
+  the new values are stored once. The reason: a read cut at [[*distinct-limit*]] without an order can return other
+  values each time. A read in a fixed order returns the same values each time; for it the option only delays a real
+  change."
+  [field existing-fv raw-values & [{keep? :keep-too-large?}]]
+  (let [field-name      (or (:name field) (:id field))
+        row-cap-hit?    (>= (count raw-values) *distinct-limit*)
+        {values        :values
+         char-cap-hit? :has_more_values} (limit-values raw-values)
+        has-more-values (boolean (or row-cap-hit? char-cap-hit?))]
+    (cond
+      (empty? values)
+      {:result ::fv-deleted
+       :delete (u/the-id field)}
 
-       (nil? existing-fv)
-       (do
-         (log/debugf "Storing FieldValues for Field %s..." field-name)
-         {:result     ::fv-created
-          :too-large? has-more-values
-          :create {:field_id              (u/the-id field)
-                   :type                  :full
-                   :has_more_values       has-more-values
-                   :values                values
-                   :human_readable_values nil}})
+      (nil? existing-fv)
+      (do
+        (log/debugf "Storing FieldValues for Field %s..." field-name)
+        {:result     ::fv-created
+         :too-large? has-more-values
+         :create {:field_id              (u/the-id field)
+                  :type                  :full
+                  :has_more_values       has-more-values
+                  :values                values
+                  :human_readable_values nil}})
 
-       (and keep-too-large?
-            has-more-values
-            (:has_more_values existing-fv)
-            (seq (:values existing-fv))
-            (stored-recently? existing-fv))
-       (do
-         (log/debugf "FieldValues for Field %s are still too large. Keeping the stored ones..." field-name)
-         {:result ::fv-skipped, :too-large? true})
+      ;; storing the list again would delete the Field's advanced FieldValues
+      (and keep? has-more-values (keep-too-large? existing-fv))
+      (do
+        (log/debugf "FieldValues for Field %s are still too large. Keeping the stored ones..." field-name)
+        {:result ::fv-skipped, :too-large? true})
 
-       (and (= (:values existing-fv) values)
-            (= (:has_more_values existing-fv) has-more-values))
-       (do
-         (log/debugf "FieldValues for Field %s remain unchanged. Skipping..." field-name)
-         {:result ::fv-skipped, :too-large? has-more-values})
+      (and (= (:values existing-fv) values)
+           (= (:has_more_values existing-fv) has-more-values))
+      (do
+        (log/debugf "FieldValues for Field %s remain unchanged. Skipping..." field-name)
+        {:result ::fv-skipped, :too-large? has-more-values})
 
-       :else
-       (do
-         (log/debugf "Storing updated FieldValues for Field %s..." field-name)
-         {:result     ::fv-updated
-          :too-large? has-more-values
-          :update (assoc (m/remove-vals nil?
-                                        {:has_more_values       has-more-values
-                                         :values                values
-                                         :human_readable_values (fixup-human-readable-values existing-fv values)})
-                         :id (u/the-id existing-fv))})))))
+      :else
+      (do
+        (log/debugf "Storing updated FieldValues for Field %s..." field-name)
+        {:result     ::fv-updated
+         :too-large? has-more-values
+         :update (assoc (m/remove-vals nil?
+                                       {:has_more_values       has-more-values
+                                        :values                values
+                                        :human_readable_values (fixup-human-readable-values existing-fv values)})
+                        :id (u/the-id existing-fv))}))))
 
 (defn- create-full-field-values!
   "Insert the full FieldValues `rows` of Fields that have none by now in one transaction, or one Field at a time with

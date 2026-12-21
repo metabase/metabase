@@ -129,7 +129,8 @@
   "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
   queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
   or the Throwable fetching or comparing its values threw. It takes the ::scan-options of the scan and reads the same
-  values for every option: a routine scan keeps a list that is still too large.
+  values for every option. A routine scan does not store again, for a time, a list that is still too large, as
+  [[field-values/field-values-change]] says.
 
   Nested fields (with a `:parent_id`) and unfolded JSON fields (with an `:nfc_path`) do not go in the UNION batch query,
   because it uses only the field name, which is not a column for these fields."
@@ -314,9 +315,8 @@
 
 (mu/defn- update-field-values-for-tables!
   "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. A
-  routine scan reads a list that was too large at its last scan only once in [[too-large-scan-period]], and keeps the
-  lists that are still too large, as [[field-values/field-values-change]] says. It puts `database` in the log
-  context, so each caller logs with the database."
+  routine scan reads a list that was too large at its last scan only once in [[too-large-scan-period]]. It puts
+  `database` in the log context, so each caller logs with the database."
   [database :- ::lib.schema.metadata/database
    tables   :- [:sequential ::warehouse-schema.schema/table]
    opts     :- ::scan-options]
