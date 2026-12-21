@@ -22,12 +22,10 @@
 (set! *warn-on-reflection* true)
 
 (defn- clean-db-fixture!
-  "Run `f` with mappings cleared before and after so tests don't leak state."
+  "Run `f` in a worktree of its own, so that tests don't leak mappings."
   [db-id f]
-  (ws.table-remapping/clear-mappings-for-db! db-id)
-  (try (f)
-       (finally (ws.table-remapping/clear-mappings-for-db! db-id)
-                (sync-tables/sync-tables-and-database!
+  (try (workspaces.tu/do-in-a-worktree f)
+       (finally (sync-tables/sync-tables-and-database!
                  (driver.u/lib-database db-id)))))
 
 (defn- with-provisioned-workspace-db!
@@ -507,49 +505,53 @@
        (mapv (juxt :schema :table))))
 
 (deftest a-name-without-a-schema-is-in-the-default-schema-test
-  (doseq [[engine default details] [[:postgres "public" {}]
-                                    [:redshift "public" {}]
-                                    [:sqlserver "dbo" {:db "appdata"}]
-                                    [:clickhouse "appdata" {:dbname "appdata"}]]
-          :when (workspaces.tu/driver-loadable? engine)]
-    (testing engine
-      (mt/with-temp [:model/Database {db-id :id} {:engine engine :details details :default_schema default}]
-        (ws.table-remapping/add-mapping! db-id
-                                         {:schema default :table "orders"}
-                                         {:schema "ws" :table "copy_of_orders"})
-        (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id "SELECT orders.id FROM orders")))
-        (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id (str "SELECT id FROM " default ".orders"))))
-        (is (= [["sales" "orders"]] (tables-read engine db-id "SELECT orders.id FROM sales.orders")))
-        (is (= [] (tables-read engine db-id "WITH orders AS (SELECT 1 AS id) SELECT id FROM orders")))))))
+  (workspaces.tu/do-in-a-worktree
+   (fn []
+     (doseq [[engine default details] [[:postgres "public" {}]
+                                       [:redshift "public" {}]
+                                       [:sqlserver "dbo" {:db "appdata"}]
+                                       [:clickhouse "appdata" {:dbname "appdata"}]]
+             :when (workspaces.tu/driver-loadable? engine)]
+       (testing engine
+         (mt/with-temp [:model/Database {db-id :id} {:engine engine :details details :default_schema default}]
+           (ws.table-remapping/add-mapping! db-id
+                                            {:schema default :table "orders"}
+                                            {:schema "ws" :table "copy_of_orders"})
+           (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id "SELECT orders.id FROM orders")))
+           (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id (str "SELECT id FROM " default ".orders"))))
+           (is (= [["sales" "orders"]] (tables-read engine db-id "SELECT orders.id FROM sales.orders")))
+           (is (= [] (tables-read engine db-id "WITH orders AS (SELECT 1 AS id) SELECT id FROM orders")))))))))
 
 (deftest a-name-without-a-schema-that-may-be-a-copied-table-is-refused-test
-  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :default_schema "public"}]
-    (ws.table-remapping/add-mapping! db-id {:schema "sales" :table "orders"} {:schema "ws" :table "sales__orders"})
-    (testing "the query names no table without its schema"
-      (is (= [["ws" "sales__orders"]] (tables-read :postgres db-id "SELECT orders.id FROM sales.orders")))
-      (is (= [["archive" "orders"]] (tables-read :postgres db-id "SELECT orders.id FROM archive.orders")))
-      (is (= [[nil "people"]] (tables-read :postgres db-id "SELECT orders.id FROM people AS orders"))))
-    (testing "the query names a table without its schema, and no table of that name is known in the default schema"
-      (doseq [sql ["SELECT id FROM orders" "SELECT id FROM ORDERS"
-                   "SELECT 1 WHERE EXISTS (SELECT 1 FROM \"orders\")"]]
-        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"orders without its schema.*sales\.orders"
-                                      (tables-read :postgres db-id sql)))]
-          (is (= qp.error-type/invalid-query (:type (ex-data e)))))))
-    (testing "the default schema has a table of that name"
-      (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "orders" :active true}]
-        (is (= [[nil "orders"]] (tables-read :postgres db-id "SELECT id FROM orders")))))
-    (testing "a table of the default schema whose name differs in case is another table"
-      (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "Orders" :active true}]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
-                              (tables-read :postgres db-id "SELECT id FROM orders")))))
-    (testing "a copied table of the default schema comes before one of another schema"
-      (ws.table-remapping/add-mapping! db-id {:schema "public" :table "orders"} {:schema "ws" :table "public__orders"})
-      (is (= [["ws" "public__orders"]] (tables-read :postgres db-id "SELECT id FROM orders")))
-      (ws.table-remapping/remove-mapping! db-id {:schema "public" :table "orders"}))
-    (testing "a table of the default schema that is gone does not count"
-      (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "orders" :active false}]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
-                              (tables-read :postgres db-id "SELECT id FROM orders")))))))
+  (workspaces.tu/do-in-a-worktree
+   (fn []
+     (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :default_schema "public"}]
+       (ws.table-remapping/add-mapping! db-id {:schema "sales" :table "orders"} {:schema "ws" :table "sales__orders"})
+       (testing "the query names no table without its schema"
+         (is (= [["ws" "sales__orders"]] (tables-read :postgres db-id "SELECT orders.id FROM sales.orders")))
+         (is (= [["archive" "orders"]] (tables-read :postgres db-id "SELECT orders.id FROM archive.orders")))
+         (is (= [[nil "people"]] (tables-read :postgres db-id "SELECT orders.id FROM people AS orders"))))
+       (testing "the query names a table without its schema, and no table of that name is known in the default schema"
+         (doseq [sql ["SELECT id FROM orders" "SELECT id FROM ORDERS"
+                      "SELECT 1 WHERE EXISTS (SELECT 1 FROM \"orders\")"]]
+           (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"orders without its schema.*sales\.orders"
+                                         (tables-read :postgres db-id sql)))]
+             (is (= qp.error-type/invalid-query (:type (ex-data e)))))))
+       (testing "the default schema has a table of that name"
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "orders" :active true}]
+           (is (= [[nil "orders"]] (tables-read :postgres db-id "SELECT id FROM orders")))))
+       (testing "a table of the default schema whose name differs in case is another table"
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "Orders" :active true}]
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
+                                 (tables-read :postgres db-id "SELECT id FROM orders")))))
+       (testing "a copied table of the default schema comes before one of another schema"
+         (ws.table-remapping/add-mapping! db-id {:schema "public" :table "orders"} {:schema "ws" :table "public__orders"})
+         (is (= [["ws" "public__orders"]] (tables-read :postgres db-id "SELECT id FROM orders")))
+         (ws.table-remapping/remove-mapping! db-id {:schema "public" :table "orders"}))
+       (testing "a table of the default schema that is gone does not count"
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "public" :name "orders" :active false}]
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema"
+                                 (tables-read :postgres db-id "SELECT id FROM orders")))))))))
 
 (defn- rewritten
   "`sql` on `database`, in which the tables `copies`, `[schema table]` pairs, are copied to `ws.<schema>__<table>`."

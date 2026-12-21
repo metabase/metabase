@@ -34,7 +34,7 @@
          db-id {:schema "public" :table "orders"} {:schema "ws_alice" :table "orders_copy"})
         (ws.table-remapping/add-mapping!
          db-id {:schema "public" :table "products"} {:schema "ws_alice" :table "products_copy"})
-        (is (= 2 (count (ws.table-remapping/all-mappings-for-db db-id)))
+        (is (= 2 (t2/count :model/TableRemapping :database_id db-id))
             "fixture: two remap rows registered before deprovision")
         ;; Provisioner that fails on destroy! to simulate partial warehouse teardown
         ;; (e.g. the schema is dropped, and the user delete throws).
@@ -49,7 +49,7 @@
                #"warehouse teardown blew up"
                (provisioning/deprovision-workspace-database! wsd-id failing-provisioner))
               "deprovision rethrows the destroy failure so the caller knows"))
-        (is (zero? (count (ws.table-remapping/all-mappings-for-db db-id)))
+        (is (zero? (t2/count :model/TableRemapping :database_id db-id))
             "remap rows must be cleared even when destroy! threw -- otherwise canonical-table queries 500")
         (is (= :provisioned (:status (t2/select-one :model/WorkspaceDatabase :id wsd-id)))
             "current rollback semantic: failed deprovision flips status back to :provisioned")))))
@@ -81,7 +81,7 @@
                                       (destroy! [_ _ _ _]   (throw (ex-info "warehouse teardown blew up" {}))))]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"warehouse teardown blew up"
                                   (provisioning/teardown-workspace-database! {:id wsd-id} failing-provisioner))))
-          (is (= #{"ws_bob"} (set (map :schema (vals (ws.table-remapping/all-mappings-for-db db-id))))))
+          (is (= #{"ws_bob"} (t2/select-fn-set :to_schema :model/TableRemapping :database_id db-id)))
           (is (= :teardown_failed (:status (t2/select-one :model/WorkspaceDatabase :id wsd-id))))
           (finally
             (ws.table-remapping/clear-mappings-for-db! db-id)))))))

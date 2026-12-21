@@ -32,7 +32,7 @@
 ;;; ---------------------------------------------- Endpoints ---------------------------------------------------
 
 (api.macros/defendpoint :get "/table-remappings" :- [:sequential TableRemapping]
-  "Return all table remappings, ordered by id."
+  "Return the table remappings of the worktree of the request, ordered by id."
   []
   (api/check-superuser)
   (mapv present-remapping (ws/list-remappings)))

@@ -13,6 +13,7 @@
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.driver :as driver]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -212,7 +213,8 @@
   [& body]
   `(mt/test-helpers-set-global-values!
      (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace workspace-database-namespace]
-       ~@body)))
+       (ws.tu/do-with-remappings-in-the-default-worktree!
+        (fn [] ~@body)))))
 
 (deftest ^:synchronized native-transform-references-prior-canonical-output-test
   ;; Redshift omitted: `workspace-full-e2e-test` already fails on Redshift because

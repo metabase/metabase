@@ -292,19 +292,21 @@
     {:dropped @dropped :deactivated @deactivated}))
 
 (deftest delete-off-workspace-follows-a-remap-row-test
-  (testing "without a workspace schema, a leftover remap row decides the copy to drop, as it does for reads"
-    (try
-      (ws.table-remapping/clear-mappings-for-db! (mt/id))
-      (ws.table-remapping/add-mapping! (mt/id)
-                                       {:schema "PUBLIC" :table "OFF_WS_DROP"}
-                                       {:schema "LEFTOVER_COPY" :table "OFF_WS_DROP_COPY"})
-      (let [target {:type :table :schema "PUBLIC" :name "OFF_WS_DROP"}]
-        (is (= {:dropped     [{:type :table :schema "LEFTOVER_COPY" :name "OFF_WS_DROP_COPY"}]
-                :deactivated [target]}
-               (record-deletion! target))
-            "the row's copy is dropped, never the canonical table, and the canonical Table row is deactivated"))
-      (finally
-        (ws.table-remapping/clear-mappings-for-db! (mt/id))))))
+  (workspaces.tu/do-with-remappings-in-the-default-worktree!
+   (fn []
+     (testing "without a workspace schema, a leftover remap row decides the copy to drop, as it does for reads"
+       (try
+         (ws.table-remapping/clear-mappings-for-db! (mt/id))
+         (ws.table-remapping/add-mapping! (mt/id)
+                                          {:schema "PUBLIC" :table "OFF_WS_DROP"}
+                                          {:schema "LEFTOVER_COPY" :table "OFF_WS_DROP_COPY"})
+         (let [target {:type :table :schema "PUBLIC" :name "OFF_WS_DROP"}]
+           (is (= {:dropped     [{:type :table :schema "LEFTOVER_COPY" :name "OFF_WS_DROP_COPY"}]
+                   :deactivated [target]}
+                  (record-deletion! target))
+               "the row's copy is dropped, never the canonical table, and the canonical Table row is deactivated"))
+         (finally
+           (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
 
 (deftest delete-off-workspace-without-a-remap-row-drops-the-canonical-table-test
   (testing "without a workspace schema and with no remap row, the canonical table is dropped and its Table row deactivated"
@@ -342,39 +344,41 @@
           (is (empty? deactivated)))))))
 
 (deftest delete-off-workspace-drops-the-copy-a-remap-row-names-pg-test
-  (testing "Postgres, without a workspace schema: with a canonical table, a copy and a remap row, the delete drops the copy and keeps the canonical table"
-    (mt/test-driver :postgres
-      (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
-        (let [spec    (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
-              exists? (fn [schema table-name]
-                        (= 1 (:count (first (jdbc/query spec ["SELECT count(*) AS count FROM information_schema.tables
-                                                               WHERE table_schema = ? AND table_name = ?"
-                                                              schema table-name])))))
-              transform (atom nil)]
-          (try
-            (ws.table-remapping/clear-mappings-for-db! (mt/id))
-            (jdbc/execute! spec ["CREATE SCHEMA IF NOT EXISTS ws_leftover_iso"])
-            (jdbc/execute! spec ["CREATE TABLE public.off_ws_drop_pg (id INT)"])
-            (jdbc/execute! spec ["CREATE TABLE ws_leftover_iso.public__off_ws_drop_pg (id INT)"])
-            (ws.table-remapping/add-mapping! (mt/id)
-                                             {:schema "public" :table "off_ws_drop_pg"}
-                                             {:schema "ws_leftover_iso" :table "public__off_ws_drop_pg"})
-            (reset! transform (t2/insert-returning-instance!
-                               :model/Transform
-                               {:name   "off-ws-drop-pg"
-                                :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")}
-                                :target {:type :table :schema "public" :name "off_ws_drop_pg"}}))
-            (transforms-base.u/delete-target-table! @transform)
-            (is (not (exists? "ws_leftover_iso" "public__off_ws_drop_pg"))
-                "the copy the remap row names is dropped")
-            (is (exists? "public" "off_ws_drop_pg")
-                "the canonical table is untouched")
-            (finally
-              (when-let [{transform-id :id} @transform]
-                (t2/delete! :model/Transform :id transform-id))
-              (ws.table-remapping/clear-mappings-for-db! (mt/id))
-              (jdbc/execute! spec ["DROP TABLE IF EXISTS public.off_ws_drop_pg"])
-              (jdbc/execute! spec ["DROP SCHEMA IF EXISTS ws_leftover_iso CASCADE"]))))))))
+  (workspaces.tu/do-with-remappings-in-the-default-worktree!
+   (fn []
+     (testing "Postgres, without a workspace schema: with a canonical table, a copy and a remap row, the delete drops the copy and keeps the canonical table"
+       (mt/test-driver :postgres
+         (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
+           (let [spec    (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+                 exists? (fn [schema table-name]
+                           (= 1 (:count (first (jdbc/query spec ["SELECT count(*) AS count FROM information_schema.tables
+                                                                  WHERE table_schema = ? AND table_name = ?"
+                                                                 schema table-name])))))
+                 transform (atom nil)]
+             (try
+               (ws.table-remapping/clear-mappings-for-db! (mt/id))
+               (jdbc/execute! spec ["CREATE SCHEMA IF NOT EXISTS ws_leftover_iso"])
+               (jdbc/execute! spec ["CREATE TABLE public.off_ws_drop_pg (id INT)"])
+               (jdbc/execute! spec ["CREATE TABLE ws_leftover_iso.public__off_ws_drop_pg (id INT)"])
+               (ws.table-remapping/add-mapping! (mt/id)
+                                                {:schema "public" :table "off_ws_drop_pg"}
+                                                {:schema "ws_leftover_iso" :table "public__off_ws_drop_pg"})
+               (reset! transform (t2/insert-returning-instance!
+                                  :model/Transform
+                                  {:name   "off-ws-drop-pg"
+                                   :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")}
+                                   :target {:type :table :schema "public" :name "off_ws_drop_pg"}}))
+               (transforms-base.u/delete-target-table! @transform)
+               (is (not (exists? "ws_leftover_iso" "public__off_ws_drop_pg"))
+                   "the copy the remap row names is dropped")
+               (is (exists? "public" "off_ws_drop_pg")
+                   "the canonical table is untouched")
+               (finally
+                 (when-let [{transform-id :id} @transform]
+                   (t2/delete! :model/Transform :id transform-id))
+                 (ws.table-remapping/clear-mappings-for-db! (mt/id))
+                 (jdbc/execute! spec ["DROP TABLE IF EXISTS public.off_ws_drop_pg"])
+                 (jdbc/execute! spec ["DROP SCHEMA IF EXISTS ws_leftover_iso CASCADE"]))))))))))
 
 (deftest append-retry-after-record-failure-writes-each-row-once-test
   (testing "an incremental append run whose remapping can't be recorded fails, and its retry leaves each source row in the workspace copy once"
@@ -672,37 +676,41 @@
               (is (= [{:schema "PUBLIC" :name "t3a_off_workspace"}] @drops)))))))))
 
 (deftest delete-transform-table-drops-the-copy-of-a-leftover-remap-row-without-a-workspace-schema-test
-  (testing "without a workspace schema, DELETE /api/transform/:id/table with a remap row for the target drops the row's copy, not the canonical table"
-    ;; :hosting with :transforms-basic turns transforms on without a write to `transforms-enabled`.
-    (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
-      (let [mp     (mt/metadata-provider)
-            query  (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-            target {:type "table" :schema "PUBLIC" :name "t3a_leftover_row"}
-            drops  (atom [])]
-        (mt/with-temp [:model/Transform transform {:name "t3a leftover row" :source {:type :query :query query} :target target}]
-          (try
-            (ws.table-remapping/clear-mappings-for-db! (mt/id))
-            (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC"
-                                               :from_table_name "t3a_leftover_row"
-                                               :to_schema "ws_old" :to_table_name "PUBLIC__t3a_leftover_row"})
-            (with-redefs [driver/drop-transform-target! (fn [_driver _database target]
-                                                          (swap! drops conj (select-keys target [:schema :name])))]
-              (is (= 204 (:status (mt/user-http-request-full-response
-                                   :crowberto :delete (str "transform/" (:id transform) "/table"))))))
-            (is (= [{:schema "ws_old" :name "PUBLIC__t3a_leftover_row"}] @drops))
-            (finally
-              (ws.table-remapping/clear-mappings-for-db! (mt/id)))))))))
+  (workspaces.tu/do-with-remappings-in-the-default-worktree!
+   (fn []
+     (testing "without a workspace schema, DELETE /api/transform/:id/table with a remap row for the target drops the row's copy, not the canonical table"
+       ;; :hosting with :transforms-basic turns transforms on without a write to `transforms-enabled`.
+       (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
+         (let [mp     (mt/metadata-provider)
+               query  (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+               target {:type "table" :schema "PUBLIC" :name "t3a_leftover_row"}
+               drops  (atom [])]
+           (mt/with-temp [:model/Transform transform {:name "t3a leftover row" :source {:type :query :query query} :target target}]
+             (try
+               (ws.table-remapping/clear-mappings-for-db! (mt/id))
+               (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC"
+                                                  :from_table_name "t3a_leftover_row"
+                                                  :to_schema "ws_old" :to_table_name "PUBLIC__t3a_leftover_row"})
+               (with-redefs [driver/drop-transform-target! (fn [_driver _database target]
+                                                             (swap! drops conj (select-keys target [:schema :name])))]
+                 (is (= 204 (:status (mt/user-http-request-full-response
+                                      :crowberto :delete (str "transform/" (:id transform) "/table"))))))
+               (is (= [{:schema "ws_old" :name "PUBLIC__t3a_leftover_row"}] @drops))
+               (finally
+                 (ws.table-remapping/clear-mappings-for-db! (mt/id)))))))))))
 
 (deftest rewrite-native-sql-for-workspace-names-without-a-schema-test
-  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :default_schema "public"}]
-    (ws.table-remapping/add-mapping! db-id {:schema "public" :table "orders"} {:schema "ws" :table "public__orders"})
-    (ws.table-remapping/add-mapping! db-id {:schema "sales" :table "people"} {:schema "ws" :table "sales__people"})
-    (let [rewritten #(ws.transform-hooks/rewrite-native-sql-for-workspace :postgres db-id %)]
-      (testing "a table of the default schema is its copy"
-        (is (= "SELECT id FROM \"ws\".\"public__orders\"" (rewritten "SELECT id FROM orders"))))
-      (testing "a name that may be a copied table of another schema is refused"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"people without its schema"
-                              (rewritten "SELECT id FROM people")))))))
+  (workspaces.tu/do-in-a-worktree
+   (fn []
+     (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :default_schema "public"}]
+       (ws.table-remapping/add-mapping! db-id {:schema "public" :table "orders"} {:schema "ws" :table "public__orders"})
+       (ws.table-remapping/add-mapping! db-id {:schema "sales" :table "people"} {:schema "ws" :table "sales__people"})
+       (let [rewritten #(ws.transform-hooks/rewrite-native-sql-for-workspace :postgres db-id %)]
+         (testing "a table of the default schema is its copy"
+           (is (= "SELECT id FROM \"ws\".\"public__orders\"" (rewritten "SELECT id FROM orders"))))
+         (testing "a name that may be a copied table of another schema is refused"
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"people without its schema"
+                                 (rewritten "SELECT id FROM people")))))))))
 
 (deftest run-in-the-default-worktree-writes-its-real-table-test
   (testing "a run writes its target itself, whatever schema an earlier version stored in the settings of the Database"
