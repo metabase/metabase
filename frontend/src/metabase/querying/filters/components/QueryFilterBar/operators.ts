@@ -95,7 +95,7 @@ const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
   if (
     Lib.isBoolean(column) ||
     Lib.isTemporal(column) ||
-    Lib.isCoordinate(column)
+    (Lib.isNumeric(column) && Lib.isCoordinate(column))
   ) {
     return [];
   }
