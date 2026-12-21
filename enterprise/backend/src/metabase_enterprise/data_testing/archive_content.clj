@@ -303,17 +303,17 @@
   imported against the archive, then this instance, when it uses archive content (see [[uses-content?]]), else against
   this instance alone, and carries the metadata provider of what it was imported against. `database` is this
   instance's Database that the query names, or nil when there is none, which fails the import;
-  `provider-and-store` gives the provider and store of a Database, as [[provider-and-store]] does."
-  [model              :- [:enum :model/Card :model/Segment :model/Measure]
-   content            :- ::content
-   entity             :- :map
-   database           :- [:maybe [:map [:id pos-int?] [:name :string] [:engine :keyword]]]
-   provider-and-store :- ifn?]
+  `provider-and-store-of` gives the provider and store of a Database, as [[provider-and-store]] does."
+  [model                 :- [:enum :model/Card :model/Segment :model/Measure]
+   content               :- ::content
+   entity                :- :map
+   database              :- [:maybe [:map [:id pos-int?] [:name :string] [:engine :keyword]]]
+   provider-and-store-of :- ifn?]
   (let [query-key (query-keys model)
         checked   (checked model entity)
         {:keys [provider store]}
         (if (and database (uses-content? content (get entity query-key)))
-          (provider-and-store database)
+          (provider-and-store-of database)
           {:provider (some-> database :id lib-be/application-database-metadata-provider)
            :store    serialization/app-db-store})
         query     (first (import-column store model query-key [checked]))
