@@ -534,6 +534,25 @@
                               "c-1"    (get-in (formatted-chart-state) [:charts "c-1"])}}
                     state))))))))
 
+(deftest edit-chart-keeps-viewed-description-test
+  (mt/with-test-user :crowberto
+    (testing "an edit that gives no description keeps the description of a chart from the viewing context"
+      (let [state  {:queries {"q-1" rating-rate-by-category}
+                    :charts  {"c-1" {:chart_id     "c-1"
+                                     :query_id     "q-1"
+                                     :queries      [rating-rate-by-category]
+                                     :chart_config {:title        "Ratings"
+                                                    :description  "Average rating over 5 by category."
+                                                    :display_type "bar"}}}}
+            result (binding [shared/*memory-atom* (atom {:state state :context {}})]
+                     (test-util/call-tool charts/edit-chart-tool
+                                          {:chart_id         "c-1"
+                                           :new_viz_settings {:columns [{:column "rating_rate" :format "percent"}]}}))]
+        (is (=? {:data-parts [{:data {:display     "bar"
+                                      :title       "Ratings"
+                                      :description "Average rating over 5 by category."}}]}
+                result))))))
+
 (deftest edit-chart-type-only-keeps-column-formats-test
   (testing "a change of chart type alone keeps the column settings"
     (let [result (binding [shared/*memory-atom* (atom {:state (formatted-chart-state) :context {}})]

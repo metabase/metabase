@@ -115,7 +115,7 @@
             :query          query})
 
           title       (or title (:title chart) (get-in chart [:chart_config :title]) (tru "Chart"))
-          description (or description (:description chart))
+          description (or description (:description chart) (get-in chart [:chart_config :description]))
           structured  (cond-> (assoc result :result-type :chart :title title)
                         description (assoc :description description))
           new-chart   (cond-> (assoc new-chart-data :title title)
