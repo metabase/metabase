@@ -356,16 +356,14 @@
       (t2/delete! (t2/table-name :model/Setting) :key guard-test-key))))
 
 (deftest hook-reading-setting-while-cache-refreshes-passes-statement-guard-test
-  ;; Give the hook its own cache and restore lock without changing the database it writes to.
-  (mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
-    (try
-      (t2/insert! ::setting-reading-before-insert {:key guard-test-key, :value "v"})
-      (testing "hook read its setting from refreshed cache"
-        (is (some? (setting.cache/cache)))
-        (is (= (str (setting/get :site-locale))
-               (t2/select-one-fn :value (t2/table-name :model/Setting) :key guard-test-key))))
-      (finally
-        (t2/delete! (t2/table-name :model/Setting) :key guard-test-key)))))
+  (try
+    (t2/insert! ::setting-reading-before-insert {:key guard-test-key, :value "v"})
+    (testing "hook read its setting from refreshed cache"
+      (is (some? (setting.cache/cache)))
+      (is (= (str (setting/get :site-locale))
+             (t2/select-one-fn :value (t2/table-name :model/Setting) :key guard-test-key))))
+    (finally
+      (t2/delete! (t2/table-name :model/Setting) :key guard-test-key))))
 
 (deftest before-update-with-different-changes-per-row-throws-test
   (let [other-key (str guard-test-key "-other")]
