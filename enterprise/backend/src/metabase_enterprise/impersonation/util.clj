@@ -21,6 +21,18 @@
        (throw (ex-info (str (tru "No current user found"))
                        {:status-code 403}))))))
 
+(defenterprise enforced-impersonations-for-groups
+  "Enterprise version. Those of `impersonations`, ConnectionImpersonations of the groups with `group-ids`, that are
+  enforced for a user in exactly those groups, who is not an admin: on each Database, none when another of the groups,
+  one without a ConnectionImpersonation there, gives unrestricted View data on the Database."
+  :feature :none
+  [impersonations group-ids]
+  (into #{}
+        (mapcat (fn [[db-id db-impersonations]]
+                  (when (impersonation.driver/enforce-impersonations? db-id db-impersonations group-ids)
+                    db-impersonations)))
+        (group-by :db_id impersonations)))
+
 ;; TODO: this function should only return true if an impersonation policy is enforced for the user
 (defenterprise impersonated-user?
   "Returns a boolean if the current user is in a group that has a connection impersonation in place for any database.

@@ -168,6 +168,10 @@ export const TOOL_MESSAGES = {
     active: () => t`Reading the notification history`,
     done: () => t`Read the notification history`,
   },
+  permission_status: {
+    active: () => t`Reading the permissions`,
+    done: () => t`Read the permissions`,
+  },
   question_status: {
     active: () => t`Reading the question status`,
     done: () => t`Read the question status`,

@@ -70,6 +70,15 @@
   [{:keys [id name]} :- [:map [:id pos-int?] [:name :string]]]
   (str name " (id " id ")"))
 
+(mu/defn database-label :- :string
+  "The name and the id of `database`, as [[label]] gives them. A destination database of database routing has no name
+  in the output, because its name can be the value of a login attribute: only its id and the id of its router
+  database."
+  [{router-id :router_database_id :keys [id] :as database} :- [:map [:id pos-int?] [:name :string]]]
+  (if router-id
+    (str "a destination database of database routing (id " id ", router database id " router-id ")")
+    (label database)))
+
 (def ^:private max-name-length
   "The longest name that an output shows, for example of a question, a channel, a person or a group."
   100)
@@ -102,6 +111,39 @@
                         (-> address
                             (str/replace #"(?s)^.*@" "")
                             (str/replace #"(?s)([?#;]).*" "$1[not shown]")))))))
+
+(def max-candidates
+  "How many things that match a name a tool lists."
+  10)
+
+(mu/defn candidate-lines :- [:sequential :string]
+  "The lines that list the things that match a name, when more than one matches: the heading `title`, `- <line>` for
+  each of the first [[max-candidates]] of `match-lines` (one line for each match), a line when more match, and
+  `call-again`, which tells the model how to call again for one of them."
+  [title       :- :string
+   match-lines :- [:sequential :string]
+   call-again  :- :string]
+  (concat [title]
+          (for [line (take max-candidates match-lines)]
+            (str "- " line))
+          (when (> (count match-lines) max-candidates)
+            [(str "More than " max-candidates " match.")])
+          [call-again]))
+
+(mu/defn more-line :- [:maybe :string]
+  "The line `(N more <unit>)` when `total`, the number of items, is more than `cap`, the number shown, else nil."
+  [total :- :int
+   cap   :- pos-int?
+   unit  :- :string]
+  (when (> total cap)
+    (str "(" (- total cap) " more " unit ")")))
+
+(mu/defn capped-lines :- [:sequential :string]
+  "The first `cap` of `lines`, then a line `(N more <unit>)` when `lines` has more."
+  [lines :- [:sequential :string]
+   cap   :- pos-int?
+   unit  :- :string]
+  (into (vec (take cap lines)) (some-> (more-line (count lines) cap unit) vector)))
 
 (mu/defn format-time :- :string
   "`time` to the second, with its offset, or `not yet` when it is nil."

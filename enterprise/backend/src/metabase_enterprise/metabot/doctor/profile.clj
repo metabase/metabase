@@ -6,6 +6,7 @@
    [metabase-enterprise.metabot.doctor.tools.instance :as doctor.instance]
    [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
    [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
+   [metabase-enterprise.metabot.doctor.tools.permission :as doctor.permission]
    [metabase-enterprise.metabot.doctor.tools.question :as doctor.question]
    [metabase-enterprise.metabot.doctor.tools.settings :as doctor.settings]
    [metabase-enterprise.metabot.doctor.tools.sign-in :as doctor.sign-in]
@@ -40,6 +41,7 @@
                           #'doctor.warehouse/database-status-tool
                           #'doctor.warehouse/check-database-connection-tool
                           #'doctor.question/question-status-tool
+                          #'doctor.permission/permission-status-tool
                           #'doctor.logs/read-logs-tool
                           #'doctor.logs/read-task-logs-tool
                           #'doctor.notification/notification-channels-tool

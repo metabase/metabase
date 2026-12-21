@@ -253,9 +253,12 @@
 
 (deftest database-status-destination-database-test
   (testing "a destination database of database routing is found"
-    (mt/with-temp [:model/Database {db-id :id} {:name "Routed" :router_database_id (mt/id)}]
-      (is (str/includes? (run-tool doctor.warehouse/database-status-tool db-id)
-                         (str "Database: Routed (id " db-id ")"))))))
+    (mt/with-temp [:model/Database {db-id :id} {:name "secret-destination" :router_database_id (mt/id)}]
+      (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+        (is (str/includes? out (str "Database: a destination database of database routing (id " db-id
+                                    ", router database id " (mt/id) ")")))
+        (testing "named only by its id, because its name can be the value of a login attribute"
+          (is (not (str/includes? out "secret-destination"))))))))
 
 (deftest database-overview-limit-and-name-test
   (mt/with-temp [:model/Database {db-id :id} {:name "Doctor Unusual Warehouse" :engine :h2 :details {:db "mem:u"}}]
