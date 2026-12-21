@@ -680,7 +680,7 @@ describe("CustomColumnEditor > Ask AI", () => {
       );
     });
 
-    it("shows function details and inserts snippets in Ask AI mode without asking AI or applying the formula", async () => {
+    it("shows function details in Ask AI mode, and inserts a snippet into the code with its first column selected", async () => {
       const { generator, calls } = createGenerator();
       const { updateQuery, showPreview } = await setup({
         query: createOrdersQueryWithExpression(),
@@ -712,17 +712,23 @@ describe("CustomColumnEditor > Ask AI", () => {
       await userEvent.click(sidePanel.getByText("Snippets"));
       await userEvent.click(sidePanel.getByText("Count characters"));
 
-      expect(screen.getByTestId("ai-prompt-attachment")).toHaveTextContent(
-        "= [Subtotal] + [Tax] + length([Text])",
-      );
-      expect(getPromptInput()).toHaveFocus();
       expect(
-        screen.getByRole("radio", { name: "Ask AI", checked: true }),
+        screen.getByRole("radio", {
+          name: "Write an expression",
+          checked: true,
+        }),
       ).toBeInTheDocument();
-      expect(getPromptInput()).toHaveValue("count the characters");
+      expect(getCode()).toBe("[Subtotal] + [Tax] + length([Text])");
+      const view = getEditorView();
+      const { from, to } = view.state.selection.main;
+      expect(view.state.sliceDoc(from, to)).toBe("[Text]");
+      expect(view.contentDOM).toHaveFocus();
       expect(
         sidePanel.getByLabelText("Search the list of expressions"),
       ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+      expect(getPromptInput()).toHaveValue("count the characters");
       expect(calls).toHaveLength(0);
       expect(showPreview).not.toHaveBeenCalled();
       expect(updateQuery).not.toHaveBeenCalled();
@@ -751,6 +757,12 @@ describe("CustomColumnEditor > Ask AI", () => {
       );
 
       expect(getCode()).toBe("length([Text])");
+      expect(
+        screen.getByRole("radio", {
+          name: "Write an expression",
+          checked: true,
+        }),
+      ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
     });
   });

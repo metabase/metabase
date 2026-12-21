@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { t } from "ttag";
 
 import {
@@ -131,7 +131,7 @@ export function FormulaDraftEditor({
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const stopButtonRef = useRef<HTMLButtonElement>(null);
   const insertInCode = expressionList.insert;
-  const { isGenerating, hasPendingPrompt, stop: stopGeneration } = ai;
+  const { isGenerating, hasPendingPrompt, stop: stopGeneration, showCode } = ai;
 
   useEffect(() => {
     setHasPendingPrompt?.(hasPendingPrompt);
@@ -139,20 +139,18 @@ export function FormulaDraftEditor({
 
   useGenerationFocus({ isGenerating, isAiMode, stopButtonRef, promptRef });
 
-  // the list of expressions stays open in Ask AI mode, where its snippets go into the
-  // hidden code while the user keeps typing the prompt
   const insertSnippet = useCallback(
     (code: string) => {
       // the answer would replace the code, so the snippet that the user adds wins over it
       if (isGenerating) {
         stopGeneration();
       }
-      insertInCode(code);
       if (isAiMode) {
-        promptRef.current?.focus();
+        flushSync(showCode);
       }
+      insertInCode(code);
     },
-    [isGenerating, stopGeneration, insertInCode, isAiMode],
+    [isGenerating, stopGeneration, isAiMode, showCode, insertInCode],
   );
 
   const closeList = expressionList.close;
