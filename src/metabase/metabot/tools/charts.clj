@@ -96,8 +96,9 @@
                        "chart. The query isn't built or run again, so to change only how values are shown, such as "
                        "a rate as a percentage or with fewer decimal places, use this tool, not a new query.\n\n"
                        "Each column format changes only the settings it gives, and the chart keeps the formats of "
-                       "the other columns. `title` is shown above the chart. `description` says what the chart "
-                       "shows; if the chart is saved, the saved question keeps it.")
+                       "the other columns. A chart of a question the user is viewing starts without that question's "
+                       "formats, so give every format it needs. `title` is shown above the chart. `description` "
+                       "says what the chart shows; if the chart is saved, the saved question keeps it.")
      :scope       scope/agent-viz-edit
      :args        edit-chart-schema})
 
