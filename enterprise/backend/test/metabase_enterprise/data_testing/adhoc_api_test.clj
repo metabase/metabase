@@ -115,7 +115,7 @@
    :serdes/meta  [{:model "TransformTest"}]})
 
 (def ^:private card-test-entity
-  "A CardTest as an export writes it, of a card that no instance needs to have: ad hoc runs refuse card tests."
+  "A CardTest as an export writes it, of a card that neither the archive nor an instance has."
   {:name         "a card test"
    :entity_id    "adhocCardTest00000001"
    :creator_id   "someone@example.com"
@@ -125,12 +125,30 @@
    :serdes/meta  [{:model "CardTest"}]})
 
 (def ^:private card-test-result
-  "The result of [[card-test-entity]] in an ad hoc run."
+  "The result of [[card-test-entity]] in an ad hoc run: its card is missing."
   {:test_type "card"
    :entity_id "adhocCardTest00000001"
    :subject   {:entity_id "adhocSomeCard00000001" :from nil}
+   :status    "missing"
+   :error     {:message #"Neither the archive nor this instance has a card with entity id adhocSomeCard00000001\."}})
+
+(def ^:private action-test-entity
+  "An ActionTest as an export writes it, of an action that no instance needs to have: ad hoc runs refuse action tests."
+  {:name         "an action test"
+   :entity_id    "adhocActionTest000001"
+   :creator_id   "someone@example.com"
+   :action_id    "adhocSomeAction000001"
+   :inputs       []
+   :expectations [{:type "empty" :name "nothing" :sql "SELECT 1 WHERE 1 = 0"}]
+   :serdes/meta  [{:model "ActionTest"}]})
+
+(def ^:private action-test-result
+  "The result of [[action-test-entity]] in an ad hoc run."
+  {:test_type "action"
+   :entity_id "adhocActionTest000001"
+   :subject   {:entity_id "adhocSomeAction000001" :from nil}
    :status    "refused"
-   :error     {:error_code "card-test.unsupported-test-type"}})
+   :error     {:error_code "action-test.unsupported-test-type"}})
 
 (defn- no-null-names
   "An expectation that no row of the output has a null name."
@@ -495,8 +513,8 @@
   (testing "an archive whose only tests are of a type ad hoc runs do not run gives the status `failed`, not `passed`"
     (mt/with-premium-features #{:transforms-testing}
       (is (=? {:status  "failed"
-               :results [card-test-result]}
-              (post-archive :crowberto 200 {"collections/cards/a_card/a_card_test.yaml" card-test-entity}))))))
+               :results [action-test-result]}
+              (post-archive :crowberto 200 {"collections/actions/an_action_test.yaml" action-test-entity}))))))
 
 ;;; ------------------------------------------- How a run reads the archive -------------------------------------------
 
@@ -614,17 +632,17 @@
                      :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
                     (post-archive :crowberto 200 archive)))))))))
 
-(deftest adhoc-run-invalid-card-test-refused-test
-  (testing "a card test that does not match its model's schema is refused, and the transform tests still run"
+(deftest adhoc-run-invalid-action-test-refused-test
+  (testing "an action test that does not match its model's schema is refused, and the transform tests still run"
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (is (=? {:status  "failed"
                  :results [{:entity_id "adhocTestPasses000001" :status "passed"}
-                           {:entity_id "adhocCardTest00000001"
+                           {:entity_id "adhocActionTest000001"
                             :status    "refused"
-                            :error     {:error_code "card-test.unsupported-test-type"}}]}
+                            :error     {:error_code "action-test.unsupported-test-type"}}]}
                 (post-archive :crowberto 200
-                              (with-transform {"z_card.yaml" (dissoc card-test-entity :expectations)}))))))))
+                              (with-transform {"z_action.yaml" (dissoc action-test-entity :expectations)}))))))))
 
 ;;; ------------------------------------------- Which transform and fixtures -------------------------------------------
 
@@ -892,3 +910,378 @@
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"check-readable reached"
                                     (data-testing.runner/run-adhoc-test! :transform transform definition
                                                                          (atom {})))))))))))
+
+;;; ------------------------------- content that only the archive holds -------------------------------
+
+(defn- people-ref
+  "The portable ref of the test-data table `table-name`, the people table by default, or of its column `column`."
+  ([] (people-ref (:name (data-testing.test-util/table-ref :people))))
+  ([table-name]
+   [(:name (mt/db)) (:schema (data-testing.test-util/table-ref :people)) table-name])
+  ([table-name column]
+   ["field" {} (conj (people-ref table-name) column)]))
+
+(defn- mbql-stage
+  "An exported MBQL query of the test database with the one stage `stage`."
+  [stage]
+  {:lib/type "mbql/query" :database (:name (mt/db)) :stages [(assoc stage :lib/type "mbql.stage/mbql")]})
+
+(defn- named-people-stage
+  "The stage that reads the id and name of the people of the table `table-name` with a name."
+  [table-name]
+  {:source-table (people-ref table-name)
+   :fields       [(people-ref table-name "id") (people-ref table-name "name")]
+   :filters      [["not-null" {} (people-ref table-name "name")]]})
+
+(defn- card-entity
+  "A Card of `card-type` with the exported `query`, as an export writes it."
+  [eid card-type query]
+  {:name                   eid
+   :entity_id              eid
+   :creator_id             "someone@example.com"
+   :type                   card-type
+   :display                "table"
+   :dataset_query          query
+   :visualization_settings {}
+   :parameters             []
+   :parameter_mappings     []
+   :serdes/meta            [{:model "Card"}]})
+
+(defn- definition-entity
+  "A Measure or Segment, of `model`, with the exported `definition`, as an export writes it."
+  [model eid definition]
+  {:name eid :entity_id eid :creator_id "someone@example.com" :definition definition :serdes/meta [{:model model}]})
+
+(defn- query-transform
+  "A Transform with the exported `query`, writing the table `target-name`, as an export writes it."
+  [eid target-name query]
+  (assoc (transform-entity)
+         :name      eid
+         :entity_id eid
+         :source    {:type "query" :query query}
+         :target    {:type     "table"
+                     :database (:name (mt/db))
+                     :schema   (:schema (data-testing.test-util/table-ref :people))
+                     :name     target-name}))
+
+(defn- people-count-expectation
+  "An expectation that the output is one row, `n` in the column `column`."
+  [column n]
+  {:type    "equals"
+   :name    "count"
+   :format  "rows"
+   :columns [{:name column :cast_type (first (data-testing.test-util/cast-types))}]
+   :rows    [{column n}]})
+
+(defn- archive-content-cases
+  "Each case of content that only the archive holds, by name: the archive files of its transform and the content it
+  uses, and its test of that transform, with Ann and a person without a name as the people."
+  []
+  (let [people     (people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])
+        people-tbl (:name (data-testing.test-util/table-ref :people))
+        snippet    "has a name"]
+    {"question" {:files {"collections/c/question.yaml" (card-entity "adhocArchiveQuestion1" "question"
+                                                                    (mbql-stage (named-people-stage people-tbl)))}
+                 :query (mbql-stage {:source-card "adhocArchiveQuestion1"})
+                 :test  [[people] [(only-ann)]]}
+     "model"    {:files {"collections/c/model.yaml" (card-entity "adhocArchiveModel0001" "model"
+                                                                 (mbql-stage (named-people-stage people-tbl)))}
+                 :query (mbql-stage {:source-card "adhocArchiveModel0001"})
+                 :test  [[people] [(only-ann)]]}
+     "nested"   {:files {"collections/c/inner.yaml" (card-entity "adhocArchiveInner0001" "model"
+                                                                 (mbql-stage (named-people-stage people-tbl)))
+                         "collections/c/outer.yaml" (card-entity "adhocArchiveOuter0001" "question"
+                                                                 (mbql-stage {:source-card "adhocArchiveInner0001"}))}
+                 :query (mbql-stage {:source-card "adhocArchiveOuter0001"})
+                 :test  [[people] [(only-ann)]]}
+     "metric"   {:files {"collections/c/metric.yaml" (card-entity "adhocArchiveMetric001" "metric"
+                                                                  (mbql-stage {:source-table (people-ref)
+                                                                               :aggregation  [["count" {}]]}))}
+                 :query (mbql-stage {:source-table (people-ref) :aggregation [["metric" {} "adhocArchiveMetric001"]]})
+                 :test  [[people] [(people-count-expectation "count" 2)]]}
+     "segment"  {:files {"databases/d/segment.yaml" (definition-entity "Segment" "adhocArchiveSegment01"
+                                                      (mbql-stage {:source-table (people-ref)
+                                                                   :filters [["not-null" {} (people-ref people-tbl "name")]]}))}
+                 :query (mbql-stage {:source-table (people-ref)
+                                     :fields       [(people-ref people-tbl "id") (people-ref people-tbl "name")]
+                                     :filters      [["segment" {} "adhocArchiveSegment01"]]})
+                 :test  [[people] [(only-ann)]]}
+     "measure"  {:files {"databases/d/measure.yaml" (definition-entity "Measure" "adhocArchiveMeasure01"
+                                                      (mbql-stage {:source-table (people-ref)
+                                                                   :aggregation  [["count" {}]]}))}
+                 :query (mbql-stage {:source-table (people-ref) :aggregation [["measure" {} "adhocArchiveMeasure01"]]})
+                 :test  [[people] [(people-count-expectation "count" 2)]]}
+     "snippet"  {:files {"collections/snippets/s.yaml" {:name          snippet
+                                                        :entity_id     "adhocArchiveSnippet01"
+                                                        :creator_id    "someone@example.com"
+                                                        :content       "name IS NOT NULL"
+                                                        :template_tags {}
+                                                        :serdes/meta   [{:model "NativeQuerySnippet"}]}}
+                 :query {:lib/type "mbql/query"
+                         :database (:name (mt/db))
+                         :stages   [{:lib/type      "mbql.stage/native"
+                                     :native        (str "SELECT id, name FROM "
+                                                         (data-testing.test-util/qualified :people)
+                                                         " WHERE {{snippet: " snippet "}}")
+                                     :template-tags {(str "snippet: " snippet)
+                                                     {:type         "snippet"
+                                                      :name         (str "snippet: " snippet)
+                                                      :display-name "Snippet"
+                                                      :snippet-name snippet
+                                                      :snippet-id   "adhocArchiveSnippet01"}}}]}
+                 :test  [[people] [(only-ann)]]}
+     ;; MBQL over the table that another archive transform writes, which this instance does not have.
+     "target"   {:files {"collections/transforms/writes_named.yaml" (query-transform "adhocArchiveWriter001" "adhoc_named"
+                                                                                     (:query (:source (transform-entity))))}
+                 :query (mbql-stage (named-people-stage "adhoc_named"))
+                 :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                :name   "adhoc_named"})]
+                         [(only-ann)]]}
+     "card-on-target" {:files {"collections/transforms/writes_named.yaml"
+                               (query-transform "adhocArchiveWriter001" "adhoc_named"
+                                                (:query (:source (transform-entity))))
+                               "collections/c/on_target.yaml"
+                               (card-entity "adhocArchiveOnTarget1" "question"
+                                            (mbql-stage (named-people-stage "adhoc_named")))}
+                       :query (mbql-stage {:source-card "adhocArchiveOnTarget1"})
+                       :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                      :name   "adhoc_named"})]
+                               [(only-ann)]]}}))
+
+(defn- archive-content-archive
+  "The archive of `cases`: each case's files, and a transform of its query with its test, both named by the case."
+  [cases]
+  (into {}
+        (mapcat (fn [[case-name {:keys [files query] [inputs expectations] :test}]]
+                  (let [eid (fn [prefix] (subs (str prefix (str/replace case-name "-" "") "000000000000000000000") 0 21))]
+                    (concat files
+                            {(str "collections/transforms/" case-name ".yaml")
+                             (query-transform (eid "adhocUses") (str "adhoc_uses_" case-name) query)
+                             (str "collections/transforms/" case-name "/test.yaml")
+                             (test-entity (eid "adhocTest") (eid "adhocUses") inputs expectations)}))))
+        cases))
+
+(deftest adhoc-run-archive-content-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (let [cases   (archive-content-cases)
+            broken  (mbql-stage (named-people-stage "no_such_table"))
+            archive (merge (archive-content-archive cases)
+                           ;; Two cards on a table nobody has: one a transform uses, and one nothing uses.
+                           (archive-content-archive
+                            {"broken" {:files {"collections/c/broken.yaml"
+                                               (card-entity "adhocArchiveBroken001" "question" broken)
+                                               "collections/c/unused.yaml"
+                                               (card-entity "adhocArchiveUnused001" "question" broken)}
+                                       :query (mbql-stage {:source-card "adhocArchiveBroken001"})
+                                       :test  [[(people-input [{"id" 1 "name" "Ann"}])] [(only-ann)]]}}))
+            counts  #(assoc (row-counts)
+                            :cards    (t2/count :model/Card)
+                            :segments (t2/count :model/Segment)
+                            :measures (t2/count :model/Measure)
+                            :snippets (t2/count :model/NativeQuerySnippet))
+            before  (counts)
+            meta    (metadata-rows)
+            {:keys [results]} (post-archive :crowberto 200 archive)]
+        (doseq [case-name (keys cases)]
+          (testing (str "a transform that uses a " case-name " that only the archive holds runs, and its test passes, "
+                        "though the archive holds a card that does not import and that nothing uses")
+            (is (=? {:status "passed"}
+                    (some #(when (= (str "collections/transforms/" case-name "/test.yaml") (:file %)) %) results)))))
+        (testing "a transform that uses an archive card that does not import is refused, with the import's message"
+          (is (=? {:status "refused"
+                   :error  {:message #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                  (some #(when (= "collections/transforms/broken/test.yaml" (:file %)) %) results))))
+        (testing "saves nothing, and leaves the metadata as it was"
+          (is (= before (counts)))
+          (is (= meta (metadata-rows))))))))
+
+(deftest adhoc-run-sensitive-column-without-archive-content-test
+  (testing "a transform that uses no archive content resolves on this instance alone, so it can read a sensitive column"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    (archive-content-archive
+                          {"sensitive" {:files {}
+                                        :query (mbql-stage (named-people-stage people-tbl))
+                                        :test  [[(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+                                                [(only-ann)]]}})]
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
+            (is (=? {:status "passed" :results [{:status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-archive-content-first-test
+  (testing "an archive card is read before this instance's card with the same entity id"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:strs [question]} (archive-content-cases)
+              archive            (archive-content-archive {"question" question})]
+          (mt/with-temp [:model/Card _ {:entity_id     "adhocArchiveQuestion1"
+                                        :database_id   (mt/id)
+                                        :dataset_query (lib/query (mt/metadata-provider)
+                                                                  (lib.metadata/table (mt/metadata-provider)
+                                                                                      (mt/id :people)))}]
+            (is (=? {:status "passed" :results [{:status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+;;; ---------------------------------------- card, segment and measure tests ----------------------------------------
+
+(defn- subject-test
+  "A test of `model`, as an export writes it, naming its subject `subject-eid` under `subject-key`."
+  [model subject-key eid subject-eid inputs expectations]
+  {:name         eid
+   :entity_id    eid
+   :creator_id   "someone@example.com"
+   subject-key   subject-eid
+   :inputs       inputs
+   :expectations expectations
+   :serdes/meta  [{:model model}]})
+
+(defn- result-for
+  "The result of the test file `file` among `results`."
+  [results file]
+  (some #(when (= file (:file %)) %) results))
+
+(defn- people-with-a-nameless
+  "An input standing in for the table `table-name`, the people table by default: Ann, and a person without a name."
+  ([] (people-with-a-nameless (:name (data-testing.test-util/table-ref :people))))
+  ([table-name]
+   (assoc (people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])
+          :table {:schema (:schema (data-testing.test-util/table-ref :people)) :name table-name})))
+
+(defn- result-expectation
+  "An expectation that a measure's output is one row, `n` in its `result` column."
+  [n]
+  (people-count-expectation "result" n))
+
+(deftest adhoc-run-card-segment-measure-tests-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+            named      (mbql-stage (named-people-stage people-tbl))
+            counted    (mbql-stage {:source-table (people-ref) :aggregation [["count" {}]]})
+            has-name   (mbql-stage {:source-table (people-ref)
+                                    :filters      [["not-null" {} (people-ref people-tbl "name")]]})
+            nameless   [(people-with-a-nameless)]
+            card-test  (fn [eid card-eid inputs expectations]
+                         (subject-test "CardTest" :card_id eid card-eid inputs expectations))
+            seg-test   (fn [eid segment-eid inputs expectations]
+                         (subject-test "SegmentTest" :segment_id eid segment-eid inputs expectations))
+            meas-test  (fn [eid measure-eid inputs expectations]
+                         (subject-test "MeasureTest" :measure_id eid measure-eid inputs expectations))
+            ;; subjects, all in the archive
+            subjects   {"collections/c/question.yaml" (card-entity "adhocSubjQuestion0001" "question" named)
+                        "collections/c/model.yaml"    (card-entity "adhocSubjModel0000001" "model" named)
+                        "collections/c/metric.yaml"   (card-entity "adhocSubjMetric000001" "metric" counted)
+                        "collections/c/on_model.yaml" (card-entity "adhocSubjOnModel00001" "question"
+                                                                   (mbql-stage {:source-card "adhocSubjModel0000001"}))
+                        "collections/c/archived.yaml" (assoc (card-entity "adhocSubjArchived0001" "question" named)
+                                                             :archived true)
+                        "databases/d/segment.yaml"    (definition-entity "Segment" "adhocSubjSegment00001" has-name)
+                        "databases/d/measure.yaml"    (definition-entity "Measure" "adhocSubjMeasure00001" counted)
+                        "databases/d/two_aggs.yaml"   (definition-entity "Measure" "adhocSubjTwoAggs00001"
+                                                        (mbql-stage {:source-table (people-ref)
+                                                                     :aggregation  [["count" {}]
+                                                                                    ["count" {}]]}))
+                        ;; A segment on the table another archive transform writes, which this instance lacks.
+                        "collections/transforms/writes_named.yaml"
+                        (query-transform "adhocArchiveWriter001" "adhoc_named" (:query (:source (transform-entity))))
+                        "databases/d/on_target.yaml"
+                        (definition-entity "Segment" "adhocSubjOnTarget0001"
+                          (mbql-stage {:source-table (people-ref "adhoc_named")
+                                       :filters      [["not-null" {} (people-ref "adhoc_named" "name")]]}))}
+            tests      {"collections/tests/question.yaml"
+                        (card-test "adhocTestQuestion0001" "adhocSubjQuestion0001" nameless [(only-ann)])
+                        "collections/tests/model.yaml"
+                        (card-test "adhocTestModel0000001" "adhocSubjModel0000001" nameless [(only-ann)])
+                        "collections/tests/metric.yaml"
+                        (card-test "adhocTestMetric000001" "adhocSubjMetric000001" nameless
+                                   [(people-count-expectation "count" 2)])
+                        "collections/tests/on_model.yaml"
+                        (card-test "adhocTestOnModel00001" "adhocSubjOnModel00001" nameless [(only-ann)])
+                        "collections/tests/segment.yaml"
+                        (seg-test "adhocTestSegment00001" "adhocSubjSegment00001" nameless [(only-ann)])
+                        "collections/tests/measure.yaml"
+                        (meas-test "adhocTestMeasure00001" "adhocSubjMeasure00001" nameless [(result-expectation 2)])
+                        "collections/tests/on_target.yaml"
+                        (seg-test "adhocTestOnTarget0001" "adhocSubjOnTarget0001"
+                                  [(people-with-a-nameless "adhoc_named")] [(only-ann)])
+                        "collections/tests/archived.yaml"
+                        (card-test "adhocTestArchived0001" "adhocSubjArchived0001" nameless [(only-ann)])
+                        "collections/tests/two_aggs.yaml"
+                        (meas-test "adhocTestTwoAggs00001" "adhocSubjTwoAggs00001" nameless [(result-expectation 2)])
+                        "collections/tests/action.yaml"
+                        action-test-entity}
+            counts     #(assoc (row-counts)
+                               :cards    (t2/count :model/Card)
+                               :segments (t2/count :model/Segment)
+                               :measures (t2/count :model/Measure))
+            before     (counts)
+            meta       (metadata-rows)
+            {:keys [results]} (post-archive :crowberto 200 (merge subjects tests))
+            result     (partial result-for results)]
+        (doseq [[file test-type] [["question" "card"] ["model" "card"] ["metric" "card"] ["on_model" "card"]
+                                  ["segment" "segment"] ["measure" "measure"] ["on_target" "segment"]]]
+          (testing (str "a " test-type " test whose subject only the archive holds runs, and passes: " file)
+            (is (=? {:test_type test-type :subject {:from "archive"} :status "passed"}
+                    (result (str "collections/tests/" file ".yaml"))))))
+        (testing "a subject is refused as a saved test of it would be"
+          (is (=? {:status "refused" :error {:error_code "card-test.archived-subject"}}
+                  (result "collections/tests/archived.yaml")))
+          (is (=? {:status "refused" :error {:error_code "measure-test.uncompilable-subject"}}
+                  (result "collections/tests/two_aggs.yaml"))))
+        (testing "an action test is still refused"
+          (is (=? action-test-result (result "collections/tests/action.yaml"))))
+        (testing "saves nothing, and leaves the metadata as it was"
+          (is (= before (counts)))
+          (is (= meta (metadata-rows))))))))
+
+(deftest adhoc-run-instance-card-segment-measure-tests-test
+  (testing "a card, segment or measure test whose subject only this instance holds runs against it"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [mp       (mt/metadata-provider)
+              people   (lib.metadata/table mp (mt/id :people))
+              id-col   (lib.metadata/field mp (mt/id :people :id))
+              name-col (lib.metadata/field mp (mt/id :people :name))
+              base     (lib/query mp people)
+              archive  {"collections/tests/card.yaml"    (subject-test "CardTest" :card_id "adhocTestInstCard0001"
+                                                                       "adhocInstCard00000001"
+                                                                       [(people-with-a-nameless)] [(only-ann)])
+                        "collections/tests/segment.yaml" (subject-test "SegmentTest" :segment_id "adhocTestInstSeg00001"
+                                                                       "adhocInstSegment00001"
+                                                                       [(people-with-a-nameless)] [(only-ann)])
+                        "collections/tests/measure.yaml" (subject-test "MeasureTest" :measure_id "adhocTestInstMeas0001"
+                                                                       "adhocInstMeasure00001"
+                                                                       [(people-with-a-nameless)]
+                                                                       [(result-expectation 2)])}]
+          (mt/with-temp [:model/Card    _ {:entity_id     "adhocInstCard00000001"
+                                           :database_id   (mt/id)
+                                           :dataset_query (-> base
+                                                              (lib/filter (lib/not-null name-col))
+                                                              (lib/with-fields [id-col name-col]))}
+                         :model/Segment _ {:entity_id  "adhocInstSegment00001"
+                                           :table_id   (mt/id :people)
+                                           :definition (lib/filter base (lib/not-null name-col))}
+                         :model/Measure _ {:entity_id  "adhocInstMeasure00001"
+                                           :table_id   (mt/id :people)
+                                           :definition (lib/aggregate base (lib/count))}]
+            (let [{:keys [results]} (post-archive :crowberto 200 archive)]
+              (doseq [file ["card" "segment" "measure"]]
+                (testing file
+                  (is (=? {:subject {:from "instance"} :status "passed"}
+                          (result-for results (str "collections/tests/" file ".yaml")))))))))))))
+
+(deftest adhoc-run-card-test-sensitive-column-test
+  (testing "a card that uses no archive content resolves on this instance alone, so it can read a sensitive column"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    {"collections/c/question.yaml"
+                          (card-entity "adhocSensQuestion0001" "question" (mbql-stage (named-people-stage people-tbl)))
+                          "collections/tests/question.yaml"
+                          (subject-test "CardTest" :card_id "adhocTestSensitive001" "adhocSensQuestion0001"
+                                        [(people-with-a-nameless)] [(only-ann)])}]
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
+            (is (=? {:status "passed" :results [{:status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))

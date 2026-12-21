@@ -1,8 +1,8 @@
 (ns metabase.serialization.protocol.mp
   "The metadata-provider-backed [[metabase.serialization.protocol/Store]] that agents resolve references with, serving
   only the reads they need: Databases, Tables and Fields from a `lib.metadata/MetadataProvider`, and Cards, Measures
-  and Segments from a [[ContentStore]], which may be permission-checked; any other read and every write throws
-  `:not-implemented-yet`."
+  and Segments from a [[ContentStore]], which may be permission-checked, and native query snippets when that store is
+  also a [[SnippetStore]]; any other read and every write throws `:not-implemented-yet`."
   (:require
    [clojure.string :as str]
    [metabase.app-db.core :as mdb]
@@ -289,6 +289,14 @@
     "Return the segment row for the given numeric id, or nil. Same contract as
     `measure-by-id`."))
 
+(p.types/defprotocol+ SnippetStore
+  "Native query snippets by entity id, served by a [[ContentStore]] that also implements this. A store whose content
+  store does not serves no snippet: an import that names one throws `:not-implemented-yet`, as before snippets were
+  served. A separate protocol, so that a content store need not implement it."
+  (snippet-by-entity-id [this entity-id]
+    "Return the snippet row for the given `entity_id`, or nil. The returned map must carry `:id`. Snippets belong to
+    no database, so there is no cross-database guard."))
+
 (defn- app-db-row
   "The row of `model` in the app DB whose primary key, or entity id when `by` is `:entity-id`, is `k`, with only
   `columns` unless nil, or nil."
@@ -329,7 +337,11 @@
         (app-db-row :model/Measure :pk measure-id [:id :entity_id :table_id])))
     (segment-by-id [_ segment-id]
       (when segment-id
-        (app-db-row :model/Segment :pk segment-id [:id :entity_id :table_id])))))
+        (app-db-row :model/Segment :pk segment-id [:id :entity_id :table_id])))
+    SnippetStore
+    (snippet-by-entity-id [_ entity-id]
+      (when (mbql/entity-id? entity-id)
+        (app-db-row :model/NativeQuerySnippet :entity-id entity-id nil)))))
 
 ;;; ============================================================
 ;;; Store reads
@@ -692,26 +704,31 @@
 
 (def ^:private served-columns
   "The columns the store serves of each model it looks up."
-  {:model/Database #{:id :name}
-   :model/Table    #{:id :db_id :schema :name}
-   :model/Field    #{:id :name :parent_id :table_id}
-   :model/Card     #{:id :entity_id}
-   :model/Measure  #{:id :entity_id}
-   :model/Segment  #{:id :entity_id}})
+  {:model/Database           #{:id :name}
+   :model/Table              #{:id :db_id :schema :name}
+   :model/Field              #{:id :name :parent_id :table_id}
+   :model/Card               #{:id :entity_id}
+   :model/Measure            #{:id :entity_id}
+   :model/Segment            #{:id :entity_id}
+   :model/NativeQuerySnippet #{:id :entity_id}})
 
 (def served-reads
-  "The `[model read]` pairs the store serves, a read being by `:pks` or by `:refs`."
+  "The `[model read]` pairs the store serves, a read being by `:pks` or by `:refs`. Snippets only when its content
+  store is a [[SnippetStore]]."
   #{[:model/Database :pks] [:model/Database :refs]
     [:model/Table :pks]    [:model/Table :refs]
     [:model/Field :pks]    [:model/Field :refs]
     [:model/Card :pks]     [:model/Card :refs]
     [:model/Measure :pks]  [:model/Measure :refs]
-    [:model/Segment :pks]  [:model/Segment :refs]})
+    [:model/Segment :pks]  [:model/Segment :refs]
+    [:model/NativeQuerySnippet :refs]})
 
 (defn- check-served
-  "Throws `:not-implemented-yet` unless the store serves the `read` of `model` with `columns`."
-  [model read columns]
+  "Throws `:not-implemented-yet` unless the store of `content-store` serves the `read` of `model` with `columns`."
+  [content-store model read columns]
   (when-not (and (served-reads [model read])
+                 (or (not= :model/NativeQuerySnippet model)
+                     (satisfies? SnippetStore content-store))
                  (some? columns)
                  (every? (served-columns model) columns))
     (not-implemented! (keyword (str (name read) "-" (name model))))))
@@ -733,13 +750,24 @@
          :model/Measure (import-measure-by-id metadata-provider content-store id)
          :model/Segment (import-segment-by-id metadata-provider content-store id))})
 
+(defn- import-snippet-by-entity-id
+  "Resolve a native query snippet by its `entity_id` to its numeric id."
+  [content-store entity-id]
+  (or (:id (snippet-by-entity-id content-store entity-id))
+      (throw (ex-info (tru "No snippet found with entity_id {0}." (pr-str entity-id))
+                      {:agent-error? true
+                       :status-code  400
+                       :error        :unknown-snippet
+                       :entity-id    entity-id}))))
+
 (defn- content-row-by-entity-id
-  "The `{:id :entity_id}` row of the Card, Measure or Segment of `model` with `entity-id`."
+  "The `{:id :entity_id}` row of the Card, Measure, Segment or snippet of `model` with `entity-id`."
   [metadata-provider content-store model entity-id]
   {:id        (case model
-                :model/Card    (import-card-by-entity-id metadata-provider content-store entity-id)
-                :model/Measure (import-measure-by-entity-id metadata-provider content-store entity-id)
-                :model/Segment (import-segment-by-entity-id metadata-provider content-store entity-id))
+                :model/Card               (import-card-by-entity-id metadata-provider content-store entity-id)
+                :model/Measure            (import-measure-by-entity-id metadata-provider content-store entity-id)
+                :model/Segment            (import-segment-by-entity-id metadata-provider content-store entity-id)
+                :model/NativeQuerySnippet (import-snippet-by-entity-id content-store entity-id))
    :entity_id entity-id})
 
 (defn- row-by-pk
@@ -780,10 +808,15 @@
   [metadata-provider content-store direction]
   (reify protocol/Store
     (select-by-pks [_ model pks columns]
-      (check-served model :pks columns)
-      (mapv #(row-by-pk metadata-provider content-store direction model %) (remove nil? pks)))
+      ;; An import asks for the numeric ids of every model it resolves, so this is asked for none of a model, like
+      ;; snippets, that the store serves only by ref.
+      (if (empty? (remove nil? pks))
+        []
+        (do
+          (check-served content-store model :pks columns)
+          (mapv #(row-by-pk metadata-provider content-store direction model %) (remove nil? pks)))))
     (select-by-refs [_ model refs columns]
-      (check-served model :refs columns)
+      (check-served content-store model :refs columns)
       (into {}
             (keep (fn [ref]
                     (when-some [row (row-by-ref metadata-provider content-store model ref)]

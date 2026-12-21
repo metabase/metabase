@@ -790,10 +790,10 @@
   [entity-ids :- [:sequential :string]]
   (app-db/select-batched #(t2/select :model/Transform :entity_id [:in %]) entity-ids))
 
-(mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string]]]
-  "The id and name of each Database whose name is one of `db-names`."
+(mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
+  "The id, name and engine of each Database whose name is one of `db-names`."
   [db-names :- [:sequential :string]]
-  (app-db/select-batched #(t2/select [:model/Database :id :name] :name [:in %]) db-names))
+  (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."
@@ -807,6 +807,12 @@
   "The id, Database id and schema of each Table with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (app-db/select-batched #(t2/select [:model/Table :id :db_id :schema] :id [:in %]) table-ids))
+
+(mu/defn subjects-by-entity-ids :- [:sequential :map]
+  "The Cards, Segments or Measures, of `model`, with `entity-ids`, as a saved test of one reads it."
+  [model      :- [:enum :model/Card :model/Segment :model/Measure]
+   entity-ids :- [:sequential :string]]
+  (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))
 
 (mu/defn active-table-exists?
   "Whether a Table with `table-id` exists and is active. Sync marks a Table inactive when its table is dropped."
