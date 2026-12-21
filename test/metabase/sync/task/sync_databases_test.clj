@@ -440,9 +440,10 @@
       (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))
 
 (deftest update-field-values-job-runs-a-routine-scan-test
-  (testing "the scheduled value-list scan tells the scan it is routine"
+  (testing "the UpdateFieldValues job scans with the reason `:routine`"
     (mt/with-temp [:model/Database {db-id :id} {:is_full_sync true}]
       (let [opts (atom nil)]
-        (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values! (fn [_db-id scan-opts] (reset! opts scan-opts))]
+        (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values!
+                                    (fn [_db-id scan-opts] (reset! opts scan-opts))]
           (#'task.sync-databases/update-field-values! (MockJobExecutionContext. {"db-id" db-id}))
           (is (= {:reason :routine} @opts)))))))

@@ -219,15 +219,16 @@
     (assoc (save-changes! (into [] (mapcat :changes) fetched) scanned-at)
            :queries (transduce (map :queries) + 0 fetched))))
 
-(defn sync-fields-grouped-by-table!
+(mu/defn sync-fields-grouped-by-table!
   "Sync FieldValues for `fields`, grouping by `:table_id`, as a scan with the ::scan-options `opts`, `:changed` when
   not given. Filters to FV-eligible fields via `field-should-have-field-values?` before dispatching. SQL drivers use
   the UNION batch path; non-SQL drivers use the per-field path. Returns the aggregated counts across all tables.
 
   Non-recoverable errors propagate out and abort."
-  ([fields]
+  ([fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]]
    (sync-fields-grouped-by-table! fields {:reason :changed}))
-  ([fields opts]
+  ([fields :- [:maybe [:sequential ::warehouse-schema.schema/field]]
+    opts   :- ::scan-options]
    (let [eligible (filter field-values/field-should-have-field-values? fields)]
      (when (seq eligible)
        (let [fvs-map  (field-values/batched-get-latest-full-field-values (map u/the-id eligible))
