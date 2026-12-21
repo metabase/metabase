@@ -571,8 +571,9 @@
     (try
       (let [{:keys [declaration tool]} (or (get entries tool-name)
                                            (throw (unknown-tool-ex tool-name entries)))
-            {:keys [arguments error]}   (check-args declaration args)
-            retry-args-fn               (when-not error (:metabot/retry-args-fn declaration))]
+            {:keys [arguments error]}  (check-args declaration args)
+            ;; The function may assume the schema's shape, such as a vector of IDs, so invalid arguments skip it.
+            retry-args-fn              (when-not error (:metabot/retry-args-fn declaration))]
         (vreset! retry-args (cond-> arguments retry-args-fn retry-args-fn))
         (when error
           (throw (validation-ex :invalid-arguments error)))
