@@ -1,6 +1,7 @@
 (ns metabase-enterprise.workspaces.worktree-workspace-test
   "A remote sync worktree is given a workspace, through `/api/ee/remote-sync/worktree/:id/workspace`."
   (:require
+   [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.workspaces.config :as ws.config]
@@ -9,10 +10,15 @@
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.worktree-workspace :as worktree-workspace]
    [metabase.app-db.core :as mdb]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.transforms-base.util :as transforms-base.u]
+   [metabase.transforms.execute :as transforms.execute]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -270,3 +276,75 @@
                 (is (= [:ok :ok] (mapv #(deref % 20000 :timed-out) [slow quick]))))))
           (is (contains? #{"mb__isolation_a" "mb__isolation_b"}
                          (:output_namespace (get (statuses worktree) db)))))))))
+
+(defn- give-test-database!
+  "Give the worktree with `worktree-id` a workspace on the test Database that writes to `schema`, with the Database's
+  own login."
+  [worktree-id schema]
+  (worktree-workspace/set-worktree-workspace! worktree-id nil [{:name             (:name (mt/db))
+                                                                :engine           "postgres"
+                                                                :output_namespace schema
+                                                                :input_schemas    ["public"]
+                                                                :details          {}}]))
+
+(defn- run-after-its-write!
+  "Run the Transform with `transform-id`, with `f` called once the rows are written and before the run records anything
+  about them. The run may be refused."
+  [transform-id f]
+  (let [record!  (mt/original-fn #'transforms-base.u/record-output-written!)
+        written? (atom false)]
+    (mt/with-dynamic-fn-redefs [transforms-base.u/record-output-written! (fn [transform]
+                                                                           (reset! written? true)
+                                                                           (f)
+                                                                           (record! transform))]
+      (try
+        (transforms.execute/execute! (t2/select-one :model/Transform :id transform-id) {:run-method :manual})
+        (catch clojure.lang.ExceptionInfo _)))
+    (is (true? @written?) "premise: the run wrote its rows")))
+
+(defn- copy-after-two-runs!
+  "The ids in the copy in `schema`, the workspace's output schema at the end, after two runs of an incremental transform
+  in a worktree whose workspace first writes to `first-schema`. The source has rows 1 to 3 at the first run, and row 4
+  comes before the second. `after-write!` is called with the id of the worktree during the first run."
+  [first-schema schema after-write!]
+  (let [spec   (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+        source "ws_schema_change_src"]
+    (try
+      (jdbc/execute! spec [(format "CREATE TABLE public.%s (id INT)" source)])
+      (jdbc/execute! spec [(format "INSERT INTO public.%s VALUES (1), (2), (3)" source)])
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree :id} {:branch (mt/random-name)}]
+        (sync/sync-database! (mt/id) {:scan :schema})
+        (give-test-database! worktree first-schema)
+        (mdb/with-worktree-scope worktree
+          (let [mp        (lib-be/application-database-metadata-provider (mt/id))
+                table     (t2/select-one-pk :model/Table :db_id (mt/id) :schema "public" :name source)
+                column    (t2/select-one-pk :model/Field :table_id table :name "id")
+                transform (t2/insert-returning-pk!
+                           :model/Transform
+                           {:name   "incremental"
+                            :source {:type                        :query
+                                     :query                       (lib/query mp (lib.metadata/table mp table))
+                                     :source-incremental-strategy {:type                       "checkpoint"
+                                                                   :checkpoint-filter-field-id column}}
+                            :target {:type                        "table-incremental"
+                                     :schema                      "public"
+                                     :name                        "ws_schema_change"
+                                     :target-incremental-strategy {:type "append"}}})]
+            (run-after-its-write! transform #(after-write! worktree))
+            (jdbc/execute! spec [(format "INSERT INTO public.%s VALUES (4)" source)])
+            (transforms.execute/execute! (t2/select-one :model/Transform :id transform) {:run-method :manual})
+            (mapv :id (jdbc/query spec [(format "SELECT id FROM %s.public__ws_schema_change ORDER BY id" schema)])))))
+      (finally
+        (doseq [used-schema (distinct [first-schema schema])]
+          (jdbc/execute! spec [(format "DROP SCHEMA IF EXISTS %s CASCADE" used-schema)]))
+        (jdbc/execute! spec [(format "DROP TABLE IF EXISTS public.%s" source)])))))
+
+(deftest ^:mb/driver-tests schema-change-during-an-incremental-run-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
+      (let [schema-a "mb__isolation_schema_change_a"
+            schema-b "mb__isolation_schema_change_b"]
+        (testing "control: the workspace stays, and the second run adds the new row to the copy"
+          (is (= [1 2 3 4] (copy-after-two-runs! schema-a schema-a (constantly nil)))))
+        (testing "the output schema changes during the first run: the second run fills the new copy from the beginning"
+          (is (= [1 2 3 4] (copy-after-two-runs! schema-a schema-b #(give-test-database! % schema-b)))))))))

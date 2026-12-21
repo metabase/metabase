@@ -129,21 +129,6 @@
              (is (= {{:schema "PUBLIC" :table "ORDERS"} {:schema "ws_idem" :table "PUBLIC__ORDERS"}}
                     (ws.table-remapping/all-mappings-for-db (mt/id)))))))))))
 
-(deftest workspace-remap-schema+name-gives-the-copy-test
-  (testing "the hook returns the copy when a TableRemapping exists"
-    (let [db-id (mt/id)]
-      (clean-db-fixture!
-       db-id
-       (fn []
-         (is (nil? (ws.table-remapping/workspace-remap-schema+name db-id {:schema "PUBLIC" :name "ORDERS"}))
-             "without a remapping, the hook returns nil")
-         (ws.table-remapping/add-mapping! db-id
-                                          {:schema "PUBLIC"     :table "ORDERS"}
-                                          {:schema "mb_iso_ws"  :table "orders_copy"})
-         (is (= {:schema "mb_iso_ws" :name "orders_copy"}
-                (ws.table-remapping/workspace-remap-schema+name db-id {:schema "PUBLIC" :name "ORDERS"}))
-             "with a remapping, the hook returns the copy"))))))
-
 (deftest sync-describes-the-target-from-its-own-warehouse-table-test
   (mt/test-driver :h2
     (testing "a Table whose name a remapping sends to a copy is described from its own warehouse table"
@@ -374,22 +359,6 @@
          (is (= {:schema to-schema :name to-table}
                 (ws.table-remapping/remap-table (mt/id) {:schema "PUBLIC" :name "ORDERS"}))
              "remap-table operates on strings only — no :model/Table lookup on the to-side"))))))
-
-(deftest workspace-remap-schema+name-works-without-to-side-model-table-test
-  (testing "the hook returns [to-schema to-table-name] even when no :model/Table exists for it"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (let [to-schema "ws_unsynced"
-             to-table  "orders_workspace_copy"]
-         (is (nil? (t2/select-one :model/Table :db_id (mt/id) :schema to-schema :name to-table))
-             "precondition: no :model/Table row exists for the to-side")
-         (ws.table-remapping/add-mapping! (mt/id)
-                                          {:schema "PUBLIC"   :table "ORDERS"}
-                                          {:schema to-schema  :table to-table})
-         (is (= {:schema to-schema :name to-table}
-                (ws.table-remapping/workspace-remap-schema+name (mt/id) {:schema "PUBLIC" :name "ORDERS"}))
-             "the hook returns the remap pair regardless of to-side sync state"))))))
 
 (deftest all-mappings-for-db-works-without-to-side-model-tables-test
   (testing "all-mappings-for-db returns rows whose to-side has no :model/Table yet"

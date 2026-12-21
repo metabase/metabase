@@ -1819,7 +1819,7 @@
                     (is (=? {:id transform-id :can_run false}
                             (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
                   (testing "run in worktree is refused and starts nothing"
-                    (mt/user-http-request :crowberto :post 403 (format "transform/%d/run" transform-id) opts)
+                    (mt/user-http-request :crowberto :post 400 (format "transform/%d/run" transform-id) opts)
                     (is (not (t2/exists? :model/TransformRun :transform_id transform-id))))))
               (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
                                                                            :schema   "PUBLIC"

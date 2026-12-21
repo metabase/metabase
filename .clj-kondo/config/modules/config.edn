@@ -3424,8 +3424,10 @@
    :api  #{metabase.transforms-base.init
            metabase.transforms-base.interface
            metabase.transforms-base.ordering
+           metabase.transforms-base.output
            metabase.transforms-base.schema
-           metabase.transforms-base.util}
+           metabase.transforms-base.util
+           metabase.transforms-base.workspace-hooks}
    ;; TODO regressions — transforms-base should not depend on :model/Transform or
    ;; :model/TransformRun directly. Remove once the module is agnostic to global
    ;; versus workspace transforms. See https://linear.app/metabase/issue/BOT-1143
@@ -5293,6 +5295,7 @@
            settings
            sql-tools
            transforms
+           transforms.base
            util
            warehouses
            warehouses.secrets}

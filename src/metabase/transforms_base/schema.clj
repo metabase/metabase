@@ -8,6 +8,7 @@
    [metabase.indexes.schema :as indexes.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.transforms-base.output :as output]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms])
@@ -144,9 +145,8 @@
    [:name {:optional true} :string]
    [:description {:optional true} [:maybe :string]]
    [:full-incremental-run? {:optional true} :boolean]
-   ;; the target before the workspace rewrite, set by `resolve-workspace-target` only when `:target` was
-   ;; rewritten to a workspace copy; the run records its TableRemapping once its write returns
-   [:workspace-canonical-target {:optional true} ::transform-target]
+   ;; what a run writes to, set by `resolve-output`, which also makes its table the `:target`
+   [:output {:optional true} [:fn {:error/message "a TransformOutput"} #(satisfies? output/TransformOutput %)]]
    [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]

@@ -280,7 +280,7 @@
   a schema that resolves to the table. An unquoted name is compared as the warehouse reads it, see
   [[driver->unquoted-case]]. Returns the rewritten SQL.
 
-  Fail-closed, since a workspace child must not silently pass canonical refs through to the warehouse: throws `ex-info`
+  Fail-closed, since a worktree must not silently pass canonical refs through to the warehouse: throws `ex-info`
   with `:type qp.error-type/qp` on parse failure, and with `:type qp.error-type/invalid-query` when a reference without
   a schema may name a table that has a copy."
   [driver                      :- :keyword
@@ -322,14 +322,6 @@
   (some-> (get (ws.remapping/remappings-for-db database-id) (consumer-shape->spec from-spec))
           spec->consumer-shape))
 
-(defenterprise workspace-remap-schema+name
-  "Enterprise impl: [[remap-table]]. Deliberately
-   ungated on premium features: if rows exist they must be respected, regardless
-   of current token state."
-  :feature :none
-  [db-id from-spec]
-  (remap-table db-id from-spec))
-
 (defn all-mappings-for-db
   "Return all remappings for a given database as a map of `from-spec` to `to-spec`,
    each a `::table-spec` (`{:schema :table}`).
@@ -344,7 +336,7 @@
   "Enterprise impl: invert an active workspace remapping. Given a workspace-side
    `to-spec` (`{:schema :name}`), return a `{:schema :name}` map for the
    canonical table if a TableRemapping row records that pair as the destination
-   of a canonical table; nil otherwise. Mirror of `workspace-remap-schema+name`
+   of a canonical table; nil otherwise. Mirror of `remap-table`
    for write-side paths that already have the rewritten target on hand and need
    the canonical slot before touching `:model/Table` rows.
 
@@ -464,8 +456,7 @@
    Inputs:
    - `db-id` -- the canonical `:model/Database` id.
    - `target` -- the transform's target map, with `:schema` and `:name` for the canonical
-     identifier the transform was configured to write to. Same shape `workspace-transform-target`
-     already passes around.
+     identifier the transform was configured to write to.
 
    The to-side schema comes from [[ws/database-workspace]].
 
@@ -478,3 +469,8 @@
   (let [{:keys [from-spec to-spec]} (transform-target-specs db-id target)]
     (add-mapping! db-id from-spec to-spec)
     (spec->consumer-shape to-spec)))
+
+(defn remove-transform-target-mapping!
+  "Delete the remapping of the transform `target` on `db-id`. Returns the number of rows removed (0 or 1)."
+  [db-id target]
+  (remove-mapping! db-id (consumer-shape->spec target)))
