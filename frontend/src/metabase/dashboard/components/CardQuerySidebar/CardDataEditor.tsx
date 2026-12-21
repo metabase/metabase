@@ -42,10 +42,8 @@ import {
   getDimensionType,
   getGroupingChoices,
   getSeriesLabel,
-  getSeriesSegments,
   removeBreakout,
   removeSeries,
-  removeSeriesSegment,
   setBreakoutColumn,
 } from "./card-draft";
 import type { QuestionPart } from "./question-parts";
@@ -207,8 +205,7 @@ function getPillParts(series: SeriesDraft): {
 }
 
 /**
- * One thing the card measures. Pointing at it swaps where it comes from for "Remove". Each
- * segment it is filtered by is a row under it, a little to the right: Figma, node 190:19585.
+ * One thing the card measures. Pointing at it swaps where it comes from for "Remove".
  */
 function DataPill({
   series,
@@ -219,37 +216,17 @@ function DataPill({
 }) {
   const label = getSeriesLabel(series);
   const { icon, origin } = getPillParts(series);
-  const applied =
-    series.kind === "built" ? getSeriesSegments(series).applied : [];
 
   return (
-    <>
-      <Box className={S.Pill} data-testid="data-pill">
-        <PrototypeIcon name={icon} size={SMALL_ICON_SIZE} />
-        <Text className={S.PillLabel}>{label}</Text>
-        {origin != null && <Text className={S.PillOrigin}>{origin}</Text>}
-        <RemoveButton
-          label={t`Remove ${label}`}
-          onClick={() => onChange(removeSeries(draft, series.id))}
-        />
-      </Box>
-      {applied.map(({ name, filterIndex }) => (
-        <Box
-          key={filterIndex}
-          className={S.SegmentPill}
-          data-testid="segment-pill"
-        >
-          <PrototypeIcon name="segment_small" size={SMALL_ICON_SIZE} />
-          <Text className={S.SegmentLabel}>{name}</Text>
-          <RemoveButton
-            label={t`Remove the segment ${name} from ${label}`}
-            onClick={() =>
-              onChange(removeSeriesSegment(draft, series.id, filterIndex))
-            }
-          />
-        </Box>
-      ))}
-    </>
+    <Box className={S.Pill} data-testid="data-pill">
+      <PrototypeIcon name={icon} size={SMALL_ICON_SIZE} />
+      <Text className={S.PillLabel}>{label}</Text>
+      {origin != null && <Text className={S.PillOrigin}>{origin}</Text>}
+      <RemoveButton
+        label={t`Remove ${label}`}
+        onClick={() => onChange(removeSeries(draft, series.id))}
+      />
+    </Box>
   );
 }
 

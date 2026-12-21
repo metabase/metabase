@@ -235,47 +235,6 @@
 }
 
 /*
- * A segment that filters the series above it: under it, to the right of its icon; `gap` is the
- * space between its icon and its name. Figma: "Replace the visualizer", node 190:19585.
- */
-.SegmentPill {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--mantine-spacing-xs);
-  width: calc(100% - 1.75rem);
-  height: 1.5rem;
-  margin-left: 1.75rem;
-  padding: 0 var(--mantine-spacing-sm);
-  border-radius: var(--mantine-radius-xs);
-  background-color: var(--mb-color-button-light-filter-default);
-
-  /* The "x" keeps its place, and shows while the segment is pointed at */
-  & .RemoveButton {
-    margin-left: calc(var(--mantine-spacing-xl) - var(--mantine-spacing-xs));
-    opacity: 0;
-    color: var(--mb-color-core-purple-saturated);
-  }
-
-  &:hover .RemoveButton,
-  &:focus-within .RemoveButton {
-    opacity: 1;
-  }
-}
-
-/* A segment's name; a long one is cut with "…" */
-.SegmentLabel {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--mantine-font-size-sm);
-  line-height: 1.15;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--mb-color-core-purple-saturated);
-}
-
-/*
  * A column pill with no column yet: what it stands for is off the chart until one is picked.
  * Figma: "Replace the visualizer", nodes 151:24022 and 151:22941.
  */

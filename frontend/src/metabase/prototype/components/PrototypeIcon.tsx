@@ -22,7 +22,6 @@ const APP_ICONS = {
   pin: "location",
   pin_small: "location",
   search_small: "search",
-  segment_small: "segment",
   settings_small: "gear",
   sliders_small: "sliders",
   warning_small: "warning",
