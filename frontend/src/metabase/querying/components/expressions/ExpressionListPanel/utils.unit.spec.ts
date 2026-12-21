@@ -2,6 +2,7 @@ import {
   getFunctionSummary,
   getShortSummary,
 } from "metabase/querying/expressions";
+import type * as Lib from "metabase-lib";
 import {
   COMMON_DATABASE_FEATURES,
   createMockDatabase,
@@ -21,18 +22,27 @@ const REGEX_DATABASE = createMockDatabase({
   features: [...COMMON_DATABASE_FEATURES, "regex"],
 });
 
+const OFFSET_DATABASE = createMockDatabase({
+  features: [...COMMON_DATABASE_FEATURES, "window-functions/offset"],
+});
+
 function getRows({
+  expressionMode = "expression",
   tab = "functions",
   search = "",
   database = DATABASE,
 }: {
+  expressionMode?: Lib.ExpressionMode;
   tab?: ExpressionListTab;
   database?: typeof DATABASE;
   search?: string;
 }): ExpressionListRow[] {
-  return getExpressionListSections({ tab, database, search }).flatMap(
-    (section) => section.blocks.flat(),
-  );
+  return getExpressionListSections({
+    expressionMode,
+    tab,
+    database,
+    search,
+  }).flatMap((section) => section.blocks.flat());
 }
 
 function findRow(rows: ExpressionListRow[], name: string) {
@@ -100,9 +110,42 @@ describe("getExpressionListSections", () => {
     expect(rows.map((row) => row.name)).toEqual(["Year of a date"]);
   });
 
+  it("lists conditions for a filter and aggregations for a summary as the snippets", () => {
+    const filterRows = getRows({ expressionMode: "filter", tab: "snippets" });
+    const summaryRows = getRows({
+      expressionMode: "aggregation",
+      tab: "snippets",
+    });
+
+    expect(findRow(filterRows, "Dates in a given year")).toBeDefined();
+    expect(findRow(filterRows, "Multiply two columns")).toBeUndefined();
+    expect(findRow(summaryRows, "Total of a column")).toBeDefined();
+    expect(findRow(summaryRows, "sum")).toMatchObject({ type: "function" });
+    expect(findRow(summaryRows, "Multiply two columns")).toBeUndefined();
+  });
+
+  it("hides a summary example that needs an unsupported function, and keeps the function as unsupported", () => {
+    const name = "Previous period's total";
+    const rows = getRows({ expressionMode: "aggregation", tab: "snippets" });
+
+    expect(findRow(rows, name)).toBeUndefined();
+    expect(findRow(rows, "offset")).toMatchObject({ isSupported: false });
+    expect(
+      findRow(
+        getRows({
+          expressionMode: "aggregation",
+          tab: "snippets",
+          database: OFFSET_DATABASE,
+        }),
+        name,
+      ),
+    ).toBeDefined();
+  });
+
   it("gives no sections when nothing matches the search", () => {
     expect(
       getExpressionListSections({
+        expressionMode: "expression",
         tab: "functions",
         database: DATABASE,
         search: "zzzz",
@@ -129,15 +172,22 @@ describe("getSnippetTemplate", () => {
   it("makes each column reference a field, with one field for a repeated reference", () => {
     expect(
       getSnippetTemplate(`case([Number 1] > [Number 2], [Number 1], 0)`),
-    ).toBe("case(${[Number 1]} > ${[Number 2]}, ${[Number 1]}, 0)");
+    ).toBe("case(${[Number 1]} > ${[Number 2]}, ${[Number 1]}, 0)${}");
+  });
+
+  it("ends with an empty field, except right after a column", () => {
+    expect(getSnippetTemplate("Count()")).toBe("Count()${}");
+    expect(getSnippetTemplate("[Number 1] * [Number 2]")).toBe(
+      "${[Number 1]} * ${[Number 2]}",
+    );
   });
 
   it("keeps brackets inside a string as text", () => {
     expect(getSnippetTemplate(`regexExtract([Text], "[0-9]+")`)).toBe(
-      'regexExtract(${[Text]}, "[0-9]+")',
+      'regexExtract(${[Text]}, "[0-9]+")${}',
     );
     expect(getSnippetTemplate(`concat([Text], 'a [b]', "c \\" [d]")`)).toBe(
-      `concat(\${[Text]}, 'a [b]', "c \\" [d]")`,
+      `concat(\${[Text]}, 'a [b]', "c \\" [d]")\${}`,
     );
   });
 });

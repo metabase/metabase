@@ -30,7 +30,6 @@ export type InlineExpressionEditorProps = {
   reportTimezone: string;
   draftPreview: NotebookStepDraftPreview | undefined;
   previewClauseType: Lib.ClauseType;
-  hasExpressionList?: boolean;
   hasUnappliedName?: boolean;
   getDraftQuery: FormulaDraftOptions["getDraftQuery"];
   updateQuery: (query: Lib.Query) => Promise<void>;
@@ -51,7 +50,6 @@ export function InlineExpressionEditor({
   reportTimezone,
   draftPreview,
   previewClauseType,
-  hasExpressionList = false,
   hasUnappliedName = false,
   getDraftQuery,
   updateQuery,
@@ -128,7 +126,7 @@ export function InlineExpressionEditor({
         generation: aiGeneration,
         isNewClause: clause === undefined && !isClauseRemoved,
       }}
-      expressionListContainer={hasExpressionList ? sidePanelContainer : null}
+      expressionListContainer={sidePanelContainer}
       onCancel={closeEditor}
       onUnhandledEscape={() => runAfterDiscard(closeEditor)}
       setHasPendingPrompt={setHasPendingPrompt}

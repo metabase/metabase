@@ -359,6 +359,7 @@ export function FormulaDraftEditor({
         createPortal(
           <ExpressionListPanel
             key={expressionList.panelState.key}
+            expressionMode={expressionMode}
             database={database}
             reportTimezone={reportTimezone}
             initialFunctionName={expressionList.panelState.initialFunctionName}
