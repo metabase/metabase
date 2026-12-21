@@ -299,20 +299,21 @@
 
 (deftest timed-out-calls-free-their-threads-test
   (testing "slow calls that time out stop their threads, so all three threads are free for the next calls"
-    (mt/with-temp-env-var-value! [mb-sql-parsing-timeout-ms 100]
-      (let [java-parser (sqlglot-java/parser)
-            slow-sql    (wide-select 40000)]
+    (let [java-parser (sqlglot-java/parser)
+          slow-sql    (wide-select 40000)]
+      (mt/with-temp-env-var-value! [mb-sql-parsing-timeout-ms 100]
         (doseq [result (mapv deref (doall (repeatedly 3 #(future
                                                            (try
                                                              (protocol/referenced-fields java-parser "postgres" slow-sql)
                                                              (catch Throwable e e))))))]
-          (is (instance? TimeoutException result) (pr-str result)))
-        (let [start   (System/nanoTime)
-              results (mapv deref (doall (repeatedly 3 #(future
-                                                          (protocol/referenced-tables
-                                                           java-parser "postgres" "SELECT a FROM t")))))]
-          (is (= (repeat 3 [[nil nil "t"]]) results))
-          (is (<= (quot (- (System/nanoTime) start) 1000000) 1000)))))))
+          (is (instance? TimeoutException result) (pr-str result))))
+      ;; The default timeout, since these calls must not time out: the check below bounds their wait for a thread.
+      (let [start   (System/nanoTime)
+            results (mapv deref (doall (repeatedly 3 #(future
+                                                        (protocol/referenced-tables
+                                                         java-parser "postgres" "SELECT a FROM t")))))]
+        (is (= (repeat 3 [[nil nil "t"]]) results))
+        (is (<= (quot (- (System/nanoTime) start) 1000000) 1000))))))
 
 (deftest interrupted-calls-keep-the-flag-test
   (testing (str "on an interrupted thread every operation ends without its normal result and keeps the flag set, "

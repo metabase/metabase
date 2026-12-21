@@ -205,13 +205,17 @@
       ;; get `true` from `cache-out-of-date?`, and then both simultaneously try to update the cache. Better to just add
       ;; a quick lock here so only one of them does it, since waiting for the other thread to finish the task in
       ;; progress is certainly quicker than starting the task ourselves from scratch.
-      (when-not (.isLocked restore-lock)
-        (when (.tryLock restore-lock)
-          (try
-            (.set last-update-check (System/nanoTime))
-            (if config/is-prod?
-              (restore-if-out-of-date! state)
-              (binding [t2.pipeline/*call-count-thunk* nil]
-                (restore-if-out-of-date! state)))
-            (finally
-              (.unlock restore-lock))))))))
+      ;; A forced check waits for that thread instead, then checks itself: the other check may have read the cache
+      ;; before the change that this caller wants to see.
+      (when (if force-check?
+              (do (.lock restore-lock) true)
+              (and (not (.isLocked restore-lock))
+                   (.tryLock restore-lock)))
+        (try
+          (.set last-update-check (System/nanoTime))
+          (if config/is-prod?
+            (restore-if-out-of-date! state)
+            (binding [t2.pipeline/*call-count-thunk* nil]
+              (restore-if-out-of-date! state)))
+          (finally
+            (.unlock restore-lock)))))))
