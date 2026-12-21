@@ -5,12 +5,14 @@
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.query :as mdb.query]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
@@ -200,6 +202,11 @@
 
 (defn- ids [xs] (set (map str xs)))
 
+(defn- sql-error
+  "An app DB error with SQLSTATE `state`."
+  [state]
+  (java.sql.SQLException. "Simulated app DB error" state))
+
 (deftest ^:synchronized failed-worktree-batch-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
@@ -208,9 +215,11 @@
        (fn [_]
          (let [active (search.index/active-table)]
            (mt/with-temp [:model/Card _ {:name "Failed worktree batch"}]
-             (mt/with-dynamic-fn-redefs [search.index/safe-batch-upsert! (constantly nil)]
-               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to populate"
-                                     (search/build-worktree-index!))))
+             ;; The batch is skipped, and writing its documents one at a time then loses the connection.
+             (mt/with-dynamic-fn-redefs [search.index/safe-batch-upsert! (fn [_ _ _ & {:keys [rethrow?]}]
+                                                                           (when rethrow?
+                                                                             (throw (sql-error "08006"))))]
+               (is (thrown? Exception (search/build-worktree-index!))))
              (is (= active (search.index/active-table)))
              (search/build-worktree-index!)
              (is (not= active (search.index/active-table))))))))))
@@ -1090,21 +1099,39 @@
 
 (deftest worktree-batch-row-by-row-test
   (let [row-by-row! #'search.index/worktree-batch-row-by-row!
-        documents   [{:model "card", :id 1} {:model "card", :id 2} {:model "dashboard", :id 3}]]
+        documents   [{:model "card", :id 1} {:model "card", :id 2} {:model "dashboard", :id 3}]
+        failing-on  (fn [id e]
+                      (fn [_table [doc] & _]
+                        (if (= id (:id doc))
+                          (throw e)
+                          {(:model doc) 1})))]
     (testing "a batch that a worktree build could not write is written document by document, skipping those rejected"
-      (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [_table [doc]]
-                                                               (when-not (= 2 (:id doc))
-                                                                 {(:model doc) 1}))]
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "23505"))]
         (let [logs (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :error]]
                      (is (= {"card" 1, "dashboard" 1}
                             (row-by-row! "search_index__test" documents)))
                      (messages))]
           (is (=? [{:level :error, :message #"Left 1 documents.*\[\[\"card\" 2\]\]"}]
                   logs)))))
-    (testing "a batch with no document it can write fails the build, since the cause is not one document"
-      (mt/with-dynamic-fn-redefs [search.index/batch-update! (constantly nil)]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to populate worktree search index"
-                              (row-by-row! "search_index__test" documents)))))))
+    (testing "a batch of only a rejected document, such as the last batch of a build, is skipped and the build goes on"
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "22001"))]
+        (is (nil? (row-by-row! "search_index__test" [{:model "card", :id 2}])))))
+    (testing "an error that is not about the document, such as a deadlock, fails the build"
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "40001"))]
+        (is (thrown? java.sql.SQLException
+                     (row-by-row! "search_index__test" documents)))))))
+
+(deftest batch-update-rethrow-test
+  (let [documents [{:model "card", :id 1, :name "Card"}]]
+    (with-redefs [specialization/batch-upsert! (fn [& _] (throw (sql-error "23505")))]
+      (testing "a reindex write that fails skips the batch"
+        (is (nil? (#'search.index/batch-update! "search_index__test" documents))))
+      (testing "or throws, when asked to, with the app DB's error in the cause chain"
+        (let [e (try (#'search.index/batch-update! "search_index__test" documents :rethrow? true)
+                     nil
+                     (catch Exception e e))]
+          (is (some? e))
+          (is (sql-errors/row-rejected? e)))))))
 
 (deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
   (when config/ee-available?
