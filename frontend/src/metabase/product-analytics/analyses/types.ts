@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
 import type * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
@@ -14,7 +15,6 @@ import type { DrillValue } from "../drills/drill";
 
 /** What a kind of analysis offers in the toolbar. */
 export type ToolbarOptions = {
-  /** Sessions are only offered when the analysis has a session column. */
   counting: readonly ProductAnalysisCounting[];
   granularity: readonly ProductAnalysisGranularity[];
 };
@@ -32,8 +32,8 @@ export type ColorSlot = {
   /** Its key in the `display.colors` setting. */
   key: string;
   label: string;
-  /** The picked color, or the chart's own. */
-  color: string;
+  /** The picked palette color, or the chart's own. */
+  colorName: MetabaseAccentColorKey;
 };
 
 /** The analysis's queries that the columns of a drill's result come from. */

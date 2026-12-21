@@ -186,7 +186,7 @@ describe("useStoredAnalysis", () => {
 
   it.each<[string, LibAnalysis.AnalysisChanges]>([
     ["chart settings", { "display.settings": { "graph.show_values": true } }],
-    ["colors", { "display.colors": { series: "#EF8C8C" } }],
+    ["colors", { "display.colors": { series: "accent3" } }],
   ])(
     "counts a change to the display's %s as unsaved, but still runs the saved query",
     (_description, changes) => {
@@ -246,7 +246,7 @@ describe("useStoredAnalysis", () => {
 
     act(() =>
       result.current.onChangeAnalysis({
-        "display.colors": { series: "#EF8C8C" },
+        "display.colors": { series: "accent3" },
       }),
     );
     act(() => result.current.onChangeAnalysis({ granularity: "day" }));

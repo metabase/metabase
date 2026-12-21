@@ -1,11 +1,12 @@
 import { Checkbox, Stack } from "metabase/ui";
+import type { ColorName } from "metabase/ui/colors/types";
 
 export type CheckboxCardOption<Value extends string> = {
   value: Value;
   label: string;
   description: string;
-  /** A CSS color for the checkbox while it's checked. */
-  color: string;
+  /** The color of the checkbox while it's checked. */
+  colorName: ColorName;
 };
 
 type CheckboxCardsWidgetProps<Value extends string> = {
@@ -24,8 +25,6 @@ export const CheckboxCardsWidget = <Value extends string>({
   onChange,
 }: CheckboxCardsWidgetProps<Value>) => (
   <Checkbox.Group
-    // Mantine names the group by the element with the id `${id}-label`, which is
-    // the setting's title.
     id={id}
     value={[...value]}
     onChange={(checkedValues) =>
@@ -43,7 +42,7 @@ export const CheckboxCardsWidget = <Value extends string>({
           value={option.value}
           label={option.label}
           description={option.description}
-          indicatorColor={option.color}
+          indicatorColor={option.colorName}
         />
       ))}
     </Stack>

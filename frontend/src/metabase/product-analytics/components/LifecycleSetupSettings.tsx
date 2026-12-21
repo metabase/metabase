@@ -8,7 +8,7 @@ import {
 } from "metabase-types/api";
 
 import {
-  getLifecycleStateColor,
+  getLifecycleStateColorName,
   getLifecycleStateName,
 } from "../analyses/lifecycle-states";
 import type { SetupSettingsProps } from "../analyses/types";
@@ -23,22 +23,22 @@ const getStateDescriptions = (granularity: ProductAnalysisGranularity) =>
   match(granularity)
     .returnType<StateDescriptions>()
     .with("day", () => ({
-      new: t`Active in a given day, and never before.`,
-      returning: t`Active in a given day and the previous day.`,
-      resurrected: t`Active in the past, but not the previous day.`,
-      dormant: t`Inactive one day, but active the day before.`,
+      new: t`Active, and never active before`,
+      returning: t`Active, and active the previous day`,
+      resurrected: t`Active again, but inactive the previous day`,
+      dormant: t`Inactive, but active the previous day`,
     }))
     .with("week", () => ({
-      new: t`Active in a given week, and never before.`,
-      returning: t`Active in a given week and the previous week.`,
-      resurrected: t`Active in the past, but not the previous week.`,
-      dormant: t`Inactive one week, but active the week before.`,
+      new: t`Active, and never active before`,
+      returning: t`Active, and active the previous week`,
+      resurrected: t`Active again, but inactive the previous week`,
+      dormant: t`Inactive, but active the previous week`,
     }))
     .with("month", () => ({
-      new: t`Active in a given month, and never before.`,
-      returning: t`Active in a given month and the previous month.`,
-      resurrected: t`Active in the past, but not the previous month.`,
-      dormant: t`Inactive one month, but active the month before.`,
+      new: t`Active, and never active before`,
+      returning: t`Active, and active the previous month`,
+      resurrected: t`Active again, but inactive the previous month`,
+      dormant: t`Inactive, but active the previous month`,
     }))
     .exhaustive();
 
@@ -71,7 +71,10 @@ export const LifecycleSetupSettings = ({
             value: state,
             label: getLifecycleStateName(state),
             description: descriptions[state],
-            color: getLifecycleStateColor(state, info["display.colors"]).color,
+            colorName: getLifecycleStateColorName(
+              state,
+              info["display.colors"],
+            ),
           }))}
           onChange={(states) => onChange({ "lifecycle.shown": states })}
         />

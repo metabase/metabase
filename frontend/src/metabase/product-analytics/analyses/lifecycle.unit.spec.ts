@@ -22,14 +22,24 @@ const INFO = getLifecycleInfo(
   createLifecycleAnalysis(ORDERS_ID, EVENTS_PROVIDER),
 );
 
-const PICKED_COLOR = "#EF8C8C";
+const PICKED_COLOR = "accent5-dark";
+
+describe("LIFECYCLE_CONFIG.getDefaultDisplaySettings", () => {
+  it("stacks the groups, which the user can change", () => {
+    expect(LIFECYCLE_CONFIG.getDefaultDisplaySettings(INFO)).toEqual({
+      "stackable.stack_type": "stacked",
+    });
+    expect(LIFECYCLE_CONFIG.getVizSettings(INFO)).not.toHaveProperty([
+      "stackable.stack_type",
+    ]);
+  });
+});
 
 describe("LIFECYCLE_CONFIG.getVizSettings", () => {
-  it("stacks the groups in their own order, names and colors", () => {
+  it("draws the groups in their own order, names and colors", () => {
     const vizSettings = LIFECYCLE_CONFIG.getVizSettings(INFO);
 
     expect(vizSettings).toMatchObject({
-      "stackable.stack_type": "stacked",
       "graph.tooltip_show_stack_totals": false,
       "graph.x_axis.title_text": "Week",
       "graph.y_axis.title_text": "People",
@@ -67,9 +77,9 @@ describe("LIFECYCLE_CONFIG.getVizSettings", () => {
   });
 
   it("draws a chart per group of a breakout", () => {
-    expect(
-      LIFECYCLE_CONFIG.getVizSettings(INFO)["small_multiples.column"],
-    ).toBeNull();
+    expect(LIFECYCLE_CONFIG.getVizSettings(INFO)).not.toHaveProperty([
+      "small_multiples.column",
+    ]);
     expect(
       LIFECYCLE_CONFIG.getVizSettings({ ...INFO, breakout: BY_CATEGORY })[
         "small_multiples.column"
@@ -97,7 +107,8 @@ describe("LIFECYCLE_CONFIG.getVizSettings", () => {
 
     expect(vizSettings.series_settings?.new).toEqual({
       title: "New",
-      color: PICKED_COLOR,
+      color: color(PICKED_COLOR),
+      color_name: PICKED_COLOR,
     });
   });
 });
@@ -110,10 +121,10 @@ describe("LIFECYCLE_CONFIG.getColorSlots", () => {
         "display.colors": { "state.resurrected": PICKED_COLOR },
       }),
     ).toEqual([
-      { key: "state.new", label: "New", color: color("accent0") },
-      { key: "state.returning", label: "Returning", color: color("accent2") },
-      { key: "state.resurrected", label: "Came back", color: PICKED_COLOR },
-      { key: "state.dormant", label: "Went quiet", color: color("accent3") },
+      { key: "state.new", label: "New", colorName: "accent0" },
+      { key: "state.returning", label: "Returning", colorName: "accent2" },
+      { key: "state.resurrected", label: "Came back", colorName: PICKED_COLOR },
+      { key: "state.dormant", label: "Went quiet", colorName: "accent3" },
     ]);
   });
 });

@@ -6,6 +6,7 @@ import type {
   CohortsReturnRule,
   HabitAnalysisValues,
   LifecycleState,
+  ProductAnalysisColorName,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
@@ -60,8 +61,11 @@ type CommonAnalysisDisplayInfo = {
    * itself aren't among them.
    */
   "display.settings": VisualizationSettings;
-  /** The colors the user picked, by the key of the analysis's color slot. */
-  "display.colors": Record<string, string>;
+  /**
+   * The names of the palette colors the user picked, by the key of the
+   * analysis's color slot.
+   */
+  "display.colors": Partial<Record<string, ProductAnalysisColorName>>;
 };
 
 export type HabitAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {

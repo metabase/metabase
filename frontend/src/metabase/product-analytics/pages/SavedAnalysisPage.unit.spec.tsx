@@ -559,7 +559,7 @@ describe("SavedAnalysisPage", () => {
           ...CARD,
           product_analysis: getAnalysis({
             "display.settings": { "graph.show_values": true },
-            "display.colors": { series: "#EF8C8C" },
+            "display.colors": { series: "accent3" },
           }),
         },
       });
@@ -567,7 +567,9 @@ describe("SavedAnalysisPage", () => {
       const panel = await openDisplayPanel();
 
       expect(await findShowValuesToggle()).toBeChecked();
-      expect(within(panel).getByLabelText("#EF8C8C")).toBeInTheDocument();
+      expect(
+        within(panel).getByLabelText(color("accent3")),
+      ).toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument();
@@ -588,7 +590,7 @@ describe("SavedAnalysisPage", () => {
         await within(panel).findByLabelText(color("accent1")),
       ).toBeInTheDocument();
       expect(getHashAnalysisInfo(router.location.hash)).toMatchObject({
-        "display.colors": { series: color("accent1") },
+        "display.colors": { series: "accent1" },
       });
       expect(getQueryRuns()).toHaveLength(0);
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();

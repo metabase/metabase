@@ -838,10 +838,7 @@
       (is (=? {:counting [some?]} (error (assoc lifecycle :counting "company")))))
     (testing "it can show any of the states, or none"
       (is (nil? (error (assoc lifecycle :lifecycle.shown []))))
-      (is (=? {:lifecycle.shown some?} (error (assoc lifecycle :lifecycle.shown ["asleep"])))))
-    (testing "only it counts anything but people"
-      (doseq [analysis [(complete (make-analysis)) (complete (make-cohorts-analysis))]]
-        (is (=? {:counting [some?]} (error (assoc analysis :counting "session"))))))))
+      (is (=? {:lifecycle.shown some?} (error (assoc lifecycle :lifecycle.shown ["asleep"])))))))
 
 (deftest ^:parallel kind-test
   (let [normalize (fn [analysis] (lib.normalize/normalize ::analysis/analysis analysis))
@@ -877,4 +874,9 @@
       (doseq [analysis [habit cohorts]]
         (is (nil? (error (assoc analysis
                                 :display.settings {:graph.show_values true}
-                                :display.colors   {"series" "#EF8C8C"}))))))))
+                                :display.colors   {"series" "accent3"}))))))
+    (testing "a picked color is the name of a palette color"
+      (doseq [color-name ["accent0" "accent7-dark" "accent-gray" "accent-gray-light"]]
+        (is (nil? (error (assoc habit :display.colors {"series" color-name})))))
+      (doseq [color-name ["#EF8C8C" "accent8" "core-brand"]]
+        (is (=? {:display.colors some?} (error (assoc habit :display.colors {"series" color-name}))))))))

@@ -232,7 +232,7 @@ export {
   getLegendTitles,
   HEAT_MAP_ZERO_COLOR,
 } from "./lib/choropleth";
-export { withColorName } from "./lib/color-name";
+export { isAccentColorName, withColorName } from "./lib/color-name";
 export { getColorScale } from "./lib/color-scales";
 export {
   getCustomVizSettingKeyPrefix,

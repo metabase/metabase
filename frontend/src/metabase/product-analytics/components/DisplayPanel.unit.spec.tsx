@@ -2,7 +2,9 @@ import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen, within } from "__support__/ui";
 import { color } from "metabase/ui/colors";
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
 import { registerVisualizations } from "metabase/visualizations/register";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { RawSeries, VisualizationSettings } from "metabase-types/api";
 import {
   createMockCard,
@@ -10,9 +12,18 @@ import {
   createMockDatasetData,
   createMockHabitDatasetData,
 } from "metabase-types/api/mocks";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
+import { LIFECYCLE_CONFIG } from "../analyses/lifecycle";
 import type { ColorSlot } from "../analyses/types";
 import { applyDisplaySettings } from "../display-settings";
+import {
+  EVENTS_PROVIDER,
+  createLifecycleAnalysis,
+  getBreakoutClause,
+  getLifecycleInfo,
+  getTableQuery,
+} from "../test-utils";
 
 import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 
@@ -27,7 +38,7 @@ const DERIVED_SETTINGS: VisualizationSettings = {
 const COLOR_SLOT: ColorSlot = {
   key: "series",
   label: "Color",
-  color: color("accent0"),
+  colorName: "accent0",
 };
 
 const SERIES: RawSeries = [
@@ -96,6 +107,52 @@ const createBrokenOutChart = (
   };
 };
 
+const createLifecycleChart = ({
+  isBrokenOut = false,
+}: { isBrokenOut?: boolean } = {}): DisplayPanelChart => {
+  const info = getLifecycleInfo(
+    createLifecycleAnalysis(ORDERS_ID, EVENTS_PROVIDER, {
+      breakout: isBrokenOut
+        ? getBreakoutClause(
+            getTableQuery(SAMPLE_PROVIDER, ORDERS_ID),
+            "Product → Category",
+          )
+        : null,
+    }),
+  );
+  const analysisSettings = {
+    defaultSettings: LIFECYCLE_CONFIG.getDefaultDisplaySettings(info),
+    derivedSettings: LIFECYCLE_CONFIG.getVizSettings(info),
+  };
+  const settings = applyDisplaySettings(analysisSettings, {});
+  return {
+    series: [
+      {
+        card: createMockCard({
+          type: "product-analysis",
+          display: "bar",
+          visualization_settings: settings,
+        }),
+        data: createMockDatasetData({
+          cols: [
+            createMockColumn({ name: "breakout", base_type: "type/Text" }),
+            createMockColumn({ name: "period", base_type: "type/DateTime" }),
+            createMockColumn({ name: "state", base_type: "type/Text" }),
+            createMockColumn({ name: "value", base_type: "type/Integer" }),
+          ],
+          rows: [
+            ["Gadget", "2026-01-05T00:00:00Z", "new", 10],
+            ["Gadget", "2026-01-05T00:00:00Z", "dormant", -5],
+          ],
+        }),
+      },
+    ],
+    settings,
+    analysisSettings,
+    colorSlots: LIFECYCLE_CONFIG.getColorSlots(info),
+  };
+};
+
 const getStackSeriesToggle = () =>
   screen.getByRole("switch", { name: "Stack series" });
 
@@ -105,7 +162,7 @@ type SetupOpts = {
 
 const setup = ({ chart = createChart() }: SetupOpts = {}) => {
   const onChangeSettings = jest.fn<void, [VisualizationSettings]>();
-  const onChangeColor = jest.fn<void, [string, string]>();
+  const onChangeColor = jest.fn<void, [string, MetabaseAccentColorKey]>();
   const onClose = jest.fn<void, []>();
   renderWithProviders(
     <DisplayPanel
@@ -156,28 +213,6 @@ describe("DisplayPanel", () => {
     expect(screen.queryByText("X-axis")).not.toBeInTheDocument();
     expect(screen.queryByText("Y-axis")).not.toBeInTheDocument();
     expect(screen.queryByText("Show lines and marks")).not.toBeInTheDocument();
-  });
-
-  it("leaves out the settings the analysis derives", () => {
-    const { series, settings, analysisSettings, colorSlots } =
-      createBrokenOutChart();
-    const derivedSettings: VisualizationSettings = {
-      ...analysisSettings.derivedSettings,
-      "small_multiples.column": null,
-      "stackable.stack_type": "stacked",
-    };
-    setup({
-      chart: {
-        series,
-        settings: { ...settings, ...derivedSettings },
-        analysisSettings: { defaultSettings: {}, derivedSettings },
-        colorSlots,
-      },
-    });
-
-    expect(getShowValuesToggle()).toBeInTheDocument();
-    expect(screen.queryByText("Stacking")).not.toBeInTheDocument();
-    expect(screen.queryByText("Stack series")).not.toBeInTheDocument();
   });
 
   it("reports only the setting the user changed", async () => {
@@ -233,7 +268,7 @@ describe("DisplayPanel", () => {
     await userEvent.click(within(popover).getByLabelText(color("accent1")));
 
     expect(onChangeColor).toHaveBeenCalledTimes(1);
-    expect(onChangeColor).toHaveBeenCalledWith("series", color("accent1"));
+    expect(onChangeColor).toHaveBeenCalledWith("series", "accent1");
     expect(onChangeSettings).not.toHaveBeenCalled();
   });
 
@@ -270,6 +305,26 @@ describe("DisplayPanel", () => {
 
     expect(onChangeSettings).toHaveBeenCalledTimes(1);
     expect(onChangeSettings).toHaveBeenCalledWith({});
+  });
+
+  it("offers a Lifecycle analysis every kind of stacking but 100%", () => {
+    setup({ chart: createLifecycleChart() });
+
+    expect(screen.getByRole("radio", { name: "Don't stack" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Stack" })).toBeChecked();
+    expect(
+      screen.queryByRole("radio", { name: "Stack - 100%" }),
+    ).not.toBeInTheDocument();
+    expect(getStackSeriesToggle()).not.toBeChecked();
+  });
+
+  it("keeps a broken-out Lifecycle analysis at a chart per group", () => {
+    setup({ chart: createLifecycleChart({ isBrokenOut: true }) });
+
+    expect(getShowValuesToggle()).toBeInTheDocument();
+    expect(
+      screen.queryByRole("switch", { name: "Stack series" }),
+    ).not.toBeInTheDocument();
   });
 
   it("closes", async () => {

@@ -883,13 +883,18 @@ describe("getTooltipModel", () => {
 });
 
 describe("getTooltipModel for a stack of positive and negative values", () => {
-  type SetupOpts = { settings?: ComputedVisualizationSettings };
+  type SetupOpts = {
+    settings?: ComputedVisualizationSettings;
+    seriesKeys?: string[];
+  };
 
-  const setup = ({ settings = {} }: SetupOpts = {}) => {
+  const setup = ({
+    settings = {},
+    seriesKeys = ["new", "back", "quiet"],
+  }: SetupOpts = {}) => {
     const dataset: Datum[] = [
       { [X_AXIS_DATA_KEY]: "May", [INDEX_KEY]: 0, new: 10, back: 5, quiet: -4 },
     ];
-    const seriesKeys = ["new", "back", "quiet"];
     return getTooltipModel(
       createMockCartesianChartModel({
         seriesModels: seriesKeys.map((dataKey) =>
@@ -917,6 +922,15 @@ describe("getTooltipModel for a stack of positive and negative values", () => {
       "Total negative",
     ]);
     expect(tooltipModel?.footer?.name).toBe("Total");
+  });
+
+  it("has no total or percentage for a stack of one series", () => {
+    const tooltipModel = setup({ seriesKeys: ["new"] });
+
+    expect(tooltipModel?.rows.map((row) => [row.name, ...row.values])).toEqual([
+      ["new", "10"],
+    ]);
+    expect(tooltipModel?.footer).toBeUndefined();
   });
 
   it("has no totals, or percentages of them, when the chart turns them off", () => {

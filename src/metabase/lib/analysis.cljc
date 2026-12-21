@@ -35,6 +35,11 @@
    [:name [:maybe :string]]
    [:conditions [:sequential {:min 1} ::lib.schema.expression/boolean]]])
 
+(mr/def ::color-name
+  "The name of a chart color in the palette, like \"accent0\" or \"accent-gray-light\"."
+  [:re {:error/message "must be the name of a palette color, like accent0"}
+   #"^accent(?:[0-7]|-gray)(?:-light|-dark)?$"])
+
 (mr/def ::analysis.common
   "What every kind of analysis has."
   [:map {:closed true}
@@ -46,8 +51,8 @@
    [:columns.timestamp :string]
    [:counting [:enum {:decode/normalize keyword} :person]]
    [:drill {:optional true} [:maybe [:ref ::drill]]] ; never saved
-   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
-   ;; analysis's color slot.
+   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and palette colors by
+   ;; the analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
    [:display.colors {:optional true} [:map-of
                                       ;; The keys are color slot names like "series", so they are strings. The
@@ -55,7 +60,7 @@
                                       ;; with a picked color wouldn't match its own schema once it's read.
                                       {:decode/normalize #(cond-> % (map? %)
                                                                   (perf/update-keys lib.schema.common/normalize-string-key))}
-                                      :string :string]]])
+                                      :string [:ref ::color-name]]]])
 
 (mr/def ::analysis
   "An analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."

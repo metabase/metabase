@@ -17,6 +17,7 @@ import {
 } from "metabase/product-analytics-core";
 import { useLocation } from "metabase/router";
 import { Group, Paper, Stack } from "metabase/ui";
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
 import { is403Error } from "metabase/utils/errors";
 import * as Lib from "metabase-lib";
 import * as LibAnalysis from "metabase-lib/analysis";
@@ -353,9 +354,9 @@ export const AnalysisWorkspace = ({
 
   const displayColors = analysisInfo?.["display.colors"];
   const handleDisplayColorChange = useCallback(
-    (key: string, color: string) =>
+    (key: string, colorName: MetabaseAccentColorKey) =>
       onChangeAnalysis({
-        "display.colors": { ...displayColors, [key]: color },
+        "display.colors": { ...displayColors, [key]: colorName },
       }),
     [displayColors, onChangeAnalysis],
   );
@@ -411,6 +412,7 @@ export const AnalysisWorkspace = ({
               query={query}
               filterQuery={filterQuery}
               breakoutQuery={breakoutQuery}
+              eventQuery={eventQuery}
               areFiltersExpanded={areFiltersExpanded}
               isSegmentsOpen={isSegmentsOpen}
               isSetupOpen={isSetupOpen}

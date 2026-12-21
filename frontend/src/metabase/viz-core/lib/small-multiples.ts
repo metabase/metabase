@@ -1,4 +1,5 @@
 import { t } from "ttag";
+import _ from "underscore";
 
 import { isDate, isNumeric } from "metabase-lib/v1/types/utils/isa";
 import type {
@@ -200,14 +201,26 @@ export const getSmallMultiples = (
     ? getAxisValues(entriesByAxisValue, cols[axisIndex])
     : [];
 
-  const entriesByGroup = groupEntries(entries, groupIndex);
   const column = cols[groupIndex];
+  const seriesGroupSettings = getSeriesGroupSettings(settings);
+  const groups = _.sortBy(
+    [...groupEntries(entries, groupIndex)]
+      .map(([value, groupedEntries]) => ({
+        value,
+        groupedEntries,
+        seriesSettings: seriesGroupSettings.get(
+          formatBreakoutValue(value, column),
+        ),
+      }))
+      .filter(({ seriesSettings }) => seriesSettings?.isShown !== false),
+    ({ seriesSettings }) => seriesSettings?.index ?? Infinity,
+  );
   const labelIndex = cols.findIndex(
     (displayColumn) => displayColumn.remapped_from === column.name,
   );
-  const charts = [...entriesByGroup.entries()]
+  const charts = groups
     .slice(0, MAX_SMALL_MULTIPLES)
-    .map(([value, groupedEntries]) => {
+    .map(({ value, groupedEntries, seriesSettings }) => {
       const [{ row }] = groupedEntries;
       const chartEntries = canPad
         ? padEntries({
@@ -221,9 +234,10 @@ export const getSmallMultiples = (
         : groupedEntries;
       return {
         label:
-          labelIndex >= 0
+          seriesSettings?.title ??
+          (labelIndex >= 0
             ? formatBreakoutValue(row[labelIndex], cols[labelIndex])
-            : formatBreakoutValue(row[groupIndex], column),
+            : formatBreakoutValue(row[groupIndex], column)),
         value,
         series: [
           {
@@ -240,7 +254,36 @@ export const getSmallMultiples = (
       };
     });
 
-  return { column, charts, groupCount: entriesByGroup.size };
+  return { column, charts, groupCount: groups.length };
+};
+
+type SeriesGroupSettings = {
+  /** The group's place among the chart's series. */
+  index: number;
+  isShown: boolean;
+  title: string | undefined;
+};
+
+/**
+ * How the chart shows each group when the groups are its series, by the
+ * series's key. Empty when they're the values of any other column.
+ */
+const getSeriesGroupSettings = (
+  settings: ComputedVisualizationSettings,
+): Map<string, SeriesGroupSettings> => {
+  const seriesOrder = hasOneSeriesPerSmallMultiple(settings)
+    ? (settings["graph.series_order"] ?? [])
+    : [];
+  return new Map(
+    seriesOrder.map(({ key, enabled }, index) => [
+      key,
+      {
+        index,
+        isShown: enabled,
+        title: settings.series_settings?.[key]?.title,
+      },
+    ]),
+  );
 };
 
 type LegendOpts = {

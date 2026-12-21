@@ -44,9 +44,9 @@ const setup = ({ changes }: SetupOpts = {}) => {
 
 describe("LifecycleSetupSettings", () => {
   it.each<[ProductAnalysisGranularity, string]>([
-    ["day", "Inactive one day, but active the day before."],
-    ["week", "Inactive one week, but active the week before."],
-    ["month", "Inactive one month, but active the month before."],
+    ["day", "Inactive, but active the previous day"],
+    ["week", "Inactive, but active the previous week"],
+    ["month", "Inactive, but active the previous month"],
   ])(
     "describes the groups by the granularity: %s",
     (granularity, description) => {

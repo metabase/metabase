@@ -31,10 +31,7 @@ type AnalysisResultProps = {
   rawSeries: RawSeries | null;
   isRunning: boolean;
   error: string | undefined;
-  /**
-   * What the user has to set up before there's a result to show. It takes the
-   * place of the result and of any error.
-   */
+  /** Shown in place of the result and any error. */
   incompleteMessage?: string | null;
   isSetupOpen?: boolean;
   /** Opens the setup panel, from a button shown while there's setup to do. */

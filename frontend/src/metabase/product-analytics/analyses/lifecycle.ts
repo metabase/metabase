@@ -13,11 +13,11 @@ import { LifecycleSetupSettings } from "../components/LifecycleSetupSettings";
 import { getCountingName } from "../components/toolbar/CountingMenu";
 
 import {
-  getLifecycleStateColor,
   getLifecycleStateColorKey,
+  getLifecycleStateColorName,
   getLifecycleStateName,
 } from "./lifecycle-states";
-import { getAxisTitleSettings } from "./series-settings";
+import { getAxisTitleSettings, getColorSettings } from "./series-settings";
 import type { AnalysisConfig, ToolbarOptions } from "./types";
 
 /** The planner's result columns. */
@@ -71,14 +71,15 @@ export const LIFECYCLE_CONFIG: AnalysisConfig<"lifecycle"> = {
     const states = LIFECYCLE_STATES.map((state) => ({
       state,
       name: getLifecycleStateName(state),
-      color: getLifecycleStateColor(state, colors),
+      color: getColorSettings(getLifecycleStateColorName(state, colors)),
     }));
     return {
       "graph.dimensions": [PERIOD_COLUMN, STATE_COLUMN],
       "graph.metrics": [VALUE_COLUMN],
-      "stackable.stack_type": "stacked",
       // The states already use the stack, so each group gets its own chart.
-      "small_multiples.column": info.breakout !== null ? BREAKOUT_COLUMN : null,
+      ...(info.breakout !== null && {
+        "small_multiples.column": BREAKOUT_COLUMN,
+      }),
       // People who went quiet aren't among the period's active people, so a
       // total of the stack, or a share of one, wouldn't mean anything.
       "graph.tooltip_show_stack_totals": false,
@@ -101,12 +102,12 @@ export const LIFECYCLE_CONFIG: AnalysisConfig<"lifecycle"> = {
       }),
     };
   },
-  getDefaultDisplaySettings: () => ({}),
+  getDefaultDisplaySettings: () => ({ "stackable.stack_type": "stacked" }),
   getColorSlots: (info) =>
     LIFECYCLE_STATES.map((state) => ({
       key: getLifecycleStateColorKey(state),
       label: getLifecycleStateName(state),
-      color: getLifecycleStateColor(state, info["display.colors"]).color,
+      colorName: getLifecycleStateColorName(state, info["display.colors"]),
     })),
   getDrillVizSettings: ({ granularity, breakout }, { breakoutQuery }) => ({
     column_settings: {

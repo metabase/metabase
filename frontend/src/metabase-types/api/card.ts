@@ -507,7 +507,8 @@ export type VisualizationSettings = {
 
   /**
    * Whether a stacked chart's tooltip has total rows, and each value's
-   * percentage of its total. Not user-editable. Defaults to true.
+   * percentage of its total. When false, the chart can't be stacked to 100%
+   * either. Not user-editable. Defaults to true.
    */
   "graph.tooltip_show_stack_totals"?: boolean;
 

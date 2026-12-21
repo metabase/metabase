@@ -327,7 +327,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         breakout: getBreakout("Product → Category"),
         "habit.active": getEvent(200),
         "habit.values": "percent",
-        "display.colors": { series: "#509EE3" },
+        "display.colors": { series: "accent1" },
       },
     });
     const withDrill = LibAnalysis.updateAnalysis(analysis, {
@@ -379,7 +379,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
           "columns.session": getColumnKey(ORDERS_QUERY, "PRODUCT_ID"),
           "lifecycle.active": getEvent(200),
           "lifecycle.shown": ["new", "dormant"],
-          "display.colors": { "state.new": "#509EE3" },
+          "display.colors": { "state.new": "accent1" },
         },
       }),
     );
@@ -513,6 +513,17 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
 
     expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
       "A date range must be",
+    );
+  });
+
+  it("throw on JSON with a color that isn't in the palette", () => {
+    const jsAnalysis = {
+      ...LibAnalysis.toJsAnalysis(setup()),
+      "display.colors": { series: "#EF8C8C" },
+    };
+
+    expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
+      "must be the name of a palette color",
     );
   });
 
@@ -992,7 +1003,7 @@ describe("buildQuery", () => {
         setup({
           changes: {
             "display.settings": { "graph.show_values": true },
-            "display.colors": { series: "#509EE3" },
+            "display.colors": { series: "accent1" },
           },
         }),
       ),

@@ -22,6 +22,10 @@ export type ProductAnalysisCounting = "person" | "session" | "event";
 /** The time unit an analysis buckets events by. */
 export type ProductAnalysisGranularity = "day" | "week" | "month";
 
+/** The name of a chart color in the palette, which the user can pick. */
+export type ProductAnalysisColorName =
+  `accent${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | "-gray"}${"" | "-light" | "-dark"}`;
+
 /** Whether Habit shows a count of people or a percentage. */
 export type HabitAnalysisValues = "count" | "percent";
 

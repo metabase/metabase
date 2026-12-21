@@ -37,6 +37,7 @@ type AnalysisToolbarProps = {
   query: Lib.Query | undefined;
   filterQuery: Lib.Query | undefined;
   breakoutQuery: Lib.Query | undefined;
+  eventQuery: Lib.Query | undefined;
   areFiltersExpanded: boolean;
   isSegmentsOpen: boolean;
   isSetupOpen: boolean;
@@ -56,20 +57,20 @@ type AnalysisToolbarProps = {
 };
 
 /**
- * The column an analysis counts sessions by. One saved without a session column
- * uses the table's, if the table has one now.
+ * The column an analysis counts sessions by. An analysis saved without a
+ * session column uses the table's, if the table has a session column now.
  */
 const getSessionColumnKey = (
   analysisInfo: LibAnalysis.AnalysisDisplayInfo,
   table: Table | undefined,
-  query: Lib.Query | undefined,
+  eventQuery: Lib.Query | undefined,
 ): Lib.ColumnUniqueKey | null => {
   if (!("columns.session" in analysisInfo)) {
     return null;
   }
   const tableColumn =
-    table !== undefined && query !== undefined
-      ? findTableRoleColumn(query, table, "columns.session")
+    table !== undefined && eventQuery !== undefined
+      ? findTableRoleColumn(eventQuery, table, "columns.session")
       : undefined;
   return (
     analysisInfo["columns.session"] ??
@@ -79,7 +80,7 @@ const getSessionColumnKey = (
 
 type AnalysisCountingMenuProps = Pick<
   AnalysisToolbarProps,
-  "table" | "filterQuery" | "options" | "onChangeAnalysis"
+  "table" | "eventQuery" | "options" | "onChangeAnalysis"
 > & {
   analysisInfo: LibAnalysis.AnalysisDisplayInfo;
 };
@@ -87,15 +88,11 @@ type AnalysisCountingMenuProps = Pick<
 const AnalysisCountingMenu = ({
   analysisInfo,
   table,
-  filterQuery,
+  eventQuery,
   options,
   onChangeAnalysis,
 }: AnalysisCountingMenuProps) => {
-  const sessionColumnKey = getSessionColumnKey(
-    analysisInfo,
-    table,
-    filterQuery,
-  );
+  const sessionColumnKey = getSessionColumnKey(analysisInfo, table, eventQuery);
   return (
     <CountingMenu
       value={analysisInfo.counting}
@@ -126,6 +123,7 @@ export const AnalysisToolbar = ({
   query,
   filterQuery,
   breakoutQuery,
+  eventQuery,
   areFiltersExpanded,
   isSegmentsOpen,
   isSetupOpen,
@@ -188,7 +186,7 @@ export const AnalysisToolbar = ({
           <AnalysisCountingMenu
             analysisInfo={analysisInfo}
             table={table}
-            filterQuery={filterQuery}
+            eventQuery={eventQuery}
             options={options}
             onChangeAnalysis={onChangeAnalysis}
           />

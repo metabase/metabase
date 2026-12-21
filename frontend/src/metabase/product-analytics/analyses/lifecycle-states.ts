@@ -1,11 +1,11 @@
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { color } from "metabase/ui/colors";
-import type { ColorName } from "metabase/ui/colors/types";
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
+import type { AnalysisDisplayInfo } from "metabase-lib/analysis";
 import type { LifecycleState } from "metabase-types/api";
 
-const STATE_COLOR_NAMES: Record<LifecycleState, ColorName> = {
+const STATE_COLOR_NAMES: Record<LifecycleState, MetabaseAccentColorKey> = {
   new: "accent0",
   returning: "accent2",
   resurrected: "accent4",
@@ -24,17 +24,9 @@ export const getLifecycleStateName = (state: LifecycleState): string =>
 export const getLifecycleStateColorKey = (state: LifecycleState): string =>
   `state.${state}`;
 
-/**
- * The state's picked color, or the palette's. Only the palette's has a name,
- * which keeps it following the active palette.
- */
-export const getLifecycleStateColor = (
+/** The palette color picked for the state, or its default. */
+export const getLifecycleStateColorName = (
   state: LifecycleState,
-  colors: Partial<Record<string, string>>,
-): { color: string; color_name?: string } => {
-  const pickedColor = colors[getLifecycleStateColorKey(state)];
-  const colorName = STATE_COLOR_NAMES[state];
-  return pickedColor !== undefined
-    ? { color: pickedColor }
-    : { color: color(colorName), color_name: colorName };
-};
+  colors: AnalysisDisplayInfo["display.colors"],
+): MetabaseAccentColorKey =>
+  colors[getLifecycleStateColorKey(state)] ?? STATE_COLOR_NAMES[state];

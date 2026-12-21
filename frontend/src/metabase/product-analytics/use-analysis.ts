@@ -163,10 +163,7 @@ type UseAnalysisResult = {
   isRunning: boolean;
   /** Why a query couldn't be built, or why its run failed. */
   error: string | undefined;
-  /**
-   * What the user has to set up before there's a result to show. `null` when
-   * the analysis is set up, and without one.
-   */
+  /** What's left to set up. `null` if nothing is, or if there's no analysis. */
   incompleteMessage: string | null;
 };
 

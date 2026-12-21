@@ -6815,8 +6815,8 @@
             display        {:display.settings {:graph.show_values true
                                                :graph.goal_value  5
                                                :column_settings   {column-setting {:number_style "percent"}}}
-                            :display.colors   {:series "#EF8C8C"
-                                               :step.0 "#509EE3"}}
+                            :display.colors   {:series "accent3"
+                                               :step.0 "accent1"}}
             analysis       (merge (orders-habit-analysis) display)
             display-of     (fn [card]
                              (select-keys (:product_analysis card) (keys display)))
@@ -6841,10 +6841,10 @@
           (mt/user-http-request :crowberto :put 200 card-url
                                 {:product_analysis (apply dissoc analysis (keys display))})
           (is (= {} (fetch-display))))
-        (testing "a color that isn't a string is dropped"
+        (testing "a color that isn't in the palette is dropped"
           (mt/user-http-request :crowberto :put 200 card-url
-                                {:product_analysis (assoc analysis :display.colors {:series 1, :step.0 "#509EE3"})})
-          (is (= {:step.0 "#509EE3"} (:display.colors (fetch-display)))))
+                                {:product_analysis (assoc analysis :display.colors {:series "#EF8C8C", :step.0 "accent1"})})
+          (is (= {:step.0 "accent1"} (:display.colors (fetch-display)))))
         (testing "they don't change the card's query"
           (is (=? {:status "completed"}
                   (mt/user-http-request :crowberto :post 202 (str card-url "/query")))))))))
@@ -6862,9 +6862,9 @@
     (mt/with-model-cleanup [:model/Card]
       (let [card-id  (create-analysis-card! (assoc (orders-habit-analysis)
                                                    :display.settings {:graph.show_values true}
-                                                   :display.colors   {:series "#EF8C8C"}))
+                                                   :display.colors   {:series "accent3"}))
             analysis (t2/select-one-fn :product_analysis :model/Card :id card-id)]
-        (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
+        (is (= {"series" "accent3"} (:display.colors analysis)))
         (is (nil? (mr/explain :metabase.lib.analysis/analysis analysis)))))))
 
 (deftest run-product-analysis-without-its-person-column-test
@@ -6898,7 +6898,7 @@
     (mt/with-model-cleanup [:model/Card]
       (let [first-analysis (assoc (orders-habit-analysis)
                                   :display.settings {:graph.show_values true}
-                                  :display.colors   {:series "#EF8C8C"})
+                                  :display.colors   {:series "accent3"})
             card-id        (create-analysis-card! first-analysis)
             first-name     (t2/select-one-fn :name :model/Card :id card-id)
             first-revision (t2/select-one :model/Revision :model "Card" :model_id card-id {:order-by [[:id :asc]]})]
@@ -6907,7 +6907,7 @@
                                :product_analysis (assoc (orders-habit-analysis)
                                                         :granularity      "week"
                                                         :display.settings {:graph.show_values false}
-                                                        :display.colors   {:series "#000000"})})
+                                                        :display.colors   {:series "accent5"})})
         (mt/user-http-request :crowberto :post 200 "revision/revert"
                               {:entity "card" :id card-id :revision_id (:id first-revision)})
         (testing "a revert restores the card's name"
@@ -6920,7 +6920,7 @@
                    :columns.person    (:columns.person first-analysis)
                    :columns.timestamp (:columns.timestamp first-analysis)
                    :display.settings  {:graph.show_values true}
-                   :display.colors    {"series" "#EF8C8C"}}
+                   :display.colors    {"series" "accent3"}}
                   (t2/select-one-fn :product_analysis :model/Card :id card-id))))
         (testing "the restored analysis runs"
           (is (=? {:status "completed"}
