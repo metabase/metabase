@@ -80,9 +80,6 @@ jobs:
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
 
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-
       - name: Prepare JDK
         uses: actions/setup-java@v5.2.0
         with:
@@ -102,13 +99,12 @@ jobs:
           mysql: true
           mongo: true
 
-      # Boots in the background while Cypress and the CLJS bundle are prepared.
+      # Metabase boots while the front-end environment is prepared.
       - name: Start Metabase
-        run: |
-          mkdir -p target
-          rm -f target/metabase-start.exit
-          nohup bash -c 'node e2e/runner/run_cypress_ci.js start; echo $? > target/metabase-start.exit' \
-            > target/metabase-start.log 2>&1 < /dev/null &
+        run: node e2e/runner/run_backend_ci.js start
+
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
 
       - name: Prepare Cypress environment
         id: cypress-prep
@@ -132,11 +128,7 @@ jobs:
 
       - name: Wait for Metabase
         timeout-minutes: 6
-        run: |
-          # run_cypress_ci.js gives up after 5 minutes, so the exit file always appears first.
-          while [ ! -s target/metabase-start.exit ]; do sleep 1; done
-          cat target/metabase-start.log
-          exit "$(cat target/metabase-start.exit)"
+        run: node e2e/runner/run_backend_ci.js wait
 
       - name: Generate database snapshots
         env:
