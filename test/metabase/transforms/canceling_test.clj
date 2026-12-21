@@ -160,3 +160,19 @@
               (finally
                 (.cancel heartbeat true)
                 (canceling/chan-end-run! run-id)))))))))
+
+(deftest heartbeat-cancels-a-run-that-was-ended-elsewhere-test
+  (testing "a run that another path marked as ended gets the cancel signal, so its local work stops"
+    (mt/with-temp [:model/Transform    {transform-id :id} {}
+                   :model/TransformRun {run-id :id}       (assoc run-defaults :transform_id transform-id)]
+      (let [cancel-chan (a/promise-chan)]
+        (canceling/chan-start-run! run-id cancel-chan)
+        (try
+          (canceling/heartbeat-and-reconcile-runs!)
+          (is (nil? (a/poll! cancel-chan))
+              "no signal while the run is active")
+          (t2/update! :model/TransformRun :id run-id {:status :timeout :is_active nil :end_time (OffsetDateTime/now)})
+          (canceling/heartbeat-and-reconcile-runs!)
+          (is (= :cancel! (a/poll! cancel-chan)))
+          (finally
+            (canceling/chan-end-run! run-id)))))))

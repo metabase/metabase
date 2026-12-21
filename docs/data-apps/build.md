@@ -125,7 +125,13 @@ Your agent writes tests for the app while it builds the app, and runs them befor
 | Unit tests       | Each component shows the right thing for the data it gets. The data is made up.                      | Nothing. Unit tests don't connect to Metabase.                      |
 | End-to-end tests | In a real browser, each page opens, shows data, and responds to filters and links. The data is real. | The [preview's](#preview-the-app-on-your-computer) URL and API key. |
 
-Tests can't tell you whether a number is right, so check the app's numbers yourself.
+**Passing tests don't mean the numbers are right.** Your agent writes both the app and its tests, so if it misunderstands what you asked for, the tests can pass anyway. Before you ship, compare the app's key numbers with a metric or question that you trust, using the same filters and date range.
+
+To get more useful end-to-end tests, tell your agent what to check. For example:
+
+```text
+Test that when I filter the orders table by "refunded", refunded orders show up and paid orders don't.
+```
 
 If your agent built the app with a Metabase CLI earlier than 0.5.14, the app has no tests. Update the CLI, then ask your agent to add tests to the app.
 

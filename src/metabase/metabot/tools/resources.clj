@@ -1372,20 +1372,12 @@
 
 ;;; ------------------------------------------ The tool ------------------------------------------------------------
 
-(defn- format-with-instructions
-  "Wrap content in `<result>` / `<instructions>` tags."
-  [content instruction-text]
-  (str "<result>\n" content "\n</result>\n"
-       "<instructions>\n" instruction-text "\n</instructions>"))
-
 (defn- format-content
   "Render a successful read's structured output as text by `:result-type`."
   [structured]
   (case (:result-type structured)
-    ;; NOTE: keep in sync with agent/tools/metadata.clj/format-field-metadata-output
-    :field-metadata (format-with-instructions
-                     (llm-shape/field-metadata->xml structured)
-                     instructions/field-metadata-instructions)
+    ;; NOTE: keep in sync with metabase.metabot.tools.metadata/format-field-metadata-output
+    :field-metadata (llm-shape/field-metadata->xml structured)
     :entity         (llm-shape/entity->xml structured)
     :metabot-list   (llm-shape/metabot-list->xml structured)
     :metabot-entity (llm-shape/metabot-entity->xml structured)
@@ -1409,9 +1401,11 @@
   "What a caller is told `read_resource` is."
   []
   (str "Read detailed information about Metabase resources. Copy URIs from `search` or navigation results.\n"
-       "Entity IDs are numeric. Use `collection/root` for the root collection. Schema names are case-sensitive\n"
-       "and URI path segments must be URL-encoded.\n\n"
+       "Copy URIs as they are. For the columns of a table, model or question, add `/fields` to its URI.\n"
+       "Entity IDs are numeric, never a `portable_entity_id`. Use `collection/root` for the root collection.\n"
+       "Schema names are case-sensitive and URI path segments must be URL-encoded.\n\n"
        "Shortened URI echoes and error text end with ...[truncated]. Reuse the original URI for another read.\n\n"
+       instructions/field-values-sample-rule "\n\n"
        "SUPPORTED URI FORMS:\n"
        (str/join "\n" (for [[_kind templates] (sort-by key uri-templates)
                             uri templates]
@@ -1420,6 +1414,20 @@
        (str/join "\n" (for [[kind aliases] (sort-by key uri-aspect-aliases)
                             [alias canonical] (sort-by key aliases)]
                         (str "- metabase://" kind "/{id}/" alias " is an alias for /" canonical)))
+       "\n\nREADING TIPS:\n"
+       "- Read a URI that you already have instead of searching again for the same thing.\n"
+       "- Collections never appear in search results. Reach one from `metabase://collections`,\n"
+       "  `metabase://collections?tree=true` or a parent collection's `/subcollections`.\n"
+       "- An empty `/schemas` list means that the database has no schemas visible to you: read its `/tables` instead.\n"
+       "- Before you build on a raw table, read its `/derived`: the questions, models and metrics built on it, and\n"
+       "  the Python transforms that read it. A `query` transform is never in `/derived`, and its `/sources` gives\n"
+       "  only its database: read the transform itself to see which tables its query reads.\n"
+       "- A dashboard's `/items` lists its cards, headings, text cards, link cards and action buttons in layout\n"
+       "  order, each with its `dashcard_id`, position and size. On a dashboard with tabs it also lists every tab.\n"
+       "- `truncated=\"false\"` means only that no page comes after this one. A list with `pages=\"1\"` is\n"
+       "  complete. On the last of several pages, you have the whole list only if you also read the earlier\n"
+       "  pages. If you did not, read the list again without its `page` parameter and follow its\n"
+       "  `next-page-uri`. Before you say that something is missing, do this or narrow the request."
        "\n\nDocuments return a name and an indexed outline of top-level blocks."
        " The indices are valid\n"
        "`position` values for `save_entity` document destinations.\n\n"

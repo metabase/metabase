@@ -108,6 +108,27 @@
      (testing "an id that is not one"
        (is (=? {:errors {:collection string?}} (export 400 {:collection "short"})))))))
 
+(deftest export-full-field-values-only-test
+  (testing "An export with list values takes the full FieldValues of a Field, never its advanced ones"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [params   {:field_values true :all_collections false :settings false}
+           path     (first field-values-files)
+           field-id (t2/select-one-pk :model/Field :name "status")
+           expected (get (exported-files params) path)]
+       (is (str/includes? expected "type: full")
+           "premise: the file holds the full FieldValues")
+       ;; The advanced FieldValues are the newer row, which an export reads last.
+       (t2/insert! :model/FieldValues {:field_id field-id :type :advanced :hash_key "sandbox" :values ["closed"]})
+       (is (= #{[:full false] [:advanced true]}
+              (t2/select-fn-set (juxt :type (comp some? :hash_key)) :model/FieldValues :field_id field-id))
+           "premise: the Field has its full FieldValues and advanced ones")
+       (let [files (exported-files params)]
+         (testing "the file of the Field holds the full FieldValues"
+           (is (= expected (get files path))))
+         (testing "no file holds advanced FieldValues"
+           (is (= [] (filter #(re-find #"hash_key|type: advanced" (val %)) files)))))))))
+
 (deftest export-dirname-test
   (mt/with-premium-features #{:serialization}
     (let [params {:all_collections false :data_model false :settings false}]
@@ -175,6 +196,34 @@
                (import-log 200 params valid))
              (is (= expected @calls))))))
      (is (t2/exists? :model/Collection :entity_id first-id)))))
+
+(defn- field-values-file
+  "The text of a file of FieldValues of the Field `status` of [[insert-entities!]], with the keys `extra`."
+  [extra]
+  (serialization/yaml-content (merge {:field_id    ["Data" "public" "orders" "status"]
+                                      :values      ["closed"]
+                                      :serdes/meta [{:model "FieldValues"}]}
+                                     extra)))
+
+(deftest import-advanced-field-values-test
+  (testing "An import skips the advanced FieldValues that older exports hold, and loads the full ones"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [field-id     (t2/select-one-pk :model/Field :name "status")
+           path         "databases/data/schemas/public/tables/orders/fields/status___fieldvalues.yaml"
+           field-values #(t2/select-fn-set (juxt :type :values) :model/FieldValues :field_id field-id)]
+       (doseq [hash-key ["first" "second"]]
+         (testing (str "advanced FieldValues with the hash key " hash-key)
+           (import-log 200 "?reindex=false" {path (field-values-file {:type "advanced" :hash_key hash-key})})
+           (is (= #{[:full ["open"]]} (field-values)))))
+       (testing "full FieldValues"
+         (import-log 200 "?reindex=false" {path (field-values-file {:type "full"})})
+         (is (= #{[:full ["closed"]]} (field-values))))
+       (testing "FieldValues without a type, which are full"
+         ;; Their ref has no type, so they would not update the full FieldValues that the Field has.
+         (t2/delete! :model/FieldValues :field_id field-id)
+         (import-log 200 "?reindex=false" {path (field-values-file {:values ["pending"]})})
+         (is (= #{[:full ["pending"]]} (field-values))))))))
 
 (deftest lint-status-test
   (mt/with-premium-features #{:serialization}
@@ -248,3 +297,16 @@
                   "all_collections" false, "data_model" false, "settings" false, "field_values" false
                   "error_count" 0, "success" true, "error_message" nil}
                  (event))))))))
+
+(deftest import-field-values-without-type-test
+  (testing "An import of FieldValues without a type updates the full FieldValues of their Field"
+    (do-in-empty-app-db
+     (insert-entities!)
+     (let [field-id (t2/select-one-pk :model/Field :name "status")]
+       (import-log 200 "?reindex=false"
+                   {(first field-values-files)
+                    (serialization/yaml-content {:field_id    ["Data" "public" "orders" "status"]
+                                                 :values      ["closed"]
+                                                 :serdes/meta [{:model "FieldValues"}]})})
+       (is (= [[:full ["closed"]]]
+              (t2/select-fn-vec (juxt :type :values) :model/FieldValues :field_id field-id)))))))
