@@ -172,7 +172,7 @@
           outer        (-> (lib/union-all [branch-1 branch-2])
                            (lib/wrap-as-cte "both"))
           both-cte     (lib/cte-by-name outer "both")
-          branch-a-uuids (set (for [b (-> both-cte :query :set-operation :branches)
+          branch-a-uuids (set (for [b [branch-1 branch-2]
                                     cte (:ctes b)]
                                 (:lib/uuid cte)))
           deps          (lib.cte/transitive-cte-deps outer both-cte)]

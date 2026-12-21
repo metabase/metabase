@@ -1,6 +1,7 @@
 (ns metabase.lib.set-operation
   "\"Set\" operations (`UNION`, `UNION ALL`) as composite MBQL 5 queries."
   (:require
+   [medley.core :as m]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.set-operation.view :as lib.set-operation.view]
@@ -69,6 +70,14 @@
         (throw (ex-info (i18n/tru "Set-operation branches must share the same :effective-type at each column position.")
                         {:position position, :effective-types effective-types}))))))
 
+(defn- hoist-ctes
+  "Move :ctes out of branches and into the top level of the query, deduplicating them."
+  [{{:keys [branches]} :set-operation :as query}]
+  (let [ctes (m/distinct-by :cte-name (mapcat :ctes branches))]
+    (-> query
+        (update-in [:set-operation :branches] (fn [bs] (map #(dissoc % :ctes) bs)))
+        (cond-> (seq ctes) (assoc :ctes ctes)))))
+
 (mu/defn set-operation :- ::lib.schema/query
   "Build a set-operation query combining `branches` with `op` (`:union-all` or `:union`). Branches must share the
   same `:database`, return the same number of columns, and agree on each column's `:effective-type`.
@@ -87,7 +96,8 @@
     (-> {:lib/type      :mbql/query
          :database      (:database head)
          :set-operation {:op op, :branches (perf/mapv #(dissoc % :database :lib/metadata) branches)}}
-        (cond-> (:lib/metadata head) (assoc :lib/metadata (:lib/metadata head))))))
+        (cond-> (:lib/metadata head) (assoc :lib/metadata (:lib/metadata head)))
+        hoist-ctes)))
 
 (defn union-all
   "Sugar: `UNION ALL` of `branches`."
