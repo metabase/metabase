@@ -34,8 +34,8 @@
   "How population treats failures.
   False is for ordinary updates, which log and skip what fails.
   True is for a rebuild, which must not activate an index that is missing documents or attribute values.
-  A required attribute that fails drops its document instead of leaving the column nil, a failed batch write aborts,
-  and the rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]].
+  A required attribute that fails drops its document instead of leaving the column nil. A failed batch write aborts,
+  except that documents the app DB rejects are left out, up to the same limit. The rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]].
   The value `:except-writes` is for filling a table that is already active, where an abort would only leave it partly
   filled. It skips a failed batch write, as an ordinary update does, and keeps what it built when more documents failed
   than [[rebuild-failures-allowed]], logging an error. The other rules are those of true."
@@ -253,7 +253,7 @@
 
 (def ^:private max-document-error-logs 10)
 
-(defn- rebuild-failures-allowed
+(defn rebuild-failures-allowed
   "How many of `documents` may fail to build before a rebuild aborts: 1%, and at least 10, so that a few bad rows don't
   keep a small instance on its old index."
   [documents]

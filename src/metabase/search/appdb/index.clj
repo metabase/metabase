@@ -780,6 +780,42 @@
        (throw (ex-info "Search rebuild destination is no longer active" {:table table, :type ::destination-replaced})))
      (search.db/delete-all-rows! conn table))))
 
+(defn- document-rejected?
+  "Whether `e` says that the app DB can never store a document, as when its text makes a `tsvector` over the limit of
+  PostgreSQL, rather than that the write failed for a reason a retry could outlast."
+  [e]
+  (or (sql-errors/row-rejected? e)
+      (sql-errors/program-limit-exceeded? e)))
+
+(defn- strict-batch-update!
+  "Write `documents` to `reindex-table` for a rebuild, which propagates failures.
+  When the app DB rejects the batch, write each document alone and leave out those it rejects, adding their number to
+  the volatile `rejected`. One of them would otherwise abort this rebuild and every later one."
+  [reindex-table documents rejected]
+  (try
+    (batch-update! reindex-table documents)
+    (catch Exception e
+      (when-not (document-rejected? e)
+        (throw e))
+      (transduce (keep (fn [{:keys [model id] :as document}]
+                         (try
+                           (batch-update! reindex-table [document])
+                           (catch Exception e
+                             (when-not (document-rejected? e)
+                               (throw e))
+                             (vswap! rejected inc)
+                             (log/warnf "Skipping search document %s %s, which the app DB rejected: %s"
+                                        model id (ex-message e))))))
+                 (partial merge-with +)
+                 documents))))
+
+(defn- assert-few-rejected!
+  "Throw when a rebuild left out more of its `total` documents than it may, so it does not replace a fuller index."
+  [rejected total]
+  (when (> rejected (search.ingestion/rebuild-failures-allowed total))
+    (throw (ex-info (format "The app DB rejected %d of %d search documents" rejected total)
+                    {:rejected rejected, :documents total}))))
+
 (mu/defn index-docs! :- [:maybe [:map-of :string :int]]
   "Indexes the documents. The context should be :search/updating or :search/reindexing.
    Context should be :search/updating or :search/reindexing to help control how to manage the updates"
@@ -799,15 +835,23 @@
                              worktree-build?  (or (pending-table)
                                                   (throw (ex-info "Missing pending worktree search index"
                                                                   {:worktree-id (mdb/worktree-id)})))
-                             reindexing?      (or (pending-table) (active-table)))]
-       (transduce (comp (partition-all insert-batch-size)
-                        (map (fn [batch]
-                               (or (batch-update! reindex-table batch)
-                                   (when worktree-build?
-                                     (throw (ex-info "Failed to populate worktree search index"
-                                                     {:table reindex-table})))))))
-                  (partial merge-with +)
-                  document-reducible)))))
+                             reindexing?      (or (pending-table) (active-table)))
+           strict?         (true? search.ingestion/*fail-on-error*)
+           total           (volatile! 0)
+           rejected        (volatile! 0)]
+       (u/prog1 (transduce (comp (partition-all insert-batch-size)
+                                 (map (fn [batch]
+                                        (vswap! total + (count batch))
+                                        (or (if strict?
+                                              (strict-batch-update! reindex-table batch rejected)
+                                              (batch-update! reindex-table batch))
+                                            (when worktree-build?
+                                              (throw (ex-info "Failed to populate worktree search index"
+                                                              {:table reindex-table})))))))
+                           (partial merge-with +)
+                           document-reducible)
+         (when strict?
+           (assert-few-rejected! @rejected @total)))))))
 
 (defmethod search.engine/update! :search.engine/appdb [_engine document-reducible]
   (index-docs! :search/updating document-reducible))

@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.search.appdb.index-test]}}}}}}
   (:require
    [clojure.core.memoize :as memoize]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
@@ -27,9 +28,12 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.connection :as u.conn]
+   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -64,6 +68,60 @@
                                                       :search_index_intentionally_missing
                                                       (constantly nil)
                                                       [{:model "card", :model_id "1"}]))))))
+
+(deftest strict-rebuild-leaves-out-rejected-documents-test
+  (let [document   (fn [id] {:model "card", :id id})
+        rejection  (fn [state] (SQLException. "rejected" ^String state))
+        index!     (fn [documents rejected-ids error]
+                     (let [written (atom [])]
+                       (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [_table batch]
+                                                                                (when (some (comp rejected-ids :id) batch)
+                                                                                  (throw error))
+                                                                                (swap! written into (map :id) batch)
+                                                                                (frequencies (map :model batch)))]
+                         (binding [search.ingestion/*fail-on-error* true]
+                           (let [result (try
+                                          (search.index/index-docs! :search/reindexing documents
+                                                                    (search.index/rebuild-context :rebuild-destination))
+                                          (catch Exception e (ex-message e)))]
+                             {:result result, :written @written})))))]
+    (doseq [state ["22001" "54000"]]
+      (testing (str "a document rejected with SQLSTATE " state " is left out, though it is alone in the last batch")
+        (is (= {:result {"card" 150}, :written (range 150)}
+               (index! (map document (range 151)) #{150} (rejection state)))))
+      (testing (str "the documents that share a batch with one rejected with SQLSTATE " state " are written")
+        (is (= {:result {"card" 2}, :written [1 3]}
+               (index! (map document [1 2 3]) #{2} (rejection state))))))
+    (testing "the rebuild fails when the app DB rejects too many documents"
+      (is (= "The app DB rejected 11 of 20 search documents"
+             (:result (index! (map document (range 20)) (set (range 11)) (rejection "22001"))))))
+    (testing "a failure that is not about a document stops the rebuild at once"
+      (is (= {:result "rejected", :written []}
+             (index! (map document [1 2 3]) #{2} (rejection "40P01")))))))
+
+(deftest ^:synchronized strict-rebuild-survives-oversized-postgres-document-test
+  (when (= :postgres (mdb/db-type))
+    (with-temp-index-version "oversized-document-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (let [letters   "abcdefghijklmnopqrstuvwxyz"
+              ;; The stemmed and unstemmed copies of these words share no lexeme, so neither copy is over the limit of a
+              ;; tsvector, but the two together are.
+              words     (for [a letters, b letters, c letters, d letters] (str "q" a b c d "ings"))
+              text      (str/join " " (take 49000 words))
+              document  (fn [id searchable-text]
+                          {:model "card", :id id, :name (str "Document " id), :searchable_text searchable-text
+                           :display_data {}, :legacy_input {}, :archived false})
+              documents [(document "1" "small") (document "2" text) (document "3" "small")]
+              pending   (search.index/maybe-create-pending!)
+              rebuild   (search.index/rebuild-context pending)]
+          (binding [i18n/*site-locale-override*      "en"
+                    search.ingestion/*fail-on-error* true]
+            (testing "PostgreSQL rejects the document"
+              (is (thrown-with-msg? Exception #"too long for tsvector"
+                                    (#'search.index/batch-update! pending [(second documents)]))))
+            (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild)))
+            (is (= #{"1" "3"} (t2/select-fn-set :model_id pending)))))))))
 
 (deftest activate-exact-populated-table-test
   (search.tu/with-temp-index-table
