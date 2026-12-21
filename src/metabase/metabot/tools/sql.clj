@@ -244,7 +244,10 @@
         ;; Readability reads the app DB, so it is checked only when hiding was asked.
         readable?     (and hide-asked? (tools.run-query/sql-results-readable?))
         delivery      (query-delivery buffer-id (and readable? (not client-query?)))
-        unformatted   (some-> (:memory-atom ctx) deref (memory/charts-losing-column-settings query-id (:query action-result)))
+        ;; Read before the edit is stored below, which takes these charts' formats.
+        unformatted   (some-> (:memory-atom ctx)
+                              deref
+                              (memory/charts-losing-column-settings query-id (:query action-result)))
         instr         (instructions/with-sql-reference-warnings
                         (cond-> (instruction-fn query-id delivery (shared/tool-offered? "create_chart"))
                           (and hide-asked? client-query?) (str "\n\n" instructions/client-query-shown-instruction)

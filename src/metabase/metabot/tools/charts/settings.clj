@@ -1,17 +1,19 @@
 (ns metabase.metabot.tools.charts.settings
   "The number formats that the model gives a chart's columns, and the `:column_settings` they become.
 
-  The model names a column of the query's results and the format to show it in. Each name is matched against the
-  columns that the query returns, and each column's format goes into `:column_settings` under the key that the
-  frontend gives the column: its name in the results, as `getColumnKey` in
-  `frontend/src/metabase-lib/v1/queries/utils/column-key.ts` writes it. The chart, its link and the question saved
-  from it all carry those settings, and the frontend draws the chart with them.
+  The model names a column of the query's results and the format to show it in.
+  Each name is matched against the columns that the query returns, and each column's format goes into
+  `:column_settings` under the key that the frontend gives the column: its name in the results, as `getColumnKey` in
+  `frontend/src/metabase-lib/v1/queries/utils/column-key.ts` writes it.
+  The chart, its link and the question saved from it all carry those settings, and the frontend draws the chart with
+  them.
 
   A chart keeps the settings in its `:visualization_settings` in agent memory, beside its `:chart_type`.
 
-  Working out a query's columns never runs it, and needs permission to run it. A column that permissions or a
-  sandbox hide is neither matched nor named in an error. When the columns can't be worked out that way, as for a SQL
-  query on a database whose driver would have to run it, each format is keyed by the name the model gave."
+  Working out a query's columns never runs it, and needs permission to run it.
+  A column that permissions or a sandbox hide is neither matched nor named in an error.
+  When the columns can't be worked out that way, as for a SQL query on a database whose driver would have to run it,
+  each format is keyed by the name the model gave."
   (:require
    [clojure.string :as str]
    [metabase.driver :as driver]
@@ -59,7 +61,8 @@
 
 (tools/defrecoverable column-needed!
   "A column format leaves out its column, and the results don't have exactly one numeric column for it to mean, other
-  than breakouts and keys, or their columns can't be worked out. `available` is nil in that last case."
+  than breakouts and keys, or their columns can't be worked out.
+  The payload's `available` is nil in that last case."
   {:payload [:map {:closed true}
              [:available [:maybe [:sequential :string]]]]}
   [{:keys [available]}]
@@ -125,9 +128,10 @@
       false)))
 
 (defn- metadata-without-running?
-  "Whether the driver of `query`'s database works out a query's columns without running it. A JDBC driver prepares
-  the statement and reads its metadata, and the default implementation of [[driver/query-result-metadata]] runs the
-  query for one row, which can be costly and isn't allowed when Metabot may not run SQL."
+  "Whether the driver of `query`'s database works out a query's columns without running it.
+  A JDBC driver prepares the statement and reads its metadata, and the default implementation of
+  [[driver/query-result-metadata]] runs the query for one row, which can be costly and isn't allowed when Metabot may
+  not run SQL."
   [query]
   (try
     (isa? driver/hierarchy (driver.u/database->driver (:database query)) :sql-jdbc)
@@ -167,8 +171,9 @@
 
 (defn- result-columns
   "The columns that the normalized `query` returns, as lib column metadata under the names that its results give them,
-  or nil when they can't be worked out without running it. An MBQL query's columns come from lib, as for
-  [[metabase.metabot.tools.charts.fit]], and a native query's from the query processor.
+  or nil when they can't be worked out without running it.
+  An MBQL query's columns come from lib, as for [[metabase.metabot.tools.charts.fit]], and a native query's from the
+  query processor.
   Throws [[query-not-permitted!]] when the current user may not run `query`."
   [query]
   (when query
@@ -202,8 +207,8 @@
 
 (defn- matching-columns
   "The columns of `cols` that `column-name` names: the ones with that name, or failing that the ones with that name in
-  another letter case, or failing that the ones with that display name in any letter case. A database can change the
-  letter case of a SQL alias, and the model can name a column as it was shown."
+  another letter case, or failing that the ones with that display name in any letter case.
+  A database can change the letter case of a SQL alias, and the model can name a column as it was shown."
   [cols column-name]
   (let [lower (u/lower-case-en column-name)]
     (some not-empty
@@ -213,8 +218,8 @@
 
 (defn- resolve-column
   "The column of `cols` that the column format `override` names, or the one numeric column that isn't a breakout or a
-  key when it names none. With no `cols`, the columns of `query` couldn't be worked out, and a named column is taken
-  as given.
+  key when it names none.
+  With no `cols`, the columns of `query` couldn't be worked out, and a named column is taken as given.
   Throws a recoverable error when there is no such column, or more than one."
   [query cols {column-name :column}]
   (let [names (some->> cols (mapv :name))]
@@ -242,8 +247,9 @@
           (column-needed! {:available names}))))))
 
 (defn- override->settings
-  "The column settings of the column format `override` for the column `col`. Nil when it needs none: a percentage
-  column that the frontend already shows as a percent needs no `percent` format of its own."
+  "The column settings of the column format `override` for the column `col`.
+  Nil when it needs none: a percentage column that the frontend already shows as a percent needs no `percent` format
+  of its own."
   [col {:keys [format decimals]}]
   (let [percent? (= "percent" format)]
     (not-empty
@@ -261,7 +267,8 @@
 
 (defn column-settings
   "The `:column_settings` for the column formats `overrides`, which the model gave for the results of `query`: the
-  settings of each column, by the key the frontend gives it. Nil when `overrides` is empty.
+  settings of each column, by the key the frontend gives it.
+  Nil when `overrides` is empty.
 
   Throws a recoverable error for a format that names no column of the results, or more than one, or a column that
   doesn't hold numbers, for two formats of one column, for a format that sets nothing, and for a query that the
@@ -290,8 +297,9 @@
 ;;; ----------------------------------------- Settings of a chart ------------------------------------------------
 
 (defn- normalize-column-settings
-  "`column-settings` with string keys and keyword setting names. Settings that went through JSON, as those of a chart
-  restored from an earlier turn, can come back with keyword keys and string setting names."
+  "The settings `column-settings` with string keys and keyword setting names.
+  Settings that went through JSON, as those of a chart restored from an earlier turn, can come back with keyword keys
+  and string setting names."
   [column-settings]
   (when (map? column-settings)
     (not-empty
@@ -308,14 +316,15 @@
 
 (defn merge-column-settings
   "The column settings `old` with `new` applied: each setting of a column in `new` replaces that setting of the column,
-  and the rest are kept. Nil when the result is empty."
+  and the rest are kept.
+  Nil when the result is empty."
   [old new]
   (not-empty (merge-with merge (normalize-column-settings old) (normalize-column-settings new))))
 
 (defn column-formats
   "The column formats of `column-settings` as the model gives them, for the model to read: `[{:column :format
-  :decimals}]` for each column that has a number style or decimal places. Columns under a key other than a column
-  name are left out."
+  :decimals}]` for each column that has a number style or decimal places.
+  Columns under a key other than a column name are left out."
   [column-settings]
   (into []
         (keep (fn [[k {:keys [number_style decimals]}]]
