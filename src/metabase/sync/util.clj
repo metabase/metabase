@@ -35,8 +35,8 @@
 (set! *warn-on-reflection* true)
 
 (defn routine?
-  "Whether a sync or scan with `opts`, whose `:reason` is a :metabase.sync.schema/reason, is a routine run of a
-  scheduled job, so that a step may skip work that only a change of the data would need."
+  "Whether a value-list scan with `opts`, whose `:reason` is a :metabase.sync.schema/reason, is the routine run of
+  the scheduled value-list scan."
   [opts]
   (= :routine (:reason opts)))
 
