@@ -58,11 +58,16 @@ export function useAskAi({
     mode === "ai" &&
     (hasUnsentPrompt || (isLastRunRemoved && prompt === lastRunPrompt));
 
-  const enterCode = useCallback(() => {
+  /** Leaves the focus and the cursor of the code to the caller. */
+  const showCode = useCallback(() => {
     setSelectedMode("code");
     setError(null);
+  }, []);
+
+  const enterCode = useCallback(() => {
+    showCode();
     onEnterCode();
-  }, [onEnterCode]);
+  }, [showCode, onEnterCode]);
 
   const enterAi = useCallback(() => {
     setSelectedMode("ai");
@@ -74,8 +79,7 @@ export function useAskAi({
     setError(null);
   }, []);
 
-  // code typed before AI access is known stays in code mode, and a snippet
-  // inserted from the list of expressions in Ask AI mode keeps that mode
+  // code typed before AI access is known stays in code mode
   const changeCode = useCallback(
     (source: string) => {
       if (mode === "code") {
@@ -133,6 +137,7 @@ export function useAskAi({
     changeCode,
     changePrompt,
     removeAttachment,
+    showCode,
     enterCode,
     enterAi,
     submit,
