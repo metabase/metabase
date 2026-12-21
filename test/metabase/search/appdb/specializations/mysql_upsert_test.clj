@@ -1,9 +1,10 @@
 (ns metabase.search.appdb.specializations.mysql-upsert-test
   "The MySQL batch upsert, called through its method so that it needs no MySQL app DB."
   (:require
+   [clojure.core.memoize :as memoize]
    [clojure.test :refer :all]
    [metabase.search.appdb.specialization.api :as specialization]
-   [metabase.search.appdb.specialization.mysql]
+   [metabase.search.appdb.specialization.mysql :as search.mysql]
    [metabase.search.db :as search.db]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
@@ -11,8 +12,16 @@
 
 (use-fixtures :once (fixtures/initialize :db))
 
-(defn- mysql-batch-upsert! [entries]
-  ((get-method specialization/batch-upsert! :mysql) nil :unused entries))
+(defn- mysql-batch-upsert!
+  "Upsert `entries`, reading the packet limit afresh.
+  A MySQL app DB may have cached its own limit already, and must not be left with the one a test stubs."
+  [entries]
+  (let [clear-limit! #(memoize/memo-clear! @#'search.mysql/max-allowed-packet)]
+    (clear-limit!)
+    (try
+      ((get-method specialization/batch-upsert! :mysql) nil :unused entries)
+      (finally
+        (clear-limit!)))))
 
 (deftest oversized-document-test
   (let [oversized {:model "card", :model_id "1"}
