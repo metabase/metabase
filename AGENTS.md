@@ -76,7 +76,9 @@ For module-scoped runs — useful when validating a branch's blast radius — pa
 # Driver tests: --drivers=LIST adds the driver aliases and sets DRIVERS=LIST in one step.
 ./bin/test-agent --drivers=mysql,h2,postgres :module enterprise/workspaces
 # --drivers does not change the app DB. For code that reads the app DB (views, logging), start a
-# container with ./bin/mage start-db and pass --app-db=postgres, mysql or mariadb (or e.g. postgres-oldest).
+# container and pass the matching --app-db: postgres, mysql or mariadb mean -latest; or name one,
+# e.g. --app-db=postgres-oldest after ./bin/mage start-db postgres oldest.
+./bin/mage start-db postgres latest
 ./bin/test-agent --app-db=postgres :only '[metabase.foo-test]'
 ```
 

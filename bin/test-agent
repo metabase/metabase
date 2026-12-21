@@ -38,6 +38,7 @@ INCLUDE_OSS=false
 INCLUDE_DRIVERS=false
 DRIVERS_VAL=""
 APP_DB=""
+APP_DB_GIVEN=false
 args=()
 for arg in "$@"; do
   if [[ "$arg" == "--oss" ]]; then
@@ -46,6 +47,7 @@ for arg in "$@"; do
     INCLUDE_DRIVERS=true
     DRIVERS_VAL="${arg#--drivers=}"
   elif [[ "$arg" == --app-db=* ]]; then
+    APP_DB_GIVEN=true
     APP_DB="${arg#--app-db=}"
   else
     args+=("$arg")
@@ -63,14 +65,15 @@ if $INCLUDE_DRIVERS; then
   export DRIVERS="$DRIVERS_VAL"
 fi
 
-if [[ -n "$APP_DB" ]]; then
+if $APP_DB_GIVEN; then
   case "$APP_DB" in
     postgres|mysql|mariadb) APP_DB="${APP_DB}-latest" ;;
   esac
   DEPS_EDN="$(dirname "$0")/../deps.edn"
-  if ! grep -q "^  :db/${APP_DB}\b" "$DEPS_EDN"; then
+  APP_DB_NAMES="$(grep -o '^  :db/[a-z0-9-]*' "$DEPS_EDN" | sed 's/^  :db\///')"
+  if [[ -z "$APP_DB" ]] || ! grep -Fxq -- "$APP_DB" <<<"$APP_DB_NAMES"; then
     echo "test-agent: no :db/${APP_DB} alias in deps.edn. Choose one of:" >&2
-    grep -o '^  :db/[a-z0-9-]*' "$DEPS_EDN" | sed 's/^  :db\//  /' >&2
+    sed 's/^/  /' <<<"$APP_DB_NAMES" >&2
     exit 2
   fi
   ALIASES="${ALIASES}:db/${APP_DB}"
