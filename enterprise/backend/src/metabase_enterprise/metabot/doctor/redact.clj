@@ -22,8 +22,6 @@
   - A secret that an admin puts in a field that is not for secrets, for example a password in the additional options
     of a JDBC connection. A driver error can quote that value, in a task error or in a log line, and the doctor does
     not remove it. Only the fields for secrets get protection.
-  - A secret shorter than [[min-value-length]] characters. A short value also matches many words that do not quote
-    it, and replacing them makes the text hard to read.
   - A part of a secret, for example the token in the path of a webhook URL, and the secret fields inside a JSON
     setting, such as the API keys in `llm-providers`."
   (:require
@@ -59,10 +57,6 @@
   [text :- :string]
   (boolean (or (str/includes? marker (u/lower-case-en text))
                (re-find #"[\[\]\"]" text))))
-
-(def min-value-length
-  "The shortest secret that the redaction replaces. A shorter value also matches many words that do not quote it."
-  6)
 
 (def ^:private min-cut-length
   "The shortest start of a secret that the redaction replaces before a `...`, where a text was cut. A shorter start
@@ -234,9 +228,10 @@
 (mu/defn redactor :- ifn?
   "A function that gives a text with each match of the `values` and each token of [[token-patterns]] replaced with
   `[redacted]`. It compiles the patterns once, so one tool call builds it once. It trims each value, matches each of
-  its [[value-forms]], and skips nil values, values shorter than [[min-value-length]] and email addresses. A match
-  ignores case and can be a part of a word, and whitespace in a value matches any whitespace. A match that starts or
-  ends in an escape sequence of a JSON string replaces the whole sequence, so a JSON output stays valid.
+  its [[value-forms]], and skips nil and blank values and email addresses. A match ignores case and can be a part of
+  a word, so a short value also changes the words that hold it. Whitespace in a value matches any whitespace. A match
+  that starts or ends in an escape sequence of a JSON string replaces the whole sequence, so a JSON output stays
+  valid.
 
   A match that starts or ends in a number replaces the whole number, and a match where JSON has a value with no
   quotes shows as `\"[redacted]\"`, so a JSON output stays valid when a number is a secret. A match keeps a `\"` that
@@ -248,7 +243,6 @@
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values   (into []
                        (comp (keep u/trimmed-string)
-                             (filter #(<= min-value-length (count %)))
                              (remove u/email?)
                              (mapcat value-forms)
                              (distinct))
@@ -282,12 +276,16 @@
 (defn- setting-secrets
   "The stored value of each setting whose value the `settings` tool does not show because it is a secret, also the
   SMTP password and the Slack app token. It reads the raw value, as a getter can mask it. It reads only a value that
-  the setting has, so the `:init` of a setting with no value does not make and save a new secret."
+  the instance stores or gets from an environment variable, so the `:init` of a setting with no value does not make
+  and save a new secret. A `:default` is not read: it is in the source code, so it is no secret. A JSON setting is not
+  read: its raw value is a whole JSON document, such as `[]`, which a text can hold where it does not quote the
+  setting, and an output does not quote the whole document."
   []
   (for [setting (vals @setting/registered-settings)
-        :when   (= :secret (disclosure/disclosure setting))
+        :when   (and (= :secret (disclosure/disclosure setting))
+                     (not= :json (:type setting)))
         :let    [value (try
-                         (when (setting/get-raw-value-source setting)
+                         (when (some-> (setting/get-raw-value-source setting) (not= :default))
                            (setting/get-raw-value setting))
                          (catch Throwable e
                            (log/debugf e "The doctor could not read the setting %s" (:name setting))

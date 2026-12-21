@@ -249,7 +249,9 @@
 (deftest read-logs-tool-redacts-test
   (testing "the tool redacts the events that it shows with the secrets of the instance"
     (mt/with-temporary-setting-values [email-smtp-password "hunter2-smtp"]
-      (let [marker (str "read-logs-tool-redacts-test " (random-uuid))]
+      ;; the marker holds no `test`: a secret of the test instance can be a short word such as that, and the
+      ;; text filter searches the redacted text
+      (let [marker (str "read-logs-redaction-marker " (random-uuid))]
         (log/error (str marker " SMTP login with hunter2-smtp refused"))
         (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
           (is (str/includes? out (str marker " SMTP login with [redacted] refused")))
@@ -259,25 +261,28 @@
                              "No event matches.")))))))
 
 (deftest read-logs-tool-test
-  (testing "the tool reads the log buffer of this node"
-    (let [marker (str "read-logs-tool-test " (random-uuid))]
-      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
-        (log/info marker))
-      (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
-        (is (re-find #"(?m)^\d+ events? match" out))
-        ;; the test runner puts the name of the test in the log context, so the line can have brackets
-        (is (some #(re-find (re-pattern (str "INFO metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test( \\[.*\\])?: "
-                                             marker "$"))
-                            %)
-                  (event-lines out))))))
-  (testing "the tool reads the database of an event from its log context"
-    (let [marker (str "read-logs-tool-test " (random-uuid))]
-      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
-        (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
-          (log/info marker)))
-      (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker, :database_id 12345} nil))]
-        (is (str/includes? out "1 event matches."))
-        (is (str/includes? out "[db-id=\"12345\" db-name=\"Toucans\""))))))
+  ;; with no secrets, so a short secret of the test instance, such as `test`, does not change the logger name or the
+  ;; marker; read-logs-tool-redacts-test covers the redaction
+  (mt/with-dynamic-fn-redefs [redact/secret-values (constantly [])]
+    (testing "the tool reads the log buffer of this node"
+      (let [marker (str "read-logs-tool-test " (random-uuid))]
+        (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+          (log/info marker))
+        (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
+          (is (re-find #"(?m)^\d+ events? match" out))
+          ;; the test runner puts the name of the test in the log context, so the line can have brackets
+          (is (some #(re-find (re-pattern (str "INFO metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test"
+                                               "( \\[.*\\])?: " marker "$"))
+                              %)
+                    (event-lines out))))))
+    (testing "the tool reads the database of an event from its log context"
+      (let [marker (str "read-logs-tool-test " (random-uuid))]
+        (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+          (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
+            (log/info marker)))
+        (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker, :database_id 12345} nil))]
+          (is (str/includes? out "1 event matches."))
+          (is (str/includes? out "[db-id=\"12345\" db-name=\"Toucans\"")))))))
 
 ;;; ------------------------------------------------ read_task_logs -------------------------------------------------
 
@@ -288,32 +293,38 @@
     (:output (tools.core/handle doctor.logs/read-task-logs-tool args nil))))
 
 (deftest read-task-logs-test
-  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs"}}]
-    (mt/with-model-cleanup [:model/TaskHistory]
-      (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
-        (task-history/with-task-history {:task "sync" :db_id db-id}
-          (log/info "starting the sync")
-          (task-history/with-task-history {:task "sync-fields" :db_id db-id}
-            (log/warn (ex-info "outer error" {} (Exception. "the root cause")) "Error syncing Fields for orders"))
-          (log/fatal "the sync stopped")))
-      (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")
-            out     (run-task-logs {:task_id sync-id})]
-        (testing "the header names the task, its database, its status and the node"
-          (is (str/includes? out (str "Task " sync-id ": sync of database " db-id ", success, started ")))
-          (is (str/includes? out (str "(process " config/local-process-uuid ")"))))
-        (testing "a sync operation keeps the lines of its steps, with the stack trace and the root cause"
-          (is (re-find #"(?m)^\S+Z WARN metabase-enterprise\.metabot\.doctor\.tools\.logs-test: Error syncing Fields for orders$"
-                       out))
-          (is (re-find #"(?m)^  Caused by: java\.lang\.Exception: the root cause$" out)))
-        (testing "the default level is warn, so an INFO line is not shown"
-          (is (str/includes? out "Filters: level WARN and above"))
-          (is (not (str/includes? out "starting the sync"))))
-        (testing "with level info, the INFO line shows too"
-          (is (str/includes? (run-task-logs {:task_id sync-id :level "info"}) "starting the sync")))
-        (testing "with level error, a FATAL line shows and a WARN line does not"
-          (let [out (run-task-logs {:task_id sync-id :level "error"})]
-            (is (re-find #"(?m)^\S+Z FATAL metabase-enterprise\.metabot\.doctor\.tools\.logs-test: the sync stopped$" out))
-            (is (not (str/includes? out "Error syncing Fields")))))))))
+  ;; with no secrets, so a short secret of the test instance, such as `test`, does not change the logger name
+  (mt/with-dynamic-fn-redefs [redact/secret-values (constantly [])]
+    (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs"}}]
+      (mt/with-model-cleanup [:model/TaskHistory]
+        (mt/with-log-level [metabase-enterprise.metabot.doctor.tools.logs-test :info]
+          (task-history/with-task-history {:task "sync" :db_id db-id}
+            (log/info "starting the sync")
+            (task-history/with-task-history {:task "sync-fields" :db_id db-id}
+              (log/warn (ex-info "outer error" {} (Exception. "the root cause")) "Error syncing Fields for orders"))
+            (log/fatal "the sync stopped")))
+        (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")
+              out     (run-task-logs {:task_id sync-id})]
+          (testing "the header names the task, its database, its status and the node"
+            (is (str/includes? out (str "Task " sync-id ": sync of database " db-id ", success, started ")))
+            (is (str/includes? out (str "(process " config/local-process-uuid ")"))))
+          (testing "a sync operation keeps the lines of its steps, with the stack trace and the root cause"
+            (is (re-find (re-pattern (str "(?m)^\\S+Z WARN metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test: "
+                                          "Error syncing Fields for orders$"))
+                         out))
+            (is (re-find #"(?m)^  Caused by: java\.lang\.Exception: the root cause$" out)))
+          (testing "the default level is warn, so an INFO line is not shown"
+            (is (str/includes? out "Filters: level WARN and above"))
+            (is (not (str/includes? out "starting the sync"))))
+          (testing "with level info, the INFO line shows too"
+            (is (str/includes? (run-task-logs {:task_id sync-id :level "info"}) "starting the sync")))
+          (testing "with level error, a FATAL line shows and a WARN line does not"
+            (let [out (run-task-logs {:task_id sync-id :level "error"})]
+              (is (re-find (re-pattern (str "(?m)^\\S+Z FATAL "
+                                            "metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test: "
+                                            "the sync stopped$"))
+                           out))
+              (is (not (str/includes? out "Error syncing Fields"))))))))))
 
 (defn- shown-warning-numbers
   "The numbers of the events `<prefix> warning <n>` that the output `out` shows, in their order."
@@ -342,25 +353,29 @@
           (is (< (count out) 32000)))))))
 
 (deftest read-task-logs-filters-test
-  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs-filters"}}]
-    (mt/with-model-cleanup [:model/TaskHistory]
-      (task-history/with-task-history {:task "sync" :db_id db-id}
-        (log/warn "Error syncing Fields for affected_table")
-        (dotimes [i 51]
-          (log/warn (str "routine warning " i))))
-      (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")]
-        (testing "with more matching events than the output shows, the oldest warning is not shown"
-          (let [out (run-task-logs {:task_id sync-id})]
-            (is (str/includes? out "52 events match. These are the newest 50, oldest first. Narrow the filters"))
-            (is (not (str/includes? out "affected_table")))))
-        (testing "the text filter of read_logs reaches the oldest warning"
-          (let [out (run-task-logs {:task_id sync-id :text "AFFECTED_TABLE"})]
-            (is (str/includes? out "Filters: level WARN and above, text \"AFFECTED_TABLE\""))
-            (is (str/includes? out "1 event matches."))
-            (is (re-find #"(?m)^\S+Z WARN metabase-enterprise\.metabot\.doctor\.tools\.logs-test: Error syncing Fields for affected_table$"
-                         out))))
-        (testing "the namespace filter of read_logs applies too"
-          (is (str/includes? (run-task-logs {:task_id sync-id :namespace "metabase.sync"}) "No event matches.")))))))
+  ;; with no secrets, so a short secret of the test instance, such as `test`, does not change the logger name
+  (mt/with-dynamic-fn-redefs [redact/secret-values (constantly [])]
+    (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs-filters"}}]
+      (mt/with-model-cleanup [:model/TaskHistory]
+        (task-history/with-task-history {:task "sync" :db_id db-id}
+          (log/warn "Error syncing Fields for affected_table")
+          (dotimes [i 51]
+            (log/warn (str "routine warning " i))))
+        (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")]
+          (testing "with more matching events than the output shows, the oldest warning is not shown"
+            (let [out (run-task-logs {:task_id sync-id})]
+              (is (str/includes? out "52 events match. These are the newest 50, oldest first. Narrow the filters"))
+              (is (not (str/includes? out "affected_table")))))
+          (testing "the text filter of read_logs reaches the oldest warning"
+            (let [out (run-task-logs {:task_id sync-id :text "AFFECTED_TABLE"})]
+              (is (str/includes? out "Filters: level WARN and above, the text of the call"))
+              (is (str/includes? out "1 event matches."))
+              (is (re-find (re-pattern (str "(?m)^\\S+Z WARN "
+                                            "metabase-enterprise\\.metabot\\.doctor\\.tools\\.logs-test: "
+                                            "Error syncing Fields for affected_table$"))
+                           out))))
+          (testing "the namespace filter of read_logs applies too"
+            (is (str/includes? (run-task-logs {:task_id sync-id :namespace "metabase.sync"}) "No event matches."))))))))
 
 (deftest read-task-logs-not-ended-test
   (mt/with-temp [:model/TaskHistory {started-id :id} {:task "sync" :db_id nil :status :started}

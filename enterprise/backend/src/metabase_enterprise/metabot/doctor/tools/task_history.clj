@@ -10,7 +10,6 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.metabot.tools.core :as tools]
    [metabase.task-history.core :as task-history]
@@ -91,9 +90,8 @@
         [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")]
         (map row-json rows)
         [(str "Each secret that Metabase stores, for example a database password, the SMTP password, the Slack app "
-              "token or a webhook URL, shows as [redacted], when it has " redact/min-value-length " characters or "
-              "more. A shorter value, and a part of such a value, for example the token in the path of a webhook "
-              "URL, is not replaced. The stack traces are left out.")])))))
+              "token or a webhook URL, shows as [redacted]. A part of such a value, for example the token in the "
+              "path of a webhook URL, is not replaced. The stack traces are left out.")])))))
 
 (defn- output
   "The tool result for `args`: the rows, or the error of an argument that cannot be read."

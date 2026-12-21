@@ -45,12 +45,12 @@
            (redact "user admin@example.com refused, password hunter2-smtp"
                    ["admin@example.com" "hunter2-smtp"])))))
 
-(deftest ^:parallel redactor-min-length-test
-  (testing "a value shorter than 6 characters is not replaced, so it does not change the words that hold it"
-    (is (= "SMTP host: smtp.gmail.com" (redact "SMTP host: smtp.gmail.com" ["smtp"])))
-    (is (= "login abcde refused" (redact "login abcde refused" ["abcde"]))))
-  (testing "a value of 6 characters is replaced"
-    (is (= "login [redacted] refused" (redact "login abcdef refused" ["abcdef"])))))
+(deftest ^:parallel redactor-short-value-test
+  (testing "a short value is replaced, also in the words that hold it"
+    (is (= "login [redacted] refused" (redact "login abc refused" ["abc"])))
+    (is (= "[redacted] host: [redacted].gmail.com" (redact "SMTP host: smtp.gmail.com" ["smtp"]))))
+  (testing "a blank value is skipped"
+    (is (= "login abc refused" (redact "login abc refused" [" " ""])))))
 
 (deftest ^:parallel redactor-one-pass-test
   (testing "a value does not match inside an earlier [redacted]"
@@ -254,6 +254,32 @@
     (mt/with-temporary-setting-values [mfa-challenge-signing-key nil]
       (redact/secret-values)
       (is (nil? (setting/db-stored-value :mfa-challenge-signing-key))))))
+
+(setting/defsetting doctor-redact-test-default-secret
+  "A secret setting with a default, for [[secret-values-default-and-json-test]]."
+  :sensitive? true
+  :visibility :internal
+  :export?    false
+  :default    "default-secret-1")
+
+(setting/defsetting doctor-redact-test-json-secret
+  "A secret JSON setting, for [[secret-values-default-and-json-test]]."
+  :type       :json
+  :sensitive? true
+  :visibility :internal
+  :export?    false)
+
+(deftest secret-values-default-and-json-test
+  (testing "the :default of a secret setting is not a secret: it is in the source code"
+    (is (= :default (setting/get-raw-value-source :doctor-redact-test-default-secret)))
+    (is (not (contains? (set (redact/secret-values)) "default-secret-1"))))
+  (testing "a value that the instance stores is a secret"
+    (mt/with-temporary-setting-values [doctor-redact-test-default-secret "stored-secret-1"]
+      (is (contains? (set (redact/secret-values)) "stored-secret-1"))))
+  (testing "the raw value of a JSON setting is not a secret, so `[]` does not show as [redacted]"
+    (mt/with-temporary-setting-values [doctor-redact-test-json-secret []]
+      (is (= "[]" (setting/get-raw-value :doctor-redact-test-json-secret)))
+      (is (not (contains? (set (redact/secret-values)) "[]"))))))
 
 (deftest tool-output-redacts-test
   (testing "tool-output redacts the whole text with the instance redactor"

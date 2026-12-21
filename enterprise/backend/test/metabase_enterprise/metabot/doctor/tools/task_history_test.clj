@@ -175,8 +175,6 @@
              (testing "the start of a secret at the end of a cut error is replaced"
                (is (str/includes? out "x [redacted]..."))
                (is (not (str/includes? out "hunter"))))
-             (testing "the output tells the model that a value shorter than the shortest redacted value shows"
-               (is (str/includes? out "shows as [redacted], when it has 6 characters or more. A shorter value")))
              (doseq [secret ["mailer-user" "hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
                (is (not (str/includes? (u/lower-case-en out) (u/lower-case-en secret))) secret)))))))))
 
