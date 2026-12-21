@@ -16,6 +16,7 @@
   each format is keyed by the name the model gave."
   (:require
    [clojure.string :as str]
+   [metabase.audit-app.core :as audit]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
@@ -73,18 +74,6 @@
    :recovery [{:uses #{}
                :text "Name the column of each format."}]})
 
-(tools/defrecoverable duplicate-column!
-  "Two column formats name the same column."
-  {:payload [:map {:closed true}
-             [:column    :string]
-             [:available [:maybe [:sequential :string]]]]}
-  [{:keys [column available]}]
-  {:message  (str "More than one column format names the column " (quoting/quoted column) "."
-                  (when available
-                    (str " The columns are: " (column-list-text available) ".")))
-   :recovery [{:uses #{}
-               :text "Give each column one format, with every setting it needs."}]})
-
 (tools/defrecoverable non-numeric-column!
   "A column format names a column that doesn't hold numbers."
   {:payload [:map {:closed true}
@@ -95,17 +84,6 @@
                   "The numeric columns are: " (column-list-text numeric) ".")
    :recovery [{:uses #{}
                :text "Format a numeric column, or leave the format out."}]})
-
-(tools/defrecoverable empty-column-format!
-  "A column format sets neither a format nor a number of decimal places."
-  {:payload [:map {:closed true}
-             [:available [:maybe [:sequential :string]]]]}
-  [{:keys [available]}]
-  {:message  (str "A column format sets neither `format` nor `decimals`, so it changes nothing."
-                  (when available
-                    (str " The columns are: " (column-list-text available) ".")))
-   :recovery [{:uses #{}
-               :text "Set `format`, `decimals` or both, or leave the column out."}]})
 
 (tools/defrecoverable query-not-permitted!
   "The current user may not run a chart's query, so its columns are not looked up for a column format."
@@ -118,11 +96,13 @@
 ;;; ----------------------------------------------- Columns ------------------------------------------------------
 
 (defn- may-run?
-  "Whether the current user may run `query`."
+  "Whether the current user may run `query`.
+  Metabase runs no SQL on the audit database, for admins either, and the permission check alone lets an admin through."
   [query]
   (try
     (query-perms/check-run-permissions-for-queries [query])
-    true
+    (not (and (= audit/audit-db-id (:database query))
+              (lib/native-only-query? query)))
     (catch clojure.lang.ExceptionInfo e
       (log/debug e "The current user may not run a chart's query")
       false)))
@@ -253,18 +233,12 @@
   Nil when `overrides` is empty.
 
   Throws a recoverable error for a format that names no column of the results, or more than one, or a column that
-  doesn't hold numbers, for two formats of one column, for a format that sets nothing, and for a query that the
-  current user may not run."
+  doesn't hold numbers, and for a query that the current user may not run."
   [query overrides]
   (when (seq overrides)
-    (let [query     (normalize-query query)
-          cols      (result-columns query)
-          names     (some->> cols (mapv :name))
-          _         (when (some #(and (nil? (:format %)) (nil? (:decimals %))) overrides)
-                      (empty-column-format! {:available names}))
-          resolved  (mapv #(resolve-column query cols %) overrides)]
-      (when-let [col (some (fn [[col n]] (when (> n 1) col)) (frequencies resolved))]
-        (duplicate-column! {:column (:name col) :available names}))
+    (let [query    (normalize-query query)
+          cols     (result-columns query)
+          resolved (mapv #(resolve-column query cols %) overrides)]
       (when-let [col (some #(when-not (or (nil? cols) (numeric-column? %)) %) resolved)]
         (non-numeric-column! {:column  (:name col)
                               :numeric (mapv :name (filter numeric-column? cols))}))

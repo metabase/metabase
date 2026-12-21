@@ -1,6 +1,7 @@
 (ns metabase.metabot.tools.charts.settings-test
   (:require
    [clojure.test :refer :all]
+   [metabase.audit-app.core :as audit]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -99,11 +100,6 @@
              :code    ::chart-settings/unknown-column
              :message "The results have no column named \"rate\". Their columns are: \"CATEGORY_ID\", \"count\", \"share\", \"price_rate\"."}
             (settings-error (venues-query) [{:column "rate" :format "percent"}]))))
-  (testing "two formats of one column, with the columns there are"
-    (is (=? {:code    ::chart-settings/duplicate-column
-             :message #".*The columns are: \"CATEGORY_ID\", \"count\", \"share\", \"price_rate\"\."}
-            (settings-error (venues-query) [{:column "price_rate" :format "percent"}
-                                            {:column "PRICE_RATE" :decimals 1}]))))
   (testing "a column that doesn't hold numbers"
     (let [mp    (mt/metadata-provider)
           names (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
@@ -111,11 +107,7 @@
                     (lib/aggregate (lib/count)))]
       (is (=? {:code    ::chart-settings/non-numeric-column
                :message #".*The numeric columns are: \"count\"\."}
-              (settings-error names [{:column "NAME" :format "percent"}])))))
-  (testing "a format that sets nothing, with the columns there are"
-    (is (=? {:code    ::chart-settings/empty-column-format
-             :message #".*The columns are: \"CATEGORY_ID\", .*"}
-            (settings-error (venues-query) [{:column "price_rate"}])))))
+              (settings-error names [{:column "NAME" :format "percent"}]))))))
 
 (deftest ^:parallel unknown-columns-test
   (testing "when a SQL query's columns can't be worked out, a named column is taken as given"
@@ -153,6 +145,14 @@
         (let [error (settings-error query [{:column "nope" :format "percent"}])]
           (is (=? {:code ::chart-settings/query-not-permitted} error))
           (is (not (re-find #"(?i)price_rate|category_id|conversion_rate" (:message error)))))))))
+
+(deftest audit-database-test
+  (testing "the columns of SQL on the audit database aren't looked up, for an admin either"
+    (let [query (native-query)]
+      (mt/with-test-user :crowberto
+        (with-redefs [audit/audit-db-id (:database query)]
+          (is (=? {:code ::chart-settings/query-not-permitted}
+                  (error-of #(chart-settings/column-settings query [{:column "nope" :format "percent"}])))))))))
 
 (deftest ^:parallel column-formats-test
   (testing "column settings read back as the model gives them, leaving out settings it can't give"
