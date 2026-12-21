@@ -77,20 +77,16 @@
   nil)
 
 (defn- with-zero-semantic-distance-score
-  "Record a 0 `:semantic-distance` score on `results` that lack it, for a consistent merged-result score breakdown."
+  "Append a zero semantic distance score to fallback score breakdowns."
   [search-ctx results]
-  ;; Fallback (appdb/in-place) results never went through vector search, so they carry no semantic distance.
-  ;; Score them as least-relevant: the 0 below is a score, not a distance -- the opposite of a zero cosine
-  ;; distance, which would be a perfect match.
+  ;; Neither keyword engine computes semantic distance. Keep AppDB scores lazy until pagination.
   (let [entry {:name         :semantic-distance
                :score        0
                :weight       (search.config/weight search-ctx :semantic-distance)
                :contribution 0}]
     (map (fn [result]
            (cond-> result
-             (and (contains? result :all-scores)
-                  (not-any? (comp #{:semantic-distance} :name) (:all-scores result)))
-             (update :all-scores conj entry)))
+             (contains? result :all-scores) (update :all-scores concat [entry])))
          results)))
 
 (defenterprise results

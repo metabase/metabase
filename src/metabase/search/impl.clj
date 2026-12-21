@@ -328,12 +328,14 @@
    :model/Table     [:can_write]})
 
 (def ^:private archived-checks
-  "The checks to hydrate on archived search results of the models [[hydrated-checks]] leaves out, which only the
-  archived permission check reads."
-  {:model/Action      [:can_write]
-   :model/Transform   [:can_write]
-   :model/Exploration [:can_write]
-   :model/DataApp     [:can_write]})
+  "Archived Cards require only write access, including metrics.
+  Actions, Transforms, Explorations and Data Apps need a check only when archived."
+  (assoc hydrated-checks
+         :model/Card        [:can_write]
+         :model/Action      [:can_write]
+         :model/Transform   [:can_write]
+         :model/Exploration [:can_write]
+         :model/DataApp     [:can_write]))
 
 (defn- collection-check-answers
   "The `:can_write` answer of each Collection with `collection-ids`, keyed by model and id, from the columns the check
@@ -357,19 +359,21 @@
          documents)))
 
 (defn- model-check-answers
-  "The check answers of `results`, keyed by model and id, for `phase`: `:read` takes the [[hydrated-checks]] without
-  `:can_write`, `:page` takes the [[page-checks]], and `:archived` takes the [[hydrated-checks]] and the
-  [[archived-checks]]."
+  "Permission answers for `results`, keyed by model and id.
+  The read phase excludes write checks and only checks metrics among Cards.
+  The page and archived phases use [[page-checks]] and [[archived-checks]], respectively."
   [phase results]
   (into {}
         (mapcat (fn [[model rows]]
                   (when-let [checks (not-empty (case phase
                                                  :read     (remove #{:can_write} (get hydrated-checks model))
                                                  :page     (get page-checks model)
-                                                 :archived (or (get hydrated-checks model)
-                                                               (get archived-checks model))))]
+                                                 :archived (get archived-checks model)))]
                     (for [row (apply t2/hydrate
                                      (cond->> rows
+                                       (and (= phase :read) (= model :model/Card))
+                                       (filter #(= "metric" (:model %)))
+
                                        (= model :model/Table)    (map #(assoc % :db_id (:database_id %)))
                                        (= model :model/Document) with-exploration-ids)
                                      checks)]
