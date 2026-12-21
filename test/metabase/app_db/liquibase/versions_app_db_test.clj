@@ -92,14 +92,14 @@
             (is (nil? (versions/last-deployment-version conn db)))
             (is (= [] (versions/recorded-deployments conn db))))
           (let [run-version (versions/current-recorded-version)]
-            (liquibase/migrate-up-if-needed! liquibase (mdb/data-source))
+            (liquibase/migrate-up-if-needed! liquibase)
             (testing "exactly one ran row is recorded for the single deployment, with the running version"
               (is (= [run-version] (map second (version-rows conn))))
               (is (= [true] (map peek (version-rows conn)))))
             (testing "last-deployment-version returns the recorded version"
               (is (= run-version (versions/last-deployment-version conn db))))
             (testing "a second (no-op) run of the same version records nothing new"
-              (liquibase/migrate-up-if-needed! liquibase (mdb/data-source))
+              (liquibase/migrate-up-if-needed! liquibase)
               (is (= 1 (count (version-rows conn)))))))))))
 
 (deftest record-boot-version-test
@@ -119,28 +119,28 @@
               "ensure-version-tracking! backfills the version the vNN. ids imply as the deployment's ran version")
           (testing "a no-op boot of a real version records a boot row against the current deployment"
             (with-redefs [config/mb-version-info (versions-test/tag (format "v0.%d.1" latest))]
-              (liquibase/migrate-up-if-needed! liquibase (mdb/data-source)))
+              (liquibase/migrate-up-if-needed! liquibase))
             (is (= [["priorrun" backfilled true]
                     ["priorrun" (format "x.%d.1" latest) false]]
                    (version-rows conn))))
           (testing "re-booting the same version does not add a duplicate row"
             (with-redefs [config/mb-version-info (versions-test/tag (format "v0.%d.1" latest))]
-              (liquibase/migrate-up-if-needed! liquibase (mdb/data-source)))
+              (liquibase/migrate-up-if-needed! liquibase))
             (is (= 2 (count (version-rows conn)))))
           (testing "a NEWER major's no-op boot is recorded (that major shipped no migrations for this database)..."
             (with-redefs [config/mb-version-info (versions-test/tag (format "v0.%d.0" (inc latest)))]
-              (liquibase/migrate-up-if-needed! liquibase (mdb/data-source)))
+              (liquibase/migrate-up-if-needed! liquibase))
             (is (= ["priorrun" (format "x.%d.0" (inc latest)) false] (last (version-rows conn)))))
           (testing "...but does not move the schema's version: the ran version still decides"
             (is (= latest (versions/current-schema-major conn db)))
             (is (= backfilled (versions/last-deployment-version conn db))))
           (testing "an OLDER major's no-op boot records nothing (an unsupported downgrade is not history worth a row)"
             (with-redefs [config/mb-version-info (versions-test/tag (format "v0.%d.0" (- latest 5)))]
-              (liquibase/migrate-up-if-needed! liquibase (mdb/data-source)))
+              (liquibase/migrate-up-if-needed! liquibase))
             (is (= 3 (count (version-rows conn)))))
           (testing "a development build's no-op boot records nothing: its constant version carries no information"
             (with-redefs [config/mb-version-info (versions-test/tag "vLOCAL_DEV")]
-              (liquibase/migrate-up-if-needed! liquibase (mdb/data-source)))
+              (liquibase/migrate-up-if-needed! liquibase))
             (is (= 3 (count (version-rows conn))))
             (is (= latest (versions/current-schema-major conn db)))))))))
 

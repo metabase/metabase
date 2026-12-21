@@ -22,10 +22,9 @@
    (java.io File FileOutputStream)
    (java.net URL URLClassLoader)
    (java.nio.file FileSystem)
-   (java.sql Connection)
    (java.util.jar JarEntry JarOutputStream)
-   (javax.sql DataSource)
    (liquibase Liquibase)
+   (liquibase.changelog ChangeSet$ExecType)
    (liquibase.database.core MySQLDatabase)
    (liquibase.datatype DataTypeFactory)
    (liquibase.lockservice LockServiceFactory)
@@ -157,20 +156,22 @@
             ;; This will fail if the com.github.blagerweij/liquibase-sessionlock dep is not present
             (is (lock liquibase3) "Can acquire session lock when conn closed without lock release")))))))
 
-(deftest unrun-migrations-closes-its-connections-test
-  (testing "Checking for unrun migrations closes every connection it opens, so none stays idle in a transaction (#42862)"
-    (let [opened      (atom [])
-          data-source (reify DataSource
-                        (getConnection [_]
-                          (let [conn (.getConnection ^DataSource (mdb/data-source))]
-                            (swap! opened conj conn)
-                            conn)))]
-      (try
-        (liquibase/unrun-migrations data-source)
-        (is (seq @opened))
-        (is (every? #(.isClosed ^Connection %) @opened))
-        (finally
-          (run! #(.close ^Connection %) @opened))))))
+(deftest unrun-migrations-after-lock-test
+  (testing "Once it holds the lock, a Liquibase sees the changesets that another instance recorded while it waited"
+    (mt/test-drivers #{:h2 :mysql :postgres}
+      (mt/with-temp-empty-app-db [conn driver/*driver*]
+        ;; as `metabase.app-db.setup/migrate!` runs it
+        (.setAutoCommit conn false)
+        (liquibase/with-liquibase [liquibase conn]
+          (let [unrun (liquibase/unrun-migrations liquibase)]
+            (is (seq unrun))
+            ;; Another instance records one changeset. It does not run `Liquibase.update`: that clears the caches of
+            ;; every Liquibase in this JVM, which an instance in another JVM cannot do.
+            (liquibase/with-liquibase [other (mdb/data-source)]
+              (.markChangeSetExecStatus (.getDatabase other) (first unrun) ChangeSet$ExecType/EXECUTED))
+            (liquibase/with-scope-locked liquibase
+              (is (= (rest unrun)
+                     (liquibase/unrun-migrations liquibase))))))))))
 
 (deftest decide-liquibase-file-version-less-ids-test
   (testing "decide-liquibase-file treats version-less (year-directory) ids as modern, not as a pre-4.2 install"
@@ -371,15 +372,3 @@
             (is (.isOpen ^FileSystem @opened)))
           (is (not (.isOpen ^FileSystem @opened))
               "closing the accessor closes its filesystem"))))))
-
-(deftest unrun-migrations-reuses-accessor-test
-  (testing "unrun-migrations given an open Liquibase's accessor reads through it rather than opening another"
-    (let [opened          (atom 0)
-          data-source     (mdb/data-source)
-          resource-access (mt/original-fn #'liquibase/resource-accessor)]
-      (mt/with-dynamic-fn-redefs [liquibase/resource-accessor (fn [classloader]
-                                                                (swap! opened inc)
-                                                                (resource-access classloader))]
-        (liquibase/with-liquibase [liquibase data-source]
-          (liquibase/unrun-migrations data-source (.getResourceAccessor liquibase))))
-      (is (= 1 @opened)))))
