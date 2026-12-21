@@ -733,44 +733,36 @@
 (deftest archived-permissions-test
   (testing "Users without perms for a collection can't see search results that were trashed from that collection"
     (let [search-name (random-uuid)
-          named       #(str search-name "-" %)]
-      (mt/with-temp [:model/Collection {parent-id :id} {} :model/Dashboard {dash :id} {:collection_id parent-id :name (named "dashboard")}]
+          named       #(str search-name "-" %)
+          results     (fn [user] (:data (mt/user-http-request user :get 200 "/search" :archived true :q search-name)))]
+      (mt/with-temp [:model/Collection {parent-id :id} {}
+                     :model/Dashboard  {dash :id}      {:collection_id parent-id, :name (named "dashboard")}]
         (mt/with-model-cleanup [:model/Card]
-          (let [[{card :id} {model :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                               :database_id (mt/id)
-                                                               :display :table
-                                                               :visualization_settings {}
-                                                               :collection_id parent-id :name (named "card")
-                                                               :dataset_query (lib/native-query (mt/metadata-provider) "select 1")} {:creator_id (mt/user->id :rasta)
-                                                                                                                                     :database_id (mt/id)
-                                                                                                                                     :display :table
-                                                                                                                                     :visualization_settings {}
-                                                                                                                                     :collection_id parent-id :type :model :name (named "model")
-                                                                                                                                     :dataset_query (lib/native-query (mt/metadata-provider) "select 1")}])]
+          (let [card-row                 {:creator_id             (mt/user->id :rasta)
+                                          :database_id            (mt/id)
+                                          :display                :table
+                                          :visualization_settings {}
+                                          :collection_id          parent-id
+                                          :dataset_query          (lib/native-query (mt/metadata-provider) "select 1")}
+                [{card :id} {model :id}] (card/create-cards! [(assoc card-row :name (named "card"))
+                                                              (assoc card-row :type :model :name (named "model"))])
+                expected                 #{["dashboard" dash] ["card" card] ["dataset" model]}]
             (mt/with-full-data-perms-for-all-users!
               (perms/revoke-collection-permissions! (perms/all-users-group) parent-id)
               (testing "sanity check: before archiving, we can't see these items"
-                (is (= [] (:data (mt/user-http-request :rasta :get 200 "/search"
-                                                       :archived true :q search-name)))))
+                (is (= [] (results :rasta))))
               (mt/user-http-request :crowberto :put 200 (str "dashboard/" (u/the-id dash)) {:archived true})
               (mt/user-http-request :crowberto :put 200 (str "card/" (u/the-id card)) {:archived true})
               (mt/user-http-request :crowberto :put 200 (str "card/" (u/the-id model)) {:archived true})
               (testing "after archiving, we still can't see these items"
-                (is (= [] (:data (mt/user-http-request :rasta :get 200 "/search"
-                                                       :archived true :q search-name)))))
-              (testing "an admin can see the items"
-                (is (= #{dash card model}
-                       (set (map :id (:data (mt/user-http-request :crowberto :get 200 "/search"
-                                                                  :archived true :q search-name)))))))
-              (testing "the collection ID is correct - the Trash ID"
-                (is (= #{(collection/trash-collection-id)}
-                       (set (map (comp :id :collection) (:data (mt/user-http-request :crowberto :get 200 "/search"
-                                                                                     :archived true :q search-name)))))))
+                (is (= [] (results :rasta))))
+              (testing "An admin sees all three items in the Trash"
+                (let [items (results :crowberto)]
+                  (is (= expected (into #{} (map (juxt :model :id)) items)))
+                  (is (= #{(collection/trash-collection-id)} (set (map (comp :id :collection) items))))))
               (testing "if we are granted permissions on the original collection, we can see the trashed items"
                 (perms/grant-collection-readwrite-permissions! (perms/all-users-group) parent-id)
-                (is (= #{dash card model}
-                       (set (map :id (:data (mt/user-http-request :rasta :get 200 "/search"
-                                                                  :archived true :q search-name))))))))))))))
+                (is (= expected (into #{} (map (juxt :model :id)) (results :rasta))))))))))))
 
 (deftest permissions-test
   (testing (str "Ensure that users without perms for the root collection don't get results NOTE: Segments and "
