@@ -99,6 +99,7 @@
   A nonblank query with raw hits and fewer final results than
   [[semantic.settings/semantic-search-min-results-threshold]] appends results from the fallback engine,
   even if permission checks removed every raw hit.
+  A query scoped to a Collection appends them even without raw hits, because the scope applies before the count.
   In the `:metabot` context, only blank queries can get supplemental results.
   If semantic search throws, any context can fall back to the keyword engine."
   :feature :semantic-search
@@ -113,10 +114,13 @@
             threshold   (semantic.settings/semantic-search-min-results-threshold)
             ;; :search-string is nil when using search to populate the list of tables for a given database in the
             ;; native query editor. Semantic search doesn't support this, so fallback in this case.
-            blank?      (str/blank? (:search-string search-ctx))]
+            blank?      (str/blank? (:search-string search-ctx))
+            ;; The SQL drops hits outside the Collection before `raw-count`, so zero hits there does not mean
+            ;; that nothing matches the query, and the keyword engine can still have matches in the Collection.
+            scoped?     (some? (get-in search-ctx [:filters :collection-id]))]
         (if (or (>= final-count threshold)
                 (and (not blank?)
-                     (or (zero? raw-count)
+                     (or (and (zero? raw-count) (not scoped?))
                          ;; Metabot and MCP search run their keyword queries on the fallback engine themselves, and an
                          ;; agent can search again, so a short list stays short rather than mixing in another
                          ;; engine's matches.
