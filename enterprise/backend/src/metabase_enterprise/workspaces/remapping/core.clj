@@ -6,8 +6,7 @@
    [[*remapping-store*]] with a simple map-backed implementation to avoid DB access."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
-   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
-   [metabase.workspaces.core :as ws]))
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]))
 
 (set! *warn-on-reflection* true)
 
@@ -65,19 +64,9 @@
   knows. Every QP run and every synced table asks, so on an instance without remappings the answer must usually cost
   no query; see [[table-remapping/database-ids-with-remappings]] for when it queries.
 
-  In workspace mode the answer is always true and the caller queries: transforms on any node insert rows, and a
-  node does not see another node's write.
-
-  Outside workspace mode the cache can miss rows that another node inserted, for at most one minute after this node
-  last filled it. Rows can exist outside workspace mode: after a restart that drops `MB_WORKSPACES_ENABLED`, or
-  sets it to `false` over a stored `true` (the env var is never stored in the app DB), and after a run that records its
-  row while `workspaces-enabled` is turned off. The same window
-  applies while another node is in workspace mode and this one is not yet: until this node's settings cache picks up
-  a runtime change, or during a rolling restart that adds or removes `MB_WORKSPACES_ENABLED`. A change of the
-  `workspaces-enabled` setting that this node sees drops the cache."
+  The cache can miss rows that another node inserted, for at most one minute after this node last filled it."
   [db-id]
-  (or (ws/workspace-mode?)
-      (contains? (table-remapping/database-ids-with-remappings) db-id)))
+  (contains? (table-remapping/database-ids-with-remappings) db-id))
 
 (defrecord AppDBRemappingStore []
   RemappingStore

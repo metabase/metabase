@@ -604,8 +604,7 @@
 (defn planned-target-table-exists?
   "Test if the table `transform` would write to already exists. For a transform that hasn't
    been resolved for execution yet: on a workspaced database it writes to the workspace's
-   remapped copy of its target, so that is the table checked, not the canonical one. Throws a
-   400 on a workspace instance when the target database has no workspace schema."
+   remapped copy of its target, so that is the table checked, not the canonical one."
   [transform]
   (if-let [db-id (transforms-base.i/target-db-id transform)]
     (target-table-exists? (update transform :target #(transforms-base.workspace-hooks/workspace-transform-target db-id %)))
@@ -615,8 +614,7 @@
   "Rewrite `transform`'s `:target` to the table it writes to. On a workspaced database that is the
   workspace's copy, and the canonical target is kept as `:workspace-canonical-target` so
   [[record-workspace-target-remapping!]] can record the remapping once the run's write returns. Records
-  nothing itself. Unchanged off-workspace, or when the transform has no target database. Throws a
-  400 on a workspace instance when the target database has no workspace schema."
+  nothing itself. Unchanged off-workspace, or when the transform has no target database."
   [transform :- ::transforms-base.schema/transform]
   (if-let [db-id (transforms-base.i/target-db-id transform)]
     (let [canonical (:target transform)

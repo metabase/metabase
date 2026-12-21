@@ -18,7 +18,6 @@
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.workspaces.core :as workspaces]
    [potemkin.types :as p]
    [toucan2.core :as t2])
   (:import
@@ -278,7 +277,7 @@
     (getMergedJobDataMap [_] (JobDataMap. ^java.util.Map job-data))
     (getTrigger [_] nil)))
 
-(deftest workspace-mode-skips-refresh-and-prune-jobs-test
+(deftest refresh-and-prune-jobs-call-the-driver-test
   (mt/with-model-cleanup [:model/TaskHistory]
     (mt/with-temp [:model/Database      db {:settings {:persist-models-enabled true}}
                    :model/Card          model {:type          :model
@@ -310,29 +309,11 @@
                                              {:state :success})
                           ddl.i/unpersist! (fn [_driver _database persisted-info]
                                              (swap! dropped conj (u/the-id persisted-info)))]
-              (testing "on a workspace instance the jobs make no warehouse call and leave each row as it was"
-                (mt/with-dynamic-fn-redefs [workspaces/workspace-mode? (constantly true)]
-                  (run-jobs!)
-                  (is (= [] @refreshed))
-                  (is (= [] @dropped))
-                  (is (= "persisted" (state refreshable)))
-                  (is (= "deletable" (state deletable)))
-                  (testing "and the refresher that calls the driver refuses"
-                    (let [refresher @#'task.persist-refresh/dispatching-refresher]
-                      (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                            #"Model persistence is not supported on a workspace instance\."
-                                            (task.persist-refresh/refresh! refresher db {} model)))
-                      (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                            #"Model persistence is not supported on a workspace instance\."
-                                            (task.persist-refresh/unpersist! refresher db deletable)))
-                      (is (= [] @refreshed))
-                      (is (= [] @dropped))))))
-              (testing "outside workspace mode the same jobs call the driver"
-                (run-jobs!)
-                (is (= [(:table_name refreshable) (:table_name refreshable)] @refreshed))
-                (is (= [(u/the-id deletable)] @dropped))
-                (is (= "persisted" (state refreshable)))
-                (is (nil? (state deletable)))))))))))
+              (run-jobs!)
+              (is (= [(:table_name refreshable) (:table_name refreshable)] @refreshed))
+              (is (= [(u/the-id deletable)] @dropped))
+              (is (= "persisted" (state refreshable)))
+              (is (nil? (state deletable))))))))))
 
 (deftest save-task-history-test
   (mt/with-model-cleanup [:model/TaskHistory]

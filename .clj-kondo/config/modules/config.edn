@@ -145,8 +145,7 @@
            settings
            users.schema
            util
-           warehouses
-           workspaces}
+           warehouses}
    :model-exports #{:model/Action :model/ImplicitAction :model/QueryAction}
    :model-imports #{:model/Card
                     :model/Collection
@@ -1122,8 +1121,7 @@
            util.classloader
            util.config
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Database :model/Field :model/Table}}
 
   dynamic-goals
@@ -1981,8 +1979,7 @@
            task.history
            tracing
            util
-           warehouses
-           workspaces}
+           warehouses}
    :model-exports #{:model/PersistedInfo}
    :model-imports #{:model/Card :model/Collection :model/Database}}
 
@@ -3557,8 +3554,7 @@
            sync
            util
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Card
                     :model/Database
                     :model/Field
@@ -5298,8 +5294,7 @@
            sql-tools
            util
            warehouses
-           warehouses.secrets
-           workspaces}
+           warehouses.secrets}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
                     :model/Table
