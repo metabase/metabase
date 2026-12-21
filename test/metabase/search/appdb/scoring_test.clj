@@ -714,7 +714,7 @@
             (testing "The database query itself applies the cap"
               (is (= 3 (count (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
                                                             (scoring/scorers ctx {})
-                                                            (collections.curation/official-signals))))))
+                                                            (collections.curation/official-signals) nil)))))
             (testing "The cap does not affect a later query on the same connection"
               (is (= 4 (count (t2/query {:select [:model_id]
                                          :from   [(search.index/active-table)]
@@ -732,7 +732,7 @@
                 (is (empty? (search.engine/results ctx)))
                 (is (empty? (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
                                                           (scoring/scorers ctx {})
-                                                          (collections.curation/official-signals))))))))))))
+                                                          (collections.curation/official-signals) nil)))))))))))
 
 (deftest archived-candidate-window-requires-write-permission-test
   (search.tu/with-temp-index-table

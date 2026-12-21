@@ -361,25 +361,24 @@
           generate (fn [user status questions]
                      (mt/user-http-request user :post status "ee/apps/generate/queries" {:queries questions}))]
       (testing "a question is declared under its name, with its entity ID and typed result columns"
-        (is (= {:path     "src/metabase.queries.ts"
-                :contents (str "// Generated from the app's question files by `mb data-app generate-queries <slug>`. "
-                               "Do not edit: change those files and run the command again.\n"
-                               "import { defineQuery } from \"@metabase/embedding-sdk-react/data-app\";\n"
-                               "\n"
-                               "export const venuesByName = defineQuery({\n"
-                               "  entityId: \"VenuesByName123456789\",\n"
-                               "  columns: {\n"
-                               "    \"NAME\": { type: \"column\", name: \"NAME\", displayName: \"Name\", jsType: \"string\" },\n"
-                               "    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },\n"
-                               "  },\n"
-                               "});\n")}
+        (is (= (str "// Generated from the app's question files by `mb data-app generate-queries <slug>`. "
+                    "Do not edit: change those files and run the command again.\n"
+                    "import { defineQuery } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                    "\n"
+                    "export const venuesByName = defineQuery({\n"
+                    "  entityId: \"VenuesByName123456789\",\n"
+                    "  columns: {\n"
+                    "    \"NAME\": { type: \"column\", name: \"NAME\", displayName: \"Name\", jsType: \"string\" },\n"
+                    "    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },\n"
+                    "  },\n"
+                    "});\n")
                (generate :crowberto 200 [question]))))
       (testing "a column name is written as a string literal"
         (let [named (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                                    (lib/with-expression-name (lib/count) "a \"naïve\"\nname"))]
           (is (= (str "    \"a \\\"naïve\\\"\\nname\": { type: \"column\", name: \"a \\\"naïve\\\"\\nname\","
                       " displayName: \"a \\\"naïve\\\"\\nname\", jsType: \"number\" },")
-                 (nth (str/split-lines (:contents (generate :crowberto 200 [(assoc question :query named)]))) 6)))))
+                 (nth (str/split-lines (generate :crowberto 200 [(assoc question :query named)])) 6)))))
       (testing "a name that is not a JavaScript identifier is refused"
         (doseq [export-name ["x = 1; evil" "venuesByName\n"]]
           (is (=? {:specific-errors {:queries [{:name [(str "must be a JavaScript identifier, received: "
@@ -395,7 +394,7 @@
                          (lib/aggregate (lib/count)))]
           (is (= ["    \"count\": { type: \"column\", name: \"count\", displayName: \"Count\", jsType: \"number\" },"
                   "    \"count_2\": { type: \"column\", name: \"count_2\", displayName: \"Count\", jsType: \"number\" },"]
-                 (subvec (str/split-lines (:contents (generate :crowberto 200 [(assoc question :query counts)]))) 6 8)))))
+                 (subvec (str/split-lines (generate :crowberto 200 [(assoc question :query counts)])) 6 8)))))
       (testing "a name that two questions share is refused"
         (is (=? {:specific-errors {:queries [#"(?s)must have distinct names, received: .*"]}}
                 (generate :crowberto 400 [question question]))))
@@ -414,9 +413,13 @@
                               instance (:query (mt/user-http-request :crowberto :post 200 "dataset/instance"
                                                                      {:query external}))]
                           (second (re-find #"\"LAST_LOGIN\": \{[^}]*jsType: \"(\w+)\""
-                                           (:contents (generate :crowberto 200 [(assoc question :query instance)]))))))]
+                                           (generate :crowberto 200 [(assoc question :query instance)])))))]
           (is (= {:day-of-week "number", :hour-of-day "number", :month "Date"}
                  (into {} (map (juxt identity js-type)) [:day-of-week :hour-of-day :month])))))
+      (testing "the response's body is the file, as plain text"
+        (is (=? {:status  200
+                 :headers {"Content-Type" #"text/plain.*"}}
+                (mt/user-http-request-full-response :crowberto :post "ee/apps/generate/queries" {:queries [question]}))))
       (testing "only superusers can generate files"
         (generate :rasta 403 [question])))))
 
@@ -430,58 +433,57 @@
           generate (fn [user status actions]
                      (mt/user-http-request user :post status "ee/apps/generate/actions" {:actions actions}))]
       (testing "an action is declared under its name, with its entity ID, its kind and typed parameters"
-        (is (= {:path     "src/metabase.actions.ts"
-                :contents (str "// Generated from the app's action files by `mb data-app generate-actions <slug>`. "
-                               "Do not edit: change those files and run the command again.\n"
-                               "import { defineAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
-                               "\n"
-                               "export const updateCategory = defineAction({\n"
-                               "  entityId: \"updateCategoryAction0\",\n"
-                               "  kind: \"row/update\",\n"
-                               "  parameters: {\n"
-                               "    \"id\": { jsType: \"number\", required: true },\n"
-                               "    \"name\": { jsType: \"string\", required: false },\n"
-                               "  },\n"
-                               "});\n"
-                               "\n"
-                               "export const createCategory = defineAction({\n"
-                               "  entityId: \"createCategoryAction0\",\n"
-                               "  kind: \"row/create\",\n"
-                               "  parameters: {\n"
-                               "    \"name\": { jsType: \"string\", required: true },\n"
-                               "  },\n"
-                               "});\n"
-                               "\n"
-                               "export const deleteCategory = defineAction({\n"
-                               "  entityId: \"deleteCategoryAction0\",\n"
-                               "  kind: \"row/delete\",\n"
-                               "  parameters: {\n"
-                               "    \"id\": { jsType: \"number\", required: true },\n"
-                               "  },\n"
-                               "});\n")}
+        (is (= (str "// Generated from the app's action files by `mb data-app generate-actions <slug>`. "
+                    "Do not edit: change those files and run the command again.\n"
+                    "import { defineAction } from \"@metabase/embedding-sdk-react/data-app\";\n"
+                    "\n"
+                    "export const updateCategory = defineAction({\n"
+                    "  entityId: \"updateCategoryAction0\",\n"
+                    "  kind: \"row/update\",\n"
+                    "  parameters: {\n"
+                    "    \"id\": { jsType: \"number\", required: true },\n"
+                    "    \"name\": { jsType: \"string\", required: false },\n"
+                    "  },\n"
+                    "});\n"
+                    "\n"
+                    "export const createCategory = defineAction({\n"
+                    "  entityId: \"createCategoryAction0\",\n"
+                    "  kind: \"row/create\",\n"
+                    "  parameters: {\n"
+                    "    \"name\": { jsType: \"string\", required: true },\n"
+                    "  },\n"
+                    "});\n"
+                    "\n"
+                    "export const deleteCategory = defineAction({\n"
+                    "  entityId: \"deleteCategoryAction0\",\n"
+                    "  kind: \"row/delete\",\n"
+                    "  parameters: {\n"
+                    "    \"id\": { jsType: \"number\", required: true },\n"
+                    "  },\n"
+                    "});\n")
                (generate :crowberto 200 [(action "updateCategory" "row/update")
                                          (action "createCategory" "row/create")
                                          (action "deleteCategory" "row/delete")]))))
       (testing "an action's form settings shape its parameters as they shape its runs"
         (testing "a hidden field is no parameter, since a run refuses a value for it"
           (is (str/includes?
-               (:contents (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
-                                                           :visualization_settings
-                                                           {:fields {:name {:id "name" :hidden true}}})]))
+               (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                :visualization_settings
+                                                {:fields {:name {:id "name" :hidden true}}})])
                (str "  parameters: {\n"
                     "    \"id\": { jsType: \"number\", required: true },\n"
                     "  },\n"))))
         (testing "a field with a default is optional, since a run writes the default when it is left out"
           (is (str/includes?
-               (:contents (generate :crowberto 200 [(assoc (action "createCategory" "row/create")
-                                                           :visualization_settings
-                                                           {:fields {:name {:id "name" :defaultValue "Unnamed"}}})]))
+               (generate :crowberto 200 [(assoc (action "createCategory" "row/create")
+                                                :visualization_settings
+                                                {:fields {:name {:id "name" :defaultValue "Unnamed"}}})])
                "    \"name\": { jsType: \"string\", required: false },\n")))
         (testing "on an update, a field with a default is required, since a run without it writes the default over the column"
           (is (str/includes?
-               (:contents (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
-                                                           :visualization_settings
-                                                           {:fields {:name {:id "name" :defaultValue "Unnamed"}}})]))
+               (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                :visualization_settings
+                                                {:fields {:name {:id "name" :defaultValue "Unnamed"}}})])
                "    \"name\": { jsType: \"string\", required: true },\n"))))
       (testing "an unknown kind is refused"
         (is (=? {:errors {:actions {:kind "Unsupported implicit action kind"}}}
