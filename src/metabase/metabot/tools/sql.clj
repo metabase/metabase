@@ -244,10 +244,14 @@
         ;; Readability reads the app DB, so it is checked only when hiding was asked.
         readable?     (and hide-asked? (tools.run-query/sql-results-readable?))
         delivery      (query-delivery buffer-id (and readable? (not client-query?)))
+        unformatted   (some-> (:memory-atom ctx) deref (memory/charts-losing-column-settings query-id (:query action-result)))
         instr         (instructions/with-sql-reference-warnings
                         (cond-> (instruction-fn query-id delivery (shared/tool-offered? "create_chart"))
                           (and hide-asked? client-query?) (str "\n\n" instructions/client-query-shown-instruction)
-                          (and readable? client-query?)   (str " " instructions/client-query-variant-instruction))
+                          (and readable? client-query?)   (str " " instructions/client-query-variant-instruction)
+                          (seq unformatted)               (str "\n\n" (instructions/column-formats-cleared-instruction
+                                                                       unformatted
+                                                                       (shared/tool-offered? "edit_chart"))))
                         validation-result)]
     ;; The calls after this one in the same model response read this query before the agent loop stores the results
     (some-> (:memory-atom ctx) (swap! memory/set-query query-id (:query action-result)))
