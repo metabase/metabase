@@ -68,6 +68,7 @@ function getSettingWidget<T, TValue, TProps extends Record<string, unknown>>(
     getSection,
     getHidden,
     getTitle,
+    getHint,
     ...settingDefProps
   } = settingDef;
 
@@ -77,6 +78,9 @@ function getSettingWidget<T, TValue, TProps extends Record<string, unknown>>(
     title:
       getTitle?.(resolvedObject, computedSettings, extra) ??
       settingDefProps.title,
+    hint:
+      getHint?.(resolvedObject, computedSettings, extra) ??
+      settingDefProps.hint,
     value,
     section: getSection?.(resolvedObject, computedSettings, extra),
     hidden: getHidden?.(resolvedObject, computedSettings, extra) ?? false,

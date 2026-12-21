@@ -14,7 +14,6 @@ import { isOneOf } from "metabase-types/guards";
 import { getTableQuery } from "../base-query";
 import { findColumnByUniqueKey } from "../columns";
 import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
-import { SwitchWidget } from "../components/SwitchWidget";
 import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
 import { getDateRangeFilter } from "../date-range";
 import { isJsEventDefinition, readEventDefinition } from "../event-definition";
@@ -176,21 +175,17 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
         data: getReturnRuleItems(settings.granularity),
       }),
     }),
-    "cohorts.show_empty_periods": withWidgetProps(
-      "cohorts.show_empty_periods",
-      {
-        widget: SwitchWidget,
-        getDefault: () => false,
-        isValid: (_context, settings) =>
-          typeof settings["cohorts.show_empty_periods"] === "boolean",
-        getHidden: (context, settings) =>
-          !hasDateRangeBounds(context, settings),
-        getProps: () => ({
-          label: t`Show periods after the last event`,
-          description: t`The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.`,
-        }),
-      },
-    ),
+    "cohorts.show_empty_periods": {
+      getTitle: () => t`Show periods after the last event`,
+      getHint: () =>
+        t`The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.`,
+      widget: "toggle",
+      inline: true,
+      getDefault: () => false,
+      isValid: (_context, settings) =>
+        typeof settings["cohorts.show_empty_periods"] === "boolean",
+      getHidden: (context, settings) => !hasDateRangeBounds(context, settings),
+    },
   },
   getPlannerState: (settings, commonState) => ({
     ...commonState,

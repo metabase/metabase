@@ -1,3 +1,4 @@
+import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
@@ -11,6 +12,8 @@ import { ORDERS_EVENT_TABLE, getColumnUniqueKey } from "../test-utils";
 import { COHORTS_CONFIG } from "./cohorts";
 import { getAnalysisSettingWidgets } from "./config";
 import type { CohortsSettings } from "./types";
+
+registerVisualizations();
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
@@ -101,15 +104,13 @@ describe("COHORTS_CONFIG periods after the last event", () => {
     ).find((widget) => widget.id === "cohorts.show_empty_periods");
   };
 
-  it("is a switch that says when to turn it on", () => {
+  it("is an inline setting with a hint that says when to turn it on", () => {
     expect(getWidget("past90days")).toMatchObject({
+      title: "Show periods after the last event",
+      hint: "The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.",
+      inline: true,
       value: false,
       hidden: false,
-      props: {
-        label: "Show periods after the last event",
-        description:
-          "The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.",
-      },
     });
   });
 

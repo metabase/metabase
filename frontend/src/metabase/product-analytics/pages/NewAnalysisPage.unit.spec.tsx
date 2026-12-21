@@ -1171,7 +1171,12 @@ describe("NewAnalysisPage", () => {
       });
 
       expect(showEmptyPeriods).not.toBeChecked();
-      expect(showEmptyPeriods).toHaveAccessibleDescription(
+
+      await userEvent.hover(
+        within(panel).getByRole("img", { name: "info icon" }),
+      );
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
         /Turn this on if the data really stops there/,
       );
 

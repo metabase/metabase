@@ -150,6 +150,20 @@ describe("settings framework", () => {
       expect(getTitle.mock.calls).toEqual([[mockObject, {}, {}]]);
     });
 
+    it("should resolve hint via `getHint`", () => {
+      const getHint = jest.fn().mockReturnValue("Bar");
+      const defs = { foo: { hint: "Foo", widget: "input", getHint } };
+      const widgets = getSettingsWidgets(defs, {}, {}, mockObject, () => {});
+      expect(widgets[0].hint).toEqual("Bar");
+      expect(getHint.mock.calls).toEqual([[mockObject, {}, {}]]);
+    });
+
+    it("should keep `hint` when `getHint` is not provided", () => {
+      const defs = { foo: { hint: "Foo", widget: "input" } };
+      const widgets = getSettingsWidgets(defs, {}, {}, mockObject, () => {});
+      expect(widgets[0].hint).toEqual("Foo");
+    });
+
     it("should compute props when `getProps` is provided", () => {
       const getProps = jest.fn().mockReturnValue({ hello: "world" });
       const defs = { foo: { widget: "input", getProps } };

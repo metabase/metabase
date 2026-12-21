@@ -101,6 +101,7 @@ export type VisualizationSettingDefinition<
 > = {
   id?: string;
   title?: string;
+  hint?: string;
   placeholder?: string;
   group?: string;
   index?: number;
@@ -135,6 +136,7 @@ export type VisualizationSettingDefinition<
     extra?: SettingsExtra,
   ) => string | undefined;
   getTitle?: (object: T, settings: TSettings, extra?: SettingsExtra) => string;
+  getHint?: (object: T, settings: TSettings, extra?: SettingsExtra) => string;
   getWrapperStyle?: (
     object: T,
     settings: TSettings,
@@ -208,7 +210,12 @@ export type CompleteVisualizationSettingDefinition<
   TProps extends Record<string, unknown> = Record<string, unknown>,
 > = Omit<
   VisualizationSettingDefinition<T, TValue, TProps>,
-  "getProps" | "getWrapperStyle" | "getHidden" | "getSection" | "getTitle"
+  | "getProps"
+  | "getWrapperStyle"
+  | "getHidden"
+  | "getSection"
+  | "getTitle"
+  | "getHint"
 > & {
   id: string;
   style?: CSSProperties;
