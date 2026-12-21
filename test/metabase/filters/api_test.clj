@@ -6,6 +6,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.metabot.test-util :as metabot.tu]
+   [metabase.metabot.usage :as metabot.usage]
    [metabase.permissions.metric :as perms.metric]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]))
@@ -89,6 +90,20 @@
       (is (=? {:error-code "ai_disabled"}
               (mt/user-http-request :rasta :post 403 "filter-bar/ask-ai" (request-body "venues" :venues ["Name"])))))
     (is (empty? @sent))))
+
+(deftest ask-ai-request-id-test
+  (testing "the check and the model call of one request share a request id, and each request gets a fresh one"
+    (metabot.tu/with-fake-llm! [_sent rejected]
+      (let [request-ids (atom [])]
+        (mt/with-dynamic-fn-redefs [metabot.usage/check-usage-limits! (fn [id] (swap! request-ids conj id) nil)]
+          (dotimes [_ 2]
+            (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "venues" :venues ["Name"]))))
+        (let [[check-1 call-1 check-2 call-2] @request-ids]
+          (is (= 4 (count @request-ids)))
+          (is (string? check-1))
+          (is (= check-1 call-1))
+          (is (= check-2 call-2))
+          (is (not= check-1 check-2)))))))
 
 (deftest ask-ai-query-permissions-test
   (testing "a user who may not run the query gets a 403, and the provider gets no request"

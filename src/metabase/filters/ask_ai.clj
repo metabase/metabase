@@ -65,19 +65,23 @@
   typed error of [[metabot/call-llm!]]."
   [{:keys [prompt query stage columns]} :- ::request
    audience                             :- [:enum :internal :embedded]]
-  (metabot/check-ai-feature! :filters/ask-ai audience)
-  (query-perms/check-run-permissions-for-queries [query])
-  (check-stage query stage)
-  (let [prompt-columns (ask-ai.columns/prompt-columns query stage columns)]
-    (when (empty? prompt-columns)
-      (throw (ex-info (tru "Ask AI can''t filter on any of the columns of this question.")
-                      {:status-code 422, :error-code "no_filterable_columns"})))
-    (let [answer (metabot/call-llm! :filters/ask-ai
-                                    {:audience   audience
-                                     :prompt     (ask-ai.prompt/prompt prompt prompt-columns)
-                                     :response   {:schema      ask-ai.prompt/answer-schema
-                                                  :max-tokens  max-answer-tokens
-                                                  :temperature 0.0}
-                                     :timeout-ms timeout-ms})]
-      {:filters (lib/prepare-for-serialization ::lib.schema/filters
-                                               (ask-ai.clauses/filter-clauses prompt-columns answer))})))
+  ;; The usage-limit check caches its answer per request id. A fresh id gets the current limits, and the call reuses
+  ;; the answer of this check.
+  (let [request-id (str (random-uuid))]
+    (metabot/check-ai-feature! :filters/ask-ai audience request-id)
+    (query-perms/check-run-permissions-for-queries [query])
+    (check-stage query stage)
+    (let [prompt-columns (ask-ai.columns/prompt-columns query stage columns)]
+      (when (empty? prompt-columns)
+        (throw (ex-info (tru "Ask AI can''t filter on any of the columns of this question.")
+                        {:status-code 422, :error-code "no_filterable_columns"})))
+      (let [answer (metabot/call-llm! :filters/ask-ai
+                                      {:audience   audience
+                                       :prompt     (ask-ai.prompt/prompt prompt prompt-columns)
+                                       :response   {:schema      ask-ai.prompt/answer-schema
+                                                    :max-tokens  max-answer-tokens
+                                                    :temperature 0.0}
+                                       :timeout-ms timeout-ms
+                                       :request-id request-id})]
+        {:filters (lib/prepare-for-serialization ::lib.schema/filters
+                                                 (ask-ai.clauses/filter-clauses prompt-columns answer))}))))
