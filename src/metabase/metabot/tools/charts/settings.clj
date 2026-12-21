@@ -189,19 +189,12 @@
   (and (lib.types.isa/numeric? col)
        (not (lib.types.isa/temporal? col))))
 
-(defn- breakout-sourced?
-  "Whether `col` comes from a breakout of `query`, in its last stage or an earlier one."
-  [query col]
-  (or (:lib/breakout? col)
-      (try
-        (boolean (lib/breakout-sourced? query col))
-        (catch Exception _ false))))
-
 (defn- measure-column?
   "Whether `col` is a numeric column that a format can mean when it names none: not a breakout or a key."
   [query col]
   (and (numeric-column? col)
-       (not (breakout-sourced? query col))
+       ;; A breakout of an earlier stage is a breakout too.
+       (not (try (lib/breakout-sourced? query col) (catch Exception _ false)))
        (not (isa? (:semantic-type col) :type/PK))
        (not (isa? (:semantic-type col) :type/FK))))
 
@@ -260,11 +253,6 @@
        (some? decimals)
        (assoc :decimals decimals)))))
 
-(defn- normalize-override
-  "The column format `override` with keyword keys, as the model's arguments can come with string keys."
-  [override]
-  (update-keys override (comp keyword u/->snake_case_en name)))
-
 (defn column-settings
   "The `:column_settings` for the column formats `overrides`, which the model gave for the results of `query`: the
   settings of each column, by the key the frontend gives it.
@@ -275,8 +263,7 @@
   current user may not run."
   [query overrides]
   (when (seq overrides)
-    (let [overrides (mapv normalize-override overrides)
-          query     (normalize-query query)
+    (let [query     (normalize-query query)
           cols      (result-columns query)
           names     (some->> cols (mapv :name))
           _         (when (some #(and (nil? (:format %)) (nil? (:decimals %))) overrides)
@@ -313,13 +300,6 @@
   "The `:column_settings` of the chart `chart` from agent memory, or nil when it has none."
   [chart]
   (normalize-column-settings (get-in chart [:visualization_settings :column_settings])))
-
-(defn merge-column-settings
-  "The column settings `old` with `new` applied: each setting of a column in `new` replaces that setting of the column,
-  and the rest are kept.
-  Nil when the result is empty."
-  [old new]
-  (not-empty (merge-with merge (normalize-column-settings old) (normalize-column-settings new))))
 
 (defn column-formats
   "The column formats of `column-settings` as the model gives them, for the model to read: `[{:column :format

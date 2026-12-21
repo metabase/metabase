@@ -92,9 +92,10 @@
           chart-type      (or new-chart-type (current-chart-type chart-data))
           _               (when new-chart-type
                             (fit/check-chart-type! new-chart-type chart-query))
-          column-settings (chart-settings/merge-column-settings
-                           (chart-settings/chart-column-settings chart-data)
-                           (chart-settings/column-settings chart-query columns))
+          ;; Each setting of a column that `columns` gives replaces that setting, and the rest are kept.
+          column-settings (not-empty (merge-with merge
+                                                 (chart-settings/chart-column-settings chart-data)
+                                                 (chart-settings/column-settings chart-query columns)))
           new-chart-data  (-> chart-data
                               (assoc :chart_id (str (random-uuid)))
                               (assoc :visualization_settings (cond-> {:chart_type chart-type}
