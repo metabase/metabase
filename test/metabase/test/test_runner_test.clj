@@ -8,7 +8,8 @@
    [clojure.tools.namespace.find :as ns.find]
    [clojure.tools.reader :as reader]
    [clojure.tools.reader.reader-types :as reader.types]
-   [metabase.test-runner :as test-runner])
+   [metabase.test-runner :as test-runner]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs])
   (:import
    (java.io File)))
 
@@ -23,8 +24,8 @@
 
 (defn- call-with-in-memory-test-namespaces!
   "Create temporary in-memory namespaces with test vars, mark them loaded so `require` finds them without classpath
-  files, invoke `f`, and clean them up afterward."
-  [specs f]
+  files, invoke `thunk`, and clean them up afterward."
+  [specs thunk]
   (let [loaded-libs-ref @(ns-resolve 'clojure.core '*loaded-libs*)]
     (try
       (doseq [{:keys [ns-symbol ns-meta test-name test-meta]} specs]
@@ -35,7 +36,7 @@
                   (with-meta test-name (merge {:test (constantly nil)} test-meta))
                   (constantly nil))
           (dosync (alter loaded-libs-ref conj ns-symbol))))
-      (f)
+      (thunk)
       (finally
         (doseq [{:keys [ns-symbol]} specs]
           (remove-ns ns-symbol)
@@ -296,7 +297,7 @@
                     "(def value 1)\n")
          (temp-file sibling-dir "syntax_error.clj"
                     "(ns metabase.broken\n")
-         (with-redefs [classpath/system-classpath (constantly [excluded-dir sibling-dir])]
+         (dynamic-redefs/with-dynamic-fn-redefs [classpath/system-classpath (constantly [excluded-dir sibling-dir])]
            (testing "control: without :only-tags, nil discovery tries to load untagged namespaces in included dirs"
              (is (thrown? java.io.FileNotFoundException
                           (doall (test-runner/find-tests {:exclude-directories [nil (str excluded-dir)]})))))
@@ -329,6 +330,60 @@
         (finally
           (.setReadable unreadable-file true))))))
 
+(deftest find-tests-does-not-eval-reader-macros-during-discovery-test
+  (fs/with-temp-dir [root {:prefix "test-runner-read-eval"}]
+    (let [marker-file (fs/file root "read_eval_triggered.txt")
+          target-ns   'metabase.test-runner-read-eval-control-test
+          target-test 'metabase.test-runner-read-eval-control-test/control-test
+          eval-dir    (fs/file root "eval_dir")
+          eval-file   (temp-file eval-dir "eval_test.clj"
+                                 (format "#=(clojure.core/spit %s \"evaluated\")\n(ns metabase.eval-probe-test)\n"
+                                         (pr-str (str marker-file))))]
+      (call-with-in-memory-test-namespaces!
+       [{:ns-symbol target-ns
+         :ns-meta   {:mb/app-db-migrations-test true}
+         :test-name 'control-test}]
+       (fn []
+         (temp-file eval-dir "control_test.clj"
+                    (format "(ns ^:mb/app-db-migrations-test %s)\n" target-ns))
+         (testing "directory discovery does not evaluate #=(...) in scanned or skipped files"
+           (is (= #{target-test}
+                  (found-test-symbols {:only                (str eval-dir)
+                                       :only-tags           [:mb/app-db-migrations-test]
+                                       :exclude-directories []})))
+           (is (not (.exists marker-file))))
+         (testing "single-file discovery does not evaluate #=(...)"
+           (is (empty? (test-runner/find-tests {:only (str eval-file)})))
+           (is (not (.exists marker-file)))))))))
+
+(deftest find-tests-does-not-exclude-unix-directory-with-backslashes-as-gitlibs-test
+  (when (= "/" File/separator)
+    (fs/with-temp-dir [root {:prefix "test-runner-unix-bs"}]
+      (let [target-ns     'metabase.test-runner-unix-bs-target-test
+            expected-test 'metabase.test-runner-unix-bs-target-test/bs-test
+            gitlibs-dir   (fs/file root ".gitlibs/libs/some-lib/test")
+            backslash-dir (fs/file root "foo\\.gitlibs\\libs")]
+        (call-with-in-memory-test-namespaces!
+         [{:ns-symbol target-ns
+           :ns-meta   {:mb/app-db-migrations-test true}
+           :test-name 'bs-test}]
+         (fn []
+           (temp-file gitlibs-dir "gitlibs_test.clj"
+                      (format "(ns ^:mb/app-db-migrations-test %s)\n" target-ns))
+           (temp-file backslash-dir "bs_test.clj"
+                      (format "(ns ^:mb/app-db-migrations-test %s)\n" target-ns))
+           (testing "control: real .gitlibs/libs path components are excluded"
+             (is (empty? (test-runner/find-tests {:only                (str gitlibs-dir)
+                                                  :exclude-directories []}))))
+           (testing "Unix path segment containing literal \\.gitlibs\\libs is not excluded"
+             (is (= #{expected-test}
+                    (found-test-symbols {:only                (str backslash-dir)
+                                         :exclude-directories []})))
+             (is (= #{expected-test}
+                    (found-test-symbols {:only                (str backslash-dir)
+                                         :only-tags           [:mb/app-db-migrations-test]
+                                         :exclude-directories []}))))))))))
+
 (deftest find-tests-directory-discovery-prints-via-println-test
   (fs/with-temp-dir [root {:prefix "test-runner-stdout"}]
     (let [excluded-dir (fs/file root "excluded")
@@ -339,13 +394,15 @@
       (.mkdirs included-dir)
       (.mkdirs gitlibs-dir)
       (.mkdirs (fs/file root ".gitlibs/x"))
-      (testing "excluded directory prints exact quoted 'Excluding directory' line to stdout for bin/test-agent filtering"
+      (testing (str "excluded directory prints exact quoted 'Excluding directory' line to stdout "
+                    "for bin/test-agent filtering")
         (let [out (with-out-str
                     (test-runner/find-tests {:only                (str excluded-dir)
                                              :exclude-directories [(str excluded-dir)]}))]
           (is (some #{(str "Excluding directory " (pr-str (str excluded-dir)))}
                     (str/split-lines out)))))
-      (testing "included directory prints a bare 'Looking for test namespaces in directory' line with and without :only-tags"
+      (testing (str "included directory prints a bare 'Looking for test namespaces in directory' line "
+                    "with and without :only-tags")
         (doseq [extra-options [{} {:only-tags [:mb/app-db-migrations-test]}]]
           (let [out (with-out-str
                       (test-runner/find-tests (merge {:only                (str included-dir)
@@ -370,10 +427,11 @@
             reader/*default-data-reader-fn* (fn [_tag value] value)
             reader/*alias-map*              identity]
     (let [pushback-reader (reader.types/string-push-back-reader text)
-          read-options    {:eof ::eof, :read-cond :allow, :features #{:clj}}]
+          eof             (Object.)
+          read-options    {:eof eof, :read-cond :allow, :features #{:clj}}]
       (loop [forms []]
         (let [form (reader/read read-options pushback-reader)]
-          (if (= form ::eof)
+          (if (identical? form eof)
             forms
             (recur (conj forms form))))))))
 
@@ -493,7 +551,9 @@
           comment-only-file          (temp-file
                                       directory "comment_only_test.clj"
                                       (str "(ns metabase.comment-only-test)\n"
-                                           "(comment (defmacro bad [test-name] `(deftest ~(vary-meta test-name assoc :mb/driver-tests true))))\n"
+                                           "(comment (defmacro bad [test-name]\n"
+                                           "           `(deftest ~(vary-meta test-name assoc\n"
+                                           "                                 :mb/driver-tests true))))\n"
                                            "#_(alter-meta! *ns* assoc :mb/upload-tests true)\n"))
           namespaced-map-file        (temp-file
                                       directory "ns_map_test.clj"
@@ -505,7 +565,9 @@
                                       directory "macro_helper.clj"
                                       (str "(ns metabase.macro-helper)\n"
                                            "(defmacro def-mig-test [test-name & body]\n"
-                                           "  `(deftest ~(vary-meta test-name assoc :mb/app-db-migrations-test true) ~@body))\n"))
+                                           "  `(deftest ~(vary-meta test-name assoc\n"
+                                           "                        :mb/app-db-migrations-test true)\n"
+                                           "     ~@body))\n"))
           alter-meta-file            (temp-file
                                       directory "alter_meta_helper.clj"
                                       (str "(ns metabase.alter-meta-helper)\n"
@@ -515,7 +577,17 @@
                                       "(ns ^#:mb{#_:x :driver-tests true} metabase.uneval-ns-map-test)\n")
           uneval-keyword-call-file   (temp-file
                                       directory "uneval_kw_call_test.clj"
-                                      "(ns metabase.uneval-kw-call-test)\n(def k (#_x keyword \"mb\" \"upload-tests\"))\n")]
+                                      (str "(ns metabase.uneval-kw-call-test)\n"
+                                           "(def k (#_x keyword \"mb\" \"upload-tests\"))\n"))
+          eof-keyword-file           (temp-file
+                                      directory "eof_keyword_test.clj"
+                                      (str "(ns metabase.eof-keyword-test)\n"
+                                           ":metabase.test.test-runner-test/eof\n"
+                                           "::eof\n"
+                                           "(defmacro hidden-driver-test [test-name & body]\n"
+                                           "  `(deftest ~(vary-meta test-name assoc\n"
+                                           "                        :mb/driver-tests true)\n"
+                                           "     ~@body))\n"))]
       (testing "positive control: literal CI tags and commented-out forms pass with zero violations"
         (is (= {:tag-counts {:mb/app-db-migrations-test 1, :mb/driver-tests 1}
                 :violations []}
@@ -548,7 +620,12 @@
         (is (=? {:violations [{:file   (str uneval-keyword-call-file)
                                :reason :ci-tag-violation/missing-tag-text
                                :tags   [:mb/upload-tests]}]}
-                (scan-files-for-ci-tag-violations [uneval-keyword-call-file])))))))
+                (scan-files-for-ci-tag-violations [uneval-keyword-call-file]))))
+      (testing "top-level ::eof keyword does not truncate scanning"
+        (is (=? {:violations [{:file   (str eof-keyword-file)
+                               :reason :ci-tag-violation/dynamic-tag-form
+                               :forms  [{:form "defmacro", :tags [:mb/driver-tests]}]}]}
+                (scan-files-for-ci-tag-violations [eof-keyword-file])))))))
 
 (deftest ^:parallel loaded-tagged-tests-have-tag-text-test
   (testing "Every test source file across all test directories with a CI tag must contain its literal tag text"

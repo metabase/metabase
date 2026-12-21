@@ -1,8 +1,10 @@
 ;; grandfathered two-segment ns; deps.edn aliases invoke metabase.test-runner/find-and-run-tests-cli
 #_{:clj-kondo/ignore [:metabase/namespace-name]}
 (ns metabase.test-runner
-  "Metabase's test runner on top of Hawk: loads the test support code, replaces Hawk's test discovery (driver
-  directories, `:exclude-directories`, the `:only-tags` text pre-filter) and parses Metabase-only options."
+  "Metabase's test runner on top of Hawk: loads test support code, initializes fixtures and `before-run` hooks,
+  parses Metabase-only options (`:module`/`:modules`, `:skip-tests-file`), and overrides Hawk's test discovery
+  to skip unselected driver directories, match `:exclude-directories` and `.gitlibs/libs` on path boundaries,
+  and pre-filter directory scans by `:only-tags` text."
   (:require
    [clojure.edn :as edn]
    [clojure.java.classpath :as classpath]
@@ -11,6 +13,7 @@
    [clojure.string :as str]
    [clojure.tools.namespace.file :as ns.file]
    [clojure.tools.namespace.find :as ns.find]
+   [clojure.tools.reader :as reader]
    [hooks.common.modules :as hooks.modules]
    [humane-are.core :as humane-are]
    [mb.hawk.core :as hawk]
@@ -52,12 +55,9 @@
 ;;; Same for https://github.com/camsaul/humane-are
 (humane-are/install!)
 
-;;; Ignore any directories for drivers that are not in the [[tx.env/test-drivers]] (i.e., not in `DRIVERS`)
-;;;
-;;; I supposed we COULD do this by dynamically generating `:exclude-directories` but it ends up being a pretty big list
-;;; since we have to include `src`, `test`, `resources`, `resources-ee`; with both relative and absolute versions (since
-;;; `:drivers` adds the deps as `:local/root` deps they're added to the classpath as absolute paths) -- this is
-;;; ultimately easier and less noisy.
+;;; Ignore any classpath directories for drivers not in [[tx.env/test-drivers]] (i.e., not in `DRIVERS`).
+;;; Filtering them directly in `(defmethod hawk/find-tests nil ...)` avoids generating per-driver
+;;; `:exclude-directories` entries and printing an `Excluding directory` line for each excluded driver.
 
 (defn- all-drivers []
   (into #{:h2 :postgres :mysql}
@@ -94,9 +94,8 @@
 
 (defn- gitlibs-path?
   [^java.nio.file.Path path]
-  (let [s (str/replace (str path) "\\" "/")]
-    (or (str/ends-with? s "/.gitlibs/libs")
-        (str/includes? s "/.gitlibs/libs/"))))
+  (boolean (some #{[".gitlibs" "libs"]}
+                 (partition 2 1 (map str path)))))
 
 (defn- excluded-paths
   [exclude-directories]
@@ -119,10 +118,10 @@
 
 (defn- file-namespace
   [file namespace-pattern]
-  (let [[_ ns-symbol] (try (ns.file/read-file-ns-decl file)
+  (let [[_ ns-symbol] (try (binding [reader/*read-eval* false]
+                             (ns.file/read-file-ns-decl file))
                            (catch Exception e
-                             (if (= :reader-exception (:type (ex-data e)))
-                               nil
+                             (when-not (= :reader-exception (:type (ex-data e)))
                                (throw e))))]
     (when (and (symbol? ns-symbol)
                (include-namespace? ns-symbol namespace-pattern))
@@ -184,7 +183,9 @@
                                (map second files))]
               (hawk/find-tests namespaces options))))))))
 
-;; Explicit single files skip text pre-filtering so directly targeted macro-tagged tests still run.
+;; Explicit single files match stock Hawk's `.isFile` path: they skip `:only-tags` text pre-filtering,
+;; `:exclude-directories`, `.gitlibs/libs`, and `:namespace-pattern`, so directly targeted macro-tagged
+;; tests and files under `dev/test/` still run.
 (defmethod hawk/find-tests java.io.File
   [^java.io.File file options]
   (cond
