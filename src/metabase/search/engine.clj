@@ -214,7 +214,7 @@
   :hierarchy #'search.hierarchy/hierarchy)
 
 (mu/defn- default-engine* :- [:maybe ::engine]
-  "`configured` when supported, otherwise the first supported engine in the precedence."
+  "The configured engine when supported, otherwise the first supported engine in the precedence."
   [configured :- [:maybe ::engine]]
   (let [default (first (supported-engines* configured))]
     (when (and configured (not= configured default))
@@ -230,7 +230,8 @@
   (default-engine* (configured-engine)))
 
 (defn default-selection
-  "Resolve the default and check for a mismatch from one setting read. Unknown settings always mismatch."
+  "The default engine, from one read of the setting.
+  Returns `:default`, and `:mismatch?`, which is true when the setting names an unknown or unsupported engine."
   []
   (let [raw        (settings/configured-search-engine)
         configured (validated-engine raw)

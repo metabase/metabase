@@ -32,9 +32,12 @@
   (let [reduced-support (disj all-engines :search.engine/semantic)]
     (mt/with-prometheus-system! [_ system]
       (doseq [[supported        configured expected]
-              [[all-engines     :semantic  0.0]
-               [reduced-support :semantic  1.0]
+              [;; honoured, or unset
+               [all-engines     :semantic  0.0]
                [reduced-support nil        0.0]
+               ;; unsupported
+               [reduced-support :semantic  1.0]
+               ;; unknown, or a legacy name
                [all-engines     :retired   1.0]
                [#{}             :retired   1.0]
                [all-engines     :fulltext  0.0]]]
