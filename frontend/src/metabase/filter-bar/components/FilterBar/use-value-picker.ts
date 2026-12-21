@@ -4,6 +4,7 @@ import _ from "underscore";
 
 import {
   type ValuePickerInfo,
+  commitDraftAtCaret,
   findDraftAt,
   getEditedPill,
   readTokens,
@@ -56,6 +57,7 @@ export const useValuePicker = <F>(
           editor.commands.focus();
         }
       },
+      onApply: () => commitDraftAtCaret(editor, true),
       onBack: () => {
         returnToOperator(editor);
         editor.commands.focus();

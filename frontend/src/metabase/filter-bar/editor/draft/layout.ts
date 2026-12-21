@@ -4,7 +4,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import type { PillToken } from "../../model";
-import { getTreeIndexAt, insertAtTree } from "../document";
+import { getTreeIndexAt, placeNode } from "../document";
 import {
   columnContent,
   draftNode,
@@ -14,7 +14,7 @@ import {
   valueContent,
 } from "../nodes/nodes";
 
-import { getDefaultStep, getInputs, readDraft } from "./read";
+import { getDefaultStep, readDraft } from "./read";
 import type {
   ColumnPart,
   DraftLayout,
@@ -44,6 +44,11 @@ const getCaretOffset = (nodes: readonly PmNode[], caretIndex: number) => {
   return before + 1 + (nodes[caretIndex]?.content.size ?? 0);
 };
 
+const caretAtEnd = (content: JSONContent[]): DraftLayout => ({
+  content,
+  caretIndex: content.length - 1,
+});
+
 const layoutDraft = (
   parts: DraftParts,
   step: DraftStep | null,
@@ -66,10 +71,9 @@ const layoutDraft = (
     }))
     .with("value", () =>
       match(parts.operator?.operator.valueKind)
-        .with("single", () => ({
-          content: [...fixed, inputContent(null, texts.at(-1) ?? "")],
-          caretIndex: fixed.length,
-        }))
+        .with("single", () =>
+          caretAtEnd([...fixed, inputContent(null, texts.at(-1) ?? "")]),
+        )
         .with("range", () => {
           const [from = "", to = ""] = texts;
           return {
@@ -82,27 +86,27 @@ const layoutDraft = (
             caretIndex: from === "" ? fixed.length : fixed.length + 2,
           };
         })
-        .otherwise(() => {
-          const content = [...fixed, ...listContent, inputContent()];
-          return { content, caretIndex: content.length - 1 };
-        }),
+        .otherwise(() =>
+          caretAtEnd([...fixed, ...listContent, inputContent()]),
+        ),
     )
     .exhaustive();
 };
 
-const insertDraft = (
+const insertDraft = <F>(
   editor: Editor,
   range: Range,
-  draftContent: JSONContent[],
+  { content, caretIndex }: DraftLayout,
   targetTree: number,
-): void => {
-  const node = draftNode(editor.state.schema, draftContent);
-  const transaction = editor.state.tr;
-  const pos = insertAtTree(transaction, range, node, targetTree);
-  const inputs = getInputs({ node, pos });
-  const caret = inputs.at(-1)?.to ?? pos + 1;
-  editor.view.dispatch(
-    transaction.setSelection(TextSelection.create(transaction.doc, caret)),
+  pill: PillToken<F> | null = null,
+) => {
+  const node = draftNode(editor.state.schema, content, pill);
+  return placeNode(
+    editor,
+    range,
+    node,
+    targetTree,
+    1 + getCaretOffset(node.children, caretIndex),
   );
 };
 
@@ -110,11 +114,11 @@ export const insertDraftWithColumn = (
   editor: Editor,
   range: Range,
   column: ColumnPart,
-): void =>
+) =>
   insertDraft(
     editor,
     range,
-    [columnContent(column), inputContent()],
+    caretAtEnd([columnContent(column), inputContent()]),
     column.targetTree,
   );
 
@@ -122,11 +126,11 @@ export const insertDraftWithText = (
   editor: Editor,
   range: Range,
   text: string,
-): void =>
+) =>
   insertDraft(
     editor,
     range,
-    [inputContent(null, text)],
+    caretAtEnd([inputContent(null, text)]),
     getTreeIndexAt(editor.state.doc, range.from),
   );
 
@@ -156,19 +160,16 @@ export const insertPillDraft = <F>(
   editor: Editor,
   range: Range,
   pill: PillToken<F>,
-  parts: DraftParts,
+  parts: DraftParts & { column: ColumnPart },
   step: DraftStep | null,
-) => {
-  const { state } = editor;
-  const { content, caretIndex } = layoutDraft(parts, step);
-  const node = draftNode(state.schema, content, pill);
-  const transaction = state.tr.replaceRangeWith(range.from, range.to, node);
-  const caret = range.from + 1 + getCaretOffset(node.children, caretIndex);
-  editor.view.dispatch(
-    transaction.setSelection(TextSelection.create(transaction.doc, caret)),
+) =>
+  insertDraft(
+    editor,
+    range,
+    layoutDraft(parts, step),
+    parts.column.targetTree,
+    pill,
   );
-  return true;
-};
 
 export const setDraftValues = (
   editor: Editor,

@@ -66,6 +66,7 @@ interface ViewTitleHeaderRightSideProps {
   areFiltersExpanded: boolean;
   onExpandFilters: () => void;
   onCollapseFilters: () => void;
+  onToggleFilters: () => void;
   onFocusFilters: () => void;
   toggleBookmark: () => void;
   onOpenQuestionInfo: () => void;
@@ -97,6 +98,7 @@ export function ViewTitleHeaderRightSide({
   areFiltersExpanded,
   onExpandFilters,
   onCollapseFilters,
+  onToggleFilters,
   onFocusFilters,
   toggleBookmark,
   onOpenQuestionInfo,
@@ -182,6 +184,7 @@ export function ViewTitleHeaderRightSide({
             isExpanded={areFiltersExpanded}
             onExpand={onExpandFilters}
             onCollapse={onCollapseFilters}
+            onToggle={onToggleFilters}
             onFocus={onFocusFilters}
           />
         ) : (

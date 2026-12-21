@@ -37,7 +37,6 @@
   );
   --filter-bar-more-values-hover-bg: var(--filter-bar-part-hover-bg);
   --filter-bar-more-values-color: currentcolor;
-  --filter-bar-pill-divider-color: currentcolor;
   --filter-bar-draft-bg: transparent;
   --filter-bar-draft-color: var(--mb-color-core-filter);
   --filter-bar-draft-shadow: inset 0 0 0 2px var(--mb-color-border-filter);

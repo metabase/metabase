@@ -142,17 +142,33 @@ export const insertPill = <F>(
   return insertAtTree(transaction, range, pill, targetTree) + pill.nodeSize;
 };
 
+export const placeNode = (
+  editor: Editor,
+  range: Range,
+  node: PmNode,
+  targetTree: number,
+  caretOffset = node.nodeSize,
+) => {
+  const { tr } = editor.state;
+  const pos = insertAtTree(tr, range, node, targetTree);
+  editor.view.dispatch(
+    tr.setSelection(TextSelection.create(tr.doc, pos + caretOffset)),
+  );
+  return true;
+};
+
 export const placePill = <F>(
   editor: Editor,
   range: Range,
   token: PillToken<F>,
   targetTree: number,
-) => {
-  const { tr } = editor.state;
-  const end = insertPill(tr, range, token, targetTree);
-  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end)));
-  return true;
-};
+) =>
+  placeNode(
+    editor,
+    range,
+    editor.state.schema.nodeFromJSON(pillContent(token)),
+    targetTree,
+  );
 
 export const readTokens = <F>(editor: Editor) =>
   applyImplicitAnds(documentToTokens<F>(editor.state.doc));

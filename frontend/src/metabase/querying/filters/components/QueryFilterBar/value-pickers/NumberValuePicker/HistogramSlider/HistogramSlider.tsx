@@ -15,6 +15,7 @@ type HistogramSliderProps = {
   values: readonly number[];
   isBinSelected: (bin: Bin) => boolean;
   onChange: (values: number[]) => void;
+  onChangeEnd: () => void;
 };
 
 const AXIS_FORMAT = { compact: true };
@@ -31,6 +32,7 @@ export const HistogramSlider = ({
   values,
   isBinSelected,
   onChange,
+  onChangeEnd,
 }: HistogramSliderProps) => {
   const { min, max, step, counts } = histogram;
   const maxCount = Math.max(...counts);
@@ -47,7 +49,15 @@ export const HistogramSlider = ({
       activeIndexRef.current = index;
       onChange(moveThumb(positions, index, value));
     },
-    { onScrubEnd: () => (activeIndexRef.current = null) },
+    {
+      // useMove delays onChange to the next frame, so on a quick click
+      // onScrubEnd can run before it. Wait for the last value.
+      onScrubEnd: () =>
+        requestAnimationFrame(() => {
+          activeIndexRef.current = null;
+          onChangeEnd();
+        }),
+    },
   );
 
   return (

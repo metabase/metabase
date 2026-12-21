@@ -315,6 +315,16 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("shows a tooltip on the clear button", async () => {
+      await setup({ value: [leaf(mockFilter("id", "=", "1"))] });
+
+      await userEvent.hover(screen.getByLabelText("Clear all filters"));
+
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Clear all filters",
+      );
+    });
+
     it("shows the clear button once a pill is added", async () => {
       await setup();
       await focusBar();
@@ -1064,6 +1074,51 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("applies the draft values and keeps the picker open", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+      const getPickerProps = () =>
+        checkNotNull(renderValuePicker.mock.lastCall)[0];
+      const pickValues = async (values: string[]) => {
+        await act(async () =>
+          getPickerProps().onChange({ values, shouldCommit: false }),
+        );
+        await act(async () => getPickerProps().onApply());
+      };
+
+      await pickValues(["paid"]);
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+      ]);
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(getPickerProps()).toMatchObject({ parts: { values: ["paid"] } });
+
+      await pickValues(["refunded"]);
+
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter(PICKER_COLUMN, "=", "refunded")),
+      ]);
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+
+      await blur();
+
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(getPillTexts()).toEqual(["Statusisrefunded"]);
+    });
+
+    it("does not apply a draft without values", async () => {
+      const { onChange, renderValuePicker } = await setup();
+      await goToValues(PICKER_COLUMN, "is");
+
+      await act(async () => renderValuePicker.mock.lastCall?.[0].onApply());
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+    });
+
     it("commits the draft with the picked values", async () => {
       const { onChange, renderValuePicker } = await setup();
       await goToValues(PICKER_COLUMN, "is");
@@ -1301,6 +1356,31 @@ describe("FilterBar", () => {
       await setup({ autoFocus: true });
 
       await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
+    it("loses the focus on Escape outside a pill and shows the columns when focused again", async () => {
+      const { focus } = await setup();
+      await focus();
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+
+      await userEvent.keyboard("{Escape}");
+
+      await waitFor(() => expect(getEditor()).not.toHaveFocus());
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+
+      await focus();
+
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+    });
+
+    it("keeps the focus on Escape in a pill being edited", async () => {
+      await setup({ value: [leaf(mockFilter("id", "=", "1"))] });
+      await editPill(0);
+
+      await userEvent.keyboard("{Escape}");
+
+      expect(getEditor()).toHaveFocus();
+      expect(getPillTexts()).toHaveLength(1);
     });
 
     it("puts the caret in the first tree when the last trees are empty", async () => {

@@ -8,7 +8,7 @@ export {
   tokensToContent,
   replaceDocument,
 } from "./document";
-export { exitDraftAtCaret } from "./draft/actions";
+export { commitDraftAtCaret, exitDraftAtCaret } from "./draft/actions";
 export { handleNodeClick } from "./draft/click";
 export {
   findDraftAt,

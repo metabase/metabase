@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 
-import { commitDraft } from "./actions";
+import { commitDraftAtCaret } from "./actions";
 import { placeDraftInput, setDraftValues } from "./layout";
 import { findDraftAt, getCaretInput, readDraft } from "./read";
 import type { ValuePickerInfo } from "./types";
@@ -47,9 +47,6 @@ export const updateDraftValues = (
   }
   setDraftValues(editor, draft, values);
   if (shouldCommit) {
-    const updatedDraft = findDraftAt(editor.state.selection.$from);
-    if (updatedDraft) {
-      commitDraft(editor, updatedDraft);
-    }
+    commitDraftAtCaret(editor);
   }
 };

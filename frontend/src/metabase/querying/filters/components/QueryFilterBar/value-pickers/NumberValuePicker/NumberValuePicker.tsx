@@ -22,6 +22,7 @@ export const NumberValuePicker = ({
   baseQuery,
   stageIndex,
   onChange,
+  onApply,
 }: NumberValuePickerProps) => {
   const histogram = useHistogram({ query: baseQuery, stageIndex, column });
   if (!histogram) {
@@ -42,6 +43,7 @@ export const NumberValuePicker = ({
           shouldCommit: false,
         })
       }
+      onChangeEnd={onApply}
     />
   );
 };

@@ -183,6 +183,8 @@ describe("draft actions", () => {
         edit: (editor) => {
           editPill(editor, 0, "column");
           pickColumn(editor, START, ID, 0);
+          pickOperator(editor, START, IS);
+          type(editor, "1");
         },
         expected: mockFilter("id", "=", "1"),
       },
@@ -399,30 +401,46 @@ describe("draft actions", () => {
     const getCaretStepRange = (editor: Editor) =>
       checkNotNull(findPartStep(editor.state.selection.$from)).range;
 
-    it("keeps an operator the new column has, with its values", () => {
-      const { editor, read } = setupPill(mockFilter("subtotal", "=", "1", "2"));
+    it.each([
+      {
+        name: "has the operator",
+        filter: mockFilter("subtotal", "=", "1", "2"),
+        column: ID,
+      },
+      {
+        name: "does not have the operator",
+        filter: mockFilter("subtotal", "between", "1", "2"),
+        column: STATUS,
+      },
+      {
+        name: "has the operator without values",
+        filter: mockFilter("status", "is-empty"),
+        column: SUBTOTAL,
+      },
+    ])(
+      "resets the operator and values when the new column $name",
+      ({ filter, column }) => {
+        const { editor, read } = setupPill(filter);
+        editPill(editor, 0, "column");
+        pickColumn(editor, START, column, 0);
+        expect(read()).toMatchObject({
+          step: "operator",
+          edited: null,
+          column: { column },
+          operator: null,
+          values: [],
+        });
+      },
+    );
+
+    it("puts the old pill back on Escape after a new column is picked", () => {
+      const filter = mockFilter("subtotal", "=", "1");
+      const { editor } = setupPill(filter);
       editPill(editor, 0, "column");
       pickColumn(editor, START, ID, 0);
-      expect(read()).toMatchObject({
-        step: "value",
-        column: { column: ID },
-        operator: { operator: IS },
-        values: ["1", "2"],
-      });
-    });
-
-    it("asks for an operator when the new column does not have it", () => {
-      const { editor, read } = setupPill(
-        mockFilter("subtotal", "between", "1", "2"),
-      );
-      editPill(editor, 0, "column");
-      pickColumn(editor, START, STATUS, 0);
-      expect(read()).toMatchObject({
-        step: "operator",
-        column: { column: STATUS },
-        operator: null,
-        values: [],
-      });
+      press(editor, "Escape");
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
     });
 
     it("opens the column's external editor in place of the typed draft", () => {
@@ -444,16 +462,6 @@ describe("draft actions", () => {
       expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
       expect(openExternalEditor).toHaveBeenCalledTimes(1);
       expect(openExternalEditor).toHaveBeenCalledWith(TIME_EDITOR_REQUEST);
-    });
-
-    it("goes to the operator for a kept operator with no values", () => {
-      const { editor, read } = setupPill(mockFilter("status", "is-empty"));
-      editPill(editor, 0, "column");
-      pickColumn(editor, START, SUBTOTAL, 0);
-      expect(read()).toMatchObject({
-        step: "operator",
-        edited: { type: "operator", operator: IS_EMPTY },
-      });
     });
   });
 

@@ -98,6 +98,7 @@ export type ValuePickerProps<F> = {
     values: readonly unknown[];
     shouldCommit: boolean;
   }) => void;
+  onApply: () => void;
   /** Takes the draft back to the operator list */
   onBack: () => void;
 };

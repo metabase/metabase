@@ -13,6 +13,7 @@ type FilterBarButtonProps = {
   isExpanded: boolean;
   onExpand: () => void;
   onCollapse: () => void;
+  onToggle: () => void;
   onFocus: () => void;
 };
 
@@ -21,6 +22,7 @@ export const FilterBarButton = ({
   isExpanded,
   onExpand,
   onCollapse,
+  onToggle,
   onFocus,
 }: FilterBarButtonProps) => {
   const query = question.query();
@@ -38,6 +40,10 @@ export const FilterBarButton = ({
     {
       id: "query-builder-visualization-open-filter",
       perform: isExpanded ? onFocus : onExpand,
+    },
+    {
+      id: "query-builder-toggle-filter-bar",
+      perform: onToggle,
     },
   ]);
 
