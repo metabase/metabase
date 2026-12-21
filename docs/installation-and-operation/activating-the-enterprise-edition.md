@@ -12,7 +12,7 @@ The [paid Pro and Enterprise editions](https://www.metabase.com/pricing) of Meta
 
 ## If you're running on Metabase Cloud
 
-If you've signed up for or upgraded to a Pro or Enterprise plan on Metabase Cloud, all of this will be taken care of for you.
+If you've signed up for or upgraded to a Pro or Enterprise plan on Metabase Cloud, all of this will be taken care of for you. You don't need to enter a license token.
 
 ## If you're self-hosting Metabase
 
@@ -39,6 +39,8 @@ Your license token is in your [Metabase Store account](https://store.metabase.co
    - **Enterprise plans**: the token is in the **License Key** section. Click **Copy**.
 
 The Store also shows your token on the last page of checkout when you buy a self-hosted Pro plan. When you start a new self-hosted plan, the Store emails the token to your account's contacts.
+
+You don't need a license token on Metabase Cloud, so the Store doesn't show one for Cloud instances.
 
 ### Activate your license
 
