@@ -172,7 +172,7 @@
            "), database id " (:db_id table) ", " (count fields) " columns")]
      (if (seq odd)
        (concat [(str "Columns with a setting that changes filters or the query builder (" (count odd) "):")]
-               (doctor.common/capped-lines (for [[{:keys [id name]} settings] (sort-by (comp :active first) odd)]
+               (doctor.common/capped-lines (for [[{:keys [id name]} settings] (sort-by (comp not :active first) odd)]
                                              (str "- " (doctor.common/quoted-name name) " (field id " id "): "
                                                   (str/join ", " settings)))
                                            max-columns

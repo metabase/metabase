@@ -89,16 +89,20 @@
     (t2/update! :model/Field :id (mt/id :venues :name) {:has_field_values "none"})
     (t2/update! :model/Field :id (mt/id :venues :latitude) {:visibility_type "details-only"})
     (t2/update! :model/Field :id (mt/id :venues :category_id) {:has_field_values "list"})
+    (t2/update! :model/Field :id (mt/id :venues :id) {:active false})
     (let [out (run-tool {:table_id (mt/id :venues)})]
       (testing "only the columns with a setting that changes filters or the query builder"
-        (is (line-with out "Columns with a setting that changes filters or the query builder (3):"))
+        (is (line-with out "Columns with a setting that changes filters or the query builder (4):"))
         (testing "also a list set by hand, where not set would give another Filtering"
           (is (line-with out (str "- \"CATEGORY_ID\" (field id " (mt/id :venues :category_id) "): Filtering list (\"A list "
                                   "of all values\"), where not set would give none"))))
         (is (line-with out (str "- \"NAME\" (field id " (mt/id :venues :name) "): Filtering none (\"Plain input box\"), "
                                 "where not set would give search")))
         (is (line-with out (str "- \"LATITUDE\" (field id " (mt/id :venues :latitude) "): Visibility details-only")))
-        (is (not (line-with out "- \"PRICE\"")))))
+        (is (not (line-with out "- \"PRICE\""))))
+      (testing "active columns come first, so that the cut at the limit keeps them"
+        (is (= ["NAME" "CATEGORY_ID" "LATITUDE" "ID"]
+               (keep #(second (re-find #"^- \"([A-Z_]+)\" \(field id" %)) (str/split-lines out))))))
     (testing "one column by name"
       (is (line-with (run-tool {:table_id (mt/id :venues) :column "latitude"}) "Visibility: details-only")))))
 
