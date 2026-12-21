@@ -107,3 +107,31 @@ Examples:
 mb serialization instance-query --file external-query.json
 mb serialization instance-query --file external-query.json | mb query
 ```
+
+## mb serialization import
+
+Check serialized YAML files, import them, then lint the instance.
+
+Run from the root of the repository. Sends the entity files each `--folder` holds, at any depth outside `node_modules` folders, and each `--file`: the files whose paths match the patterns Metabase reports, such as `collections/**/*.yaml` and `data_apps/**/data_app.yaml`, never a dotfile, as Metabase skips those. Give at least one of the two. A `--folder` that holds no entity file, a `--file` that isn\'t one, and an entity file that is a symbolic link or lies under one are refused. Sends the same files as `mb serialization lint`, in three steps. First it lints them, as `mb serialization lint` does, into `serialization_lint`, and stops on an error before anything is imported, with `imported` false. Then it imports them, which creates or overwrites each entity they hold. Then it reads the instance\'s lint report, as `mb lint` does, into `lint`. A warning in either report doesn\'t stop it.
+
+A server without `lintReport` (v66+, token dependencies) skips the last step, leaves `lint` null and says why on stderr.
+
+Exits 0 when every step passes. Exits 1 when the files fail the lint, when the import fails and when the instance\'s lint report fails; an import that fails after a lint with findings prints them to stderr first, and a lint report that can\'t be read after the import says `Imported.` on stderr first. A passed result over \--max-bytes exits 2, after the import. The instance\'s lint report can take minutes after a large import and gives up after 30 minutes with a timeout. Requires an admin credential.
+
+```sh
+mb serialization import [flags]
+```
+
+| Flag               | Description                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| `--folder <value>` | Folder, from the root of the repository, whose entity files to send (`.` for all); repeatable. |
+| `--file <value>`   | Entity file, from the root of the repository, to send; repeatable.                             |
+
+Needs `serializationLint` (v66+, token serialization) and `lintReport` (v66+, token dependencies).
+
+Examples:
+
+```sh
+mb serialization import --folder .
+mb serialization import --folder collections --file databases/shop/shop.yaml --json
+```
