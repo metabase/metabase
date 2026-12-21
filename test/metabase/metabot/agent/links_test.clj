@@ -400,7 +400,11 @@
                                                           {:number_style "percent" :decimals 1}}}}
               (card {:queries [query] :visualization_settings {:chart_type :bar :column_settings settings}}))))
     (testing "a chart without them links with empty settings, as before"
-      (is (= {} (:visualization_settings (card {:queries [query] :visualization_settings {:chart_type :bar}})))))))
+      (is (= {} (:visualization_settings (card {:queries [query] :visualization_settings {:chart_type :bar}})))))
+    (testing "a chart whose type the frontend picks links without a display, so the frontend picks it again"
+      (let [linked (card {:queries [query] :visualization_settings {:chart_type nil :column_settings settings}})]
+        (is (not (contains? linked :display)))
+        (is (not (:displayIsLocked linked)))))))
 
 (deftest ^:parallel resolve-metabase-uri-chart-fallback-to-query-test
   (testing "falls back to query when chart link uses query ID"

@@ -140,8 +140,8 @@
                                 :no-chart?  (str/includes? (:output result) "so don't call `create_chart` for it")
                                 :edit-it?   (str/includes? (:output result) "call `edit_chart` with that `chart_id`")})))
                 readable #{"create_sql_query" "run_query"}]
-            (testing "a shown query is drawn as its chart, with the display left to the frontend"
-              (is (= {:chart-id? true, :chart-type :table, :shown-as [true nil], :add-it? false, :no-chart? true
+            (testing "a shown query is drawn as its chart, with the chart type and display left to the frontend"
+              (is (= {:chart-id? true, :chart-type nil, :shown-as [true nil], :add-it? false, :no-chart? true
                       :edit-it? false}
                      (create! readable {}))))
             (testing "edit_chart is named for another chart type only when it is offered"
@@ -151,7 +151,7 @@
               (is (=? {:chart-type :bar, :shown-as [true "bar"]}
                       (create! readable {:visualization {:chart_type "bar"}}))))
             (testing "a hidden query still gets a chart, and its chart_id is named when write_dashboard is offered"
-              (is (= {:chart-id? true, :chart-type :table, :shown-as nil, :add-it? true, :no-chart? false
+              (is (= {:chart-id? true, :chart-type nil, :shown-as nil, :add-it? true, :no-chart? false
                       :edit-it? false}
                      (create! (conj readable "write_dashboard") {:show_chart false}))))))))))
 

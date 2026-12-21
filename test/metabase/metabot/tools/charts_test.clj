@@ -534,6 +534,18 @@
                               "c-1"    (get-in (formatted-chart-state) [:charts "c-1"])}}
                     state))))))))
 
+(deftest edit-chart-formatting-only-keeps-frontend-display-test
+  (mt/with-test-user :crowberto
+    (testing "a format-only edit of a chart whose type the frontend picks leaves the type to the frontend"
+      (let [state  (-> (formatted-chart-state)
+                       (assoc-in [:charts "c-1" :visualization_settings] {:chart_type nil}))
+            result (binding [shared/*memory-atom* (atom {:state state :context {}})]
+                     (test-util/call-tool charts/edit-chart-tool
+                                          {:chart_id         "c-1"
+                                           :new_viz_settings {:columns [{:column "rating_rate" :format "percent"}]}}))]
+        (is (not (contains? (get-in result [:data-parts 0 :data]) :display)))
+        (is (nil? (get-in result [:structured-output :chart-type])))))))
+
 (deftest edit-chart-keeps-viewed-description-test
   (mt/with-test-user :crowberto
     (testing "an edit that gives no description keeps the description of a chart from the viewing context"

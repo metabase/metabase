@@ -41,11 +41,11 @@
 
 (defn- current-chart-type
   "The chart type of the chart `chart-data` from agent memory: the one a tool gave it, or the display of a chart from
-  the viewing context, or `:table`."
+  the viewing context. Nil for a chart whose type the frontend picks, as for a SQL query shown without one."
   [chart-data]
-  (keyword (or (get-in chart-data [:visualization_settings :chart_type])
-               (get-in chart-data [:chart_config :display_type])
-               :table)))
+  (some-> (or (get-in chart-data [:visualization_settings :chart_type])
+              (get-in chart-data [:chart_config :display_type]))
+          keyword))
 
 (defn edit-chart
   "Edit an existing chart's visualization settings.
