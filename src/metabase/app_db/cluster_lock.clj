@@ -1,6 +1,12 @@
 (ns metabase.app-db.cluster-lock
   "Utility for taking a cluster wide lock using the application database.
 
+  These locks are for quick critical sections: aim to hold one for under a second, and never for over 10 seconds.
+  By default a waiter gives up after about 9 seconds, so a longer hold fails the callers waiting on it.
+  Each lock is held by a transaction that stays open until its body ends, and on PostgreSQL an open transaction keeps
+  vacuum from removing dead rows in every table of the app DB.
+  Coordinate a long job with a lease instead: a row with an expiry, which the job renews in short transactions.
+
   Supports two modes:
   - `:exclusive` (default) — row-level `FOR UPDATE`. Two exclusive holders of the
     same lock-name serialize.
@@ -470,18 +476,17 @@
   `{:lock, :locks, :mode, :timeout-seconds, :retry-config, :retry-transient?}` —
   see [[do-with-cluster-lock]] for the full description of each.
 
-  For long-running work whose appdb writes should commit incrementally instead of riding the lock's
-  transaction, see [[with-detached-cluster-lock]]."
+  For work whose appdb writes should commit incrementally instead of riding the lock's transaction, see [[with-detached-cluster-lock]]."
   ([lock-options & body]
    `(do-with-cluster-lock ~lock-options (fn [] ~@body))))
 
 (def ^:private long-hold-ms
-  "A detached hold at least this long is logged."
-  10000)
+  "A detached hold at least this long is logged. Holds should be shorter than this."
+  1000)
 
 (def ^:private excessive-hold-ms
-  "A detached hold at least this long is logged as a warning."
-  (* 5 60 1000))
+  "A detached hold at least this long is logged as a warning. By then a waiter with the default retries has given up."
+  10000)
 
 (defn- log-hold!
   [lock-name-str hold-ms]
@@ -553,11 +558,11 @@
   connections: `body`'s appdb work commits incrementally in its own short transactions instead of riding
   one long transaction that holds the lock. The lock is released when `body` completes (commit) or
   throws (pool check-in rollback) — but `body`'s already-committed work is NOT rolled back by a throw,
-  so only use this for long-running work that is idempotent/self-healing (the audit boot pipeline).
+  so `body` must be idempotent/self-healing (the audit boot pipeline).
 
-  The lock's own transaction stays open, on a connection of its own, until `body` ends. On PostgreSQL it
-  keeps vacuum from removing rows, in any table of the app DB, that died after it began. So keep holds
-  short, minutes at most. A hold of 10 seconds or more is logged, and one of 5 minutes or more is a warning.
+  This does not make a long hold cheap: the lock's own transaction still stays open, on a connection of its
+  own, until `body` ends. Don't add callers that run for long; see the namespace docstring. A hold of 10
+  seconds or more is logged as a warning.
 
   Not reentrant: re-acquiring a lock this scope already holds detached — in either detached or
   transactional form — throws instead of self-deadlocking against the dedicated connection. (The

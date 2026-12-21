@@ -307,10 +307,10 @@
                       (into [] (comp (filter #(re-find #"Held detached" (:message %))) (map :level)) (messages))))]
     (testing "the level rises with the length of the hold"
       (are [hold-ms level] (= [level] (lock-logs #(#'sut/log-hold! "test/lock" hold-ms)))
-        9999   :debug
-        10000  :info
-        299999 :info
-        300000 :warn))
+        999   :debug
+        1000  :info
+        9999  :info
+        10000 :warn))
     (testing "a hold is logged when its body returns and when it throws"
       (is (= [:debug] (lock-logs #(sut/with-detached-cluster-lock {:lock ::detached-log} :ok))))
       (is (= [:debug] (lock-logs #(is (thrown-with-msg? Exception #"boom"
