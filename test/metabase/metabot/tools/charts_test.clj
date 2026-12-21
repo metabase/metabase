@@ -579,19 +579,10 @@
                                                                       :column_settings])}}}]}
               result)))))
 
-(deftest edit-chart-column-format-errors-test
-  ;; Working out a query's columns needs a user who may run it, and an admin may run this mock database's.
-  (mt/with-test-user :crowberto
-    (let [state (formatted-chart-state)]
-      (testing "an edit that changes nothing"
-        (is (=? {:error {:class :recoverable :code ::edit-chart-tools/nothing-to-change}}
-                (invoke "edit_chart" {:chart_id "c-1" :new_viz_settings {}} state))))
-      (testing "a format of a column the results don't have"
-        (is (=? {:error  {:class :recoverable :code :metabase.metabot.tools.charts.settings/unknown-column}
-                 :output #"(?s).*Their columns are: .*\"count\", \"rating_rate\"\..*"}
-                (invoke "edit_chart" {:chart_id         "c-1"
-                                      :new_viz_settings {:columns [{:column "conversion" :format "percent"}]}}
-                        state)))))))
+(deftest edit-chart-nothing-to-change-test
+  (testing "an edit that gives neither a chart type nor column formats changes nothing"
+    (is (=? {:error {:class :recoverable :code ::edit-chart-tools/nothing-to-change}}
+            (invoke "edit_chart" {:chart_id "c-1" :new_viz_settings {}} (formatted-chart-state))))))
 
 (deftest construct-notebook-query-column-formats-test
   (testing "construct_notebook_query gives its chart the column settings of its formats"

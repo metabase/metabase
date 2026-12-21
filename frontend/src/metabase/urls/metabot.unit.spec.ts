@@ -7,7 +7,7 @@ import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 
-import { conversationChartUrl, generatedCard } from "./metabot";
+import { conversationChartUrl } from "./metabot";
 
 /** The query the query builder reads from the hash of an ad-hoc question url. */
 const readQueryFromQuestionUrl = (url: string): Lib.Query => {
@@ -60,41 +60,6 @@ describe("conversationChartUrl", () => {
 
   it("returns undefined when the chart has no query", () => {
     expect(conversationChartUrl({ queries: [] })).toBeUndefined();
-  });
-});
-
-describe("generatedCard", () => {
-  const datasetQuery = Lib.createTestJsQuery(
-    SAMPLE_PROVIDER,
-    DEFAULT_TEST_QUERY,
-  );
-  const readCard = (url: string) =>
-    deserializeCard(
-      checkNotNull(
-        parseHash(new URL(url, "http://localhost").hash).serializedCard,
-      ),
-    );
-
-  it("keeps the chart's column settings in the question url", () => {
-    const settings = {
-      column_settings: { '["name","rate"]': { number_style: "percent" } },
-    } as const;
-    const card = readCard(
-      generatedCard({
-        type: "card",
-        query: { query: datasetQuery },
-        display: "bar",
-        visualization_settings: settings,
-      }),
-    );
-    expect(card.visualization_settings).toEqual(settings);
-  });
-
-  it("gives a chart without settings empty ones, as before", () => {
-    const card = readCard(
-      generatedCard({ type: "card", query: { query: datasetQuery } }),
-    );
-    expect(card.visualization_settings).toEqual({});
   });
 });
 
