@@ -1,1 +1,1 @@
-export { TrashTree } from "./TrashTree";
+export * from "./TrashTree";

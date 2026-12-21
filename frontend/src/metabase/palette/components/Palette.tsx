@@ -4,17 +4,17 @@ import { useMemo, useRef } from "react";
 import { useOnClickOutside } from "metabase/common/hooks/use-on-click-outside";
 import { getUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { useLocation, useParams } from "metabase/router";
+import { useLocation } from "metabase/router";
 import { Box, Card, Center, Icon, Overlay, Stack, rem } from "metabase/ui";
 import { useBlockShortcuts } from "metabase/ui/hooks/use-block-shortcuts";
 import { type SearchQuery, parseSearchQuery } from "metabase/utils/browser";
 import { isWithinIframe } from "metabase/utils/iframe";
 
 import { useCommandPalette } from "../hooks/useCommandPalette";
-import { useCommandPaletteBasicActions } from "../hooks/useCommandPaletteBasicActions";
 
 import { HydratedKBarSearch } from "./HydratedKBarSearch";
 import S from "./Palette.module.css";
+import { PaletteModals } from "./PaletteModals";
 import { PaletteResults } from "./PaletteResults";
 
 // The setup flow runs before there is an instance to search or act on.
@@ -23,7 +23,6 @@ const PALETTE_DISABLED_PATHS = ["/setup"];
 /** Command palette */
 export const Palette = () => {
   const location = useLocation();
-  const params = useParams();
   const isLoggedIn = useSelector((state) => !!getUser(state));
   const locationQuery = useMemo(
     () => parseSearchQuery(location.search),
@@ -34,19 +33,23 @@ export const Palette = () => {
     location.pathname.startsWith(path),
   );
 
-  useCommandPaletteBasicActions({ location, params, isLoggedIn });
-
   const disabled = isWithinIframe() || !isLoggedIn || isDisabledForPath;
   useBlockShortcuts(disabled);
 
   return (
-    <KBarPortal>
-      <Overlay backgroundOpacity={0.5}>
-        <Center pt="10vh">
-          <PaletteContainer disabled={disabled} locationQuery={locationQuery} />
-        </Center>
-      </Overlay>
-    </KBarPortal>
+    <>
+      <PaletteModals isLoggedIn={isLoggedIn} />
+      <KBarPortal>
+        <Overlay backgroundOpacity={0.5}>
+          <Center pt="10vh">
+            <PaletteContainer
+              disabled={disabled}
+              locationQuery={locationQuery}
+            />
+          </Center>
+        </Overlay>
+      </KBarPortal>
+    </>
   );
 };
 

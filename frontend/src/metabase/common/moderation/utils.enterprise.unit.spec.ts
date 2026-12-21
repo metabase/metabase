@@ -10,19 +10,20 @@ import {
   getModerationTimelineEvents,
   getRemovedReviewStatusIcon,
   getStatusIcon,
+  getVisibleStatusIcon,
 } from "./utils";
 
 describe("moderation/utils (enterprise)", () => {
-  describe("getModerationTimelineEvents", () => {
-    beforeEach(() => {
-      mockSettings({
-        "token-features": createMockTokenFeatures({
-          content_verification: true,
-        }),
-      });
-      setupEnterpriseOnlyPlugin("content_verification");
+  beforeEach(() => {
+    mockSettings({
+      "token-features": createMockTokenFeatures({
+        content_verification: true,
+      }),
     });
+    setupEnterpriseOnlyPlugin("content_verification");
+  });
 
+  describe("getModerationTimelineEvents", () => {
     it("should return the moderation timeline events", () => {
       const FooUser = createMockUser({
         common_name: "Foo",
@@ -49,7 +50,11 @@ describe("moderation/utils (enterprise)", () => {
       ];
 
       // If no current user is supplied, expect names to be replaced
-      expect(getModerationTimelineEvents(reviews, null)).toEqual([
+      expect(
+        getModerationTimelineEvents(reviews, null, {
+          isSyncedContentOfficial: false,
+        }),
+      ).toEqual([
         {
           timestamp: reviews[0].created_at,
           icon: getStatusIcon("verified"),
@@ -67,6 +72,7 @@ describe("moderation/utils (enterprise)", () => {
         getModerationTimelineEvents(
           reviews,
           createMockUser({ is_superuser: true, id: 10 }),
+          { isSyncedContentOfficial: false },
         ),
       ).toEqual([
         {
@@ -86,6 +92,7 @@ describe("moderation/utils (enterprise)", () => {
         getModerationTimelineEvents(
           reviews,
           createMockUser({ is_superuser: false, id: 10 }),
+          { isSyncedContentOfficial: false },
         ),
       ).toEqual([
         {
@@ -99,6 +106,37 @@ describe("moderation/utils (enterprise)", () => {
           title: "A moderator removed verification",
         },
       ]);
+    });
+
+    it("should return no events when synced content is official", () => {
+      const reviews: ModerationReview[] = [
+        {
+          status: "verified",
+          created_at: "2018-01-01T00:00:00.000Z",
+          moderator_id: 1,
+          user: createMockUser({ id: 1 }),
+        },
+      ];
+
+      expect(
+        getModerationTimelineEvents(reviews, null, {
+          isSyncedContentOfficial: true,
+        }),
+      ).toEqual([]);
+    });
+  });
+
+  describe("getVisibleStatusIcon", () => {
+    it("returns verified icon while synced content is not official", () => {
+      expect(
+        getVisibleStatusIcon("verified", { isSyncedContentOfficial: false }),
+      ).toMatchObject({ name: "verified" });
+    });
+
+    it("returns no icon while synced content is official", () => {
+      expect(
+        getVisibleStatusIcon("verified", { isSyncedContentOfficial: true }),
+      ).toBeUndefined();
     });
   });
 });

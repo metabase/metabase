@@ -4,6 +4,7 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncHasSyncedContentEndpoint,
   setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
@@ -27,23 +28,25 @@ import { DataStudioLayout } from "../DataStudioLayout";
 interface SetupOpts {
   remoteSyncBranch?: string | null;
   isAdmin?: boolean;
-  canAccessTransforms?: boolean;
+  isDataAnalyst?: boolean;
   isNavbarOpened?: boolean;
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
   tokenFeatures?: Partial<TokenFeatures>;
   transformsEnabled?: boolean;
   transformsSetupComplete?: boolean;
+  initialRoute?: string;
 }
 
 export const setup = ({
   remoteSyncBranch = null,
   isAdmin = true,
-  canAccessTransforms = false,
+  isDataAnalyst = false,
   isNavbarOpened = true,
   enterprisePlugins,
   tokenFeatures,
   transformsEnabled = false,
   transformsSetupComplete = false,
+  initialRoute = "/",
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
     "git-sync-enabled": remoteSyncBranch != null,
@@ -72,16 +75,17 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
+  setupRemoteSyncHasSyncedContentEndpoint();
   setupRemoteSyncIsDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
 
   const state = createMockState({
     currentUser: createMockUser({
       is_superuser: isAdmin,
+      is_data_analyst: isDataAnalyst,
       permissions: {
         can_access_data_model: isAdmin,
         can_access_db_details: false,
-        can_access_transforms: canAccessTransforms,
       },
     }),
     settings: mockSettings(settings),
@@ -94,8 +98,9 @@ export const setup = ({
   renderWithProviders(
     <Route path="/" element={<DataStudioLayout />}>
       <Route index element={<div data-testid="content">{"Content"}</div>} />
+      <Route path="*" element={<div data-testid="content">{"Content"}</div>} />
     </Route>,
-    { storeInitialState: state, withRouter: true },
+    { storeInitialState: state, withRouter: true, initialRoute },
   );
 };
 

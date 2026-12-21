@@ -170,14 +170,10 @@
         bundles))
 
 (defn- import-bundles
-  "Imports the bundles of data app `entities` from the `files` at their bundle paths."
+  "Imports the bundles of data app `entities` from the `files` at their bundle paths, nil for a missing file."
   [_store entities files _opts]
   (mapv (fn [app files]
-          (let [path (entity-bundle-path app)]
-            (file->bundle
-             (or (get files path)
-                 (throw (ex-info (tru "Bundle file \"{0}\" not found." path)
-                                 {:status-code 400}))))))
+          (some-> (get files (entity-bundle-path app)) file->bundle))
         entities
         files))
 
@@ -202,6 +198,14 @@
           (when-let [collection-entity-id (or collection resource_collection_id)]
             [[:model/Collection collection-entity-id]]))
         entities))
+
+(defn- export-dependencies
+  "The Actions that each of the `data-apps` opts in to."
+  [data-apps]
+  (let [app-id->action-ids (data-apps.db/opted-in-action-ids (mapv :id data-apps))]
+    (mapv (fn [{:keys [id]}]
+            (into #{} (map #(vector :model/Action %)) (app-id->action-ids id)))
+          data-apps)))
 
 (defenterprise data-app-collection-ids
   "The resource collections of the data apps, which hold the copies an app runs."
@@ -296,11 +300,11 @@
                            :after-create  #(events/publish-event! :event/data-app-create (events/create-event %))}))
 
 (defn- without-held-bundles
-  "The `updates` of an import without the bundle that the stored app of the row already holds."
+  "The `updates` of an import without the bundles that the stored apps already have."
   [updates id->stored]
   (mapv (fn [{:keys [id bundle] :as row}]
           (cond-> row
-            (some-> ^bytes bundle bytes-hash (= (:bundle_hash (id->stored id)))) (dissoc :bundle)))
+            (= (some-> bundle bytes-hash) (:bundle_hash (id->stored id))) (dissoc :bundle)))
         updates))
 
 (defn- check-data-app-updates
@@ -352,11 +356,6 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defn- default-versions
-  "The load `items` of data apps, each with version 1 when its file declares none."
-  [items]
-  (mapv #(update-in % [:row :version] (fnil identity 1)) items))
-
 (defmethod serialization/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
    :copy                [:entity_id :slug :name :description :version :allowed_hosts]
@@ -368,13 +367,14 @@
                          :bundle                 {:as     :serdes/resources
                                                   :export export-bundles
                                                   :import import-bundles}}
-   :before-load         default-versions
+   :children            {:allowed_actions :model/DataAppAction}
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!
    :storage-paths       storage-paths
    :resource-paths      resource-paths
-   :import-dependencies import-dependencies})
+   :import-dependencies import-dependencies
+   :export-dependencies export-dependencies})
 
 (defmethod remote-sync/spec :model/DataApp
   [_model]
@@ -399,4 +399,5 @@
    :hydrate      data-apps.dependencies/hydrate
    :dependencies data-apps.dependencies/dependencies
 
-   :dependency-columns #{:resource_collection_id}})
+   :dependency-columns  #{:resource_collection_id}
+   :written-with-parts? true})

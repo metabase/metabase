@@ -1,0 +1,3 @@
+schema: text
+serdes/meta:
+- model: Table

@@ -29,7 +29,7 @@
   (mt/with-actions-enabled
     (mt/with-actions [{model-id :id, model-db-id :database_id} {:type :model, :dataset_query (mt/mbql-query categories)}]
       (testing "insert! derives :database_id from the query's database"
-        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                             {:type          :query
                                                                              :name          "derive db insert"
                                                                              :model_id      model-id
@@ -37,7 +37,7 @@
                                                                              :dataset_query (mt/native-query {:query "update categories set name = 'x' where id = 1"})})])))]
           (is (= model-db-id (:database_id (action/select-action :id action-id))))))
       (testing "update! refuses a :database_id without its query"
-        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+        (let [action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                             {:type          :query
                                                                              :name          "derive db update"
                                                                              :model_id      model-id
@@ -69,9 +69,9 @@
 
 (deftest action-type-is-query-or-implicit-test
   (testing "the Action schema takes a query or an implicit action only"
-    (is (not (mr/validate ::actions.schema/action.for-insert {:type :http, :name "Bare"})))
-    (is (not (mr/validate ::actions.schema/action.for-update {:type :http})))
-    (is (mr/validate ::actions.schema/action.for-update {:type :implicit}))))
+    (is (not (mr/validate ::actions.schema/action.create {:type :http, :name "Bare"})))
+    (is (not (mr/validate ::actions.schema/action.update-request {:type :http})))
+    (is (mr/validate ::actions.schema/action.update-request {:type :implicit}))))
 
 (deftest query-action-database-is-derived-test
   (testing "the database of a query action is the one of its query, however it is written"
@@ -105,6 +105,21 @@
         (is (not (t2/exists? :model/ImplicitAction :action_id query-id)))
         (is (not (t2/exists? :model/QueryAction :action_id implicit-id)))))))
 
+(deftest action-details-of-other-type-are-ignored-test
+  (testing "an action is created with the columns of the details of its type only"
+    (mt/with-temp [:model/Collection {coll-id :id} {:namespace "data-actions"}]
+      (mt/with-model-cleanup [:model/Action]
+        (let [query      (lib/native-query (mt/metadata-provider) "SELECT 1")
+              [{id :id}] (action/create-actions! [{:type          :implicit
+                                                   :name          "Implicit"
+                                                   :collection_id coll-id
+                                                   :kind          :row/create
+                                                   :table_id      (mt/id :venues)
+                                                   :dataset_query query}])]
+          (is (=? {:kind :row/create, :table_id (mt/id :venues)}
+                  (t2/select-one :model/ImplicitAction :action_id id)))
+          (is (not (t2/exists? :model/QueryAction :action_id id))))))))
+
 (deftest implicit-action-kind-test
   (testing "the ImplicitAction schema takes a row create, update or delete"
     (is (not (mr/validate ::actions.schema/implicit-action.update {:action_id 1 :kind :row/upsert})))
@@ -126,7 +141,7 @@
                    :model/Collection {coll-id :id} {:namespace "data-actions"}]
       (mt/with-model-cleanup [:model/Action]
         (let [action-in (fn [collection-id]
-                          (lib/normalize ::actions.schema/action.for-insert
+                          (lib/normalize ::actions.schema/action.create
                                          {:type          :implicit
                                           :kind          :row/create
                                           :name          "No model"
@@ -447,8 +462,32 @@
                                           :serdes/meta [{:model "Action"}]}])
       (is (not (t2/exists? :model/Action :entity_id entity-id))))))
 
+(deftest implicit-action-with-saved-field-ids-serialization-test
+  (testing "an implicit action whose saved parameters hold the Field ids of its columns exports and imports"
+    (mt/with-actions-enabled
+      (mt/with-actions [{model-id :id} {:type :model, :dataset_query (mt/mbql-query categories)}]
+        (let [action-id  (:id (first (action/create-actions! [{:type :implicit :name "Create" :kind :row/create
+                                                               :model_id model-id}])))
+              parameters (:parameters (action/select-action :id action-id))
+              _          (is (every? ::action/field-id parameters))
+              _          (action/update-action! action-id {:parameters parameters} nil)
+              exported   (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id action-id)))]
+          (testing "saving drops the namespaced keys, so export leaves out the Field ids, which are computed when the action is read"
+            (is (not-any? qualified-keyword? (mapcat keys (:parameters (t2/select-one :model/Action :id action-id)))))
+            (is (= (map :id parameters) (map :id (:parameters exported))))
+            (is (not-any? ::action/field-id (:parameters exported))))
+          (testing "import takes a file of an older release that holds the Field ids"
+            (mt/with-model-cleanup [:model/Action]
+              (let [entity-id (u/generate-nano-id)]
+                (serialization/load :model/Action [(-> exported
+                                                       (assoc :entity_id entity-id)
+                                                       (assoc :parameters (map #(select-keys % [:id :type ::action/field-id])
+                                                                               parameters)))])
+                (is (= (map ::action/field-id parameters)
+                       (map ::action/field-id (:parameters (action/select-action :entity_id entity-id)))))))))))))
+
 (deftest load-table-action-without-its-table-test
-  (testing "table action doesn't depend on its table for serdes, and loading it makes stub of table that isn't there"
+  (testing "table action depends on its table, and loading it makes stub of table that isn't there"
     (mt/with-model-cleanup [:model/Action :model/Table]
       (let [action-id (:id (first (action/create-actions! [{:type :implicit :name "On categories" :kind :row/create
                                                             :table_id (mt/id :categories) :creator_id (mt/user->id :crowberto)}])))
@@ -456,7 +495,8 @@
             exported  (-> (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id action-id)))
                           (assoc :entity_id entity-id)
                           (assoc-in [:implicit 0 :table_id] [(:name (mt/db)) "PUBLIC" "NOT_SYNCED_YET"]))]
-        (is (= #{} (set (filter #(= :model/Table (first %)) (first (serialization/import-dependencies :model/Action [exported]))))))
+        (is (contains? (first (serialization/import-dependencies :model/Action [exported]))
+                       [:model/Table [(:name (mt/db)) "PUBLIC" "NOT_SYNCED_YET"]]))
         (serialization/load :model/Action [exported])
         (let [table-id (t2/select-one-fn :table_id :model/ImplicitAction
                                          :action_id (t2/select-one-pk :model/Action :entity_id entity-id))]
@@ -482,7 +522,9 @@
           (is (contains? (first (serialization/import-dependencies
                                  :model/Action
                                  [{:type  action-type
-                                   :query [{:dataset_query {:source-card card-eid}}]}]))
+                                   :query [{:dataset_query {:lib/type :mbql/query
+                                                            :stages   [{:lib/type    :mbql.stage/mbql
+                                                                        :source-card card-eid}]}}]}]))
                          [:model/Card card-eid])))))))
 
 (deftest writes-run-fixed-statements-test
@@ -548,7 +590,7 @@
       (mt/with-model-cleanup [:model/Action]
         (let [native  (mt/native-query {:query "update categories set name = 'x' where id = 1"})
               actions (action/create-actions!
-                       (mapv #(lib/normalize ::actions.schema/action.for-insert %)
+                       (mapv #(lib/normalize ::actions.schema/action.create %)
                              [{:type :query :name "plain" :model_id model-id :dataset_query native}
                               {:type :query :name "described" :model_id model-id :dataset_query native :description "d"}]))]
           (is (= ["plain" "described"] (map :name actions)))

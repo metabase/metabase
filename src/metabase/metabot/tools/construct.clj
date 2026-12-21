@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.walk :as walk]
+   [malli.core :as mc]
    [malli.error :as me]
    [metabase.agent-lib.representations :as repr]
    [metabase.agent-lib.representations.repair :as repr.repair]
@@ -647,7 +648,7 @@
 (defn- uncurated-source!
   "Reject the query: a curated-only Metabot may not read `uncurated`, the `[kind id]` pairs it names."
   [uncurated]
-  (throw (ex-info (str "This Metabot only uses curated content (verified, official, or Library content), "
+  (throw (ex-info (str "This Metabot only uses curated content, "
                        "and the query reads a table, model, or metric that is not curated.")
                   {:agent-error? true
                    :status-code  400
@@ -852,7 +853,7 @@
     (first (serialization/export-in-bulk (serialization.protocol.mp/export-store metadata-provider
                                                                                  permission-aware-content-store)
                                          [field-ref]
-                                         serialization/walk-export-refs))))
+                                         serialization/walk-export-clause))))
 
 (defn- foreign-key-target-table-id
   [metadata-provider field]
@@ -1057,8 +1058,8 @@
       missing
       (format "missing `%s`" (name missing))
 
-      ;; `:metabase.lib.schema.aggregation/aggregation`'s check, whose message is a function that calls `tru`
-      (and (fn? message) (= :aggregation (last (butlast (:in error)))))
+      ;; `:metabase.lib.schema.aggregation/aggregation`'s check, whose message is translated
+      (and (:error/friendly (mc/properties (:schema error))) (= :aggregation (last (butlast (:in error)))))
       "Aggregations should contain at least one aggregation function. Wrap the calculation in one, such as `sum` or `count`, or move a per-row calculation to `expressions:`"
 
       ;; the message of `::lib.schema.expression/expression.definition`'s aggregation check
@@ -1515,18 +1516,13 @@
 
 (defn- chart-instructions
   "What to tell the model to do with the chart it just got."
-  [chart-id query-id]
-  (let [link (te/link "Chart" "metabase://chart/" chart-id)]
-    (te/lines
-     "Your query and chart have been created successfully."
-     ""
-     "Next steps to present the chart to the user:"
-     (str "- Always provide a direct link using: `" link "` where Chart is a meaningful link text")
-     "- If creating multiple charts, present all chart links"
-     instructions/not-saved-instruction
-     (when (shared/tool-offered? "run_query")
-       (str "- To state any of its values, call `run_query` with `query_id` `" query-id
-            "` first. Call it without telling the user you are doing so.")))))
+  [query-id]
+  ;; The chart ID is in the result, and the system prompt says how to link a chart.
+  (te/lines
+   instructions/not-saved-instruction
+   (when (shared/tool-offered? "run_query")
+     (str "- To state any of its values, call `run_query` with `query_id` `" query-id
+          "` first. Call it without telling the user you are doing so."))))
 
 (defn- hidden-chart-instructions
   "What to tell the model about a query it asked not to show the user. Its chart is still made, so the model can add
@@ -1535,7 +1531,7 @@
   (te/lines
    "Your query has been created."
    ""
-   (instructions/query-hidden-instructions-for query-id)
+   (instructions/query-hidden-instructions-for query-id (shared/tool-offered? "create_chart"))
    (when (shared/tool-offered? "write_dashboard")
      (instructions/add-to-dashboard-instruction chart-id))))
 
@@ -1568,7 +1564,7 @@
                                    :result-type :query
                                    :chart-id    (:chart-id chart)
                                    :chart-type  (:chart-type chart))}
-        (let [instruction-text (chart-instructions (:chart-id chart) (:query-id structured))]
+        (let [instruction-text (chart-instructions (:query-id structured))]
           {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
                                            instruction-text)
            :structured-output (assoc structured

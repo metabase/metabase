@@ -28,7 +28,11 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent BrokenBarrierException CyclicBarrier TimeUnit TimeoutException)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users :test-users-personal-collections))
 
@@ -53,7 +57,7 @@
                                                                                        (apply str (repeat 256 "Б"))
                                                                                        "MetaBase@metabase.com"
                                                                                        :site)))
-              (var-get #'collection/collection-slug-max-length))))))
+              (var-get #'collections.schema/collection-slug-max-length))))))
 
 (deftest user->personal-collection-name-test
   (testing "test that we can get the name of a user's personal collection as :site"
@@ -679,6 +683,28 @@
           (mt/with-test-user :rasta
             (is (= [["A" false] ["C" true]]
                    (map (juxt :name :can_write) (:effective_ancestors (t2/hydrate d :effective_ancestors)))))))))))
+
+(deftest effective-ancestors-badge-metadata-test
+  (mt/with-temp [:model/Collection parent {:name "Warblers" :authority_level :official :is_remote_synced true}
+                 :model/Collection child  {:name "Finches" :location (collection/location-path parent)
+                                           :is_remote_synced true}]
+    (mt/with-test-user :crowberto
+      (is (=? {:id               (:id parent)
+               :name             "Warblers"
+               :authority_level  :official
+               :is_remote_synced true}
+              (some #(when (= (:id parent) (:id %)) %)
+                    (:effective_ancestors (t2/hydrate child :effective_ancestors))))))))
+
+(deftest effective-ancestors-personal-collection-name-test
+  (testing "a personal collection among the ancestors has its name in the locale of the user"
+    (mt/with-mock-i18n-bundles! {"fr" {:messages {"{0} {1}''s Personal Collection" "Collection personnelle de {0} {1}"}}}
+      (let [personal-id (:id (collection/user->personal-collection (mt/user->id :rasta)))]
+        (mt/with-temp [:model/Collection child {:name "Finches" :location (format "/%d/" personal-id)}]
+          (mt/with-test-user :rasta
+            (mt/with-user-locale "fr"
+              (is (= "Collection personnelle de Rasta Toucan"
+                     (last (effective-ancestors child)))))))))))
 
 (deftest effective-ancestors-statement-count-test
   (testing "hydrating ancestors costs as many statements for 10 collections as for 40, each in its own parent"
@@ -2186,16 +2212,39 @@
       (is (= first-ids (create!)))
       (t2/delete! :model/Collection :type [:in library-types]))))
 
-(deftest is-library-collection?
-  (mt/with-temp [:model/Collection {library-id :id} {:name "Test Library" :type collection/library-collection-type}
-                 :model/Collection {models-id :id} {:name "Test Semantic Model Layer" :type collection/library-data-collection-type}
-                 :model/Collection {metrics-id :id} {:name "Test Semantic Metrics Layer" :type collection/library-metrics-collection-type}
-                 :model/Collection {regular-collection-id :id} {:name "Regular Collection" :type nil}]
-    (testing "Correctly identifies library collections"
-      (is (true? (collection/is-library-collection? library-id)))
-      (is (true? (collection/is-library-collection? models-id)))
-      (is (true? (collection/is-library-collection? metrics-id)))
-      (is (false? (collection/is-library-collection? regular-collection-id))))))
+(deftest concurrent-library-creations-create-library-once-test
+  (when config/ee-available?
+    (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+      (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "concurrent-library-creations"})
+            calls       3
+            barrier     (CyclicBarrier. calls)
+            read-ids    (mt/original-fn #'collections.db/collection-ids-with-type)
+            create!     #(mdb/with-worktree-scope worktree-id
+                           (try
+                             (:entity_id (collection/create-library-collection!))
+                             (catch Exception e
+                               [(:status-code (ex-data e)) (ex-message e)])))]
+        (mdb/with-worktree-scope worktree-id
+          (remote-sync/ensure-built-ins!))
+        (testing "the calls run outside a transaction, so that each has a connection of its own"
+          (is (not (mdb/in-transaction?))))
+        (mt/with-dynamic-fn-redefs [collections.db/collection-ids-with-type
+                                    (fn [type]
+                                      (u/prog1 (read-ids type)
+                                        (try
+                                          (.await barrier 1 TimeUnit/SECONDS)
+                                          (catch BrokenBarrierException _)
+                                          (catch TimeoutException _))))]
+          (testing "concurrent calls: one creates the Library, the others get a 400"
+            (is (= {collection/library-entity-id          1
+                    [400 "Semantic layer already exists"] (dec calls)}
+                   (frequencies (mapv #(deref % 60000 :timeout) (mapv (fn [_] (future (create!))) (range calls))))))))
+        (testing "the worktree holds one Library, with its Data and Metrics"
+          (mdb/with-worktree-scope worktree-id
+            (let [libraries (t2/select :model/Collection :type collection/library-collection-type)]
+              (is (= 1 (count libraries)))
+              (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants (first libraries)))))))))))))
+
 (deftest insert-sets-remote-sync-test
   (mt/with-model-cleanup [:model/Collection]
     (let [collection (first (collection/create-collections! [(merge {:type "remote-synced"}

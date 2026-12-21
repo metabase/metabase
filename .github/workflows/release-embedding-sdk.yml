@@ -383,9 +383,6 @@ jobs:
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
 
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-
       # No version bump here anymore: package.template.json's version is
       # already correct on this branch (bumped by sdk-version-bump-pr.yml
       # before merge), so we build with it as-is.
@@ -446,14 +443,13 @@ jobs:
     # sets this to true when appropriate.
     if: ${{ needs.read-sdk-release-metadata.outputs.tag_as_latest == 'true' }}
     needs:
-      - runners
       - publish-npm
       - read-sdk-release-metadata
+    permissions:
+      id-token: write # the called job needs it for npm trusted publishing
     uses: ./.github/workflows/embedding-sdk-tag-latest.yml
     with:
-      runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-tag-latest - tag-latest'] }}
       version: ${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
-    secrets: inherit
 
   git-tag:
     needs:

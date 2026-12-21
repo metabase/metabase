@@ -57,7 +57,7 @@ The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`) is a co
 
 **Provider**: Everything is handled by your coding agent of choice.
 
-**Plans**: The CLI works with Metabase 58 and later on all plans. Some command groups, like `git-sync`, need a Pro or Enterprise plan.
+**Plans**: The CLI works with Metabase 58 and later on all plans. Some commands, like [`mb git-sync`](../cli/git-sync.md), need a Pro or Enterprise plan.
 
 See [full docs for the Metabase CLI](../installation-and-operation/metabase-cli.md).
 

@@ -1,6 +1,7 @@
+import { useDidUpdate } from "@mantine/hooks";
 import { useCallback, useMemo } from "react";
+import { useLatest } from "react-use";
 import { jt, t } from "ttag";
-import _ from "underscore";
 
 import { useSearchQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
@@ -8,31 +9,23 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { NoObjectError } from "metabase/common/components/errors/NoObjectError";
 import {
-  filterEnabledSearchTypes,
   getFiltersFromLocation,
   getSearchTextFromLocation,
 } from "metabase/common/search";
-import {
-  SearchContextTypes,
-  SearchFilterKeys,
-} from "metabase/common/search/constants";
 import type { URLSearchFilterQueryParams } from "metabase/common/search/types";
 import { usePageTitle } from "metabase/hooks/use-page-title";
-import type { Location, To } from "metabase/router";
+import type { To } from "metabase/router";
 import { queryToSearch, useLocation, useNavigate } from "metabase/router";
 import { SearchSidebar } from "metabase/search/components/SearchSidebar";
 import { SearchResultSection } from "metabase/search/containers/SearchResultSection";
 import { PAGE_SIZE } from "metabase/search/containers/constants";
+import {
+  getPageFromLocation,
+  getSearchAppQuery,
+} from "metabase/search/search-app-query";
 import { Box, Flex, Group, Paper, Stack, Text } from "metabase/ui";
-import type { SearchRequest } from "metabase-types/api";
 
 import S from "./SearchApp.module.css";
-
-const getPageFromLocation = (location: Location) => {
-  const page = new URLSearchParams(location.search).get("page");
-  const maybePage = page ? parseInt(page, 10) : 0;
-  return maybePage || 0;
-};
 
 export function SearchApp() {
   const location = useLocation();
@@ -51,20 +44,7 @@ export function SearchApp() {
     () => getFiltersFromLocation(location),
     [location],
   );
-  const models = searchFilters[SearchFilterKeys.Type];
-
-  // Unjustified type cast. FIXME
-  const query = {
-    q: searchText,
-    ..._.omit(searchFilters, SearchFilterKeys.Type),
-    models: !models
-      ? undefined
-      : filterEnabledSearchTypes(Array.isArray(models) ? models : [models]),
-    limit: PAGE_SIZE,
-    offset: PAGE_SIZE * page,
-    context: SearchContextTypes.SEARCH_APP,
-    include_dashboard_questions: true,
-  } as SearchRequest;
+  const query = useMemo(() => getSearchAppQuery(location), [location]);
 
   const onChangeLocation = useCallback(
     (nextLocation: To) => navigate(nextLocation),
@@ -92,7 +72,17 @@ export function SearchApp() {
     });
   };
 
-  const { data, error, isFetching, requestId } = useSearchQuery(query);
+  const { data, error, isFetching, requestId, refetch } = useSearchQuery(query);
+
+  // Opening the same search again leaves the query's arguments unchanged, so
+  // retry it here if it failed, as when a worktree's search index was still
+  // being built.
+  const latestError = useLatest(error);
+  useDidUpdate(() => {
+    if (latestError.current != null) {
+      refetch();
+    }
+  }, [location.key]);
   const list = useMemo(() => data?.data ?? [], [data?.data]);
 
   return (
@@ -123,6 +113,7 @@ export function SearchApp() {
             <Box>
               <SearchResultSection
                 totalResults={data?.total ?? 0}
+                isTotalCapped={data?.total_capped ?? false}
                 results={list}
                 searchEngine={data?.engine}
                 searchRequestId={requestId}
@@ -132,7 +123,7 @@ export function SearchApp() {
               />
               <Group justify="flex-end" align="center" my="1rem">
                 <PaginationControls
-                  showTotal
+                  showTotal={!data?.total_capped}
                   pageSize={PAGE_SIZE}
                   page={page}
                   itemsLength={list.length}

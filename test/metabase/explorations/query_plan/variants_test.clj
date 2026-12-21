@@ -187,7 +187,7 @@
                (-> (qp/process-query (variants/dataset-query "per-value-time-series" ctx))
                    :data :rows vec)))))))
 
-(deftest ^:mb/driver-tests top-n-other-row-order-test
+(deftest ^:parallel ^:mb/driver-tests top-n-other-row-order-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "top-n-other sorts non-Other rows by metric desc and pins (Other) last,
               even when (Other) has the largest metric value."
@@ -206,7 +206,7 @@
    :effective_type :type/Integer
    :semantic_type  :type/FK})
 
-(deftest ^:mb/driver-tests top-n-other-numeric-fk-test
+(deftest ^:parallel ^:mb/driver-tests top-n-other-numeric-fk-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "top-n-other on a numeric FK dim stringifies the bucket labels, so the CASE
               expression is single-typed — a mixed CASE (numeric THEN arms, string (Other)

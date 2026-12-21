@@ -3,6 +3,7 @@ title: Environment variables
 summary: Every environment variable you can use to configure Metabase. Environment variables take precedence over settings in the admin panel.
 redirect_from:
   - /docs/latest/operations-guide/environment-variables
+generated: true
 ---
 
 # Environment variables
@@ -507,17 +508,6 @@ Timeout in minutes for the database's query execution, both for the Metabase app
 
 Whether or not the default GeoJSON maps are enabled.
 
-### `MB_DEPRECATED_AGENT_API_ENABLED [DEPRECATED]`
-
-> DEPRECATED: 0.66.0
-
-- Type: boolean
-- Default: `false`
-- [Exported as](../installation-and-operation/serialization.md): `deprecated-agent-api-enabled?`.
-- [Configuration file name](./config-file.md): `deprecated-agent-api-enabled?`
-
-Whether the deprecated Agent API stays available. The Agent API is deprecated and will be removed in Metabase 67; use the MCP server for agents instead. Off by default; an admin turns it on to keep using the Agent API until it is removed.
-
 ### `MB_DISABLE_AUTO_SYNC`
 
 - Type: boolean
@@ -928,6 +918,16 @@ The branch of the repository to sync with, such as `main`. The `folder` mode ign
 - [Configuration file name](./config-file.md): `git-sync-branch-read-only`
 
 Whether a read-write instance keeps the synced branch read-only: synced content is edited in worktrees, which push other branches, and changes reach the synced branch only through a reviewed pull request.
+
+### `MB_GIT_SYNC_MARK_OFFICIAL`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `true`
+- [Configuration file name](./config-file.md): `git-sync-mark-official`
+
+Whether git integration marks synced content as official. While it does, Official collections show as regular collections, search and Metabot count only synced content as official, and the app hides content moderation.
 
 ### `MB_GIT_SYNC_MODE`
 

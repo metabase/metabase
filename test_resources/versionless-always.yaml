@@ -1,4 +1,4 @@
-# Test changelog for the runAlways tests in metabase.app-db.liquibase.versions-drivers-test and rollback-drivers-test.
+# Test changelog for the runAlways tests in metabase.app-db.liquibase.versions-app-db-test and rollback-app-db-test.
 # A base changeset and a runAlways view: every update run re-runs the view (Liquibase passes ALREADY_RAN, not
 # RUN_AGAIN, for it) and moves its changelog row into that run's deployment.
 databaseChangeLog:
