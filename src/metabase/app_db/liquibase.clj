@@ -23,10 +23,9 @@
    (java.nio.file FileSystem)
    (java.sql Connection)
    (java.util List Map)
-   (javax.sql DataSource)
    (liquibase Contexts LabelExpression Liquibase RuntimeEnvironment Scope Scope$Attr Scope$ScopedRunner UpdateSummaryOutputEnum)
    (liquibase.change.custom CustomChangeWrapper)
-   (liquibase.changelog ChangeLogIterator ChangeSet ChangeSet$ExecType ChangeSet$RunStatus)
+   (liquibase.changelog ChangeLogHistoryServiceFactory ChangeLogIterator ChangeSet ChangeSet$ExecType ChangeSet$RunStatus)
    (liquibase.changelog.filter ChangeSetFilter)
    (liquibase.changelog.visitor AbstractChangeExecListener ChangeExecListener UpdateVisitor)
    (liquibase.database Database DatabaseFactory ObjectQuotingStrategy)
@@ -155,35 +154,30 @@
     (.setObjectQuotingStrategy (.getDatabaseChangeLog <>) ObjectQuotingStrategy/QUOTE_ALL_OBJECTS)))
 
 (mu/defn do-with-liquibase
-  "Impl for [[with-liquibase-macro]].
-  With `accessor`, Liquibase reads the changelogs through it and the caller closes it; otherwise this opens one."
-  ([conn-or-data-source :- [:or (ms/InstanceOfClass Connection) (ms/InstanceOfClass javax.sql.DataSource)]
-    f                   :- fn?]
-   (with-open [accessor (resource-accessor (classloader/the-classloader))]
-     (do-with-liquibase conn-or-data-source accessor f)))
-  ([conn-or-data-source :- [:or (ms/InstanceOfClass Connection) (ms/InstanceOfClass javax.sql.DataSource)]
-    accessor            :- (ms/InstanceOfClass ResourceAccessor)
-    f                   :- fn?]
-   ;; Custom migrations use toucan2, so we need to make sure it uses the same connection with liquibase
-   (let [f* (fn [^Liquibase liquibase]
-              ;; trigger creation of liquibase's databasechangelog tables if needed, without updating any checksums
-              ;; we need to do this until https://github.com/liquibase/liquibase/issues/5537 is fixed
-              (.checkLiquibaseTables liquibase false (.getDatabaseChangeLog liquibase) nil nil)
-              (.setShowSummaryOutput liquibase UpdateSummaryOutputEnum/LOG)
-              (f liquibase))]
-     (binding [t2.conn/*current-connectable* conn-or-data-source
-               mdb.worktree/*scope*            {:type :all}]
-       (if (instance? Connection conn-or-data-source)
-         (f* (liquibase conn-or-data-source
-                        (-> conn-or-data-source liquibase-connection database)
-                        accessor))
-         ;; closing the `LiquibaseConnection`/`Database` closes the parent JDBC `Connection`, so only use it in
-         ;; combination with `with-open` *if* we are opening a new JDBC `Connection` from a JDBC spec. If we're passed
-         ;; in a `Connection`, it's safe to assume the caller is managing its lifecycle.
-         (with-open [conn           (.getConnection ^javax.sql.DataSource conn-or-data-source)
-                     liquibase-conn (liquibase-connection conn)
-                     database       (database liquibase-conn)]
-           (f* (liquibase conn database accessor))))))))
+  "Impl for [[with-liquibase-macro]]."
+  [conn-or-data-source :- [:or (ms/InstanceOfClass Connection) (ms/InstanceOfClass javax.sql.DataSource)]
+   f                   :- fn?]
+  ;; Custom migrations use toucan2, so we need to make sure it uses the same connection with liquibase
+  (let [f* (fn [^Liquibase liquibase]
+             ;; trigger creation of liquibase's databasechangelog tables if needed, without updating any checksums
+             ;; we need to do this until https://github.com/liquibase/liquibase/issues/5537 is fixed
+             (.checkLiquibaseTables liquibase false (.getDatabaseChangeLog liquibase) nil nil)
+             (.setShowSummaryOutput liquibase UpdateSummaryOutputEnum/LOG)
+             (f liquibase))]
+    (with-open [accessor (resource-accessor (classloader/the-classloader))]
+      (binding [t2.conn/*current-connectable* conn-or-data-source
+                mdb.worktree/*scope*            {:type :all}]
+        (if (instance? Connection conn-or-data-source)
+          (f* (liquibase conn-or-data-source
+                         (-> conn-or-data-source liquibase-connection database)
+                         accessor))
+          ;; closing the `LiquibaseConnection`/`Database` closes the parent JDBC `Connection`, so only use it in
+          ;; combination with `with-open` *if* we are opening a new JDBC `Connection` from a JDBC spec. If we're passed
+          ;; in a `Connection`, it's safe to assume the caller is managing its lifecycle.
+          (with-open [conn           (.getConnection ^javax.sql.DataSource conn-or-data-source)
+                      liquibase-conn (liquibase-connection conn)
+                      database       (database liquibase-conn)]
+            (f* (liquibase conn database accessor))))))))
 
 (defmacro with-liquibase
   "Execute body with an instance of a `Liquibase` bound to `liquibase-binding`.
@@ -211,21 +205,16 @@
   (app-db.db/changelog-by-id (:db-type app-db) changelog-id))
 
 (defn unrun-migrations
-  "Returns a list of unrun migrations.
+  "The changesets that `liquibase` has not run.
 
   It's a good idea to check to make sure there's actually something to do before running `(migrate :up)` so we can
   skip creating and releasing migration locks, which is both slightly dangerous and a waste of time when we won't be
   using them.
 
-  IMPORTANT: this function takes `data-source` but not `liquibase` because `.listUnrunChangeSets` is buggy. See #38257.
-  Pass the `accessor` of a Liquibase already open to read the changelogs through it rather than index the jar again."
-  ([data-source]
-   (with-open [accessor (resource-accessor (classloader/the-classloader))]
-     (unrun-migrations data-source accessor)))
-  ([^DataSource data-source ^ResourceAccessor accessor]
-   (do-with-liquibase data-source accessor
-                      (fn [^Liquibase liquibase]
-                        (.listUnrunChangeSets liquibase nil (LabelExpression.))))))
+  Liquibase keeps the rows of the changelog table after it first reads them, so the answer can miss what another
+  instance ran since then. [[run-in-scope-locked]] makes Liquibase read them again when it takes the lock."
+  [^Liquibase liquibase]
+  (.listUnrunChangeSets liquibase nil (LabelExpression.)))
 
 (defn- migration-lock-exists?
   "Is a migration lock in place for `liquibase`?"
@@ -352,12 +341,24 @@
   (let [s (str (u/now-epoch-ms))]
     (subs s (max 0 (- (count s) 10)))))
 
+(defn- forget-ran-change-sets!
+  "Make Liquibase read the changelog table of `database` again, the next time it needs the changesets that have run.
+
+  Liquibase reads that table once for each `Database` and keeps the rows. Another instance can run migrations while
+  this one waits for the lock, so the rows kept from before the wait can be out of date. Liquibase's own lock service
+  drops them when it takes the lock. The session lock services, which Postgres and MySQL get, do not."
+  [^Database database]
+  (let [^ChangeLogHistoryServiceFactory factory (.getSingleton (Scope/getCurrentScope) ChangeLogHistoryServiceFactory)]
+    (.reset (.getChangeLogService factory database))))
+
 (defn run-in-scope-locked
   "Run function `f` in a scope on the Liquibase instance `liquibase`.
    Liquibase scopes are used to hold configuration and parameters (akin to binding dynamic variables in
    Clojure). This function initializes the database and the resource accessor which are often required.
    In order to ensure that mutual exclusion of these scopes across all running Metabase instances, we take a lock
-   in the app database. It's the responsibility of inner functions which require the lock to call [[assert-locked]]."
+   in the app database. It's the responsibility of inner functions which require the lock to call [[assert-locked]].
+   When this takes the lock, Liquibase forgets which changesets it has read as run, so inside `f` it reads again what
+   other instances ran in the meantime."
   [^Liquibase liquibase f]
   ;; Disallow nested locking in dev and CI, in order to force a clear lexical boundary where locking begins.
   ;; Inner functions that require the lock to be held should
@@ -367,16 +368,20 @@
       (throw (LockException. "Attempted to take a Liquibase lock, but we already are holding it."))))
   (let [database      (.getDatabase liquibase)
         lock-service  (lock-service liquibase)
+        nested?       (holding-lock? liquibase)
         scope-objects (cond-> {(.name Scope$Attr/database)         database
                                (.name Scope$Attr/resourceAccessor) (.getResourceAccessor liquibase)}
                         ;; a re-entrant (prod-only) nested scope must not change the deployment id mid-run
-                        (not (holding-lock? liquibase))
+                        (not nested?)
                         (assoc (.name Scope$Attr/deploymentId) (fresh-deployment-id)))]
     (Scope/child ^Map scope-objects
                  (reify Scope$ScopedRunner
                    (run [_]
                      (swap! potentially-locked-instances conj liquibase)
                      (wait-for-migration-lock lock-service)
+                     ;; A nested scope already holds the lock, and no other instance runs migrations while it does.
+                     (when-not nested?
+                       (forget-ran-change-sets! database))
                      (try
                        (binding [*lock-depth* (inc *lock-depth*)]
                          (f))
@@ -426,15 +431,15 @@
 (defn migrate-up-if-needed!
   "Run any unrun `liquibase` migrations, if needed, recording the Metabase version that ran them (see
   [[metabase.app-db.liquibase.versions]]). Expects [[versions/ensure-version-tracking!]] to have run."
-  [^Liquibase liquibase ^DataSource data-source]
+  [^Liquibase liquibase]
   (log/info "Checking if Database has unrun migrations...")
-  (if (seq (unrun-migrations data-source (.getResourceAccessor liquibase)))
+  (if (seq (unrun-migrations liquibase))
     (do
       (log/info "Database has unrun migrations. Checking if migration lock is taken...")
       (with-scope-locked liquibase
         ;; while we were waiting for the lock, it was possible that another instance finished the migration(s), so make
         ;; sure something still needs to be done...
-        (let [to-run-migrations      (unrun-migrations data-source (.getResourceAccessor liquibase))
+        (let [to-run-migrations      (unrun-migrations liquibase)
               unrun-migrations-count (count to-run-migrations)]
           (if (pos? unrun-migrations-count)
             (let [^Contexts contexts nil
@@ -481,8 +486,7 @@
 
   It can be used to fix situations where the database got into a weird state, as was common before the fixes made in
   #3295."
-  [^Liquibase liquibase :- (ms/InstanceOfClass Liquibase)
-   ^DataSource data-source :- (ms/InstanceOfClass DataSource)]
+  [^Liquibase liquibase :- (ms/InstanceOfClass Liquibase)]
   ;; We should have already released the lock before consolidating the changelog, but include this statement again
   ;; here to avoid depending on that non-local implementation detail. It is possible that the lock has been taken
   ;; again by another process before we reach this, and it's even possible that we lose yet *another* race again
@@ -492,7 +496,7 @@
   ;; This implicitly clears the lock, so it needs to execute first.
   (.clearCheckSums liquibase)
   (with-scope-locked liquibase
-    (when (seq (unrun-migrations data-source (.getResourceAccessor liquibase)))
+    (when (seq (unrun-migrations liquibase))
       (let [change-log                          (.getDatabaseChangeLog liquibase)
             active-deployment-version-recorded? (atom false)
             fail-on-errors                      (mapv (fn [^ChangeSet change-set] [change-set (.getFailOnError change-set)])
