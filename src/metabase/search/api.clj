@@ -57,8 +57,8 @@
                            :max-age   0}))))
 
 (defn- param->engine
-  "Parse a search_engine param or cookie value into an engine keyword, nil when blank or when it names a removed
-  engine, which gets the default one, with a warning.
+  "Parse a search_engine param or cookie value into an engine keyword.
+  Returns nil when the value is blank, or names a removed engine, after a warning.
   Malformed non-blank values parse to an unknown engine rather than nil, so explicit requests 400."
   [value]
   (when-not (str/blank? value)

@@ -183,8 +183,8 @@
   {"fulltext" "appdb"})
 
 (def ^:private removed-engines
-  "Engines that were removed. Old configuration, clients and cookies can still name them, and get the default engine,
-  as the API changelog promised when the in-place engine was deprecated."
+  "Engines that were removed.
+  Old configuration, clients and cookies can still name them; they get the default engine."
   #{:search.engine/in-place})
 
 (defn removed-engine?
@@ -203,7 +203,7 @@
                    " that parameter sets, and is served as if it named no engine.")))
 
 (def ^:private setting-removal-advice
-  "How to stop the warning that a setting names a removed engine, by the setting."
+  "What each setting's warning tells the operator to change when the setting names a removed engine."
   {:search-engine             "Unset MB_SEARCH_ENGINE to use the default engine without this warning."
    :additional-search-engines "Remove it from additional-search-engines to stop this warning."})
 
@@ -235,16 +235,16 @@
         (removed-engine? engine) (warn-removed-engine-configured! setting engine)
         :else                    (warn-once! value (format "Ignoring unknown search engine: %s" value))))))
 
-(defn check-configured-engine!
-  "Warn when the search-engine setting names an unknown or removed engine, in any spelling."
-  []
-  (validated-engine :search-engine (settings/configured-search-engine))
-  nil)
-
 (defn- configured-engine []
   ;; The raw setting value, not the public getter: [[settings/search-engine]] resolves its default via
   ;; [[default-engine]], so reading it here would recurse.
   (validated-engine :search-engine (settings/configured-search-engine)))
+
+(defn check-configured-engine!
+  "Warn when the search-engine setting names an unknown or removed engine, in any spelling."
+  []
+  (configured-engine)
+  nil)
 
 (mr/def ::engine
   "A search.engine keyword, as [[canonical-engine]] returns it. Registration is checked separately."

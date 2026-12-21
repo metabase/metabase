@@ -33,6 +33,9 @@
   (testing "Unknown engine resolves to the default"
     (is (=  (#'search.impl/parse-engine nil)
             (#'search.impl/parse-engine "vespa"))))
+  (testing "Removed engine resolves to the default"
+    (is (= (#'search.impl/parse-engine nil)
+           (#'search.impl/parse-engine "in-place"))))
   (testing "Registered engines"
     (when (search/supports-index?)
       (is (= :search.engine/appdb (#'search.impl/parse-engine "appdb"))))

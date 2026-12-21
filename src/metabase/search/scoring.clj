@@ -161,11 +161,6 @@
   []
   (contains? (collections.curation/official-signals) :verified))
 
-(defn library-collection-type?
-  "Whether `collection-type`, the `type` of a Collection, puts it in the Library."
-  [collection-type]
-  (contains? collection/library-collection-types collection-type))
-
 (defn- in-library-expr
   "Whether an index row is in the Library, by the `:root_collection_type` that ingestion sets from its path."
   []
