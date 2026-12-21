@@ -576,7 +576,8 @@
   [:re #"^[0-9a-f]{64}$"])
 
 (mr/def ::tested-definition
-  "What a run tested, stored as the run starts. A revision id names the latest Revision of the subject or of the test
+  "What a run tested, stored as the run starts. `:subject_id` is the id of the subject that the run tested. A revision id
+  names the latest Revision of the subject or of the test
   when that Revision's snapshot is what the run read, and is nil otherwise, as after a write that records no Revision.
   The subject's hash covers the keys of it that a run reads; the test's covers its definition, its subject and the
   contents of the fixtures it names."
@@ -866,7 +867,9 @@
   differs now from what this run read. Both are nil for a run that stored no hashes: one from before runs stored what
   they tested, or one whose storing failed. For a caller who is not an admin, a flag is also nil when its recorded id
   is withheld, or when no id was recorded and the test no longer names the subject that the run tested; and
-  `:test_changed` is nil when the caller may not read the fixtures that the test names."
+  `:test_changed` is nil when the caller may not read the fixtures that the test names. A nil `:subject_changed` beside
+  a withheld Revision can still tell such a caller, with the history, that the subject changed, though not how; the
+  same caller is told whether it changed when no Revision was recorded."
   [:merge
    ::data-test-run.response
    [:map {:closed true}
