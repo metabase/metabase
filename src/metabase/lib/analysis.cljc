@@ -78,7 +78,11 @@
                [:granularity [:enum {:decode/normalize keyword} :day :week :month]]
                [:cohorts.start {:optional true} [:maybe [:ref ::event]]]
                [:cohorts.return {:optional true} [:maybe [:ref ::event]]]
-               [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]]]]])
+               [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]
+               [:cohorts.view [:enum {:decode/normalize keyword} :table :curves]]
+               [:cohorts.lines [:enum {:decode/normalize keyword} :each :average]]
+               [:cohorts.x-axis [:enum {:decode/normalize keyword} :since-start :date]]
+               [:cohorts.values [:enum {:decode/normalize keyword} :percent :count]]]]]])
 
 (def ^:private common-defaults
   {:counting         :person
@@ -94,7 +98,11 @@
    :cohorts {:granularity         :week
              :cohorts.start       nil
              :cohorts.return      nil
-             :cohorts.return-rule :exactly}})
+             :cohorts.return-rule :exactly
+             :cohorts.view        :table
+             :cohorts.lines       :each
+             :cohorts.x-axis      :since-start
+             :cohorts.values      :percent}})
 
 (defn defaults
   "The settings a new analysis of `kind` starts with, apart from the ones that depend on its event table."

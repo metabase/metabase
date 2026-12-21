@@ -275,6 +275,10 @@ describe("fromTableMetadata", () => {
       "cohorts.start": null,
       "cohorts.return": null,
       "cohorts.return_rule": "exactly",
+      "cohorts.view": "table",
+      "cohorts.lines": "each",
+      "cohorts.x_axis": "since-start",
+      "cohorts.values": "percent",
     });
   });
 
@@ -318,7 +322,11 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         "cohorts.start": { ...getEvent(200), name: "Big order" },
         "cohorts.return": getEvent(300),
         "cohorts.return_rule": "or-later",
-        "display.settings": { "cohort.value_format": "counts" },
+        "cohorts.view": "curves",
+        "cohorts.lines": "average",
+        "cohorts.x_axis": "date",
+        "cohorts.values": "count",
+        "display.settings": { "cohort.density": "compact" },
       },
     });
     const jsAnalysis = LibAnalysis.toJsAnalysis(
@@ -340,6 +348,10 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
       "display.colors",
       "cohorts.start",
       "cohorts.return",
+      "cohorts.view",
+      "cohorts.lines",
+      "cohorts.x_axis",
+      "cohorts.values",
     ]);
 
     expect(
@@ -457,6 +469,22 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
     const jsAnalysis = {
       ...LibAnalysis.toJsAnalysis(setup()),
       granularity: "month",
+    };
+
+    expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
+      "Invalid analysis",
+    );
+  });
+
+  it.each([
+    "cohorts.view",
+    "cohorts.lines",
+    "cohorts.x_axis",
+    "cohorts.values",
+  ])("throw on Cohorts JSON with a %s it doesn't have", (key) => {
+    const jsAnalysis = {
+      ...LibAnalysis.toJsAnalysis(setup({ kind: "cohorts" })),
+      [key]: "funnel",
     };
 
     expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
@@ -624,6 +652,22 @@ describe("updateAnalysis", () => {
 });
 
 describe("updateAnalysis for Cohorts", () => {
+  it("changes how the cohorts are shown", () => {
+    const analysis = LibAnalysis.updateAnalysis(setup({ kind: "cohorts" }), {
+      "cohorts.view": "curves",
+      "cohorts.lines": "average",
+      "cohorts.x_axis": "date",
+      "cohorts.values": "count",
+    });
+
+    expect(LibAnalysis.displayInfo(analysis)).toMatchObject({
+      "cohorts.view": "curves",
+      "cohorts.lines": "average",
+      "cohorts.x_axis": "date",
+      "cohorts.values": "count",
+    });
+  });
+
   it.each<[string, AnalysisChanges, AnalysisChanges]>([
     [
       "a start event",

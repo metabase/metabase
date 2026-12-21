@@ -6936,7 +6936,11 @@
                :granularity         "month"
                ;; It ends after the last order, in April 2020.
                :date_range          (lib/between (returned-column base_query "CREATED_AT") "2016-01-01" "2021-06-30")
-               :cohorts.return_rule "exactly"))))
+               :cohorts.return_rule "exactly"
+               :cohorts.view        "table"
+               :cohorts.lines       "each"
+               :cohorts.x_axis      "since-start"
+               :cohorts.values      "percent"))))
 
 (defn- month-number [timestamp]
   (+ (* 12 (parse-long (subs timestamp 0 4)))
@@ -7048,16 +7052,22 @@
                      (cells-of (assoc (orders-cohorts-analysis) :base_query gappy))))))
           (testing "the saved analysis keeps its Cohorts settings"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
-                                                        :cohorts.start {:name "Big order", :conditions [(lib/> quantity 4)]}))]
+                                                        :cohorts.start  {:name "Big order", :conditions [(lib/> quantity 4)]}
+                                                        :cohorts.view   "curves"
+                                                        :cohorts.lines  "average"
+                                                        :cohorts.x_axis "date"
+                                                        :cohorts.values "count"))]
               (is (=? {:kind :cohorts, :granularity :month, :cohorts.return-rule :exactly
-                       :cohorts.start {:name "Big order", :conditions [[:> {} some? 4]]}}
+                       :cohorts.start {:name "Big order", :conditions [[:> {} some? 4]]}
+                       :cohorts.view :curves, :cohorts.lines :average, :cohorts.x-axis :date, :cohorts.values :count}
                       (t2/select-one-fn :product_analysis :model/Card :id card-id)))
-              (is (=? {:product_analysis {:kind "cohorts", :cohorts.return_rule "exactly"}}
+              (is (=? {:product_analysis {:kind "cohorts", :cohorts.return_rule "exactly", :cohorts.view "curves"
+                                          :cohorts.lines "average", :cohorts.x_axis "date", :cohorts.values "count"}}
                       (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
           (testing "a setting Cohorts doesn't have isn't saved"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :breakout nil))]
               (is (= #{:kind :base-query :date-range :columns.person :columns.timestamp :counting :granularity
-                       :cohorts.return-rule}
+                       :cohorts.return-rule :cohorts.view :cohorts.lines :cohorts.x-axis :cohorts.values}
                      (set (keys (t2/select-one-fn :product_analysis :model/Card :id card-id)))))))
           (testing "the analysis is checked by its kind"
             (mt/user-http-request :crowberto :post 400 "card"

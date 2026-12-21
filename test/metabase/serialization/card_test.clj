@@ -238,6 +238,10 @@
                       :cohorts.start       {:name "big" :conditions [(lib/> (column "TOTAL") 100)]}
                       :cohorts.return      {:name nil :conditions [(lib/> (column "QUANTITY") 2)]}
                       :cohorts.return-rule :or-later
+                      :cohorts.view        :curves
+                      :cohorts.lines       :average
+                      :cohorts.x-axis      :date
+                      :cohorts.values      :count
                       :granularity         :week}
           db-name    (t2/select-one-fn :name :model/Database :id (mt/id))
           orders     [db-name "PUBLIC" "ORDERS"]
@@ -255,6 +259,10 @@
                :cohorts.start       {:conditions [[:> {} [:field {} (mt/id :orders :total)] 100]]}
                :cohorts.return      {:conditions [[:> {} [:field {} (mt/id :orders :quantity)] 2]]}
                :cohorts.return-rule :or-later
+               :cohorts.view        :curves
+               :cohorts.lines       :average
+               :cohorts.x-axis      :date
+               :cohorts.values      :count
                :granularity         :week}
               imported)))))
 

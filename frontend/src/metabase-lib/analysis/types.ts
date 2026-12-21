@@ -3,7 +3,11 @@ import type {
   SpecificDatePickerValue,
 } from "metabase/date-filters";
 import type {
+  CohortsLines,
   CohortsReturnRule,
+  CohortsValues,
+  CohortsView,
+  CohortsXAxis,
   HabitAnalysisValues,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
@@ -78,6 +82,10 @@ export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   /** The event that counts as coming back. `null` when any event does. */
   "cohorts.return": AnalysisEvent | null;
   "cohorts.return_rule": CohortsReturnRule;
+  "cohorts.view": CohortsView;
+  "cohorts.lines": CohortsLines;
+  "cohorts.x_axis": CohortsXAxis;
+  "cohorts.values": CohortsValues;
 };
 
 type AnalysisDisplayInfoByKind = {

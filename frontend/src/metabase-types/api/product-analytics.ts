@@ -26,3 +26,12 @@ export type HabitAnalysisValues = "count" | "percent";
  * that period, or in that period or any later one.
  */
 export type CohortsReturnRule = "exactly" | "or-later";
+
+export type CohortsView = "table" | "curves";
+
+/** A retention curve per cohort, or one pooled over the people of all cohorts. */
+export type CohortsLines = "each" | "average";
+
+export type CohortsXAxis = "since-start" | "date";
+
+export type CohortsValues = "percent" | "count";

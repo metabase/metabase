@@ -822,13 +822,22 @@
       (is (=? {:kind :habit, :habit.values :percent, :granularity :week}
               (normalize {"kind" "habit", "habit.values" "percent", "granularity" "week"})))
       (is (=? {:kind :cohorts, :cohorts.return-rule :or-later, :granularity :month}
-              (normalize {"kind" "cohorts", "cohorts.return_rule" "or-later", "granularity" "month"}))))
+              (normalize {"kind" "cohorts", "cohorts.return_rule" "or-later", "granularity" "month"})))
+      (is (=? {:cohorts.view :curves, :cohorts.lines :average, :cohorts.x-axis :date, :cohorts.values :count}
+              (normalize {"kind"           "cohorts"
+                          "cohorts.view"   "curves"
+                          "cohorts.lines"  "average"
+                          "cohorts.x_axis" "date"
+                          "cohorts.values" "count"}))))
     (testing "an unknown or a missing kind is not an analysis"
       (is (= ["Invalid analysis :kind"] (error (assoc habit :kind "determination"))))
       (is (= ["Invalid analysis :kind"] (error (dissoc habit :kind)))))
     (testing "a kind requires its own settings"
       (is (=? {:habit.values ["missing required key"]} (error (dissoc habit :habit.values))))
-      (is (=? {:cohorts.return-rule ["missing required key"]} (error (dissoc cohorts :cohorts.return-rule)))))
+      (is (=? {:cohorts.return-rule ["missing required key"]} (error (dissoc cohorts :cohorts.return-rule))))
+      (doseq [setting [:cohorts.view :cohorts.lines :cohorts.x-axis :cohorts.values]]
+        (is (=? {setting ["missing required key"]} (error (dissoc cohorts setting))))
+        (is (=? {setting [some?]} (error (assoc cohorts setting "funnel"))))))
     (testing "a setting that no kind has is not accepted"
       (is (=? {:funnel.steps ["disallowed key"]} (error (assoc habit :funnel.steps [])))))
     (testing "a setting of another kind is not accepted"
