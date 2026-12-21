@@ -425,7 +425,8 @@
    subject-by-eid     :- [:map-of :string ::subject]
    archived           :- [:map-of :string ::entity]
    fixtures           :- [:map-of :string :map]
-   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)]
+   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)
+   deadline           :- (ms/InstanceOfClass java.time.Instant)]
   (let [pairs (map vector tests results)]
     (into []
           (keep (fn [eid]
@@ -442,7 +443,8 @@
                           :name       (:name entity)
                           :passed?    passed?
                           :definition (when passed? (test-definition entity fixtures))})
-                       privilege-verdicts)))))
+                       privilege-verdicts
+                       deadline)))))
           (distinct (keep :transform_id tests)))))
 
 (def ^:private run-test-models
@@ -454,14 +456,16 @@
   `:selection` names: `:all`, or a list of entity ids. Return each test's result, sorted by file, then a `missing`
   result for each entity id of `:selection` that no test of the archive has. Each test of another type is refused.
   With `:health?`, also return the [[data-testing.health/subject-health!]] of each transform the transform tests ran
-  against. Records nothing. The subjects and fixtures of the tests resolve against the whole archive.
+  against, planting no bug after `:health-deadline`. Records nothing. The subjects and fixtures of the tests resolve against the whole archive.
 
   Assumes an archive that serialization lint reports no errors for. Throws the first file that ingestion could not
   read, and when a test it runs, or a transform or fixture that one names, does not match its model's schema."
   [ingestion   :- ::ingestion
-   {:keys [selection health?]} :- [:map {:closed true}
-                                   [:selection ::data-testing.schema/adhoc-run.selection]
-                                   [:health?   :boolean]]]
+   {:keys [selection health? health-deadline]}
+   :- [:map {:closed true}
+       [:selection       ::data-testing.schema/adhoc-run.selection]
+       [:health?         :boolean]
+       [:health-deadline (ms/InstanceOfClass java.time.Instant)]]]
   (let [all-keys (ee.serialization/ingest-list ingestion)
         ;; Ingestion records a file it cannot read here, once it has listed the keys, and leaves it out of them.
         _        (some-> (first (ee.serialization/ingest-errors ingestion)) throw)
@@ -508,4 +512,4 @@
                      (into (map unknown-test-result) unknown))]
     (cond-> {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
              :results results}
-      health? (assoc :health (health! tests ran by-eid archived fixtures verdicts)))))
+      health? (assoc :health (health! tests ran by-eid archived fixtures verdicts health-deadline)))))

@@ -2,6 +2,7 @@
   "Test health: how many one-edit bugs planted in a transform its tests catch. Each mutant is the transform with its SQL
   edited in memory, and each test of the transform runs against it as an ad hoc run does. Nothing is saved."
   (:require
+   [java-time.api :as t]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
@@ -15,9 +16,29 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
+(set! *warn-on-reflection* true)
+
 (def ^:private max-mutants
   "The most mutants a transform's health runs."
   30)
+
+(def time-budget-ms
+  "How long after a request starts its health may still plant bugs: under the 290 s deadline of the CLI's request, so
+  that the response, with every test result, returns before the client gives up. A transform not measured by then is
+  `not_measured` with the reason `time-budget`."
+  240000)
+
+(defn- out-of-time?
+  "Whether `deadline`, an instant, has passed."
+  [deadline]
+  (t/after? (t/instant) deadline))
+
+(defn- check-interrupted!
+  "Throw an InterruptedException when the current thread is interrupted, so that a canceled request stops planting
+  bugs between two runs even when a run did not throw on the interrupt."
+  []
+  (when (.isInterrupted (Thread/currentThread))
+    (throw (InterruptedException. "interrupted"))))
 
 (mr/def ::test
   "One test of the subject: its entity id and name, whether it passed in the run of the request, and its definition,
@@ -109,6 +130,13 @@
    :status  :not_measured
    :reason  {:code code :message message}})
 
+(defn- out-of-time
+  "The health of a subject that the request's time budget ran out on before it was measured."
+  [subject tests]
+  (not-measured subject tests "time-budget"
+                (tru "The request''s time for health, {0} seconds, ran out before this transform was measured."
+                     (quot time-budget-ms 1000))))
+
 (mu/defn catch-rate :- [:maybe number?]
   "The share of the mutants that ran and were killed or survived that were killed; nil when none were."
   [killed   :- :int
@@ -121,11 +149,13 @@
   [[max-mutants]] mutants of its SQL against all of `tests`, and the catch rate. A subject gets no catch rate when a
   query is not native SQL, when a test did not pass as written, when its mutants cannot be made (its SQL does not
   parse, or the parser fails or times out), or when a test fails on the SQL as the mutants render it before any
-  edit. `privilege-verdicts` is the atom of the request's runs."
+  edit. `privilege-verdicts` is the atom of the request's runs. No run starts after `deadline`: a subject not measured
+  by then gets no catch rate either. An interrupt stops the runs."
   [subject            :- ::data-testing.schema/adhoc-run.health-subject
    transform          :- ::data-testing.subject/transform
    tests              :- [:sequential ::test]
-   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)]
+   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)
+   deadline           :- (ms/InstanceOfClass java.time.Instant)]
   (let [sql (native-sql transform)]
     (cond
       (nil? sql)
@@ -135,6 +165,9 @@
       (not-every? :passed? tests)
       (not-measured subject tests "baseline-not-green"
                     (tru "Every test of the transform must pass before bugs are planted in it."))
+
+      (out-of-time? deadline)
+      (out-of-time subject tests)
 
       :else
       (let [driver  (keyword (:engine (data-testing.subject/testable-database
@@ -146,21 +179,32 @@
             (if-not (every? #(= :passed (:status (second %))) control)
               (not-measured subject tests "control-not-green"
                             (tru "A test fails on the SQL of the transform as the mutants render it, before any edit."))
-              (let [results (mapv (fn [{:keys [id operator diff] mutant-sql :sql}]
-                                    (merge {:id id :operator operator :diff diff}
-                                           (verdict (run-all! (with-sql transform mutant-sql) tests
-                                                              privilege-verdicts))))
-                                  (:mutants mutants))
-                    counts  (frequencies (map :verdict results))
-                    killed  (get counts :killed 0)
-                    survived (get counts :survived 0)]
-                {:subject    subject
-                 :tests      (mapv :entity_id tests)
-                 :status     :measured
-                 :enumerated (:total mutants)
-                 :mutants    (count results)
-                 :killed     killed
-                 :survived   survived
-                 :invalid    (get counts :invalid 0)
-                 :catch_rate (catch-rate killed survived)
-                 :results    results}))))))))
+              (loop [[mutant & more :as left] (:mutants mutants)
+                     results                  []]
+                (cond
+                  (empty? left)
+                  (let [counts   (frequencies (map :verdict results))
+                        killed   (get counts :killed 0)
+                        survived (get counts :survived 0)]
+                    {:subject    subject
+                     :tests      (mapv :entity_id tests)
+                     :status     :measured
+                     :enumerated (:total mutants)
+                     :mutants    (count results)
+                     :killed     killed
+                     :survived   survived
+                     :invalid    (get counts :invalid 0)
+                     :catch_rate (catch-rate killed survived)
+                     :results    results})
+
+                  (out-of-time? deadline)
+                  (out-of-time subject tests)
+
+                  :else
+                  (let [{:keys [id operator diff] mutant-sql :sql} mutant]
+                    (check-interrupted!)
+                    (recur more
+                           (conj results
+                                 (merge {:id id :operator operator :diff diff}
+                                        (verdict (run-all! (with-sql transform mutant-sql) tests
+                                                           privilege-verdicts)))))))))))))))

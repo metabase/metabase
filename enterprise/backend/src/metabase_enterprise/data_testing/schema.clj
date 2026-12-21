@@ -996,7 +996,7 @@
   many one-edit mutations the SQL has, before the cap and before leaving out any that renders as the SQL itself; each
   verdict's count; and `:catch_rate`, killed over killed and survived, nil when that is 0. `:not_measured`: why there
   is no catch rate; `mutants-failed` is a failure other than a parse error while making the mutants, such as the
-  parser's timeout."
+  parser's timeout; `time-budget` is a transform the request's time for health ran out before it was measured on."
   [:multi {:dispatch :status}
    [:measured
     [:map {:closed true}
@@ -1017,7 +1017,7 @@
      [:status  [:= :not_measured]]
      [:reason  [:map {:closed true}
                 [:code    [:enum "baseline-not-green" "not-native-sql" "unparseable" "mutants-failed"
-                           "control-not-green"]]
+                           "control-not-green" "time-budget"]]
                 [:message :string]]]]]])
 
 (mr/def ::adhoc-run

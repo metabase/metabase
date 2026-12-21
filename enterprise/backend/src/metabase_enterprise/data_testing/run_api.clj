@@ -1,8 +1,10 @@
 (ns metabase-enterprise.data-testing.run-api
   (:require
+   [java-time.api :as t]
    [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.health :as data-testing.health]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.serialization.core :as ee.serialization]
@@ -184,7 +186,9 @@
   - `health`: `true` to also plant bugs (optional). For each transform the transform tests ran against, up to 30
     one-edit mutants of its SQL each run against those tests, in memory, and `health` reports which the tests caught,
     with a diff per mutant and the catch rate. A transform whose tests did not all pass, or whose query is not SQL,
-    gets the reason instead. Cards, segments and measures get no health entry."
+    gets the reason instead. Cards, segments and measures get no health entry. Health plants no bug after the first 240
+    seconds of the request, so that the response returns under a client's 290-second deadline with every test's
+    result; a transform not measured by then gets the reason `time-budget`."
   {:multipart true}
   [_route-params
    _query-params
@@ -197,12 +201,14 @@
                                                              ms/NonBlankString]]]
    _request]
   (api/check-superuser)
-  (try
-    (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
-                                                                              {:selection (or tests :all)
-                                                                               :health?   (boolean health)}))
-    (catch Exception e
-      (throw (ee.serialization/client-error e)))))
+  (let [health-deadline (t/plus (t/instant) (t/millis data-testing.health/time-budget-ms))]
+    (try
+      (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
+                                                                                {:selection       (or tests :all)
+                                                                                 :health?         (boolean health)
+                                                                                 :health-deadline health-deadline}))
+      (catch Exception e
+        (throw (ee.serialization/client-error e))))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/data-test-run` routes."

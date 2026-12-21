@@ -5,6 +5,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -60,14 +61,19 @@
 (def ^:private transform-eid "adhocPeopleSummary001")
 
 (defn- run-below-endpoint!
-  "What [[data-testing.adhoc/run-archive!]] returns for the archive of `entities`, with test health when `health?`, as
-  the current user and without the endpoint's superuser check."
-  [entities health?]
+  "What [[data-testing.adhoc/run-archive!]] returns for the archive of `entities`, as the current user and without the
+  endpoint's superuser check: every test, with health when `options` has `:health?`, which plants no bug after its
+  `:health-deadline`, by default an hour from now."
+  [entities options]
   (let [file (java.io.File/createTempFile "adhoc-api-test" ".tgz")]
     (io/copy (archive-bytes entities) file)
     (ee.serialization/do-with-unpacked {:tempfile file}
-                                       #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
-                                                                         {:selection :all :health? health?}))))
+                                       #(data-testing.adhoc/run-archive!
+                                         (ee.serialization/ingest-yaml %)
+                                         (merge {:selection       :all
+                                                 :health?         false
+                                                 :health-deadline (t/plus (t/instant) (t/hours 1))}
+                                                options)))))
 
 ;; The archive files in these tests name their database and tables, as an export writes them, which lib does not build.
 (defn- transform-entity
@@ -423,7 +429,7 @@
                                             (throw (InterruptedException. "interrupted")))
                                           (apply run-adhoc-test! args))]
               (is (thrown? InterruptedException
-                           (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) true))))
+                           (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) {:health? true}))))
               (is (= 2 @started)))
             (finally
               (Thread/interrupted)))
@@ -431,9 +437,41 @@
             (try
               (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [& _] (throw (InterruptedException. "interrupted")))]
                 (is (thrown? InterruptedException
-                             (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) true)))))
+                             (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) {:health? true})))))
               (finally
                 (Thread/interrupted)))))))))
+
+(deftest adhoc-run-health-time-budget-test
+  (testing "a transform that health reaches after its deadline gets no catch rate, and every test still has its result"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (is (=? {:results [{:entity_id "adhocHealthTest000001" :status :passed}]
+                 :health  [{:subject {:entity_id "adhocHealthPeople0001"}
+                            :status  :not_measured
+                            :reason  {:code "time-budget" :message #"The request's time for health, 240 seconds, .*"}}]}
+                (mt/with-test-user :crowberto
+                  (run-below-endpoint! (health-archive) {:health?         true
+                                                         :health-deadline (t/minus (t/instant) (t/seconds 1))}))))))))
+
+(deftest adhoc-run-health-stops-on-interrupt-flag-test
+  (testing "an interrupt that a run does not throw on stops health before the next run"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)
+              started         (atom 0)]
+          (try
+            (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                        (fn [& args]
+                                          ;; The test's own run, then health's control run, which sets the flag.
+                                          (let [result (apply run-adhoc-test! args)]
+                                            (when (= 2 (swap! started inc))
+                                              (.interrupt (Thread/currentThread)))
+                                            result))]
+              (is (thrown? InterruptedException
+                           (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) {:health? true}))))
+              (is (= 2 @started)))
+            (finally
+              (Thread/interrupted))))))))
 
 (deftest adhoc-run-instance-subject-test
   (testing "a test whose transform is not in the archive runs against this instance's transform"
@@ -812,7 +850,7 @@
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (mt/with-dynamic-fn-redefs [data-testing.runner/runnable-database-ids (constantly #{})]
           (is (=? {:results [{:status :refused :error {:message "You don't have permissions to do that."}}]}
-                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}) false)))))))))
+                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}) {})))))))))
 
 (deftest adhoc-run-untyped-error-test
   (testing "a run that throws an exception that is not a refusal is `error`, with its message"
@@ -820,7 +858,7 @@
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& _] (throw (ex-info "boom" {})))]
           (is (=? {:results [{:status :error :error {:message "boom"}}]}
-                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}) false)))))))))
+                  (mt/with-test-user :crowberto (run-below-endpoint! (with-transform {}) {})))))))))
 
 (deftest adhoc-run-checks-fixture-readability-test
   (testing "a test naming a fixture is refused for a user who may not read fixtures, as a saved run refuses it"
@@ -839,9 +877,9 @@
                                                                           :perms/create-queries :query-builder-and-native}
               (testing "control: a user who may read fixtures runs it"
                 (is (=? {:results [{:status :passed}]}
-                        (mt/with-test-user :crowberto (run-below-endpoint! archive false)))))
+                        (mt/with-test-user :crowberto (run-below-endpoint! archive {})))))
               (is (=? {:results [{:status :refused :error {:error_code "transform-test.unreadable-fixture"}}]}
-                      (mt/with-test-user :rasta (run-below-endpoint! archive false)))))))))))
+                      (mt/with-test-user :rasta (run-below-endpoint! archive {})))))))))))
 
 (deftest adhoc-run-ambiguous-database-name-test
   (testing "an archive transform naming a Database by a name two Databases share is `error`, and runs on neither"
@@ -872,7 +910,7 @@
                                             (throw (InterruptedException. "interrupted")))
                                           (apply run-adhoc-test! args))]
               (is (thrown? InterruptedException
-                           (mt/with-test-user :crowberto (run-below-endpoint! archive false))))
+                           (mt/with-test-user :crowberto (run-below-endpoint! archive {}))))
               (is (= 1 @started)))
             (finally
               (Thread/interrupted))))))))
@@ -889,7 +927,7 @@
             (mt/with-dynamic-fn-redefs [data-testing.adhoc/import-column (fn [& _]
                                                                            (throw (InterruptedException. "interrupted")))]
               (is (thrown? InterruptedException
-                           (mt/with-test-user :crowberto (run-below-endpoint! archive false)))))
+                           (mt/with-test-user :crowberto (run-below-endpoint! archive {})))))
             (finally
               (Thread/interrupted))))))))
 
