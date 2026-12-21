@@ -1,10 +1,17 @@
 (ns metabase.filters.ask-ai.clauses-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.filters.ask-ai.clauses :as ask-ai.clauses]
    [metabase.lib.core :as lib]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]))
+
+(def ^:private now
+  (t/zoned-date-time 2026 12 21 15 30 0 0 "UTC"))
+
+(defn- filter-clauses [columns answer]
+  (ask-ai.clauses/filter-clauses columns answer now))
 
 (def ^:private boolean-mp
   "Venues with a Price column of type boolean, since the test metadata has no boolean column."
@@ -25,7 +32,7 @@
       :operators ["=" "<" "between" "not-null"]}]))
 
 (defn- clauses [& filters]
-  (ask-ai.clauses/filter-clauses (prompt-columns) {:status "ok", :filters (vec filters)}))
+  (filter-clauses (prompt-columns) {:status "ok", :filters (vec filters)}))
 
 (defn- error-data [thunk]
   (try (thunk) nil (catch clojure.lang.ExceptionInfo e (assoc (ex-data e) :message (ex-message e)))))
@@ -52,10 +59,10 @@
             (clauses {:column "c0" :operator "=" :values ["red medicine" "Unknown Place" "Red Medicine"]}))))
   (testing "a cut list keeps a value that it lacks"
     (is (=? [[:= {} [:field {} (meta/id :venues :name)] "Red Medicine" "Unknown Place"]]
-            (ask-ai.clauses/filter-clauses (assoc-in (prompt-columns) [0 :values-complete?] false)
-                                           {:status  "ok"
-                                            :filters [{:column "c0" :operator "=" :values ["red medicine"
-                                                                                           "Unknown Place"]}]}))))
+            (filter-clauses (assoc-in (prompt-columns) [0 :values-complete?] false)
+                            {:status  "ok"
+                             :filters [{:column "c0" :operator "=" :values ["red medicine"
+                                                                            "Unknown Place"]}]}))))
   (testing "a partial operator keeps its value as written"
     (is (=? [[:contains {} [:field {} (meta/id :venues :name)] "burger"]]
             (clauses {:column "c0" :operator "contains" :values ["burger"]})))))
@@ -93,22 +100,22 @@
     (is (=? [[:= {} [:field {} (meta/id :venues :price)] true]
              [:= {} [:field {} (meta/id :venues :price)] false]
              [:is-null {} [:field {} (meta/id :venues :price)]]]
-            (ask-ai.clauses/filter-clauses columns {:status  "ok"
-                                                    :filters [{:column "c0" :operator "true" :values []}
-                                                              {:column "c0" :operator "false" :values []}
-                                                              {:column "c0" :operator "is-null" :values []}]})))))
+            (filter-clauses columns {:status  "ok"
+                                     :filters [{:column "c0" :operator "true" :values []}
+                                               {:column "c0" :operator "false" :values []}
+                                               {:column "c0" :operator "is-null" :values []}]})))))
 
 (deftest ^:parallel rejected-test
   (testing "the model's reason is the message, cut to 300 characters"
     (is (= {:status-code 422, :error-code "rejected", :message "No column has a color."}
-           (error-data #(ask-ai.clauses/filter-clauses (prompt-columns) {:status "rejected", :filters []
-                                                                         :reason " No column has a color. "}))))
-    (is (= 300 (count (:message (error-data #(ask-ai.clauses/filter-clauses
+           (error-data #(filter-clauses (prompt-columns) {:status "rejected", :filters []
+                                                          :reason " No column has a color. "}))))
+    (is (= 300 (count (:message (error-data #(filter-clauses
                                               (prompt-columns)
                                               {:status "rejected", :filters [], :reason (apply str (repeat 400 "x"))})))))))
   (testing "no reason, or no filters, gives a fixed message"
     (is (= "Ask AI could not turn this request into filters."
-           (:message (error-data #(ask-ai.clauses/filter-clauses (prompt-columns) {:status "rejected", :filters []})))
+           (:message (error-data #(filter-clauses (prompt-columns) {:status "rejected", :filters []})))
            (:message (error-data #(clauses)))))))
 
 (deftest ^:parallel invalid-filter-test
@@ -129,7 +136,7 @@
              (try (clauses a-filter) (catch clojure.lang.ExceptionInfo e (ex-data e))))))))
 
 (defn- logic-clauses [logic & filters]
-  (ask-ai.clauses/filter-clauses (prompt-columns) {:status "ok", :filters (vec filters), :logic logic}))
+  (filter-clauses (prompt-columns) {:status "ok", :filters (vec filters), :logic logic}))
 
 (deftest ^:parallel logic-test
   (let [red   {:column "c0" :operator "=" :values ["Red Medicine"]}
@@ -160,3 +167,23 @@
         (is (= {:status-code 422, :error-code "invalid_filters"
                 :message     "Some of these filters could not be created with the columns of this question."}
                (error-data #(logic-clauses logic red low north))))))))
+
+(deftest ^:parallel date-filters-test
+  (let [query   (lib/query meta/metadata-provider (meta/table-metadata :checkins))
+        date    (lib/find-matching-column query 0 (lib/ref (meta/field-metadata :checkins :date))
+                                          (lib/filterable-columns query 0))
+        columns [{:key "c0", :column date, :kind :date, :name "Date", :table "Checkins"
+                  :operators ["previous" "more-than-ago" "between"]}]]
+    (testing "a date filter becomes the clause of its date operator"
+      (is (=? [[:time-interval {} [:field {} (meta/id :checkins :date)] -45 :day]
+               [:< {} [:field {} (meta/id :checkins :date)] "1986-12-21"]]
+              (filter-clauses columns {:status  "ok"
+                                       :filters [{:column "c0" :operator "previous" :values ["45" "day"]}
+                                                 {:column "c0" :operator "more-than-ago" :values ["40" "year"]}]}))))
+    (testing "a date value that doesn't fit its operator fails the request"
+      (doseq [a-filter [{:column "c0" :operator "previous" :values ["45"]}
+                        {:column "c0" :operator "previous" :values ["45" "fortnight"]}
+                        {:column "c0" :operator "between" :values ["2025-01-01" "later"]}]]
+        (is (= {:status-code 422, :error-code "invalid_filters"
+                :message     "Some of these filters could not be created with the columns of this question."}
+               (error-data #(filter-clauses columns {:status "ok", :filters [a-filter]}))))))))

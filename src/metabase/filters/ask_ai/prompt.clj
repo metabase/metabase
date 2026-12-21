@@ -5,7 +5,8 @@
    [medley.core :as m]
    [metabase.filters.ask-ai.columns :as ask-ai.columns]
    [metabase.util.json :as json]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (def ^:private system-prompt
   "You turn a request in natural language into filters for a query in a data tool. The user typed the request in
@@ -26,11 +27,25 @@ Rules:
   \"open tickets or tickets from VIP customers\" is filter 0: Status = Open, filter 1: Tier = VIP, and the logic
   `0 or 1`. \"Open tickets from the web or email channel\" needs no `or`: it is Status = Open and Channel = Web,
   Email.
-- The operators take these values:
+- The operators of text, number and boolean columns take these values:
   - `is-empty`, `not-empty`, `is-null`, `not-null`, `true`, `false`: no values.
   - `between`: exactly 2 values, the start first.
   - `=` and `!=`: 1 or more values.
   - every other operator: exactly 1 value.
+- The operators of date and datetime columns take these values:
+  - `previous`, `next`: the last or the next N units, as 2 values: a positive whole number and a unit, like
+    `[\"30\", \"day\"]`.
+  - `current`: the current unit, as 1 value, like `[\"month\"]`.
+  - `more-than-ago`, `less-than-ago`: earlier, or later, than N units before today, as 2 values like `previous`.
+  - `on`, `before`, `after`: 1 date. `between`: 2 dates, the start first.
+  - `is-null`, `not-null`: no values.
+  - Units: `day`, `week`, `month`, `quarter`, `year`, and for a datetime column also `minute` and `hour`.
+  - Dates are `YYYY-MM-DD`. For a datetime column, add a time only when the request names one:
+    `YYYY-MM-DDTHH:mm:ss`.
+- For a request relative to today, use `previous`, `next`, `current`, `more-than-ago` or `less-than-ago`, so that the
+  filter stays right over time. Use `on`, `before`, `after` and `between` only for calendar dates. Today's date is in
+  the message. Examples: \"tickets opened in the last 2 weeks\" is `previous` with `[\"2\", \"week\"]`; \"tickets
+  closed before March 2025\" is `before` with `[\"2025-03-01\"]`.
 - Number values are plain numbers, like `1500` or `0.25`, with no units or thousands separators.
 - When a column has known values, use only values from that list, spelled exactly as in the list. Map the request
   to these values with your world knowledge. Example: \"France\" for a column of country codes gives `FR`.
@@ -44,8 +59,9 @@ Rules:
   names the part that you could not express.
 - First build the filters for each part of the request. Only then decide the status.")
 
-(def ^:private user-message
-  "Answer the request with filters on the columns below.")
+(defn- user-message
+  [today]
+  (str "Answer the request with filters on the columns below. Today is " today "."))
 
 (def answer-schema
   "The Malli schema of the model's answer."
@@ -80,6 +96,8 @@ Rules:
                                            :string               "text"
                                            (:number :coordinate) "number"
                                            :boolean              "boolean"
+                                           :date                 "date"
+                                           :datetime             "datetime"
                                            "other")
                               :operators operators}
                              :known_values values)))
@@ -88,11 +106,13 @@ Rules:
                     [:system    :string]
                     [:user      :string]
                     [:untrusted [:map {:closed true} [:request :string] [:columns :string]]]]
-  "The `:prompt` option of the model call for the user's `request` text and the `columns` that
-  [[metabase.filters.ask-ai.columns/prompt-columns]] returns."
+  "The `:prompt` option of the model call for the user's `request` text, the `columns` that
+  [[metabase.filters.ask-ai.columns/prompt-columns]] returns, and `today`, the `LocalDate` in the zone the query runs
+  in."
   [request :- :string
-   columns :- [:sequential ::ask-ai.columns/prompt-column]]
+   columns :- [:sequential ::ask-ai.columns/prompt-column]
+   today   :- (ms/InstanceOfClass java.time.LocalDate)]
   {:system    system-prompt
-   :user      user-message
+   :user      (user-message today)
    :untrusted {:request request
                :columns (str/join "\n" (map column-line columns))}})

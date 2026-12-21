@@ -1,6 +1,7 @@
 (ns metabase.filters.api-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.filters.test-util :as filters.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -9,6 +10,7 @@
    [metabase.metabot.usage :as metabot.usage]
    [metabase.permissions.metric :as perms.metric]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.core :as qp.core]
    [metabase.test :as mt]))
 
 (def ^:private bar-operators
@@ -153,12 +155,37 @@
                  :type      "number"
                  :operators ["=" "!=" ">" ">=" "<" "<=" "between" "is-null" "not-null"]}
                 {:key       "c3"
+                 :name      "Created At"
+                 :table     "Orders"
+                 :type      "datetime"
+                 :operators ["previous" "next" "current" "more-than-ago" "less-than-ago" "on" "before" "after"
+                             "between" "is-null" "not-null"]}
+                {:key       "c4"
                  :name      "User → Latitude"
                  :table     "People"
                  :type      "number"
                  :operators ["=" "!=" ">" ">=" "<" "<=" "between"]}]
                (filters.tu/prompt-columns sent))
-            "a title sends no values, a date column waits for date operators, and an unknown ref is dropped")))))
+            "a title sends no values, a date column gets the date operators, and an unknown ref is dropped")))))
+
+(deftest ask-ai-today-test
+  (testing "the user message holds today's date in the zone the query runs in"
+    (mt/with-clock #t "2030-05-06T23:30:00Z[UTC]"
+      ;; the report timezone only applies on a driver that supports it, so set the zone the query runs in directly
+      (mt/with-dynamic-fn-redefs [qp.core/results-timezone-id (constantly "Pacific/Auckland")]
+        (metabot.tu/with-fake-llm! [sent rejected]
+          (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "a request" :orders ["Quantity"]))
+          (is (re-find #"Today is 2030-05-07\." (-> @sent first :input first :content))))))))
+
+(deftest ask-ai-date-column-without-operators-test
+  (testing "a date column sent with no operators gets the date operators"
+    (metabot.tu/with-fake-llm! [sent rejected]
+      (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                            (assoc-in (request-body "a request" :people ["Birth Date"]) [:columns 0 :operators] []))
+      (is (=? [{:name "Birth Date", :type "date", :operators ["previous" "next" "current" "more-than-ago"
+                                                              "less-than-ago" "on" "before" "after" "between"
+                                                              "is-null" "not-null"]}]
+              (filters.tu/prompt-columns sent))))))
 
 (deftest ask-ai-values-of-fixed-sets-only-test
   (metabot.tu/with-fake-llm! [sent rejected]
@@ -191,7 +218,9 @@
   (metabot.tu/with-fake-llm! [sent {:filters []}]
     (is (=? {:error-code "no_filterable_columns"}
             (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
-                                  (request-body "last month" :orders ["Created At"]))))
+                                  (assoc-in (request-body "big orders" :orders ["Quantity"])
+                                            [:columns 0 :operators]
+                                            []))))
     (is (empty? @sent))))
 
 (deftest ask-ai-column-sandbox-test
@@ -219,7 +248,7 @@
 ;;; ------------------------------------------- The answer and its clauses -------------------------------------------
 
 (def ^:private use-cases
-  "The use cases that the test data has: the request, the table, the sent columns, the model's
+  "The use cases without dates that the test data has: the request, the table, the sent columns, the model's
   answer, and a function of the columns by name that builds the expected filters with Lib."
   [{:request  "widgets", :table :products, :columns ["Category"]
     :answer   {:filters [{:column "c0" :operator "=" :values ["Widget"]}]}
@@ -285,6 +314,47 @@
         (is (pos? (row-count filtered)))
         (is (= (row-count (reduce lib/filter query (expected by-name)))
                (row-count filtered)))))))
+
+(def ^:private date-use-cases
+  "The use cases with dates that the test data has, as [[use-cases]] gives them. Today is 2026-12-21."
+  [{:request  "orders in the last 30 days", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "previous" :values ["30" "day"]}]}
+    :expected (fn [{created-at "Created At"}] [(lib/relative-date-filter-clause created-at -30 :day nil nil nil)])}
+   {:request  "orders in the last 45 days", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "previous" :values ["45" "day"]}]}
+    :expected (fn [{created-at "Created At"}] [(lib/relative-date-filter-clause created-at -45 :day nil nil nil)])}
+   {:request  "orders this month", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "current" :values ["month"]}]}
+    :expected (fn [{created-at "Created At"}] [(lib/relative-date-filter-clause created-at 0 :month nil nil nil)])}
+   {:request  "orders since 15 January", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "after" :values ["2026-01-15"]}]}
+    :expected (fn [{created-at "Created At"}]
+                [(lib/specific-date-filter-clause :> created-at [(t/local-date "2026-01-15")] false)])}
+   {:request  "orders in 2018", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "between" :values ["2018-01-01" "2018-12-31"]}]}
+    :expected (fn [{created-at "Created At"}]
+                [(lib/specific-date-filter-clause :between created-at
+                                                  [(t/local-date "2018-01-01") (t/local-date "2018-12-31")] false)])}
+   {:request  "people older than 40", :table :people, :columns ["Birth Date"]
+    :answer   {:filters [{:column "c0" :operator "more-than-ago" :values ["40" "year"]}]}
+    :expected (fn [{birth-date "Birth Date"}]
+                [(lib/specific-date-filter-clause :< birth-date [(t/local-date "1986-12-21")] false)])}])
+
+(deftest ask-ai-date-use-cases-test
+  (mt/with-clock #t "2026-12-21T12:00:00Z[UTC]"
+    (doseq [{:keys [request table columns answer expected]} date-use-cases]
+      (testing request
+        (let [query    (table-query table)
+              response (ask-ai! 200 table columns answer)
+              by-name  (into {} (map (juxt identity #(stage-column query %))) columns)
+              filtered (with-returned-filters query response)]
+          (testing "the filter bar reads each clause back as a date pill"
+            (doseq [f (lib/filters filtered 0)]
+              (is (some #(% filtered 0 f) [lib/relative-date-filter-parts
+                                           lib/specific-date-filter-parts
+                                           lib/exclude-date-filter-parts]))))
+          (is (= (row-count (reduce lib/filter query (expected by-name)))
+                 (row-count filtered))))))))
 
 (deftest ask-ai-unknown-value-test
   (testing "a value that the complete list of known values lacks is left out"

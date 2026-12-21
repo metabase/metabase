@@ -1,0 +1,104 @@
+(ns metabase.filters.ask-ai.dates
+  "Ask AI's operators for date and date-time columns, and the clauses of their filters.
+
+  The filter bar offers a date column shortcuts and date pickers, whose values are not strings, so the model gets
+  these operators instead. Each one is one of the date filters that Lib builds, written as a name and value strings.
+  Every clause comes from Lib's date filter builders, so the bar reads it back as a date pill."
+  (:require
+   [java-time.api :as t]
+   [metabase.lib.core :as lib]
+   [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
+
+(def operators
+  "The date operators, in the order of the prompt."
+  ["previous" "next" "current" "more-than-ago" "less-than-ago" "on" "before" "after" "between" "is-null" "not-null"])
+
+(mu/defn value-kind :- [:enum :amount-unit :unit :single :range :none]
+  "How many values the date `operator` takes: `:amount-unit` (a whole number and a unit), `:unit`, `:single`,
+  `:range` (two, the start first) or `:none`."
+  [operator :- :string]
+  (case operator
+    ("previous" "next" "more-than-ago" "less-than-ago") :amount-unit
+    "current"                                         :unit
+    ("on" "before" "after")                           :single
+    "between"                                         :range
+    ("is-null" "not-null")                            :none))
+
+(def ^:private date-units
+  {"day" :day, "week" :week, "month" :month, "quarter" :quarter, "year" :year})
+
+(def ^:private time-units
+  {"minute" :minute, "hour" :hour})
+
+(defn- unit
+  "The Lib unit named `s`, or nil when it is not a unit for a column of `kind`: minutes and hours only for `:datetime`."
+  [kind s]
+  (or (date-units s)
+      (when (= :datetime kind) (time-units s))))
+
+(defn- amount
+  "`s` as a positive whole number, or nil."
+  [s]
+  (when-let [n (parse-long s)]
+    (when (pos? n) n)))
+
+(defn- date-value
+  "`s` as a `LocalDate`, or, for a `:datetime` column, also as a `LocalDateTime`; nil when it doesn't parse."
+  [kind s]
+  (or (try (t/local-date s) (catch Exception _ nil))
+      (when (= :datetime kind)
+        (try (t/local-date-time s) (catch Exception _ nil)))))
+
+(defn- ago
+  "`n` units of `unit-key` before `now`: a `LocalDate` for a unit of a day or longer, a `LocalDateTime` for minutes
+  and hours."
+  [now n unit-key]
+  (case unit-key
+    :minute  (t/local-date-time (t/minus now (t/minutes n)))
+    :hour    (t/local-date-time (t/minus now (t/hours n)))
+    :day     (t/minus (t/local-date now) (t/days n))
+    :week    (t/minus (t/local-date now) (t/weeks n))
+    :month   (t/minus (t/local-date now) (t/months n))
+    :quarter (t/minus (t/local-date now) (t/months (* 3 n)))
+    :year    (t/minus (t/local-date now) (t/years n))))
+
+(defn- specific
+  [operator column values]
+  (let [with-time? (boolean (some #(instance? java.time.LocalDateTime %) values))]
+    (lib/specific-date-filter-clause operator column values with-time?)))
+
+(mu/defn clause :- [:maybe ::lib.schema.expression/boolean]
+  "The filter clause of the date `operator` with the string `values` on `column`, a column of `kind` `:date` or
+  `:datetime`, or nil when the values don't fit the operator. `now` is the current `ZonedDateTime` in the zone the
+  query runs in: `more-than-ago` and `less-than-ago` become `before` and `after` a date counted back from it."
+  [column   :- ::lib.schema.metadata/column
+   kind     :- [:enum :date :datetime]
+   operator :- :string
+   values   :- [:sequential :string]
+   now      :- (ms/InstanceOfClass java.time.ZonedDateTime)]
+  (let [[amount-str unit-str] values]
+    (case operator
+      ("previous" "next")
+      (let [n (amount amount-str), u (unit kind unit-str)]
+        (when (and n u)
+          (lib/relative-date-filter-clause column (if (= "previous" operator) (- n) n) u nil nil nil)))
+
+      "current"
+      (when-let [u (unit kind (first values))]
+        (lib/relative-date-filter-clause column 0 u nil nil nil))
+
+      ("more-than-ago" "less-than-ago")
+      (let [n (amount amount-str), u (unit kind unit-str)]
+        (when (and n u)
+          (specific (if (= "more-than-ago" operator) :< :>) column [(ago now n u)])))
+
+      ("on" "before" "after" "between")
+      (let [dates (mapv #(date-value kind %) values)]
+        (when (every? some? dates)
+          (specific (case operator "on" := "before" :< "after" :> "between" :between) column dates)))
+
+      ("is-null" "not-null")
+      (lib/exclude-date-filter-clause (keyword operator) column nil []))))

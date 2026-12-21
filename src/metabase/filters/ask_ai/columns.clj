@@ -1,9 +1,11 @@
 (ns metabase.filters.ask-ai.columns
   "The columns of a stage that Ask AI may show the model: the sent columns that the stage has and the current user may
-  see, each with the operators that the filter bar offers for it and the backend can build."
+  see, each with the operators that the filter bar offers for it and the backend can build, or, for a date column,
+  Ask AI's own date operators."
   (:require
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.filters.ask-ai.dates :as ask-ai.dates]
    [metabase.filters.db :as filters.db]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
@@ -22,7 +24,7 @@
   [:map {:closed true}
    [:key              :string]
    [:column           ::lib.schema.metadata/column]
-   [:kind             [:enum :string :number :coordinate :boolean :default]]
+   [:kind             [:enum :string :number :coordinate :boolean :date :datetime :default]]
    [:name             :string]
    [:table            [:maybe :string]]
    [:operators        [:sequential :string]]
@@ -75,10 +77,12 @@
     :single))
 
 (defn- column-kind
-  "The kind of `column` that decides its operators, as the filter bar decides it, or nil for a date or time column."
+  "The kind of `column` that decides its operators, as the filter bar decides it, or nil for a time column. A date
+  column is `:date`, or `:datetime` when its values have a time."
   [column]
   (cond
-    (lib.types.isa/date-or-datetime? column)      nil
+    (lib.types.isa/date-without-time? column)     :date
+    (lib.types.isa/date-or-datetime? column)      :datetime
     (lib.types.isa/boolean? column)               :boolean
     (lib.types.isa/temporal? column)              nil
     (lib.types.isa/coordinate? column)            :coordinate
@@ -149,8 +153,11 @@
   "The prompt entry of `column`, without its key, or nil when the column has no operator that Ask AI can use."
   [query stage-number {:keys [column sent-operators]}]
   (when-let [kind (column-kind column)]
-    (let [allowed   (kind-operators kind)
-          operators (filterv #(and (contains? allowed %) (contains? sent-operators %)) operator-order)]
+    (let [operators (if (#{:date :datetime} kind)
+                      ;; the bar's date operators are shortcuts and pickers, whose values are not strings
+                      ask-ai.dates/operators
+                      (let [allowed (kind-operators kind)]
+                        (filterv #(and (contains? allowed %) (contains? sent-operators %)) operator-order)))]
       (when (seq operators)
         (let [{:keys [long-display-name table]} (lib/display-info query stage-number column)]
           {:column    column
@@ -165,9 +172,10 @@
   `:operators` and, for a text column of [[listed-semantic-types]] that no data sensitivity label marks and that has
   1 to [[max-listed-values]] stored values, `:values` and `:values-complete?`.
 
-  Leaves out a sent column that the stage does not have, a column of an implicitly joined table that the current user
-  may not query, a field that a column sandbox hides, a date or time column, and a column with no operator that the
-  filter bar offers and Ask AI can build."
+  A date column gets Ask AI's date operators, whatever operators were sent for it. Leaves out a sent column that the
+  stage does not have, a column of an implicitly joined table that the current user may not query, a field that a
+  column sandbox hides, a time column, and any other column with no operator that the filter bar offers and Ask AI can
+  build."
   [query        :- ::lib.schema/query
    stage-number :- :int
    sent-columns :- [:sequential [:map

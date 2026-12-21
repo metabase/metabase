@@ -4,6 +4,7 @@
   (:require
    [clojure.string :as str]
    [metabase.filters.ask-ai.columns :as ask-ai.columns]
+   [metabase.filters.ask-ai.dates :as ask-ai.dates]
    [metabase.filters.ask-ai.logic :as ask-ai.logic]
    [metabase.filters.ask-ai.prompt :as ask-ai.prompt]
    [metabase.lib.core :as lib]
@@ -12,6 +13,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.number :as u.number]))
 
 (def ^:private partial-operators
@@ -41,14 +43,16 @@
                         (tru "Ask AI could not turn this request into filters."))
                       {:status-code 422, :error-code "rejected"})))))
 
+(defn- date-kind? [kind] (contains? #{:date :datetime} kind))
+
 (defn- value-count-fits?
-  [operator values]
+  [kind operator values]
   (let [n (count values)]
-    (case (ask-ai.columns/value-kind operator)
-      :none   (zero? n)
-      :single (= 1 n)
-      :range  (= 2 n)
-      :multi  (pos? n))))
+    (case (if (date-kind? kind) (ask-ai.dates/value-kind operator) (ask-ai.columns/value-kind operator))
+      :none                 (zero? n)
+      (:single :unit)       (= 1 n)
+      (:range :amount-unit) (= 2 n)
+      :multi                (pos? n))))
 
 (defn- parse-number
   "`s` as a number, or nil when it is not a plain finite number. A whole number that is too big for a long is a `:value`
@@ -84,30 +88,40 @@
                            (into [column] values)
                            (if (contains? partial-operators operator) {:case-sensitive false} {}))))
 
+(defn- non-date-clause
+  "The clause of a filter on the text, number or boolean prompt column `column`, whose operator and number of values
+  are already checked."
+  [column column-key operator values]
+  (let [values (case (:kind column)
+                 (:number :coordinate) (mapv parse-number values)
+                 ;; the warehouse compares `=` exactly, so a value that a complete list lacks matches no row
+                 :string               (cond-> values
+                                         (and (:values column) (#{"=" "!="} operator))
+                                         (known-values (:values column) (:values-complete? column)))
+                 values)]
+    (when-not (every? some? values)
+      (throw (invalid-answer "a value is not a number" {:column column-key, :operator operator})))
+    (when-not (value-count-fits? (:kind column) operator values)
+      (throw (invalid-answer "no known value" {:column column-key, :operator operator})))
+    (clause column operator values)))
+
 (defn- filter-clause
   "The clause of one filter of the answer. Throws a 422 when the filter names an unknown column, an operator that its
-  column doesn't offer, the wrong number of values for the operator, a number value that isn't a number, or only
-  values that a complete list of known values doesn't have."
-  [columns-by-key {column-key :column, :keys [operator values]}]
-  (let [column (get columns-by-key column-key)]
+  column doesn't offer, the wrong number of values for the operator, a number value that isn't a number, a date value,
+  number or unit that doesn't fit its date operator, or only values that a complete list of known values doesn't
+  have."
+  [columns-by-key now {column-key :column, :keys [operator values]}]
+  (let [{:keys [kind] :as column} (get columns-by-key column-key)]
     (when-not column
       (throw (invalid-answer "unknown column" {:column column-key})))
     (when-not (some #{operator} (:operators column))
       (throw (invalid-answer "operator not offered" {:column column-key, :operator operator})))
-    (when-not (value-count-fits? operator values)
+    (when-not (value-count-fits? kind operator values)
       (throw (invalid-answer "wrong number of values" {:column column-key, :operator operator, :count (count values)})))
-    (let [values (case (:kind column)
-                   (:number :coordinate) (mapv parse-number values)
-                   ;; the warehouse compares `=` exactly, so a value that a complete list lacks matches no row
-                   :string               (cond-> values
-                                           (and (:values column) (#{"=" "!="} operator))
-                                           (known-values (:values column) (:values-complete? column)))
-                   values)]
-      (when-not (every? some? values)
-        (throw (invalid-answer "a value is not a number" {:column column-key, :operator operator})))
-      (when-not (value-count-fits? operator values)
-        (throw (invalid-answer "no known value" {:column column-key, :operator operator})))
-      (clause column operator values))))
+    (if (date-kind? kind)
+      (or (ask-ai.dates/clause (:column column) kind operator values now)
+          (throw (invalid-answer "a date value doesn't fit its operator" {:column column-key, :operator operator})))
+      (non-date-clause column column-key operator values))))
 
 (defn- logic-tree
   "The tree of the answer's `logic` for `filter-count` filters, as [[ask-ai.logic/parse]] returns it. A blank logic
@@ -129,15 +143,17 @@
 (mu/defn filter-clauses :- [:sequential ::lib.schema.expression/boolean]
   "The MBQL filter clauses of `answer`, to be applied together, for the prompt `columns` that
   [[metabase.filters.ask-ai.columns/prompt-columns]] returned. Its `:filters` combine as its `:logic` says: each part of
-  a top-level `and` is a clause of its own, and an `or` is one clause. Throws a 422 with the error code `rejected` when
-  the answer is rejected or has no filters, and one with `invalid_filters` when the logic is invalid or any filter can't
-  be built."
+  a top-level `and` is a clause of its own, and an `or` is one clause. `now` is the current `ZonedDateTime` in the zone
+  the query runs in, for the date operators that count back from today. Throws a 422 with the error code `rejected`
+  when the answer is rejected or has no filters, and one with `invalid_filters` when the logic is invalid or any filter
+  can't be built."
   [columns                            :- [:sequential ::ask-ai.columns/prompt-column]
-   {:keys [filters logic] :as answer} :- ask-ai.prompt/answer-schema]
+   {:keys [filters logic] :as answer} :- ask-ai.prompt/answer-schema
+   now                                :- (ms/InstanceOfClass java.time.ZonedDateTime)]
   (check-not-rejected answer)
   (let [tree           (logic-tree logic (count filters))
         columns-by-key (u/index-by :key columns)
-        clauses        (mapv #(filter-clause columns-by-key %) filters)]
+        clauses        (mapv #(filter-clause columns-by-key now %) filters)]
     (if (and (vector? tree) (= :and (first tree)))
       (mapv #(combined clauses %) (rest tree))
       [(combined clauses tree)])))
