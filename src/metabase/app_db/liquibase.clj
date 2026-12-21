@@ -123,22 +123,6 @@
     (liquibase.h2/h2-database liquibase-conn)
     (.findCorrectDatabaseImplementation (DatabaseFactory/getInstance) liquibase-conn)))
 
-(defn- jar-resource-accessor
-  "A resource accessor over the jar at `jar-path`, on a zip filesystem of its own that `.close` closes."
-  ^ResourceAccessor [^String jar-path]
-  ;; A closed zip filesystem still holds the jar's central directory, so `.close` also lets go of it. Something may
-  ;; keep the accessor itself: threads started while Liquibase runs inherit its scope, which holds the accessor.
-  (let [fs (volatile! (u.files/nio-fs jar-path))]
-    (proxy [AbstractPathResourceAccessor] []
-      (getRootPath []
-        (.getPath ^FileSystem @fs "/" (u/varargs String)))
-      (createResource [path path-to-add]
-        (PathResource. path-to-add path))
-      (close []
-        (when-let [^FileSystem open-fs @fs]
-          (vreset! fs nil)
-          (.close open-fs))))))
-
 (defn- resource-accessor
   "The resource accessor Liquibase reads the changelogs in `classloader` through. Close it once Liquibase is done.
 
@@ -149,7 +133,18 @@
   Liquibase's accessor does, so the filenames recorded in the changelog table stay the same."
   ^ResourceAccessor [^ClassLoader classloader]
   (if-let [jar-path (u.files/jar-holding (.getResource classloader changelog-file))]
-    (jar-resource-accessor jar-path)
+    ;; A closed zip filesystem still holds the jar's central directory, so `.close` also lets go of it. Something may
+    ;; keep the accessor itself: threads started while Liquibase runs inherit its scope, which holds the accessor.
+    (let [fs (volatile! (u.files/nio-fs jar-path))]
+      (proxy [AbstractPathResourceAccessor] []
+        (getRootPath []
+          (.getPath ^FileSystem @fs "/" (u/varargs String)))
+        (createResource [path path-to-add]
+          (PathResource. path-to-add path))
+        (close []
+          (when-let [^FileSystem open-fs @fs]
+            (vreset! fs nil)
+            (.close open-fs)))))
     (ClassLoaderResourceAccessor. classloader)))
 
 (defn- liquibase ^Liquibase [^Connection conn ^Database database ^ResourceAccessor accessor]
