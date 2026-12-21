@@ -942,3 +942,22 @@
   (testing "and nothing for a connection no listing has answered for, whatever its type would offer"
     (is (nil? (llm.provider/connection-mini-model {:key "anthropic" :type "anthropic" :config {:api-key "sk-ant"}})))
     (is (nil? (llm.provider/connection-mini-model nil)))))
+
+(deftest routing-change-rule-is-the-base-url-on-types-without-routing-fields-test
+  (let [assert! (fn [type-name old new]
+                  (try
+                    (llm.provider/assert-routing-change-authorized! type-name old new {} #{})
+                    nil
+                    (catch clojure.lang.ExceptionInfo e
+                      (select-keys (ex-data e) [:error-code :field]))))]
+    (testing "a Google connection's project and endpoint count as where its key goes"
+      (is (= {:error-code :llm-routing-change-requires-credentials :field :project-id}
+             (assert! "google" {:service-account-key "k" :project-id "a"} {:service-account-key "k" :project-id "b"})))
+      (is (= {:error-code :llm-routing-change-requires-credentials :field :endpoint-id}
+             (assert! "google" {:service-account-key "k"} {:service-account-key "k" :endpoint-id "1"}))))
+    (testing "its location does not"
+      (is (nil? (assert! "google" {:service-account-key "k"} {:service-account-key "k" :location "europe-west4"}))))
+    (testing "on another type the same keys mean nothing, and the base URL rule is unchanged"
+      (is (nil? (assert! "anthropic" {:api-key "k" :project-id "a"} {:api-key "k" :project-id "b"})))
+      (is (= {:error-code :llm-base-url-change-requires-credentials :field :base-url}
+             (assert! "anthropic" {:api-key "k"} {:api-key "k" :base-url "https://elsewhere.example.com"}))))))

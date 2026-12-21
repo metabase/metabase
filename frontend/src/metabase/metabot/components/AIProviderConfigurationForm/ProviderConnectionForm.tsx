@@ -26,10 +26,11 @@ import {
 import type {
   LlmProviderConfig,
   LlmProviderConnection,
+  LlmProviderField,
   LlmProviderType,
 } from "metabase-types/api";
 
-import { ProviderConfigFields } from "./ProviderConfigFields";
+import { type FieldError, ProviderConfigFields } from "./ProviderConfigFields";
 import { ProviderTypeIcon } from "./ProviderTypeIcon";
 import { ProviderTypePicker } from "./ProviderTypePicker";
 import { findProviderTypeForApiKey } from "./api-key";
@@ -83,7 +84,7 @@ export function ProviderConnectionForm({
     }
     return type?.default_model ?? undefined;
   });
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<SaveError | undefined>();
 
   const [createProvider, createResult] = useCreateLlmProviderMutation();
   const [updateProvider, updateResult] = useUpdateLlmProviderMutation();
@@ -97,9 +98,8 @@ export function ProviderConnectionForm({
     ];
   }, [providerType]);
 
-  const [isAdvancedOpen, { toggle: toggleAdvanced }] = useDisclosure(
-    hasStoredAdvancedValues(providerType, connection),
-  );
+  const [isAdvancedOpen, { open: openAdvanced, toggle: toggleAdvanced }] =
+    useDisclosure(hasStoredAdvancedValues(providerType, connection));
 
   const selectProviderType = useCallback(
     (selected: LlmProviderType, nextConfig: LlmProviderConfig = {}) => {
@@ -206,9 +206,28 @@ export function ProviderConnectionForm({
           }).unwrap();
       onSaved(saved);
     } catch (caught) {
-      setError(getErrorMessage(caught, t`Unable to save this provider.`));
+      const field = getRefusedField(caught, providerType.fields, config);
+      if (advancedFields.some((advanced) => advanced.key === field)) {
+        openAdvanced();
+      }
+      setError({
+        message: getErrorMessage(caught, t`Unable to save this provider.`),
+        field,
+      });
     }
   };
+
+  const handleConfigChange = (key: string, value: string) => {
+    setConfig((current) => ({ ...current, [key]: value }));
+    if (error?.field === key) {
+      setError(undefined);
+    }
+  };
+
+  const fieldError: FieldError | undefined =
+    error?.field != null
+      ? { field: error.field, message: error.message }
+      : undefined;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -245,11 +264,10 @@ export function ProviderConnectionForm({
           <ProviderConfigFields
             fields={primaryFields}
             values={config}
-            onChange={(key, value) =>
-              setConfig((current) => ({ ...current, [key]: value }))
-            }
+            onChange={handleConfigChange}
             disabled={isSaving}
             disabledFields={connection?.env_fields}
+            fieldError={fieldError}
             autoFocusFirstField
           />
           {selected.type === OLLAMA_TYPE &&
@@ -294,14 +312,15 @@ export function ProviderConnectionForm({
             <ProviderConfigFields
               fields={advancedFields}
               values={config}
-              onChange={(key, value) =>
-                setConfig((current) => ({ ...current, [key]: value }))
-              }
+              onChange={handleConfigChange}
               disabled={isSaving}
               disabledFields={connection?.env_fields}
+              fieldError={fieldError}
             />
           </AdvancedSettings>
-          {error && <Text c="feedback-negative">{error}</Text>}
+          {error && error.field == null && (
+            <Text c="feedback-negative">{error.message}</Text>
+          )}
         </Stack>
         <FormFooter pageProps={{ mt: "xl" }}>
           {match({ isEditing, onCancel })
@@ -381,4 +400,32 @@ function SelectedProvider({ providerType }: { providerType: LlmProviderType }) {
       <Text fw="bold">{providerType.label}</Text>
     </Group>
   );
+}
+
+type SaveError = {
+  message: string;
+  // the form field the server named, when the form shows it
+  field?: string;
+};
+
+function getRefusedField(
+  caught: unknown,
+  fields: LlmProviderField[],
+  config: LlmProviderConfig,
+): string | undefined {
+  if (typeof caught !== "object" || caught == null || !("data" in caught)) {
+    return undefined;
+  }
+  const { data } = caught;
+  if (typeof data !== "object" || data == null || !("field" in data)) {
+    return undefined;
+  }
+  const { field } = data;
+  return typeof field === "string" &&
+    fields.some(
+      (candidate) =>
+        candidate.key === field && isVisibleField(candidate, fields, config),
+    )
+    ? field
+    : undefined;
 }

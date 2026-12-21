@@ -16,12 +16,18 @@ import type { LlmProviderConfig, LlmProviderField } from "metabase-types/api";
 
 import { isVisibleField } from "./visible-fields";
 
+export type FieldError = {
+  field: string;
+  message: string;
+};
+
 export function ProviderConfigFields({
   fields,
   values,
   onChange,
   disabled,
   disabledFields = [],
+  fieldError,
   autoFocusFirstField,
 }: {
   fields: LlmProviderField[];
@@ -30,6 +36,7 @@ export function ProviderConfigFields({
   disabled?: boolean;
   // fields the environment owns: shadowed by an MB_LLM_* variable, so editing them here would do nothing
   disabledFields?: string[];
+  fieldError?: FieldError;
   autoFocusFirstField?: boolean;
 }) {
   const visibleFields = fields.filter((field) =>
@@ -49,6 +56,9 @@ export function ProviderConfigFields({
           value={values[field.key] ?? ""}
           onChange={(value) => onChange(field.key, value)}
           disabled={disabled || disabledFields.includes(field.key)}
+          error={
+            fieldError?.field === field.key ? fieldError.message : undefined
+          }
           autoFocus={autoFocusFirstField && index === 0}
         />
       ))}
@@ -61,12 +71,14 @@ function ProviderConfigField({
   value,
   onChange,
   disabled,
+  error,
   autoFocus,
 }: {
   field: LlmProviderField;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  error?: string;
   autoFocus?: boolean;
 }) {
   const focusProps = autoFocus ? { autoFocus, "data-autofocus": true } : {};
@@ -88,7 +100,11 @@ function ProviderConfigField({
 
   if (field.type === "segmented") {
     return (
-      <Input.Wrapper label={field.label} description={description}>
+      <Input.Wrapper
+        label={field.label}
+        description={description}
+        error={error}
+      >
         <SegmentedControl
           mt="xxs"
           data={field.options ?? []}
@@ -109,6 +125,7 @@ function ProviderConfigField({
         value={value}
         onChange={onChange}
         disabled={disabled}
+        error={error}
       />
     );
   }
@@ -122,6 +139,7 @@ function ProviderConfigField({
         value={value || field.default || null}
         onChange={(next) => onChange(next ?? "")}
         disabled={disabled}
+        error={error}
         searchable
         {...focusProps}
       />
@@ -137,6 +155,7 @@ function ProviderConfigField({
       value={value}
       onChange={(event) => onChange(event.currentTarget.value)}
       disabled={disabled}
+      error={error}
       required={field.required}
       {...focusProps}
     />
@@ -158,11 +177,13 @@ function ProviderConfigFileField({
   value,
   onChange,
   disabled,
+  error: refusal,
 }: {
   field: LlmProviderField;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  error?: string;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | undefined>();
@@ -196,7 +217,7 @@ function ProviderConfigFileField({
       accept="application/json"
       value={file}
       onChange={handleChange}
-      error={error}
+      error={error ?? refusal}
       disabled={disabled}
       required={field.required}
       clearable
