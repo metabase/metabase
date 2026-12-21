@@ -14,10 +14,12 @@
   - Full FieldValues are created by the fingerprint or scanning process.
     Once it's created the values will be updated by the scanning process that runs daily.
     Only active FieldValues that have a last_used_at within [[active-field-values-cutoff]] will be updated on sync.
-    FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]].
+    FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]], and an advanced
+    FieldValues gets one through [[record-uses!]].
   - Advanced FieldValues are created on demand: for example the Sandbox FieldValues are created when a user with
     sandboxed permission try to get values of a Field.
     Normally these FieldValues will be deleted after [[advanced-field-values-max-age]] days by the scanning process.
+    A read also takes one as expired when no FieldValues of its Field were used within [[active-field-values-cutoff]].
     But they will also be automatically deleted when the Full FieldValues of the same Field got updated.
 
   There is also more written about how these are used for remapping in the docstrings
@@ -346,10 +348,11 @@
 ;;; ---------------------------------------------- Advanced FieldValues ----------------------------------------------
 
 (defn advanced-field-values-expired?
-  "Checks if an advanced FieldValues expired."
+  "Whether the advanced FieldValues `fv` are older than [[advanced-field-values-max-age]], or [[inactive?]]."
   [fv]
   {:pre [(advanced-field-values-types (:type fv))]}
-  (u.date/older-than? (:created_at fv) advanced-field-values-max-age))
+  (boolean (or (u.date/older-than? (:created_at fv) advanced-field-values-max-age)
+               (inactive? fv))))
 
 (defenterprise hash-input-for-sandbox
   "Return a hash-key that will be used for sandboxed fieldvalues."
@@ -482,23 +485,18 @@
    (into [] (comp (remove (comp used-recently? :last_used_at)) (map :field_id)) field-values)))
 
 (mu/defn fields-latest-use :- [:map-of ::lib.schema.id/field ms/TemporalInstant]
-  "The latest `last_used_at` of any FieldValues of the Field of each of `field-values`, by Field id. A superset of
-  [[fields-last-used-at]], so it can take its place, with one read for [[used-since-last-scan]] as well."
+  "The latest `last_used_at` of any FieldValues of the Field of each of `field-values`, by Field id. Unlike
+  [[fields-last-used-at]], it includes the Fields whose `field-values` were used recently."
   [field-values :- [:sequential [:map [:field_id ::lib.schema.id/field]]]]
   (warehouse-schema.db/field-values-last-used-at-by-field (mapv :field_id field-values)))
 
-(mu/defn used-since-last-scan :- [:set ::lib.schema.id/field]
-  "The ids of the Fields of `field-values`, their full FieldValues, that have any FieldValues used after the last scan
-  of the full one, or whose full one has no recorded scan. `latest-use` is [[fields-latest-use]] of them. Any
-  FieldValues of the Field counts, as for [[inactive?]]."
-  [field-values :- [:sequential [:map [:field_id ::lib.schema.id/field]]]
-   latest-use   :- [:map-of ::lib.schema.id/field ms/TemporalInstant]]
-  (into #{}
-        (comp (filter (fn [{:keys [field_id last_scanned_at]}]
-                        (or (nil? last_scanned_at)
-                            (boolean (some-> (get latest-use field_id) (t/after? last_scanned_at))))))
-              (map :field_id))
-        field-values))
+(mu/defn used-since-last-scan? :- :boolean
+  "Whether the full FieldValues `fv` have no recorded scan, or `field-last-used-at`, the latest use of any FieldValues
+  of their Field, is after their last scan."
+  [{:keys [last_scanned_at]} :- [:map [:last_scanned_at {:optional true} [:maybe ms/TemporalInstant]]]
+   field-last-used-at        :- [:maybe ms/TemporalInstant]]
+  (or (nil? last_scanned_at)
+      (boolean (some-> field-last-used-at (t/after? last_scanned_at)))))
 
 (defn field-values-change
   "What persisting `raw-values`, the raw distinct values of one Field from the warehouse, changes against
@@ -940,7 +938,9 @@
    human-readable-values :- [:maybe ms/FieldValues]]
   (t2/with-transaction [_conn]
     (let [changes                   {:values                values
-                                     :human_readable_values human-readable-values}
+                                     :human_readable_values human-readable-values
+                                     ;; no scan read these values, so the next routine scan reads the list
+                                     :last_scanned_at       nil}
           {:keys [stored inserted]} (update-or-insert-full-field-values!
                                      field-id (warehouse-schema.db/full-field-values field-id) changes false)]
       (if stored
@@ -962,8 +962,8 @@
             (events/publish-event! :event/field-values-create (events/create-event [<>])))))))
 
 (mu/defn touch-field-values!
-  "Stamp `last_used_at` on `field-values`, the FieldValues as the caller read them, so sync keeps them up to date, in
-  one statement."
+  "Stamp `last_used_at` on `field-values`, the FieldValues as the caller read them, in one statement. A recent stamp
+  keeps their Field in the routine scan."
   [field-values :- [:map [:id ms/PositiveInt]]]
   (t2/with-transaction [_conn]
     (u/prog1 (warehouse-schema.db/touch-field-values! (:id field-values))
@@ -972,18 +972,37 @@
                                (events/update-event {(:id field-values) (t2/instance :model/FieldValues field-values)}
                                                     [{:id (:id field-values) :last_used_at [:now]}]))))))
 
-(def ^:private use-stamp-interval
-  "How long after a stamp of `last_used_at` a read of the list stamps it again."
-  (t/hours 1))
+(def ^:private use-stamp-hours
+  "How many hours after a stamp of `last_used_at` a read of the list stamps it again."
+  1)
 
-(mu/defn record-use! :- :nil
-  "Stamp `last_used_at` on `field-values`, the FieldValues as the caller read them, unless they were stamped within
-  the last hour, so that a list read often costs at most one write an hour."
-  [field-values :- [:map [:id ms/PositiveInt]]]
-  (when-not (some-> (:last_used_at field-values)
-                    t/instant
-                    (t/after? (t/minus (t/instant) use-stamp-interval)))
-    (touch-field-values! field-values))
+(mu/defn record-uses! :- :nil
+  "Stamp `last_used_at` on each of `field-values`, the advanced FieldValues as the caller read them, whose stored
+  `last_used_at` is more than [[use-stamp-hours]] old by the app DB's clock, or not after the last scan of the full
+  FieldValues of their Field. So most reads of a list that is read often write nothing. Logs an error of the app DB
+  and returns, since the caller already has the values."
+  [field-values :- [:sequential [:map [:id ms/PositiveInt]]]]
+  (when (seq field-values)
+    (try
+      (let [due (into []
+                      (comp (filter (fn [{:keys [last_used_at last_scanned_at now]}]
+                                      (or (nil? last_used_at)
+                                          (t/before? (t/instant last_used_at)
+                                                     (t/instant (t/minus now (t/hours use-stamp-hours))))
+                                          (and last_scanned_at
+                                               (not (t/after? (t/instant last_used_at) (t/instant last_scanned_at)))))))
+                            (map :id))
+                      (warehouse-schema.db/field-values-use-times (mapv :id field-values)))
+            by-id (m/index-by :id field-values)]
+        (when (seq due)
+          (t2/with-transaction [_conn]
+            (when (pos? (warehouse-schema.db/stamp-field-values-used! due))
+              (events/publish-event! :event/field-values-update
+                                     (events/update-event
+                                      (into {} (map (fn [id] [id (t2/instance :model/FieldValues (by-id id))])) due)
+                                      (mapv (fn [id] {:id id :last_used_at [:now]}) due)))))))
+      (catch Exception e
+        (log/errorf e "Could not record the use of the FieldValues %s" (mapv :id field-values)))))
   nil)
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------

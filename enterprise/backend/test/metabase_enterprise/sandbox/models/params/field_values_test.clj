@@ -10,6 +10,7 @@
    [metabase.parameters.field-values :as params.field-values]
    [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
+   [metabase.sync.field-values :as sync.field-values]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field-values :as field-values]
@@ -382,3 +383,29 @@
         (testing "created as the sandboxed user, used as admin"
           (let [reader (perms/data-access-token-reader [target])]
             (is (= admin (request/as-admin (reader target))))))))))
+
+(deftest sandboxed-user-use-makes-the-routine-scan-read-the-full-list-test
+  (testing (str "with the used-lists setting, a sandboxed user who opens a filter with a stored list makes the next "
+                "routine scan read the full list")
+    (met/with-gtaps! {:gtaps      {:venues {:remappings {:cat [:variable [:field (mt/id :venues :category_id) nil]]}}}
+                      :attributes {:cat 4}}
+      (let [field-id     (mt/id :venues :price)
+            ago          #(t/minus (t/offset-date-time) (t/hours %))
+            open-filter  #(:values (mt/user-http-request :rasta :get 200 (format "field/%d/values" field-id)))
+            scan!        #(sync.field-values/update-field-values! (mt/id) {:reason :routine})
+            full-values  #(t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full)
+            update-list! (fn [fv-type columns]
+                           (t2/update! (t2/table-name :model/FieldValues) {:field_id field-id :type fv-type} columns))]
+        (request/as-admin
+          (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id field-id)))
+        (t2/update! :model/Database :id (mt/id) {:settings {:scan-only-used-field-values true}})
+        (is (= [[1] [3]] (open-filter)))
+        (update-list! "advanced" {:last_used_at (ago 48)})
+        (update-list! "full" {:values "[\"XX\"]" :last_used_at (ago 48) :last_scanned_at (ago 24)})
+        (testing "not opened: not read"
+          (scan!)
+          (is (= ["XX"] (full-values))))
+        (testing "opened: read"
+          (is (= [[1] [3]] (open-filter)))
+          (scan!)
+          (is (= [1 2 3 4] (full-values))))))))

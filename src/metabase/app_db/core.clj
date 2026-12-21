@@ -102,8 +102,10 @@
   update-partition-size
   with-conflict-retry]
  [mdb.db
+  ->current-timestamp
   create-batched!
   current-timestamp
+  current-timestamp-expression
   current-timestamp-string
   delete-batched!
   delete-oldest-rows!

@@ -92,8 +92,7 @@
 
 (defsetting scan-only-used-field-values
   (deferred-tru
-   (str "Whether the scheduled scan of the filter values of a database reads only the lists that someone used since "
-        "their last scan."))
+   "Whether the scheduled scan of a database skips each list of filter values that was not used since its last scan.")
   ;; not `:admin`: whoever can edit the Database sets its scan mode, like `is_full_sync` and `is_on_demand`
   :visibility     :authenticated
   :export?        true
@@ -101,8 +100,3 @@
   :default        false
   :database-local :only
   :encryption     :no)
-
-(defn scan-only-used-lists?
-  "Whether the scheduled scan of FieldValues of `database` reads only the lists used since their last scan."
-  [database]
-  (true? (get-in database [:settings :scan-only-used-field-values])))

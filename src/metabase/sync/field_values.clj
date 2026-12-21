@@ -9,6 +9,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.settings.core :as setting]
    [metabase.sync.analyze.table-chunks :as table-chunks]
    [metabase.sync.db :as sync.db]
    [metabase.sync.schema :as sync.schema]
@@ -256,8 +257,8 @@
         (assoc empty-counts (if (instance? Exception result) :errors :deleted) (count field-id->ids))))))
 
 (defn- syncable?
-  "Whether the FieldValues `fv` of `field` are there and in use, by `field-id->last-used-at` from
-  [[field-values/fields-last-used-at]], so sync should update them."
+  "Whether the FieldValues `fv` of `field` are there and in use, by `field-id->last-used-at`, which has the latest use
+  of the Fields not used recently. A scan reads no others."
   [field-id->last-used-at field fv]
   (cond
     (not fv)
@@ -292,11 +293,20 @@
                    [(:id table) (take limit scanned)])))
           tables)))
 
+(defn- used-since-last-scan?
+  "Whether the routine scan reads the full FieldValues `fv` of `field` under the setting
+  [[sync.settings/scan-only-used-field-values]], by `field-id->last-used-at` from [[field-values/fields-latest-use]]."
+  [field-id->last-used-at field fv]
+  (or (field-values/used-since-last-scan? fv (field-id->last-used-at (:field_id fv)))
+      (do (log/debugf "%s has not been used since its scan of %s. Skipping..."
+                      (sync-util/name-for-logging field) (:last_scanned_at fv))
+          false)))
+
 (mu/defn- update-field-values-for-tables!
-  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. A
-  routine scan of a Database with the setting [[sync.settings/scan-only-used-field-values]] reads only the lists used
-  since their last scan; every other scan reads every list. It puts `database` in the log context, so each caller logs
-  with the database."
+  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`, with
+  `database` in the log context. The scan skips the lists that are [[field-values/inactive?]]. A routine scan of a
+  Database with the setting [[sync.settings/scan-only-used-field-values]] also skips each list that was scanned before
+  and not used since."
   [database :- ::lib.schema.metadata/database
    tables   :- [:sequential ::warehouse-schema.schema/table]
    opts     :- ::scan-options]
@@ -308,17 +318,16 @@
           clear-counts      (clear-field-values! to-clear)
           fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
           only-used?        (and (sync-util/routine? opts)
-                                 (sync.settings/scan-only-used-lists? database))
-          last-used-at      (if only-used?
-                              (field-values/fields-latest-use (vec (vals fvs-map)))
-                              (field-values/fields-last-used-at (vec (vals fvs-map))))
-          used              (when only-used?
-                              (field-values/used-since-last-scan (vec (vals fvs-map)) last-used-at))
+                                 (setting/with-database database
+                                   (sync.settings/scan-only-used-field-values)))
+          ;; the latest use of every Field, not only of those not used recently, which the setting compares
+          last-used-at      ((if only-used? field-values/fields-latest-use field-values/fields-last-used-at)
+                             (vec (vals fvs-map)))
           due?              (fn [field]
                               (let [fv (get fvs-map (u/the-id field))]
                                 (and (syncable? last-used-at field fv)
-                                     (or (nil? used)
-                                         (contains? used (u/the-id field))))))
+                                     (or (not only-used?)
+                                         (used-since-last-scan? last-used-at field fv)))))
           table-id->to-sync (group-by :table_id (filter due? to-sync))]
       (merge-with + clear-counts
                   (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts)))))
