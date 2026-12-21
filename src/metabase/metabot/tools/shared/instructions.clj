@@ -1,5 +1,7 @@
 (ns metabase.metabot.tools.shared.instructions
-  "Instruction texts for LLM tool results, and the rules that more than one tool description states.")
+  "Instruction texts for LLM tool results, and the rules that more than one tool description states."
+  (:require
+   [clojure.string :as str]))
 
 (def field-values-sample-rule
   "The rule on how to use field values and statistics."
@@ -97,6 +99,16 @@ Reference items using: [name](metabase://type/id)")
                  "where Updated Query is a meaningful link text\n"
                  not-saved-instruction)
     :hidden (query-hidden-instructions-for query-id create-chart?)))
+
+(defn column-formats-cleared-instruction
+  "Added to the instructions for a SQL edit that took the column formats from the charts `chart-ids`, whose query it
+  changed. With `edit-chart?` the model is told how to format the columns again."
+  [chart-ids edit-chart?]
+  (str "The edit changed the query of the chart" (when (next chart-ids) "s") " "
+       (str/join ", " (map #(str "`" % "`") chart-ids))
+       ", so " (if (next chart-ids) "their" "its") " column formats were removed and the results are shown unformatted."
+       (when edit-chart?
+         " If a column should still be shown in a number format, such as a percent, call `edit_chart` to format it again.")))
 
 (defn edit-sql-query-instructions-for
   "Generate instructions for an edited SQL query.

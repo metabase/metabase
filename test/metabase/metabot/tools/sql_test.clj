@@ -1566,3 +1566,23 @@
               (let [chart-id (get-in result [:structured-output :chart-id])]
                 (is (str/includes? (:output result) (str "metabase://chart/" chart-id)))
                 (is (not (str/includes? (:output result) "metabase://query/")))))))))))
+
+(deftest edit-sql-query-clears-column-formats-test
+  (testing "an edit of a formatted chart's SQL removes the chart's column formats, and says so"
+    (mt/test-drivers #{:h2}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [mp       (mt/metadata-provider)
+              query    (lib/native-query mp "SELECT AVG(PRICE) / 4.0 AS rate FROM VENUES")
+              settings {"[\"name\",\"RATE\"]" {:number_style "percent"}}
+              memory   (atom {:state {:queries {"q-1" query}
+                                      :charts  {"c-1" {:chart_id               "c-1"
+                                                       :query_id               "q-1"
+                                                       :queries                [query]
+                                                       :visualization_settings {:chart_type      :bar
+                                                                                :column_settings settings}}}}})
+              result   (invoke-sql-tool-with-memory-atom :internal memory "edit_sql_query"
+                                                         {:query_id  "q-1"
+                                                          :checklist "- [x] checked"
+                                                          :edits     [{:old_string "/ 4.0" :new_string "* 25.0"}]})]
+          (is (str/includes? (:output result) "the chart `c-1`, so its column formats were removed"))
+          (is (= {:chart_type :bar} (get-in @memory [:state :charts "c-1" :visualization_settings]))))))))

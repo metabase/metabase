@@ -131,6 +131,21 @@
         (is (= {:queries {"q1" {:sql "new"}} :charts {"c1" (chart "q1" "new")}}
                (memory/turn-state edited)))))))
 
+(deftest ^:parallel set-query-clears-column-settings-of-changed-charts-test
+  (let [settings {"[\"name\",\"rate\"]" {:number_style "percent"}}
+        chart    (fn [sql] {:chart_id               "c1"
+                            :query_id               "q1"
+                            :queries                [{:sql sql}]
+                            :visualization_settings {:chart_type :bar :column_settings settings}})
+        mem      (memory/initialize [] {:queries {"q1" {:sql "old"}} :charts {"c1" (chart "old")}})]
+    (testing "a chart whose query changes loses its column settings, and keeps its chart type"
+      (is (= ["c1"] (memory/charts-losing-column-settings mem "q1" {:sql "new"})))
+      (is (= {:chart_type :bar}
+             (get-in (memory/get-state (memory/set-query mem "q1" {:sql "new"})) [:charts "c1" :visualization_settings]))))
+    (testing "a query stored again unchanged keeps them"
+      (is (= [] (memory/charts-losing-column-settings mem "q1" {:sql "old"})))
+      (is (= (chart "old") (get-in (memory/get-state (memory/set-query mem "q1" {:sql "old"})) [:charts "c1"]))))))
+
 (deftest ^:parallel client-ids-survive-the-app-db-round-trip-test
   (testing "JSON has no sets, so state read back out of metabot_message carries a vector here. It
             has to validate in that shape, since the agent entry point checks it before memory is
