@@ -29,6 +29,7 @@ export async function createModelFromTable(options: Options) {
       type: "model",
       display: "table",
       result_metadata: null,
+      result_metadata_overrides: {},
       collection_id: collectionId,
       visualization_settings: {},
       dataset_query: datasetQuery,

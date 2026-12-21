@@ -95,6 +95,7 @@
    ;; TODO (Cam 6/13/25) -- weird to put this at the top-level of the query as opposed to in the stage to which this
    ;; applies... I guess it's mostly only used to in [[metabase.lib.metadata.result-metadata]] tho
    [:metadata/model-metadata {:optional true} [:maybe [:sequential ::lib.schema.metadata/lib-or-legacy-column]]]
+   [:metadata/model-overrides {:optional true} [:maybe [:ref ::lib.schema.metadata/card.result-metadata-overrides]]]
    [:metadata/own-model-query? {:optional true} :boolean]
    [:pivot/original-query    {:optional true} [:maybe [:ref :metabase.lib.schema/query]]]
    ;; Hash of the pivot query as the caller submitted it, before the pivot QP rewrote it into subqueries. Added by

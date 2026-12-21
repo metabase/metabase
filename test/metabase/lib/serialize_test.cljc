@@ -328,6 +328,7 @@
   "Every internal key added to a query's `:info`."
   {:metadata/own-model-query? true
    :metadata/model-metadata   [{:lib/type :metadata/column, :name "ID", :base-type :type/Integer}]
+   :metadata/model-overrides  {"ID" {:display-name "Identifier"}}
    :pivot/original-query      clean-query
    :pivot/result-metadata     :none
    :pivot/query-hash          nil})

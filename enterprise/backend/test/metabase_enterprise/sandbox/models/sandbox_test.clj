@@ -305,6 +305,7 @@
             (guarded-changes []
               [["query"           {:dataset_query (mt/mbql-query venues {:limit 1})}]
                ["result metadata" {:result_metadata (venues-cols "ID" "NAME" "LATITUDE")}]
+               ["overrides"       {:result_metadata_overrides {"NAME" {:display_name "Venue"}}}]
                ["archive"         {:archived true}]])]
       (testing "a non-admin is refused"
         (with-card-policy

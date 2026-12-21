@@ -42,6 +42,7 @@ import {
   normalizeParameterValue,
   normalizeParameters,
 } from "metabase-lib/v1/parameters/utils/parameter-values";
+import { getDesiredColumnAlias } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   Bookmark,
   ColumnFormattingSetting,
@@ -239,13 +240,20 @@ const getModelMetadataDiff = createSelector(
     return {
       ...metadataDiff,
       ...Object.fromEntries(
-        resultMetadata.map((column) => [
-          column.name,
-          {
-            ...getWritableColumnProperties(column, isNative),
-            ...metadataDiff[column.name],
-          },
-        ]),
+        resultMetadata.flatMap((column) => {
+          const alias = getDesiredColumnAlias(column);
+          return alias != null
+            ? [
+                [
+                  alias,
+                  {
+                    ...getWritableColumnProperties(column, isNative),
+                    ...metadataDiff[alias],
+                  },
+                ],
+              ]
+            : [];
+        }),
       ),
     };
   },
@@ -265,7 +273,8 @@ export const getQueryResults = createSelector(
     const { cols, results_metadata } = result.data;
 
     function applyMetadataDiff<T extends DatasetColumn | Field>(column: T): T {
-      const columnDiff = metadataDiff[column.name];
+      const alias = getDesiredColumnAlias(column);
+      const columnDiff = alias != null ? metadataDiff[alias] : undefined;
       if (!columnDiff) {
         return column;
       }

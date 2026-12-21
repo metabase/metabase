@@ -54,6 +54,7 @@ const WRITABLE_CARD_PROPERTIES = [
   "dashboard_tab_id",
   "collection_position",
   "result_metadata",
+  "result_metadata_overrides",
   "delete_old_dashcards",
   "size",
 ] as const;

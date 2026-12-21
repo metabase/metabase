@@ -58,7 +58,7 @@
 
 ;; `:id`, `:entity_id` and `:type` let callers key, identify and classify the Cards they get back.
 (def ^:private query-info-columns
-  [:model/Card :id :entity_id :type :dataset_query :result_metadata])
+  [:model/Card :id :entity_id :type :dataset_query :result_metadata :result_metadata_overrides])
 
 (mu/defn card-query-info
   "The query-related fields of the Card with `card-id`.

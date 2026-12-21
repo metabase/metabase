@@ -204,16 +204,17 @@
   (not (non-admin-affects-sandboxing? :card card-id)))
 
 (defenterprise sandboxes-allow-card-update?
-  "Whether sandboxing lets the current user apply `changes`, the `:dataset_query`, `:archived` or `:result_metadata` of
-  a Card that really change, to a Card: only an admin may change them on one in the sandbox dependency set."
+  "Whether sandboxing lets the current user apply `changes`, the `:dataset_query`, `:archived`, `:result_metadata` or
+  `:result_metadata_overrides` of a Card that really change, to a Card: only an admin may change them on one in the
+  sandbox dependency set."
   :feature :sandboxes
   [{card-id :id} changes]
-  (not (and (some #(contains? changes %) [:dataset_query :archived :result_metadata])
+  (not (and (some #(contains? changes %) [:dataset_query :archived :result_metadata :result_metadata_overrides])
             (non-admin-affects-sandboxing? :card card-id))))
 
 (defenterprise sandboxes-allow-cards-update?
-  "Whether sandboxing lets the current user change the `:dataset_query`, `:archived` or `:result_metadata` of every one
-  of `cards`: only an admin may when one of them is in the sandbox dependency set."
+  "Whether sandboxing lets the current user change the `:dataset_query`, `:archived`, `:result_metadata` or
+  `:result_metadata_overrides` of every one of `cards`: only an admin may when one of them is in the sandbox dependency set."
   :feature :sandboxes
   [cards]
   (not (non-admin-affects-sandboxing-with-any? :card (keep :id cards))))

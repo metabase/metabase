@@ -1401,6 +1401,75 @@
             (is (= ["UPDATED" "UPDATED"]
                    (map :display_name (:result_metadata updated))))))))))
 
+(deftest ^:parallel model-result-metadata-overrides-test
+  (testing "The overrides of a model are stored apart from its result metadata"
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (let [create!   (fn [overrides]
+                        (mt/user-http-request :crowberto :post 200 "card"
+                                              (merge (card-with-name-and-query "model" (updating-card-updates-metadata-query))
+                                                     {:type "model", :result_metadata_overrides overrides})))
+            overrides #(t2/select-one-fn :result_metadata_overrides :model/Card :id %)]
+        (testing "no overrides differ from unknown ones"
+          (is (= {} (overrides (:id (create! {})))))
+          (is (nil? (overrides (:id (create! nil))))))
+        (let [{:keys [id result_metadata]} (create! {"NAME" {:display_name "Venue", :description nil}})
+              update!                      #(mt/user-http-request :crowberto :put 200 (str "card/" id) %)]
+          (is (= {"NAME" {:display_name "Venue"}} (overrides id)))
+          (testing "another change keeps them"
+            (update! {:description "A model"})
+            (is (= {"NAME" {:display_name "Venue"}} (overrides id))))
+          (testing "result metadata alone makes them unknown"
+            (update! {:result_metadata result_metadata})
+            (is (nil? (overrides id))))
+          (testing "a question has none"
+            (update! {:result_metadata_overrides {"NAME" {:display_name "Venue"}}})
+            (update! {:type "question"})
+            (is (nil? (overrides id)))))))))
+
+(deftest model-result-metadata-overrides-in-query-results-test
+  (testing "query results take the overrides of a model over its stored result metadata"
+    (let [mp         (mt/metadata-provider)
+          query      (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/aggregate (lib/count))
+                         (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :orders :created_at)) :month)))
+          names      (fn [url body]
+                       (map :display_name (get-in (mt/user-http-request :crowberto :post 202 url body) [:data :cols])))]
+      (mt/with-temp [:model/Card {:keys [id]} {:type                      :model
+                                               :dataset_query             query
+                                               :result_metadata_overrides {"CREATED_AT" {:display_name "Order month"}
+                                                                           "count"      {:display_name "Orders"}}}]
+        (let [on-model (lib/query (mt/metadata-provider) (lib.metadata/card (mt/metadata-provider) id))]
+          (is (= ["Order month" "Orders"] (names (format "card/%d/query" id) {})))
+          (is (= ["Order month" "Orders"] (names "dataset" on-model)))
+          (testing "but not for an aggregation with the alias of a model column"
+            (is (= ["Count"] (names "dataset" (-> on-model (lib/aggregate (lib/count)) lib/append-stage))))))))))
+
+(deftest model-result-metadata-overrides-data-perms-test
+  (testing "the overrides of a model cannot name a Field of a table that the user may not view"
+    (mt/with-temp-copy-of-db
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-temp [:model/Collection {coll-id :id} {}
+                       :model/Card       {:keys [id]}  {:type          :model
+                                                        :collection_id coll-id
+                                                        :dataset_query (mt/native-query {:query "SELECT 1 AS ID"})}]
+          (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+          (let [overrides {"ID" {:id (mt/id :venues :id)}}]
+            (is (=? {:message (format "You do not have permission to view data of table %d in result_metadata." (mt/id :venues))}
+                    (mt/user-http-request :rasta :put (str "card/" id) {:result_metadata_overrides overrides})))
+            (is (nil? (t2/select-one-fn :result_metadata_overrides :model/Card :id id)))))))))
+
+(deftest native-model-result-metadata-overrides-before-first-run-test
+  (testing "a query on a native model takes the overrides of the model before the model has run"
+    (mt/with-model-cleanup [:model/Card]
+      (let [query        (lib/native-query (mt/metadata-provider) "SELECT ID, NAME FROM VENUES")
+            {:keys [id]} (mt/user-http-request :crowberto :post 200 "card"
+                                               (assoc (card-with-name-and-query "Native model" query)
+                                                      :type :model
+                                                      :result_metadata_overrides {"NAME" {:display_name "Venue"}}))
+            mp           (mt/metadata-provider)]
+        (is (= ["ID" "Venue"]
+               (map :display-name (lib/returned-columns (lib/query mp (lib.metadata/card mp id))))))))))
+
 (deftest model-aggregation-metadata-preserved-on-query-test
   (testing "Custom display_name on aggregation columns should be preserved when querying a model (#26755)"
     (let [mp    (mt/metadata-provider)

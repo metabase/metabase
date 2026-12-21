@@ -435,6 +435,8 @@
       :fields          #?(:cljs (parse-fields v)
                           :clj  (throw (ex-info ":fields" {})))
       :visibility-type (keyword v)
+      :result-metadata-overrides (some->> #?(:cljs (js->clj v) :clj v)
+                                          (lib.normalize/normalize ::lib.schema.metadata/card.result-metadata-overrides))
       :dataset-query   #?(:cljs (js->clj v :keywordize-keys true)
                           :clj  (perf/keywordize-keys v))
       :type            (keyword v)

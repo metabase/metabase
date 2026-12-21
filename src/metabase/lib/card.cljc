@@ -1,5 +1,5 @@
 (ns metabase.lib.card
-  (:refer-clojure :exclude [mapv select-keys empty? not-empty])
+  (:refer-clojure :exclude [mapv select-keys some empty? not-empty])
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -23,7 +23,7 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :as perf :refer [mapv select-keys empty? not-empty]]))
+   [metabase.util.performance :as perf :refer [mapv select-keys some empty? not-empty]]))
 
 (defmethod lib.metadata.calculation/display-name-method :metadata/card
   [_query _stage-number card-metadata _style]
@@ -155,17 +155,43 @@
   references between one another."
   #{})
 
+(defn- known-model-properties
+  "The properties of a model column whose `column-overrides` are known: those of the Field `field-col`, when
+  not nil, with what the user overrode on top."
+  [field-col column-overrides]
+  (merge (select-keys field-col [:description :semantic-type :fk-target-field-id :settings])
+         column-overrides))
+
+(defn- reads-card?
+  "Whether a stage of `query-or-join`, or of a join in it, has a source Card."
+  [query-or-join]
+  (boolean (some (fn [{:keys [source-card joins]}]
+                   (or source-card (some reads-card? joins)))
+                 (:stages query-or-join))))
+
 (defn- updated-result-metadata
-  "Get `:result-metadata` from Card, but merge in updated values of `:active` and `:visibility-type`."
-  [metadata-providerable card]
+  "Get `:result-metadata` from Card, but merge in updated values of `:active` and `:visibility-type`, and the
+  [[known-model-properties]] when the Card is a model whose overrides are known. A model that reads another Card keeps
+  the saved properties, which can come from that Card instead of a Field."
+  [metadata-providerable {overrides :result-metadata-overrides, :as card}]
   (when-let [saved-metadata-cols (not-empty (:result-metadata card))]
     (let [ids                       (into #{} (keep :id) saved-metadata-cols)
-          id->metadata-provider-col (u/index-by :id (lib.metadata/bulk-metadata metadata-providerable :metadata/column ids))]
+          id->metadata-provider-col (u/index-by :id (lib.metadata/bulk-metadata metadata-providerable :metadata/column ids))
+          derived?                  (when overrides
+                                      (some->> (:dataset-query card)
+                                               not-empty
+                                               (lib.query/query metadata-providerable)
+                                               reads-card?))]
       (mapv (fn [saved-metadata-col]
-              (merge
-               saved-metadata-col
-               (when-let [metadata-provider-col (id->metadata-provider-col (:id saved-metadata-col))]
-                 (let [legacy? (contains? saved-metadata-col :base_type)]
+              (let [metadata-provider-col (id->metadata-provider-col (:id saved-metadata-col))
+                    legacy?               (contains? saved-metadata-col :base_type)]
+                (merge
+                 saved-metadata-col
+                 (when overrides
+                   (cond-> (known-model-properties (when-not derived? metadata-provider-col)
+                                                   (get overrides (:lib/desired-column-alias saved-metadata-col)))
+                     legacy? (perf/update-keys u/->snake_case_en)))
+                 (when metadata-provider-col
                    (cond-> (select-keys metadata-provider-col [:active])
                      (contains? metadata-provider-col :visibility-type)
                      (assoc (if legacy? :visibility_type :visibility-type)
@@ -189,14 +215,6 @@
     (cond-> (lib.query/query mp card-query)
       result-metadata (lib.util/update-query-stage -1 assoc :lib/stage-metadata (lib.normalize/->normalized-stage-metadata result-metadata)))))
 
-(mu/defn- card-cols* :- [:maybe [:sequential ::lib.schema.metadata/column]]
-  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   card                  :- ::lib.schema.metadata/card]
-  (when-let [cols (or (not-empty (:fields card))
-                      (not-empty (updated-result-metadata metadata-providerable card))
-                      (not-empty (infer-returned-columns metadata-providerable card)))]
-    (->card-metadata-columns metadata-providerable card cols)))
-
 (mu/defn- source-model-card :- [:maybe ::lib.schema.metadata/card]
   "If `card` itself has a source card that is a Model, return that source card."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
@@ -219,6 +237,53 @@
   [native-model? :- :boolean]
   (cond-> [:description :display-name :semantic-type :fk-target-field-id :settings :visibility-type :lib/source-display-name]
     native-model? (conj :id)))
+
+(defn- merge-model-column
+  "`result-col` with the [[model-preserved-keys]] of `model-col`, the matching column of a model, on top. The options are
+  those of [[merge-model-metadata]]."
+  [result-col model-col {:keys [native-model? own-model-query?]}]
+  (let [model-col (-> (u/select-non-nil-keys model-col (model-preserved-keys native-model?))
+                      (assoc :lib/from-model? true))]
+    (merge
+     result-col
+     ;; For the model's own query, preserve the user-customized display name as-is.
+     ;; For outer queries using the model as source, append temporal/binning suffixes
+     ;; because the outer query may apply its own bucketing on top of the model columns.
+     (if own-model-query?
+       model-col
+       (let [temporal-unit (lib.temporal-bucket/raw-temporal-bucket result-col)
+             binning       (lib.binning/binning result-col)
+             semantic-type ((some-fn model-col result-col) :semantic-type)]
+         (cond-> model-col
+           temporal-unit (u/update-some :display-name lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit)
+           binning       (u/update-some :display-name lib.binning/ensure-ends-with-binning binning semantic-type)))))))
+
+(defn- model-column-alias
+  "The desired column alias that `result-col` has in the model it comes from, nil when it does not come from one. In the
+  model's own query it is the alias of the column itself, and in a query on the model the one that a stage reads."
+  [result-col own-model-query?]
+  (cond
+    own-model-query?
+    (:lib/desired-column-alias result-col)
+
+    (and (:lib/from-model? result-col)
+         (#{:source/card :source/previous-stage} (:lib/source result-col))
+         (not (:lib/join-alias result-col)))
+    (:lib/source-column-alias result-col)))
+
+(mu/defn merge-model-overrides :- [:sequential ::lib.schema.metadata/column]
+  "Merge the known `overrides` of a model into `result-cols`, by desired column alias, with the options of
+  [[merge-model-metadata]]."
+  [result-cols :- [:sequential ::lib.schema.metadata/column]
+   overrides   :- ::lib.schema.metadata/card.result-metadata-overrides
+   options     :- [:map {:closed true}
+                   [:native-model?    :boolean]
+                   [:own-model-query? :boolean]]]
+  (mapv (fn [result-col]
+          (if-let [column-overrides (get overrides (model-column-alias result-col (:own-model-query? options)))]
+            (merge-model-column result-col column-overrides options)
+            result-col))
+        result-cols))
 
 ;;; TODO (Cam 6/13/25) -- duplicated/overlapping responsibility
 ;;; with [[metabase.lib.field.resolution/previous-stage-metadata]] as well
@@ -250,27 +315,25 @@
      :else ; both not empty
      (let [name->model-col (m/index-by :name model-cols)]
        (mapv (fn [result-col]
-               (merge
-                result-col
-                ;; if the result col is aggregating something in the source column then don't flow display name and what
-                ;; not because the calculated one e.g. 'Sum of ____' is going to be better than '____'
-                (when (or own-model-query?
-                          (not= (:lib/source result-col) :source/aggregations))
-                  (when-let [model-col (get name->model-col (:name result-col))]
-                    (let [model-col (-> (u/select-non-nil-keys model-col (model-preserved-keys native-model?))
-                                        (assoc :lib/from-model? true))]
-                      ;; For the model's own query, preserve the user-customized display name as-is.
-                      ;; For outer queries using the model as source, append temporal/binning suffixes
-                      ;; because the outer query may apply its own bucketing on top of the model columns.
-                      (if own-model-query?
-                        model-col
-                        (let [temporal-unit (lib.temporal-bucket/raw-temporal-bucket result-col)
-                              binning       (lib.binning/binning result-col)
-                              semantic-type ((some-fn model-col result-col) :semantic-type)]
-                          (cond-> model-col
-                            temporal-unit (update :display-name lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit)
-                            binning       (update :display-name lib.binning/ensure-ends-with-binning binning semantic-type)))))))))
+               ;; if the result col is aggregating something in the source column then don't flow display name and what
+               ;; not because the calculated one e.g. 'Sum of ____' is going to be better than '____'
+               (if-let [model-col (when (or own-model-query?
+                                            (not= (:lib/source result-col) :source/aggregations))
+                                    (get name->model-col (:name result-col)))]
+                 (merge-model-column result-col model-col {:native-model?    native-model?
+                                                           :own-model-query? own-model-query?})
+                 result-col))
              result-cols)))))
+
+(mu/defn- card-cols* :- [:maybe [:sequential ::lib.schema.metadata/column]]
+  [metadata-providerable                         :- ::lib.schema.metadata/metadata-providerable
+   {overrides :result-metadata-overrides :as card} :- ::lib.schema.metadata/card]
+  (when-let [cols (or (not-empty (:fields card))
+                      (not-empty (updated-result-metadata metadata-providerable card))
+                      (some-> (not-empty (infer-returned-columns metadata-providerable card))
+                              (cond-> overrides (merge-model-overrides overrides {:native-model?    false
+                                                                                  :own-model-query? true}))))]
+    (->card-metadata-columns metadata-providerable card cols)))
 
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
   "Get a normalized version of the saved metadata associated with Card metadata."

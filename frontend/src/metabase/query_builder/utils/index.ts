@@ -14,6 +14,7 @@ import type {
   DatasetColumn,
   Field,
   NormalizedField,
+  ResultMetadataOverrides,
 } from "metabase-types/api";
 
 interface GetPathNameFromQueryBuilderModeOptions {
@@ -221,7 +222,7 @@ const WRITABLE_NATIVE_COLUMN_PROPERTIES = [
 ];
 
 export function getWritableColumnProperties(
-  column: DatasetColumn | NormalizedField | Field,
+  column: Partial<DatasetColumn> | NormalizedField | Field,
   isNative: boolean,
 ) {
   return _.pick(
@@ -230,4 +231,24 @@ export function getWritableColumnProperties(
       ? WRITABLE_NATIVE_COLUMN_PROPERTIES
       : WRITABLE_MBQL_COLUMN_PROPERTIES,
   );
+}
+
+export function getResultMetadataOverrides(
+  question: Question,
+  metadataDiff: Record<string, Partial<DatasetColumn>>,
+): ResultMetadataOverrides | null {
+  const overrides =
+    question.getResultMetadataOverrides() ?? (question.isSaved() ? null : {});
+  if (!overrides) {
+    return null;
+  }
+
+  const { isNative } = Lib.queryDisplayInfo(question.query());
+  return {
+    ...overrides,
+    ..._.mapObject(metadataDiff, (columnDiff, alias) => ({
+      ...overrides[alias],
+      ...getWritableColumnProperties(columnDiff, isNative),
+    })),
+  };
 }

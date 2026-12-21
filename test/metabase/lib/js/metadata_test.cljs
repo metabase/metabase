@@ -71,6 +71,18 @@
                                     "type"                    "internal"
                                     "human_readable_field_id" nil}]})
 
+(deftest ^:parallel parse-card-result-metadata-overrides-test
+  (let [metadata  #js {"questions" #js {"1" #js {"id"                        1
+                                                 "name"                      "Model"
+                                                 "type"                      "model"
+                                                 "result_metadata_overrides" #js {"NAME" #js {"display_name"  "Venue"
+                                                                                              "semantic_type" "type/Name"}}}}}
+        overrides (-> (lib.js.metadata/metadata-provider 1 metadata)
+                      (lib.metadata/card 1)
+                      :result-metadata-overrides)]
+    (is (= {"NAME" {:display-name "Venue", :semantic-type :type/Name}}
+           overrides))))
+
 (deftest ^:parallel parse-field-with-internal-remap-test
   (let [metadata          #js {:fields #js {"33" mock-field-metadata-with-internal-remap}}
         metadata-provider (lib.js.metadata/metadata-provider 1 metadata)]

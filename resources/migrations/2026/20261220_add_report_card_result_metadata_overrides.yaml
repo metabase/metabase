@@ -1,0 +1,19 @@
+## The overrides a user set in the result metadata of a model, a map from the desired alias of a column to
+## the overridden properties.
+## NULL means they are not known, as for every model that existed before this column.
+
+databaseChangeLog:
+  - changeSet:
+      id: xt0z3j
+      author: ranquild
+      comment: Add report_card.result_metadata_overrides
+      changes:
+        - addColumn:
+            tableName: report_card
+            columns:
+              - column:
+                  name: result_metadata_overrides
+                  type: ${text.type}
+                  remarks: JSON map from the desired alias of a model's column to the result metadata properties a user overrode, NULL when not known
+                  constraints:
+                    nullable: true

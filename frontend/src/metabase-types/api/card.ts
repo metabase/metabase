@@ -16,7 +16,7 @@ import type { DatasetColumn, RowValue } from "./dataset";
 import type { Document, DocumentId } from "./document";
 import type { EmbeddingParameters, EmbeddingType } from "./embed";
 import type { BaseEntityId } from "./entity-id";
-import type { Field } from "./field";
+import type { Field, FieldId, FieldVisibilityType } from "./field";
 import type {
   CurrencyPosition,
   CurrencyStyle,
@@ -106,6 +106,7 @@ export interface Card<
   parameter_mappings?: CardParameterMapping[] | null;
 
   result_metadata: DatasetColumn[] | null;
+  result_metadata_overrides?: ResultMetadataOverrides | null;
   param_fields?: Record<ParameterId, Field[]>;
   moderation_reviews?: ModerationReview[];
   persisted?: boolean;
@@ -136,6 +137,20 @@ export interface PublicCard {
   visualization_settings: VisualizationSettings;
   parameters?: Parameter[];
   dataset_query: PublicDatasetQuery;
+}
+
+export interface ColumnMetadataOverrides {
+  id?: FieldId | null;
+  display_name?: string | null;
+  description?: string | null;
+  semantic_type?: string | null;
+  fk_target_field_id?: FieldId | null;
+  settings?: ColumnSettings | null;
+  visibility_type?: FieldVisibilityType | null;
+}
+
+export interface ResultMetadataOverrides {
+  [desiredColumnAlias: string]: ColumnMetadataOverrides;
 }
 
 export interface UnsavedCard<Q extends DatasetQuery = DatasetQuery> {
@@ -714,6 +729,7 @@ export interface CreateCardRequest {
   dashboard_tab_id?: DashboardTabId;
   collection_position?: number | null;
   result_metadata?: DatasetColumn[] | null;
+  result_metadata_overrides?: ResultMetadataOverrides | null;
   cache_ttl?: number | null;
   size?: DashboardCardSize;
   source_card_id?: CardId;
@@ -742,6 +758,7 @@ export interface UpdateCardRequest {
   document_id?: DocumentId | null;
   collection_position?: number | null;
   result_metadata?: DatasetColumn[] | null;
+  result_metadata_overrides?: ResultMetadataOverrides | null;
   cache_ttl?: number;
   delete_old_dashcards?: boolean;
 }

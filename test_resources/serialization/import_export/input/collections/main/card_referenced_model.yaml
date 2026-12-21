@@ -20,4 +20,8 @@ result_metadata:
 visualization_settings: {}
 serdes/meta:
 - model: Card
+result_metadata_overrides:
+  ID:
+    display_name: ID
+    visibility_type: normal
 type: model

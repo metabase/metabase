@@ -98,6 +98,12 @@
   (update-cards! [{:id                 (:id metric)
                    :curated_dimensions curated-dimensions}]))
 
+(def ^:private transform-result-metadata-overrides
+  "Transform for the overrides of a model: column aliases stay strings, properties are keywords."
+  (let [normalize #(lib/normalize [:maybe ::queries.schema/card.result-metadata-overrides] %)]
+    {:in  #(some-> % normalize mi/json-in)
+     :out (comp normalize mi/json-out-without-keywordization)}))
+
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
    :public_uuid            (mi/transform-encrypted-text "report_card.public_uuid")
@@ -105,6 +111,7 @@
    :embedding_params       mi/transform-json-no-keywordization
    :query_type             mi/transform-keyword
    :result_metadata        mi/transform-result-metadata
+   :result_metadata_overrides transform-result-metadata-overrides
    :visualization_settings lib-be/transform-visualization-settings
    :parameters             parameters/transform-parameters
    :parameter_mappings     parameters/transform-parameter-mappings
@@ -1087,13 +1094,17 @@
 
 (defn card-changes
   "The changes for [[update-cards!]] that the request `changes` make: the columns of `changes` that an update writes,
-  `:collection_id` and a few others even when nil and the rest only when not nil."
+  `:collection_id` and a few others even when nil and the rest only when not nil. Result metadata given without its
+  overrides makes them unknown."
   [changes]
-  (u/select-keys-when changes
-                      :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id :document_id :embedding_type}
-                      :non-nil #{:dataset_query :display :name :visualization_settings :archived
-                                 :enable_embedding :type :parameters :parameter_mappings :embedding_params
-                                 :result_metadata :verified-result-metadata?}))
+  (cond-> (u/select-keys-when changes
+                              :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id
+                                         :document_id :embedding_type :result_metadata_overrides}
+                              :non-nil #{:dataset_query :display :name :visualization_settings :archived
+                                         :enable_embedding :type :parameters :parameter_mappings :embedding_params
+                                         :result_metadata :verified-result-metadata?})
+    (and (:result_metadata changes) (not (contains? changes :result_metadata_overrides)))
+    (assoc :result_metadata_overrides nil)))
 
 (defn- updated-card
   "`card` as an update with the request `changes` writes it, through [[card-changes]]."
@@ -1184,7 +1195,7 @@
 
 (def ^:private sandbox-guarded-columns
   "The columns of a Card only an admin may change while a sandbox depends on the Card."
-  [:dataset_query :archived :result_metadata])
+  [:dataset_query :archived :result_metadata :result_metadata_overrides])
 
 (def ^:private embedding-columns
   "The columns that make a Card embedded, which only an admin may change."
@@ -1422,6 +1433,12 @@
   (cond-> card
     (and (model? card) (not= :list (keyword (:display card)))) (assoc :display :table)))
 
+(defn- without-question-overrides
+  "`card` without result metadata overrides when it is not a model, the only kind of Card that has them."
+  [card]
+  (cond-> card
+    (not (model? card)) (assoc :result_metadata_overrides nil)))
+
 (defn- parent-of
   "The Collection row with the id `collection-id` that `placement` holds, nil for the root or for a Collection that does
   not exist, which the foreign key of `collection_id` refuses when the Card is written."
@@ -1472,6 +1489,7 @@
     (check-not-native-audit-db-query card)
     (-> card
         derive-model-display
+        without-question-overrides
         maybe-check-dashboard-internal-card
         populate-query-fields
         maybe-populate-initially-published-at
@@ -1503,6 +1521,7 @@
       (check-not-native-audit-db-query card))
     (-> card
         (cond-> (contains? changes :type) derive-model-display)
+        (cond-> (some #(contains? changes %) [:type :result_metadata_overrides]) without-question-overrides)
         (populate-query-fields (contains? changes :dataset_query))
         (clear-metabot-origin changes)
         mi/add-initially-published-at
@@ -2759,7 +2778,7 @@
   [card creator-id]
   (->> (-> (select-keys card [:dataset_query :description :display :name :visualization_settings :parameters
                               :parameter_mappings :collection_id :collection_position :cache_ttl :type :dashboard_id
-                              :document_id :result_metadata])
+                              :document_id :result_metadata :result_metadata_overrides])
            (assoc :creator_id creator-id))
        (lib/normalize ::queries.schema/card.create)))
 
@@ -2809,7 +2828,7 @@
 (defn- revert-card!
   "Returns the Card `card-id` to the `snapshot` of a Card that a revision recorded, as an update."
   [card-id _user-id snapshot]
-  (update-cards! [(assoc (dissoc snapshot :id) :id card-id)] {:writer :revert}))
+  (update-cards! [(merge {:result_metadata_overrides nil} snapshot {:id card-id})] {:writer :revert}))
 
 (defmethod collection/archive-in-collections! :model/Card
   [model collection-ids opts]
@@ -2862,8 +2881,8 @@
 (defmethod change-log/spec :model/Card [_model]
   {:track [:name :description :display :dataset_query :visualization_settings :creator_id :database_id :table_id
            :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding :embedding_params
-           :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
-           :metabase_version :type :initially_published_at :archived_directly
+           :cache_ttl :result_metadata :result_metadata_overrides :collection_position :entity_id :parameters
+           :parameter_mappings :metabase_version :type :initially_published_at :archived_directly
            :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
            :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
            :metabot_conversation_id :metabot_chart_id]
@@ -2889,6 +2908,7 @@
                          :parameter_mappings     serialization/parameter-mappings-transform
                          :visualization_settings serialization/visualization-settings-transform
                          :result_metadata        queries.serialization/result-metadata-transform
+                         :result_metadata_overrides queries.serialization/result-metadata-overrides-transform
                          :curated_dimensions     queries.serialization/curated-dimensions-transform
                          ;; An older export holds the dimension list of a metric under `dimensions` and
                          ;; `dimension_mappings`. These import it under the renamed columns, for
@@ -2914,7 +2934,7 @@
 
 (defmethod revisions/spec :model/Card [_model]
   {:track         [:name :description :display :type :dataset_query :visualization_settings :parameters
-                   :parameter_mappings :cache_ttl :result_metadata :collection_id :dashboard_id
+                   :parameter_mappings :cache_ttl :result_metadata :result_metadata_overrides :collection_id :dashboard_id
                    :database_id :table_id :query_type :source_card_id :archived :archived_directly
                    :dataset_query_metrics_v2_migration_backup]
    :schema        ::queries.schema/card.revision
@@ -2923,7 +2943,8 @@
                    :embedding_params :embedding_type :enable_embedding :entity_id :initially_published_at
                    :last_used_at :legacy_query :made_public_by_id :metabase_version :metabot_chart_id
                    :metabot_conversation_id :public_uuid :public_uuid_prefix :view_count]
-   :same?         {:result_metadata queries.revisions/same-result-metadata?}
+   :same?         {:result_metadata           queries.revisions/same-result-metadata?
+                   :result_metadata_overrides (constantly true)}
    :snapshot      queries.revisions/snapshot-metadata
    :before-revert before-revert
    :revert!       revert-card!})
@@ -2935,7 +2956,7 @@
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
                     :parameter_mappings :parameters :public_uuid :public_uuid_prefix :query_type :result_metadata
-                    :source_card_id :type :visualization_settings]
+                    :result_metadata_overrides :source_card_id :type :visualization_settings]
    :skip           [:cache_invalidated_at :card_schema_for_downgrade :collection_position
                     :dimension_mappings_for_downgrade :dimensions_for_downgrade :entity_id :last_used_at :view_count]
    :details        queries.audit/details

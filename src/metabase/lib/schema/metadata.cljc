@@ -1,5 +1,5 @@
 (ns metabase.lib.schema.metadata
-  (:refer-clojure :exclude [empty? get-in])
+  (:refer-clojure :exclude [empty? get-in not-empty])
   (:require
    #?@(:clj
        ([metabase.util.regex :as u.regex]))
@@ -14,8 +14,9 @@
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [empty? get-in]]))
+   [metabase.util.performance :refer [empty? get-in not-empty]]))
 
 ;;; Column vs Field?
 ;;;
@@ -839,6 +840,35 @@
   ;; fix these with normalization if needed
   [:sequential [:ref ::lib-or-legacy-column]])
 
+(mr/def ::column-overrides
+  "The properties a user overrode in one column of a model. Only a native model uses the `:id`."
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map}
+   [:display-name       {:optional true} [:maybe :string]]
+   [:description        {:optional true} [:maybe :string]]
+   [:semantic-type      {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
+   [:fk-target-field-id {:optional true} [:maybe ::lib.schema.id/field]]
+   [:settings           {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
+   [:visibility-type    {:optional true} [:maybe ::column.visibility-type]]
+   [:id                 {:optional true} [:maybe ::lib.schema.id/field]]])
+
+(defn normalize-result-metadata-overrides
+  "`m`, the overrides of a model, with string aliases, and without null properties and columns that have no other."
+  [m]
+  (if (map? m)
+    (into {}
+          (keep (fn [[k v]]
+                  (let [v (cond-> v (map? v) (-> u/remove-nils not-empty))]
+                    (when (some? v)
+                      [(if (keyword? k) (u/qualified-name k) k) v]))))
+          m)
+    m))
+
+(mr/def ::card.result-metadata-overrides
+  "The overrides in the result metadata of a model, a map from the `:lib/desired-column-alias` of a column to its
+  [[::column-overrides]], empty when a user overrode nothing."
+  [:map-of {:decode/normalize normalize-result-metadata-overrides}
+   ::desired-column-alias [:ref ::column-overrides]])
+
 (mr/def ::card
   "Schema for metadata about a specific Saved Question (which may or may not be a Model). More or less the same as
   a [[metabase.queries.models.card]], but with kebab-case keys. Note that the `:dataset-query` is not necessarily
@@ -858,6 +888,7 @@
    ;; vector of column metadata maps; these are ALMOST the correct shape to be [[ColumnMetadata]], but they're
    ;; probably missing `:lib/type` and probably using `:snake_case` keys.
    [:result-metadata {:optional true} [:maybe [:ref ::card.result-metadata]]]
+   [:result-metadata-overrides {:optional true} [:maybe [:ref ::card.result-metadata-overrides]]]
    ;; what sort of saved query this is, e.g. a normal Saved Question or a Model or a V2 Metric.
    [:type            {:optional true} [:maybe [:ref ::card.type]]]
    ;; Table ID is nullable in the application database, because native queries are not necessarily associated with a

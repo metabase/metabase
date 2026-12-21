@@ -149,6 +149,37 @@
   {:export export-result-metadata
    :import import-result-metadata})
 
+(defn- walk-result-metadata-overrides
+  "The `overrides` of a model, its Field ids or references replaced by what `visit` resolves them to."
+  [visit overrides]
+  (let [field #(serialization/visit-some :model/Field % visit)]
+    (some-> overrides
+            (update-vals #(-> %
+                              (m/update-existing :fk_target_field_id field)
+                              (m/update-existing :id field))))))
+
+(defn- export-result-metadata-overrides
+  "Exports the `result_metadata_overrides` of `cards` with references in place of ids."
+  [store cards _values _opts]
+  (serialization/export-in-bulk store cards #(walk-result-metadata-overrides %1 (:result_metadata_overrides %2))))
+
+(defn- walk-import-result-metadata-overrides
+  "The exported `overrides` of a model with ids in place of references, normalized like the stored column."
+  [visit overrides]
+  (cond->> (walk-result-metadata-overrides visit overrides)
+    (not (serialization/collecting? visit))
+    (lib/normalize [:maybe ::queries.schema/card.result-metadata-overrides])))
+
+(defn- import-result-metadata-overrides
+  "Imports the exported `result_metadata_overrides` values `xs` with ids in place of references."
+  [store _entities xs opts]
+  (serialization/import-in-bulk store xs opts walk-import-result-metadata-overrides))
+
+(def result-metadata-overrides-transform
+  "The transform of the `result_metadata_overrides` of Cards."
+  {:export export-result-metadata-overrides
+   :import import-result-metadata-overrides})
+
 (mr/def ::transform-options
   "The options that the serialization framework passes to a transform; the transforms here use none of them."
   [:maybe :map])
@@ -228,14 +259,14 @@
 
 (defn- import-card-dependencies
   "The `[model ref]` dependencies of a Card entity."
-  [{:keys [database_id dimensions dimension_mappings result_metadata] :as card}]
+  [{:keys [database_id dimensions dimension_mappings result_metadata result_metadata_overrides] :as card}]
   (cond-> (into (into (card-dependencies card import-walkers)
                       (dimension-list-dependencies dimensions dimension_mappings))
                 (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
                           (concat (when (vector? table_id) [[:model/Table table_id]])
                                   (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]
                                     [:model/Field field-ref]))))
-                result_metadata)
+                (concat result_metadata (vals result_metadata_overrides)))
     database_id (conj [:model/Database database_id])))
 
 (defn import-dependencies

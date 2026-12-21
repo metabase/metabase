@@ -15236,4 +15236,16 @@ dimensions:
 - id: 00000000-0000-4000-8000-000000000001
 document_id: missing_0000000000184
 embedding_type: static-legacy
+result_metadata_overrides:
+  text:
+    fk_target_field_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    - MISSING_OVERRIDE_1
+    id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    - MISSING_OVERRIDE_2
 type: question

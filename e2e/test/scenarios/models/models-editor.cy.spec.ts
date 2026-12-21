@@ -8,7 +8,10 @@ import {
 import type { StructuredQuestionDetails } from "e2e/support/helpers";
 import type { CardId, DatasetColumn, FieldReference } from "metabase-types/api";
 
-import { startQuestionFromModel } from "./helpers/e2e-models-helpers";
+import {
+  startQuestionFromModel,
+  turnIntoModel,
+} from "./helpers/e2e-models-helpers";
 
 const { ORDERS, ORDERS_ID, PEOPLE, PRODUCTS, PRODUCTS_ID, REVIEWS } =
   SAMPLE_DATABASE;
@@ -79,6 +82,35 @@ describe("scenarios > models editor > metadata", () => {
     cy.findAllByTestId("header-cell")
       .should("contain", "Subtotal")
       .and("not.contain", "Pre-tax ($)");
+  });
+
+  it("should show an updated field description in a question based on a model that only overrides the column name", () => {
+    H.createQuestion(
+      {
+        name: "GUI Model",
+        query: { "source-table": ORDERS_ID, limit: 5 },
+      },
+      { visitQuestion: true },
+    );
+    turnIntoModel();
+
+    H.openQuestionActions("Edit metadata");
+    H.waitForLoaderToBeRemoved();
+    H.openColumnOptions("Subtotal");
+    H.renameColumn("Subtotal", "Pre-tax");
+    H.saveMetadataChanges();
+
+    cy.request("PUT", `/api/field/${ORDERS.SUBTOTAL}`, {
+      description: "Updated subtotal description",
+    });
+
+    startQuestionFromModel("GUI Model");
+    H.visualize();
+
+    H.tableHeaderColumn("Pre-tax").trigger("mouseover").trigger("mouseenter");
+    H.hovercard()
+      .findByText("Updated subtotal description")
+      .should("be.visible");
   });
 
   it("should keep native model metadata in sync with the query, edit it, and revert to a specific metadata revision", () => {

@@ -371,6 +371,7 @@
                 :card/entity_id
                 :card/name
                 :card/result_metadata
+                :card/result_metadata_overrides
                 :card/table_id
                 :card/type
                 :card/visualization_settings

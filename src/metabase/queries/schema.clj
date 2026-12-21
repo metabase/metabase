@@ -1,5 +1,7 @@
 (ns metabase.queries.schema
   (:require
+   [malli.core :as mc]
+   [malli.util :as mut]
    [metabase.content-verification.schema]
    [metabase.documents.schema :as documents.schema]
    [metabase.lib-be.schema :as lib-be.schema]
@@ -13,6 +15,7 @@
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.schema :as permissions.schema]
    [metabase.query-permissions.schema :as query-permissions.schema]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -42,6 +45,28 @@
                              (log/warn "Ignoring invalid Card result_metadata")
                              nil)))}
     :any]])
+
+(defn- normalize-snake-case-map [m]
+  (cond-> m
+    (map? m) (update-keys (comp keyword u/->snake_case_en name))))
+
+(mr/def ::card.column-overrides
+  "The snake_case copy of the overrides of one column that Lib takes, as a Card stores them and the API sends them."
+  (-> (mut/transform-entries ::lib.schema.metadata/column-overrides
+                             (partial map (fn [[k props schema]]
+                                            [(u/->snake_case_en k) props schema])))
+      (mut/update-properties assoc :decode/normalize normalize-snake-case-map)
+      mc/form))
+
+(mr/def ::card.result-metadata-overrides
+  "The snake_case copy of `:metabase.lib.schema.metadata/card.result-metadata-overrides`."
+  [:map-of {:decode/normalize lib.schema.metadata/normalize-result-metadata-overrides}
+   ::lib.schema.metadata/desired-column-alias [:ref ::card.column-overrides]])
+
+(mu/defn result-metadata-overrides->lib :- [:maybe ::lib.schema.metadata/card.result-metadata-overrides]
+  "The `overrides` of a Card with the kebab-case properties that Lib takes."
+  [overrides :- [:maybe ::card.result-metadata-overrides]]
+  (some-> overrides (update-vals #(update-keys % u/->kebab-case-en))))
 
 (mr/def ::card.result-metadata.model-override
   "A model's result metadata column as serialization exports it: only the keys a user can override, which the Card's
@@ -87,6 +112,7 @@
    :embedding_params                          ms/EmbeddingParams
    :cache_ttl                                 :int
    :result_metadata                           ::card.result-metadata
+   :result_metadata_overrides                 ::card.result-metadata-overrides
    :collection_position                       [:or :int [:tuple [:enum :+ :-] [:= :collection_position] [:= 1]]]
    :entity_id                                 ms/NanoIdString
    :parameters                                [:sequential {:default []} ::card.parameter]
@@ -175,6 +201,7 @@
    {:optional         [:id :created_at :updated_at :name :description :display :dataset_query :visualization_settings
                        :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
                        :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+                       :result_metadata_overrides
                        :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
@@ -264,6 +291,7 @@
     :optional         [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
                        :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
                        :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+                       :result_metadata_overrides
                        :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
@@ -278,6 +306,7 @@
    {:optional         [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
                        :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
                        :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+                       :result_metadata_overrides
                        :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
                        :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
                        :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
@@ -296,8 +325,8 @@
                               (assoc :type (if (:dataset snapshot) :model :question)))))}
    ::card.update
    [:name :description :display :type :dataset_query :visualization_settings :parameters :parameter_mappings :cache_ttl
-    :result_metadata :collection_id :dashboard_id :database_id :table_id :query_type :source_card_id
-    :archived :archived_directly :dataset_query_metrics_v2_migration_backup]])
+    :result_metadata :result_metadata_overrides :collection_id :dashboard_id :database_id :table_id :query_type
+    :source_card_id :archived :archived_directly :dataset_query_metrics_v2_migration_backup]])
 
 (def ^:private parameter-card-properties
   "The schema of each property of a ParameterCard."
@@ -547,5 +576,6 @@
      {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
                  :type :visualization_settings :parameters :parameter_mappings]
       :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
-                 :result_metadata :collection_position :dashboard_id :document_id :embedding_type
+                 :result_metadata :result_metadata_overrides :collection_position :dashboard_id :document_id
+                 :embedding_type
                  :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})]])

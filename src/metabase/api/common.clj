@@ -506,6 +506,7 @@
   [:maybe [:or :string :int :boolean :keyword
            :metabase.queries.schema/card.dataset-query
            :metabase.queries.schema/card.result-metadata
+           :metabase.queries.schema/card.result-metadata-overrides
            ms/EmbeddingParams]])
 
 (mu/defn column-will-change? :- :boolean

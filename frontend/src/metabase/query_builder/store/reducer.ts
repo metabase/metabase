@@ -529,13 +529,13 @@ const metadataDiff = createReducer<Record<string, Partial<Field>>>(
       .addCase(API_UPDATE_QUESTION, () => ({}))
       .addCase<
         string,
-        { type: string; payload: { name: string; changes: Partial<Field> } }
+        { type: string; payload: { alias: string; changes: Partial<Field> } }
       >(SET_METADATA_DIFF, (state, action) => {
-        const { name, changes } = action.payload;
+        const { alias, changes } = action.payload;
         return {
           ...state,
-          [name]: Object.hasOwn(state, name)
-            ? deepMerge(state[name], changes)
+          [alias]: Object.hasOwn(state, alias)
+            ? deepMerge(state[alias], changes)
             : changes,
         };
       })

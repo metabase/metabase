@@ -41,6 +41,7 @@ import {
   checkCanBeModel,
   getSortedModelFields,
 } from "metabase-lib/v1/metadata/utils/models";
+import { getDesiredColumnAlias } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   CollectionId,
   Dataset,
@@ -74,7 +75,10 @@ import {
   getVisualizationSettings,
   isResultsMetadataDirty,
 } from "../../store/selectors";
-import { getWritableColumnProperties } from "../../utils";
+import {
+  getResultMetadataOverrides,
+  getWritableColumnProperties,
+} from "../../utils";
 import { ViewSidebar } from "../view/ViewSidebar";
 
 import DatasetEditorS from "./DatasetEditor.module.css";
@@ -113,7 +117,7 @@ export type DatasetEditorInnerProps = {
   runDirtyQuestionQuery: () => void;
   setDatasetEditorTab: (tab: DatasetEditorTab) => void;
   setMetadataDiff: (diff: {
-    name: string;
+    alias: string;
     // id can be null when a native model column is unmapped from its database column
     changes: Partial<Omit<DatasetColumn, "id">> & { id?: FieldId | null };
   }) => void;
@@ -409,6 +413,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
   const previousFocusedFieldIndex = usePrevious(focusedFieldIndex);
 
   const focusedField = fields[focusedFieldIndex];
+  const focusedFieldAlias = focusedField && getDesiredColumnAlias(focusedField);
 
   const focusFirstField = useCallback(() => {
     const [firstField] = fields;
@@ -441,23 +446,23 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
 
   const onFieldMetadataChange = useCallback(
     (values: Partial<DatasetColumn>) => {
-      if (!focusedFieldName) {
+      if (focusedFieldAlias == null) {
         return;
       }
-      setMetadataDiff({ name: focusedFieldName, changes: values });
+      setMetadataDiff({ alias: focusedFieldAlias, changes: values });
     },
-    [focusedFieldName, setMetadataDiff],
+    [focusedFieldAlias, setMetadataDiff],
   );
 
   const onMappedDatabaseColumnChange = useCallback(
     (value: FieldId | null) => {
-      if (!focusedFieldName) {
+      if (focusedFieldAlias == null) {
         return;
       }
       const changes = inheritMappedFieldProperties({ id: value });
-      setMetadataDiff({ name: focusedFieldName, changes });
+      setMetadataDiff({ alias: focusedFieldAlias, changes });
     },
-    [focusedFieldName, setMetadataDiff, inheritMappedFieldProperties],
+    [focusedFieldAlias, setMetadataDiff, inheritMappedFieldProperties],
   );
 
   const onChangeEditorTab = useCallback(
@@ -515,7 +520,11 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
   const handleSave = useCallback(async () => {
     const canBeDataset = checkCanBeModel(question);
     const isBrandNewDataset = !question.id();
-    const questionWithMetadata = question.setResultMetadataDiff(metadataDiff);
+    const questionWithMetadata = question
+      .setResultMetadataDiff(metadataDiff)
+      .setResultMetadataOverrides(
+        getResultMetadataOverrides(question, metadataDiff),
+      );
     if (isShowingListViewConfiguration) {
       dispatch(setUIControls({ isShowingListViewConfiguration: false }));
     }

@@ -77,10 +77,12 @@
 (mu/defn- check-update-result-metadata-data-perms
   [card-before-updates :- ::queries.schema/card
    card-updates        :- ::queries.schema/card]
-  (when (api/column-will-change? (:result_metadata card-before-updates) (get card-updates :result_metadata ::api/not-provided))
-    (let [database-id (some :database_id [card-before-updates card-updates])
-          result-metadata (:result_metadata card-updates)]
-      (query-perms/check-result-metadata-data-perms database-id result-metadata))))
+  (let [database-id (some :database_id [card-before-updates card-updates])]
+    (when (api/column-will-change? (:result_metadata card-before-updates) (get card-updates :result_metadata ::api/not-provided))
+      (query-perms/check-result-metadata-data-perms database-id (:result_metadata card-updates)))
+    (when (api/column-will-change? (:result_metadata_overrides card-before-updates)
+                                   (get card-updates :result_metadata_overrides ::api/not-provided))
+      (query-perms/check-result-metadata-data-perms database-id (vals (:result_metadata_overrides card-updates))))))
 
 (defn check-allowed-to-run-query!
   "Throw unless the current user has data permission to run `query`."
