@@ -19,6 +19,7 @@
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util.compress :as u.compress]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]
    [toucan2.pipeline :as t2.pipeline]))
@@ -435,7 +436,32 @@
                             :status    "refused"
                             :error     {:error_code "action-test.unsupported-test-type"}}]}
                 (post-archive :crowberto 200
-                              (with-transform {"z_action.yaml" (dissoc action-test-entity :expectations)}))))))))
+                              (with-transform {"z_action.yaml" (dissoc action-test-entity :expectations)}))))
+        (testing ", and so is one without a name or entity id, which the result reads as empty"
+          (is (=? {:results [{:entity_id "adhocTestPasses000001" :status "passed"}
+                             {:entity_id "" :name "" :status "refused"}]}
+                  (post-archive :crowberto 200
+                                (with-transform {"z_action.yaml" (dissoc action-test-entity :name :entity_id)})))))))))
+
+(deftest adhoc-run-fixture-rows-must-match-columns-test
+  (testing (str "an archive fixture whose row does not carry exactly its declared columns is a 422 naming its file, "
+                "as an import would refuse it, even where output schemas are not checked, as in production")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [archive (with-transform {"b_uses_fixture.yaml"
+                                       (test-entity "adhocTestFixtureRows1" transform-eid
+                                                    [(people-input "adhocFixtureBadRows01")] [(no-null-names)])})
+              archive (assoc archive "data_test_fixtures/bad_rows.yaml"
+                             {:name        "bad rows"
+                              :entity_id   "adhocFixtureBadRows01"
+                              :creator_id  "someone@example.com"
+                              :format      "rows"
+                              :columns     (data-testing.test-util/id+name)
+                              :rows        [{"id" 1 "nmae" "Bob"}]
+                              :serdes/meta [{:model "TestFixture"}]})]
+          (mu/disable-enforcement
+            (is (re-find #"data_test_fixtures/bad_rows\.yaml"
+                         (str (post-archive :crowberto 422 archive))))))))))
 
 ;;; ------------------------------------------- Which transform and fixtures -------------------------------------------
 
@@ -839,7 +865,60 @@
                        :query (mbql-stage {:source-card "adhocArchiveOnTarget1"})
                        :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
                                                       :name   "adhoc_named"})]
-                               [(only-ann)]]}}))
+                               [(only-ann)]]}
+     ;; A snippet that reads an archive card through a card tag, whose name embeds the card's entity id.
+     "snippet-card"   (let [tag (str "#adhocSnipCard00000001-named")]
+                        {:files {"collections/c/snip_card.yaml"
+                                 (card-entity "adhocSnipCard00000001" "question"
+                                              (mbql-stage (named-people-stage people-tbl)))
+                                 "collections/snippets/named.yaml"
+                                 {:name          "named people"
+                                  :entity_id     "adhocSnippetCard00001"
+                                  :creator_id    "someone@example.com"
+                                  :content       (str "SELECT id, name FROM {{" tag "}}")
+                                  :template_tags {tag {:type         "card"
+                                                       :name         tag
+                                                       :display-name "Named"
+                                                       :card-id      "adhocSnipCard00000001"}}
+                                  :serdes/meta   [{:model "NativeQuerySnippet"}]}}
+                         :query {:lib/type "mbql/query"
+                                 :database (:name (mt/db))
+                                 :stages   [{:lib/type      "mbql.stage/native"
+                                             :native        "SELECT id, name FROM ({{snippet: named people}}) AS t"
+                                             ;; As an export writes it: with the card tag of the snippet too.
+                                             :template-tags {"snippet: named people"
+                                                             {:type         "snippet"
+                                                              :name         "snippet: named people"
+                                                              :display-name "Named people"
+                                                              :snippet-name "named people"
+                                                              :snippet-id   "adhocSnippetCard00001"}
+                                                             tag
+                                                             {:type         "card"
+                                                              :name         tag
+                                                              :display-name "Named"
+                                                              :card-id      "adhocSnipCard00000001"}}}]}
+                         :test  [[people] [(only-ann)]]})
+     ;; The target of the transform that writes the table leaves out its database, as the external schema allows.
+     "target-no-db"   {:files {"collections/transforms/writes_named_2.yaml"
+                               (update (query-transform "adhocArchiveWriter002" "adhoc_named_2"
+                                                        (:query (:source (transform-entity))))
+                                       :target dissoc :database)}
+                       :query (mbql-stage (named-people-stage "adhoc_named_2"))
+                       :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                      :name   "adhoc_named_2"})]
+                               [(only-ann)]]}
+     ;; A segment whose definition is the MBQL 4 query of an older export.
+     "legacy-segment" {:files {"databases/d/legacy_segment.yaml"
+                               (definition-entity "Segment" "adhocLegacySegment001"
+                                 {:database (:name (mt/db))
+                                  :type     "query"
+                                  :query    {:source-table (people-ref)
+                                             :filter       ["not-null"
+                                                            ["field" (conj (people-ref) "name") nil]]}})}
+                       :query (mbql-stage {:source-table (people-ref)
+                                           :fields       [(people-ref people-tbl "id") (people-ref people-tbl "name")]
+                                           :filters      [["segment" {} "adhocLegacySegment001"]]})
+                       :test  [[people] [(only-ann)]]}}))
 
 (defn- archive-content-archive
   "The archive of `cases`: each case's files, and a transform of its query with its test, both named by the case."
@@ -901,6 +980,23 @@
                                                 [(only-ann)]]}})]
           (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
             (is (=? {:status "passed" :results [{:status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-archive-target-on-instance-test
+  (testing (str "a table that an archive transform writes and this instance already has is the instance's, so a "
+                "transform that reads a sensitive column of it imports against this instance alone, and passes")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    (archive-content-archive
+                          {"reads-people" {:files {"collections/transforms/writes_people.yaml"
+                                                   (query-transform "adhocWritesPeople0001" people-tbl
+                                                                    (:query (:source (transform-entity))))}
+                                           :query (mbql-stage (named-people-stage people-tbl))
+                                           :test  [[(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+                                                   [(only-ann)]]}})]
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
+            (is (=? {:results [{:entity_id "adhocTestreadspeople0" :status "passed"}]}
                     (post-archive :crowberto 200 archive)))))))))
 
 (deftest adhoc-run-archive-content-first-test
@@ -1028,6 +1124,25 @@
         (testing "saves nothing, and leaves the metadata as it was"
           (is (= before (counts)))
           (is (= meta (metadata-rows))))))))
+
+(deftest adhoc-run-legacy-virtual-database-card-test
+  (testing (str "a card whose query is the MBQL 4 of an older export over another card, with the database "
+                "`database/__virtual`, is an `error`, as the endpoint's Limits say (a follow-up resolves it)")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    {"collections/c/model.yaml"
+                          (card-entity "adhocLegacyModel00001" "model" (mbql-stage (named-people-stage people-tbl)))
+                          "collections/c/legacy.yaml"
+                          (card-entity "adhocLegacyQuestion01" "question"
+                                       {:database "database/__virtual"
+                                        :type     "query"
+                                        :query    {:source-table "adhocLegacyModel00001"}})
+                          "collections/tests/legacy.yaml"
+                          (subject-test "CardTest" :card_id "adhocTestLegacyCard01" "adhocLegacyQuestion01"
+                                        [(people-with-a-nameless)] [(only-ann)])}]
+          (is (=? {:results [{:entity_id "adhocTestLegacyCard01" :status "error"}]}
+                  (post-archive :crowberto 200 archive))))))))
 
 (deftest adhoc-run-instance-card-segment-measure-tests-test
   (testing "a card, segment or measure test whose subject only this instance holds runs against it"
