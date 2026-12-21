@@ -1,6 +1,7 @@
 ---
 title: Metabase JAR commands
 description: Commands built into the Metabase JAR for managing your instance, including database migrations, serialization, and administrative tasks.
+generated: true
 ---
 
 # Metabase JAR commands
