@@ -63,6 +63,8 @@
                [reduced-support nil       nil          :appdb    indexed    0.0]
                [all-engines     nil       nil          :semantic everything 0.0]
                [all-engines     :retired  nil          :semantic everything 1.0]
+               ;; With no supported engine, an unknown setting still counts as a mismatch.
+               [#{}             :retired  nil          nil       #{}        1.0]
                [all-engines     :fulltext nil          :appdb    indexed    0.0]
                ;; An additional engine this instance cannot run never counts as active.
                [reduced-support nil       ["semantic"] :appdb    indexed    0.0]
