@@ -225,11 +225,13 @@
 (defn warn-in-place-configured!
   "Warn when the search-engine setting names the deprecated in-place engine, in any spelling, with how to stop using
   it. The value can come from `MB_SEARCH_ENGINE`, or from an app DB row stored before the setting became read-only,
-  which nothing can now change, but which the environment variable overrides."
+  which nothing can now change, but which the environment variable overrides.
+  When both say in-place, unsetting the variable would leave the stored row in effect, so the advice is the app DB's."
   []
   (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
     (log/warn (str in-place-deprecation
-                   (if (= :env (settings/configured-search-engine-source))
+                   (if (and (= :env (settings/configured-search-engine-source))
+                            (not= :search.engine/in-place (some-> (settings/stored-search-engine) canonical-engine)))
                      " Unset MB_SEARCH_ENGINE to use the default engine."
                      (str " It is configured in the app database, where it can no longer be changed. Set"
                           " MB_SEARCH_ENGINE to appdb, which overrides it, to use the app database index."))))))

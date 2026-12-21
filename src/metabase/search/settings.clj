@@ -27,6 +27,12 @@
   []
   (setting/get-raw-value-source :search-engine))
 
+(defn stored-search-engine
+  "The search-engine value stored in the app DB before the setting became read-only, or nil when there is none.
+  `MB_SEARCH_ENGINE` hides it from [[configured-search-engine]], so unsetting that variable brings it back."
+  []
+  (setting/db-stored-value :search-engine))
+
 (defsetting search-engine
   (i18n/deferred-tru "The engine that serves search. Supported values are appdb, semantic, and the deprecated in-place, which will be removed in a future release. When unset, the best supported engine is used.")
   :visibility :authenticated

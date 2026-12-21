@@ -21,13 +21,15 @@
 (defmacro ^:private with-engines
   "Run `body` with the given engine configuration, bypassing the real capability checks and settings.
   `supported` is the set of capable engines, `configured` the search-engine setting value, `source` where that value
-  comes from, by default `MB_SEARCH_ENGINE`, and `additional` the additional-search-engines setting value."
-  [{:keys [supported configured source additional]} & body]
+  comes from, by default `MB_SEARCH_ENGINE`, `stored` the value in the app DB, and `additional` the
+  additional-search-engines setting value."
+  [{:keys [supported configured source stored additional]} & body]
   ;; with-redefs is required: supported-engine? is a multimethod, which with-dynamic-fn-redefs cannot proxy.
   `(with-redefs [search.engine/supported-engine?                  ~supported
                  search.engine/known-engine?                      all-engines
                  search.settings/configured-search-engine         (constantly ~configured)
                  search.settings/configured-search-engine-source  (constantly ~(or source :env))
+                 search.settings/stored-search-engine             (constantly ~stored)
                  search.settings/additional-search-engines        (constantly ~additional)]
      ~@body))
 
@@ -273,6 +275,12 @@
                 :message (str "The in-place search engine is deprecated and will be removed in a future release. "
                               "It is configured in the app database, where it can no longer be changed. Set "
                               "MB_SEARCH_ENGINE to appdb, which overrides it, to use the app database index.")}]
+              (mt/with-log-messages-for-level [messages :warn]
+                (search.engine/warn-in-place-configured!)
+                (messages))))))
+  (testing "MB_SEARCH_ENGINE and a stored row that both say in-place warn with what overrides the row"
+    (with-engines {:supported all-engines :configured :in-place :stored "in-place"}
+      (is (=? [{:level :warn, :message #".*It is configured in the app database.*Set MB_SEARCH_ENGINE to appdb.*"}]
               (mt/with-log-messages-for-level [messages :warn]
                 (search.engine/warn-in-place-configured!)
                 (messages))))))
