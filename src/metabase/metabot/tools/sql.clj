@@ -191,7 +191,9 @@
           instr         (case delivery
                           :editor instructions/query-loaded-in-editor-instructions
                           :hidden (instructions/query-hidden-instructions-for query-id
-                                                                              (shared/tool-offered? "create_chart"))
+                                                                              (shared/tool-offered? "create_chart")
+                                                                              (when (:column-settings chart)
+                                                                                (:chart-id chart)))
                           :link   (instructions/query-created-instructions-for
                                    query-id readable? (:chart-id chart) (shared/tool-offered? "edit_chart")
                                    (some? (:column-settings chart))))
