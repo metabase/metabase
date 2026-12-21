@@ -988,7 +988,8 @@
 (mr/def ::adhoc-run.mutant
   "One mutant of a health entry: its id, `<operator>@<n>`, n the index of the edited node in a pre-order walk of the
   parsed SQL, with `.<k>` when the operator edits that node in more than one way; its operator; a unified diff of the
-  transform's SQL against it; and its verdict, as [[::adhoc-run.mutant-verdict]] states it."
+  transform's SQL against the mutant, both as the parser prints them, so its line numbers are not those of the
+  transform's own text; and its verdict, as [[::adhoc-run.mutant-verdict]] states it."
   (mutant-verdict [[:id :string] [:operator :string] [:diff :string]]))
 
 (mr/def ::adhoc-run.health

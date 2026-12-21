@@ -23,9 +23,9 @@
   30)
 
 (def time-budget-ms
-  "How long after a request starts its health may still plant bugs: under the 290 s deadline of the CLI's request, so
-  that the response, with every test result, returns before the client gives up. A transform not measured by then is
-  `not_measured` with the reason `time-budget`."
+  "How long after a request starts its health may still start a run, chosen under the 290 s deadline of the CLI's
+  request. A transform not measured by then is `not_measured` with the reason `time-budget`. A run in flight then
+  finishes, and the tests' own runs have no time limit, so the response can still come after that deadline."
   240000)
 
 (defn- out-of-time?
@@ -34,9 +34,9 @@
   (t/after? (t/instant) deadline))
 
 (defn- check-interrupted!
-  "Throw an InterruptedException when the current thread is interrupted, clearing the flag as the exception takes its
-  place, so that a canceled request stops planting bugs between two runs even when a run did not throw on the
-  interrupt."
+  "Throw an InterruptedException when the current thread is interrupted, clearing the flag, so that an interrupt stops
+  health between two runs even when a run did not throw on it. A client that disconnects does not interrupt the
+  thread."
   []
   (when (Thread/interrupted)
     (throw (InterruptedException. "interrupted"))))

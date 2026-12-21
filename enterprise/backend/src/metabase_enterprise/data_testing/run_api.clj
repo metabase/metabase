@@ -193,9 +193,10 @@
   - `health`: `true` to also plant bugs (optional). For each transform the transform tests ran against, up to 30
     one-edit mutants of its SQL each run against those tests, in memory, and `health` reports which the tests caught,
     with a diff per mutant and the catch rate. A transform whose tests did not all pass, or whose query is not SQL,
-    gets the reason instead. Cards, segments and measures get no health entry. Health plants no bug after the first 240
-    seconds of the request, so that the response returns under a client's 290-second deadline with every test's
-    result; a transform not measured by then gets the reason `time-budget`."
+    gets the reason instead. Cards, segments and measures get no health entry. Health starts no run after the first 240
+    seconds of the request; a transform not measured by then gets the reason `time-budget`. A run in flight then
+    finishes, and the tests' own runs have no time limit, so the response can still come after a client's 290-second
+    deadline, and that client gets no result."
   {:multipart true}
   [_route-params
    _query-params

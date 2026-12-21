@@ -1,11 +1,21 @@
 (ns metabase-enterprise.data-testing.health-test
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [java-time.api :as t]
+   [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.health :as data-testing.health]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.lib.core :as lib]
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (defn- test-named
   "A test of a subject, as health takes it, with entity id and name `n`."
@@ -54,3 +64,102 @@
                         [[(test-named "a") {:status :invalid :message "refused"}]]]]
         (is (mr/validate ::data-testing.schema/adhoc-run.mutant-verdict
                          (data-testing.health/verdict outcomes)))))))
+
+;;; ------------------------------------------- Health against a warehouse -------------------------------------------
+
+(defn- subject-health!
+  "The health of a transform with the SQL `sql`, whose one test gives `people` the rows `rows` and has `expectation`."
+  [sql rows expectation]
+  (let [table (data-testing.test-util/table-ref :people)]
+    (mt/with-test-user :crowberto
+      (data-testing.health/subject-health!
+       {:entity_id "healthPeople000000001" :name "People" :from :instance}
+       {:name   "People"
+        :source {:type :query :query (lib/native-query (mt/metadata-provider) sql)}
+        :target {:type "table" :database (mt/id) :schema (:schema table) :name "health_people"}}
+       [{:entity_id  "healthTest00000000001"
+         :name       "a test"
+         :passed?    true
+         :definition {:inputs       [{:table   table
+                                      :format  :rows
+                                      :columns (data-testing.test-util/id+name)
+                                      :rows    rows}]
+                      :expectations [expectation]}}]
+       (atom {})
+       (t/plus (t/instant) (t/hours 1))))))
+
+(defn- named-people-sql
+  "SQL that keeps the people with an id over 1 and a name. It has 7 mutants."
+  []
+  (str "SELECT id, name FROM " (data-testing.test-util/qualified :people) " WHERE id > 1 AND name IS NOT NULL"))
+
+(defn- named-people-health!
+  "The health of a transform of [[named-people-sql]] whose one test passes, catches 5 mutants and misses 2."
+  []
+  (subject-health! (named-people-sql)
+                   [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}]
+                   {:type    :equals
+                    :name    "only Bob"
+                    :format  :rows
+                    :columns (data-testing.test-util/id+name)
+                    :rows    [{"id" 2 "name" "Bob"}]}))
+
+(defn- mutant-with
+  "The mutant of the `operator` in the health entry `health`."
+  [health operator]
+  (some #(when (= operator (:operator %)) %) (:results health)))
+
+(deftest expectation-query-warehouse-error-is-invalid-test
+  (testing "a mutant whose expectation query the warehouse cancels is invalid, not killed"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [run-query (dynamic-redefs/original-fn #'data-testing.executor/run-query)
+              in-mutant (atom false)
+              canceled  (atom 0)
+              control   (named-people-health!)
+              health    (mt/with-dynamic-fn-redefs
+                          [data-testing.executor/run-query
+                           (fn [driver conn [sql :as query] max-rows]
+                             (cond
+                               ;; The mutant's own query; the next query of its run is its expectation's.
+                               (str/includes? sql "id >= 1")
+                               (do (reset! in-mutant true)
+                                   (run-query driver conn query max-rows))
+
+                               (first (reset-vals! in-mutant false))
+                               (do (swap! canceled inc)
+                                   (data-testing.executor/execute!
+                                    driver conn {:query "SET LOCAL statement_timeout = 50" :params []})
+                                   (run-query driver conn ["SELECT pg_sleep(10)" []] max-rows))
+
+                               :else
+                               (run-query driver conn query max-rows)))]
+                          (named-people-health!))]
+          (testing "control: no test catches the mutant when its query runs"
+            (is (=? {:verdict :survived} (mutant-with control "comparison-boundary"))))
+          (is (= 1 @canceled))
+          (is (=? {:verdict :invalid} (mutant-with health "comparison-boundary")))
+          (is (=? {:killed 5 :survived 1 :invalid 1} health)))))))
+
+(deftest renamed-output-column-is-not-a-catch-test
+  (testing "a mutant that returns the same values, one of them in a column of another name, is not killed"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [[int-type text-type] (data-testing.test-util/cast-types)
+              ;; Each name has one row, so its least and greatest ids are equal.
+              health! (fn [aggregate]
+                        (subject-health! (str "SELECT name, " aggregate " FROM "
+                                              (data-testing.test-util/qualified :people) " GROUP BY name")
+                                         [{"id" 1 "name" "Ann"} {"id" 2 "name" "Bob"}]
+                                         {:type    :equals
+                                          :name    "one id per name"
+                                          :format  :rows
+                                          :columns [{:name "name" :cast_type text-type}
+                                                    {:name "min" :cast_type int-type}]
+                                          :rows    [{"name" "Ann" "min" 1} {"name" "Bob" "min" 2}]}))]
+          (testing "control: with an alias, the mutant keeps the column's name and survives"
+            (is (=? {:verdict :survived} (mutant-with (health! "MIN(id) AS min") "aggregate-swap"))))
+          (testing "without an alias"
+            (let [health (health! "MIN(id)")]
+              (is (=? {:verdict :killed} (mutant-with health "drop-group-key")))
+              (is (not= :killed (:verdict (mutant-with health "aggregate-swap")))))))))))
