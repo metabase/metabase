@@ -21,4 +21,8 @@
         (testing "a write of the schema that a workspace writes to does not"
           (database/update-databases! [{:id id :settings (assoc (t2/select-one-fn :settings :model/Database :id id)
                                                                 :database-workspace-schema "ws_schema")}])
+          (is (empty? @notified)))
+        (testing "a write toggling database-enable-scheduled-sync does not"
+          (database/update-databases! [{:id id :settings (assoc (t2/select-one-fn :settings :model/Database :id id)
+                                                                :database-enable-scheduled-sync false)}])
           (is (empty? @notified)))))))

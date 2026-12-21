@@ -5,6 +5,8 @@ import { useCallback } from "react";
 import { FormSwitch } from "metabase/forms";
 import type { DatabaseData } from "metabase-types/api";
 
+import { getSharedSwitchProps } from "../styles";
+
 export interface DatabaseScheduleToggleFieldProps {
   name: string;
   title?: string;
@@ -20,8 +22,8 @@ const DatabaseScheduleToggleField = ({
 
   const handleChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
-      setFieldValue("is_full_sync", !event.target.checked);
-      setFieldValue("is_on_demand", false);
+      void setFieldValue("is_full_sync", !event.target.checked);
+      void setFieldValue("is_on_demand", false);
     },
     [setFieldValue],
   );
@@ -33,16 +35,7 @@ const DatabaseScheduleToggleField = ({
       description={description}
       onChange={handleChange}
       mb="lg"
-      labelPosition="left"
-      styles={{
-        body: {
-          justifyContent: "space-between",
-        },
-        label: {
-          fontWeight: "bold",
-          fontSize: "var(--mantine-font-size-md)",
-        },
-      }}
+      {...getSharedSwitchProps()}
     />
   );
 };

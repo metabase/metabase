@@ -41,7 +41,8 @@
   "Whether `db` is a router or a destination database."
   [db]
   (or (database/is-destination? db)
-      (database-routing/db-routing-enabled? (driver.u/ensure-lib-database db))))
+      (boolean (and (:id db)
+                    (database-routing/db-routing-enabled? (driver.u/ensure-lib-database db))))))
 
 (setting/defsetting database-enable-actions
   (i18n/deferred-tru "Whether to enable Actions for a specific Database.")
@@ -64,7 +65,8 @@
                       [(when (routed? db) table-editing-db-routing-reason)
                        (cond
                          ;; TODO we also care about re-sync after connection details are changed
-                         (= (:initial_sync_status db) "incomplete") busy-sync-reason
+                         (or (nil? (:id db))
+                             (= (:initial_sync_status db) "incomplete")) busy-sync-reason
                          ;; NOTE: we could optimize this into a single query, but the code would be less elegant.
                          (actions.db/writable-table-exists? (:id db)) nil
                          (actions.db/table-with-unknown-writability-exists? (:id db)) missing-permissions-reason

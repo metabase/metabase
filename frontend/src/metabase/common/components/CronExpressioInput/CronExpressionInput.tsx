@@ -23,6 +23,7 @@ type CronExpressionInputProps = Omit<FlexProps, "onChange"> & {
   value: string;
   onChange: (value: string) => void;
   onBlurChange: (value: string) => void;
+  disabled?: boolean;
   getExplainMessage?: (cronExplanation: string) => string;
 };
 
@@ -30,6 +31,7 @@ export function CronExpressionInput({
   onChange,
   onBlurChange,
   value,
+  disabled,
   getExplainMessage,
   ...flexProps
 }: CronExpressionInputProps) {
@@ -52,7 +54,8 @@ export function CronExpressionInput({
       <TextInput
         placeholder="For example 5   0   *   Aug   ?"
         size="md"
-        error={error}
+        disabled={disabled}
+        error={disabled ? undefined : error}
         errorProps={{ fz: ".875rem", lh: "1.3rem" }}
         type="text"
         labelProps={{ fw: 600 }}
@@ -66,10 +69,11 @@ export function CronExpressionInput({
         <CustomScheduleExplainer
           cronExpression={value}
           getExplainMessage={getExplainMessage}
+          c={disabled ? "text-disabled" : undefined}
         />
       )}
 
-      <CustomScheduleInputHint />
+      <CustomScheduleInputHint c={disabled ? "text-disabled" : undefined} />
     </Flex>
   );
 }
@@ -77,7 +81,7 @@ export function CronExpressionInput({
 const CRON_SYNTAX_DOC_URL =
   "https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/crontrigger.html";
 
-function CustomScheduleInputHint() {
+function CustomScheduleInputHint(props: TextProps) {
   const cronSyntaxDocsLink = (
     <ExternalLink
       key="doc"
@@ -85,7 +89,9 @@ function CustomScheduleInputHint() {
     >{t`quartz cron syntax`}</ExternalLink>
   );
   return (
-    <Text>{jt`Our ${cronSyntaxDocsLink} is a string of 5 fields, starting from minutes, separated by spaces.`}</Text>
+    <Text {...props}>
+      {jt`Our ${cronSyntaxDocsLink} is a string of 5 fields, starting from minutes, separated by spaces.`}
+    </Text>
   );
 }
 

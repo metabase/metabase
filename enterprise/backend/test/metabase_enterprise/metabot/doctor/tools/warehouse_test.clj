@@ -168,6 +168,27 @@
                      (run-tool doctor.warehouse/database-overview-tool)]]
           (is (not (str/includes? out "disable-auto-sync"))))))))
 
+(deftest database-status-scheduled-sync-disabled-test
+  (mt/with-temp [:model/Database {disabled-id :id} {:name     "Doctor Sync Disabled"
+                                                    :engine   :h2
+                                                    :details  {:db "mem:doctor-sync-disabled"}
+                                                    :settings {:database-enable-scheduled-sync false}}
+                 :model/Database {enabled-id :id}  {:name    "Doctor Sync Enabled"
+                                                    :engine  :h2
+                                                    :details {:db "mem:doctor-sync-enabled"}}]
+    (testing "database_status reports when scheduled sync and analyze is disabled"
+      (is (str/includes? (run-tool doctor.warehouse/database-status-tool disabled-id)
+                         "Scheduled sync and analyze is disabled for this database"))
+      (is (not (str/includes? (run-tool doctor.warehouse/database-status-tool enabled-id)
+                              "Scheduled sync and analyze is disabled"))))
+    (testing "database_overview shows disabled instead of a cron schedule"
+      (let [disabled-out (run-tool doctor.warehouse/database-overview-tool {:name "Doctor Sync Disabled"})
+            enabled-out  (run-tool doctor.warehouse/database-overview-tool {:name "Doctor Sync Enabled"})]
+        (is (str/includes? disabled-out "scheduled sync and analyze disabled"))
+        (is (not (str/includes? disabled-out "sync schedule `")))
+        (is (str/includes? enabled-out "sync schedule `"))
+        (is (not (str/includes? enabled-out "scheduled sync and analyze disabled")))))))
+
 (deftest database-status-engine-specific-details-test
   (testing "the connection details that name the target on Oracle, Athena and Databricks are shown"
     (mt/with-temp [:model/Database {db-id :id} {:engine  :h2

@@ -1170,14 +1170,19 @@
 
 (defn validate-settable-for-db
   "Throws a 400 unless the setting can be set on `database`, the Database as the write leaves it: a `:string` setting
-  holds a string, its driver has the setting's driver feature, and the setting's `:enabled-for-db?` gives no reason
-  against it other than warnings."
+  holds a string, a `:boolean` setting holds a boolean, its driver has the setting's driver feature, and the setting's
+  `:enabled-for-db?` gives no reason against it other than warnings."
   [setting-definition-or-name database driver-supports?]
   (let [setting (resolve-setting setting-definition-or-name)
         s-name  (setting-name setting)
         value   (get-in database [:settings (keyword s-name)])]
     (when (and (= :string (:type setting)) (some? value) (not (string? value)))
       (throw (ex-info (tru "Setting {0} must be a string." s-name)
+                      {:status-code 400
+                       :setting     s-name
+                       :database-id (:id database)})))
+    (when (and (= :boolean (:type setting)) (some? value) (not (boolean? value)))
+      (throw (ex-info (tru "Setting {0} must be a boolean." s-name)
                       {:status-code 400
                        :setting     s-name
                        :database-id (:id database)})))

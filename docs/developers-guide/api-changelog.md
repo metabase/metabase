@@ -7,6 +7,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `PUT /api/database/:id`, `PUT /api/database/by-name`, and `POST /api/database` now return `400 Bad Request` when a
+  boolean database setting in `settings` is given a non-boolean value (including `"true"` or `"false"` strings). Send
+  JSON booleans (`true`/`false`), or `null` to unset the setting.
+
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
   these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these

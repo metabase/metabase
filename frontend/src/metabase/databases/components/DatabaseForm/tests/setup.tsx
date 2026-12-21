@@ -128,7 +128,7 @@ export const setup = async ({
     });
   }
 
-  const onSubmit = jest.fn();
+  const onSubmit = jest.fn((_values: DatabaseData) => undefined);
 
   renderWithProviders(
     <DatabaseForm

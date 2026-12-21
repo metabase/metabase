@@ -14,6 +14,14 @@ export const checkFormIsDirty = (
       // These boolean fields are nullable. When null, they are treated as false in the form.
       refingerprint: values.refingerprint || false,
       auto_run_queries: values.auto_run_queries || false,
+      // Scheduled sync defaults to enabled when absent or when custom scheduling is off.
+      settings: {
+        "database-enable-scheduled-sync": values.details?.[
+          "let-user-control-scheduling"
+        ]
+          ? (values.settings?.["database-enable-scheduled-sync"] ?? true)
+          : true,
+      },
     };
   };
 

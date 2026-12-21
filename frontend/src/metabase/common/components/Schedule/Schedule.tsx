@@ -47,6 +47,7 @@ export interface ScheduleProps {
   value: ScheduleValue;
   scheduleOptions: ScheduleValueType[];
   onScheduleChange: (event: ScheduleChangeEvent) => void;
+  disabled?: boolean;
   timezone?: string;
   verb?: string;
   minutesOnHourPicker?: boolean;
@@ -64,6 +65,7 @@ export const Schedule = ({
   className,
   value,
   scheduleOptions,
+  disabled = false,
   timezone,
   verb,
   minutesOnHourPicker,
@@ -122,6 +124,7 @@ export const Schedule = ({
         scheduleType={normalizedValue.schedule_type}
         onScheduleTypeChange={updateScheduleType}
         scheduleOptions={scheduleOptions}
+        disabled={disabled}
       />
     );
 
@@ -131,6 +134,7 @@ export const Schedule = ({
           data-group={GROUP_ATTRIBUTES.separate}
           key="cron"
           value={cronInputValue}
+          disabled={disabled}
           onChange={setCronInputValue}
           onBlurChange={(cron) => emitChange({ schedule_type: "cron", cron })}
         />
@@ -148,6 +152,7 @@ export const Schedule = ({
         key="minute"
         schedule_minute={schedule_minute}
         updateSchedule={updateSchedule}
+        disabled={disabled}
       />
     );
 
@@ -157,6 +162,7 @@ export const Schedule = ({
         schedule_minute={schedule_minute}
         updateSchedule={updateSchedule}
         range={byTheMinuteIntervals}
+        disabled={disabled}
       />
     );
 
@@ -166,6 +172,7 @@ export const Schedule = ({
         schedule_hour={schedule_hour}
         updateSchedule={updateSchedule}
         timezone={timezone}
+        disabled={disabled}
       />
     );
 
@@ -174,6 +181,7 @@ export const Schedule = ({
         key="weekday"
         schedule_day={schedule_day}
         updateSchedule={updateSchedule}
+        disabled={disabled}
       />
     );
 
@@ -182,6 +190,7 @@ export const Schedule = ({
         key="frame"
         schedule_frame={schedule_frame}
         updateSchedule={updateSchedule}
+        disabled={disabled}
       />
     );
 
@@ -190,6 +199,7 @@ export const Schedule = ({
         key="wom"
         schedule_day={schedule_day}
         updateSchedule={updateSchedule}
+        disabled={disabled}
       />
     );
 
@@ -252,6 +262,7 @@ export const Schedule = ({
       )
       .exhaustive();
   }, [
+    disabled,
     minutesOnHourPicker,
     normalizedValue,
     scheduleOptions,
@@ -275,14 +286,22 @@ export const Schedule = ({
             [S.CompactLabels]: labelAlignment === "compact",
             [S.Horizontal]: layout === "horizontal",
             [S.FullWidthSelects]: fullWidthSelects,
+            [S.Disabled]: disabled,
           },
           className,
         )}
       >
-        <GroupControlsTogether>{renderedSchedule}</GroupControlsTogether>
+        <GroupControlsTogether disabled={disabled}>
+          {renderedSchedule}
+        </GroupControlsTogether>
       </Box>
       {scheduleDescription && (
-        <Box style={{ gridColumn: "span 2" }}>{scheduleDescription}</Box>
+        <Box
+          style={{ gridColumn: "span 2" }}
+          c={disabled ? "text-disabled" : undefined}
+        >
+          {scheduleDescription}
+        </Box>
       )}
     </Flex>
   );

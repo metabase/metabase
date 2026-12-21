@@ -224,6 +224,12 @@
 (defn- task-lines [title rows]
   (cons title (or (seq (map task-line rows)) ["- none"])))
 
+(defn- scheduled-sync-disabled?
+  "Whether scheduled sync and analyze is disabled for `db`."
+  [db]
+  (and (map? (:settings db))
+       (false? (:database-enable-scheduled-sync (:settings db)))))
+
 (defn- database-status
   "The non-secret connection details, the sync state and the newest task history of `db`, as text for the model."
   [{:keys [id engine initial_sync_status is_sample] :as db}]
@@ -239,6 +245,9 @@
       (connection-string-lines db)
       (certificate-lines db))
     [(str "Initial sync: " (or initial_sync_status "unknown"))]
+    (when (scheduled-sync-disabled? db)
+      [(str "Scheduled sync and analyze is disabled for this database (`database-enable-scheduled-sync` is false). "
+            "Field-value scans and manual syncs still run.")])
     (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
                 (task-history/database-task-histories id sync-operation-tasks recent-task-count))
     (task-lines (str "Failed tasks of this database in the last " failure-days " days, of every job and sync step, "
@@ -370,7 +379,9 @@
        (when is_sample ", the Sample Database")
        (when is_stub ", placeholder connection details")
        ": initial sync " (or initial_sync_status "unknown")
-       ", sync schedule `" (or metadata_sync_schedule "unknown") "`"
+       (if (scheduled-sync-disabled? db)
+         ", scheduled sync and analyze disabled"
+         (str ", sync schedule `" (or metadata_sync_schedule "unknown") "`"))
        ", newest successful sync ended " (doctor.common/format-time last_sync_ended_at)
        (if (pos? (failed-count summary))
          (str ", " (failed-count summary) " failed tasks in the last " failure-days " days, newest started "

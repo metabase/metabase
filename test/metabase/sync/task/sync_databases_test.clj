@@ -10,6 +10,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schedules :as sync.schedules]
+   [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.sync.task.sync-databases-trigger :as sync-databases-trigger]
    [metabase.task.core :as task]
@@ -438,3 +439,94 @@
                                     (throw (Exception. "connection refused")))]
         (#'task.sync-databases/sync-and-analyze-database*! (mt/id)))
       (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))
+
+(deftest scheduled-sync-disabled-trigger-lifecycle-test
+  (with-scheduler-setup!
+    (testing "creating a database with database-enable-scheduled-sync=false omits only the sync trigger"
+      (do-with-created-database! {:details  {:let-user-control-scheduling true}
+                                  :settings {:database-enable-scheduled-sync false}}
+                                 (fn [database]
+                                   (is (= [(update sync-job :triggers empty)
+                                           fv-job]
+                                          (current-tasks-for-db database))))))
+    (testing "disabling removes the sync trigger while preserving the schedule, and re-enabling restores it"
+      (do-with-created-database! {:details                {:let-user-control-scheduling true}
+                                  :metadata_sync_schedule "0 30 4 * * ? *"}
+                                 (fn [database]
+                                   (let [db-id (u/the-id database)]
+                                     (is (= [(assoc-in sync-job [:triggers 0 :cron-schedule] "0 30 4 * * ? *")
+                                             fv-job]
+                                            (current-tasks-for-db database)))
+                                     (database/update-databases! [{:id       db-id
+                                                                   :settings {:database-enable-scheduled-sync false}}])
+                                     (is (= "0 30 4 * * ? *"
+                                            (t2/select-one-fn :metadata_sync_schedule :model/Database :id db-id)))
+                                     (is (= [(update sync-job :triggers empty)
+                                             fv-job]
+                                            (current-tasks-for-db database)))
+                                     (database/update-databases! [{:id       db-id
+                                                                   :settings {:database-enable-scheduled-sync true}}])
+                                     (is (= [(assoc-in sync-job [:triggers 0 :cron-schedule] "0 30 4 * * ? *")
+                                             fv-job]
+                                            (current-tasks-for-db database)))))))
+    (testing "turning off let-user-control-scheduling restores scheduled sync even when other settings are present"
+      (do-with-created-database! {:details  {:let-user-control-scheduling true}
+                                  :settings {:database-enable-scheduled-sync false
+                                             :database-enable-actions        true}}
+                                 (fn [database]
+                                   (let [db-id (u/the-id database)]
+                                     (is (= [(update sync-job :triggers empty)
+                                             fv-job]
+                                            (current-tasks-for-db database)))
+                                     (database/update-databases! [{:id       db-id
+                                                                   :details  {:let-user-control-scheduling false}
+                                                                   :settings {:database-enable-scheduled-sync false
+                                                                              :database-enable-actions        false}}])
+                                     (is (= {:database-enable-actions false}
+                                            (t2/select-one-fn :settings :model/Database :id db-id)))
+                                     (is (= 1 (count (:triggers (first (current-tasks-for-db database))))))))))
+    (testing "bulk update turning off or dropping let-user-control-scheduling across heterogeneous settings succeeds"
+      (do-with-created-database! {:details  {:let-user-control-scheduling true}
+                                  :settings {:database-enable-scheduled-sync false
+                                             :database-enable-actions        true}}
+                                 (fn [db-1]
+                                   (do-with-created-database! {:details  {:let-user-control-scheduling true}
+                                                               :settings {:database-enable-scheduled-sync false}}
+                                                              (fn [db-2]
+                                                                (database/update-databases!
+                                                                 [{:id (u/the-id db-1) :details {}}
+                                                                  {:id (u/the-id db-2) :details {}}])
+                                                                (is (= {:database-enable-actions true}
+                                                                       (t2/select-one-fn :settings :model/Database :id (u/the-id db-1))))
+                                                                (is (nil? (t2/select-one-fn :settings :model/Database :id (u/the-id db-2))))
+                                                                (is (= 1 (count (:triggers (first (current-tasks-for-db db-1))))))
+                                                                (is (= 1 (count (:triggers (first (current-tasks-for-db db-2)))))))))))
+    (testing "stubbing a database clears database-enable-scheduled-sync so unstubbing does not strand it"
+      (do-with-created-database! {:engine   :postgres
+                                  :details  {:host "localhost" :let-user-control-scheduling true}
+                                  :settings {:database-enable-scheduled-sync false}}
+                                 (fn [database]
+                                   (database/stub-databases! [(u/the-id database)])
+                                   (is (nil? (t2/select-one-fn :settings :model/Database :id (u/the-id database)))))))))
+
+(deftest sync-and-analyze-database!-skips-when-scheduled-sync-disabled-test
+  (testing "sync-and-analyze-database! skips syncing and self-heals a stale sync trigger without removing field-values"
+    (with-scheduler-setup!
+      (do-with-created-database! {:details {:let-user-control-scheduling true}}
+                                 (fn [database]
+                                   (let [db-id         (u/the-id database)
+                                         connect-calls (atom 0)
+                                         sync-calls    (atom 0)]
+                                     ;; Write directly via t2/update! to simulate a stale trigger left behind
+                                     (t2/update! :model/Database :id db-id
+                                                 {:settings {:database-enable-scheduled-sync false}})
+                                     (is (= [sync-job fv-job]
+                                            (current-tasks-for-db database)))
+                                     (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _] (swap! connect-calls inc) true)
+                                                                 sync-metadata/sync-db-metadata!    (fn [& _] (swap! sync-calls inc) {})]
+                                       (#'task.sync-databases/sync-and-analyze-database! (MockJobExecutionContext. {"db-id" db-id}))
+                                       (is (zero? @connect-calls))
+                                       (is (zero? @sync-calls)))
+                                     (is (= [(update sync-job :triggers empty)
+                                             fv-job]
+                                            (current-tasks-for-db database)))))))))

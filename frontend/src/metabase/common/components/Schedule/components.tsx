@@ -30,6 +30,7 @@ export type SelectFrameProps = {
   schedule_frame: ScheduleSettings["schedule_frame"];
   updateSchedule: UpdateSchedule;
   frames?: { label: string; value: ScheduleFrameType }[];
+  disabled?: boolean;
 };
 
 /** A Select that changes the schedule frequency (e.g., daily, hourly, monthly, etc.),
@@ -38,10 +39,12 @@ export const SelectFrequency = ({
   scheduleType,
   onScheduleTypeChange,
   scheduleOptions,
+  disabled,
 }: {
   scheduleType: ScheduleValueType;
   onScheduleTypeChange: (scheduleType: ScheduleValueType) => void;
   scheduleOptions: ScheduleValueType[];
+  disabled?: boolean;
 }) => {
   const { scheduleOptionNames } = getScheduleStrings();
 
@@ -61,6 +64,7 @@ export const SelectFrequency = ({
       value={scheduleType}
       onChange={onScheduleTypeChange}
       data={scheduleTypeOptions}
+      disabled={disabled}
       aria-label={label}
       data-testid="select-frequency"
     />
@@ -71,6 +75,7 @@ export const SelectFrame = ({
   schedule_frame,
   updateSchedule,
   frames = getScheduleStrings().frames,
+  disabled,
 }: SelectFrameProps) => {
   const label = useMemo(() => getScheduleComponentLabel("frame"), []);
   return (
@@ -80,6 +85,7 @@ export const SelectFrame = ({
         updateSchedule("schedule_frame", value)
       }
       data={frames}
+      disabled={disabled}
       aria-label={label}
       data-testid="select-frame"
     />
@@ -90,10 +96,12 @@ export const SelectTime = ({
   schedule_hour,
   updateSchedule,
   timezone,
+  disabled,
 }: {
   schedule_hour: ScheduleSettings["schedule_hour"];
   updateSchedule: UpdateSchedule;
   timezone?: string | null;
+  disabled?: boolean;
 }) => {
   const { amAndPM } = getScheduleStrings();
   const isClock12Hour = !has24HourModeSetting();
@@ -117,6 +125,7 @@ export const SelectTime = ({
         placeholder={c("Placeholder of a time picker with no time chosen yet")
           .t`HH:MM`}
         data={getHours()}
+        disabled={disabled}
         onChange={(value: string | null) => {
           if (value === null) {
             return;
@@ -135,6 +144,7 @@ export const SelectTime = ({
         {isClock12Hour && (
           <SegmentedControl<AmPm>
             value={amPm}
+            disabled={disabled}
             onChange={(value) => {
               setPendingAmPm(value);
               if (isHourSet) {
@@ -168,11 +178,13 @@ export const SelectTime = ({
 export type SelectWeekdayProps = {
   schedule_day: ScheduleSettings["schedule_day"];
   updateSchedule: UpdateSchedule;
+  disabled?: boolean;
 };
 
 export const SelectWeekday = ({
   schedule_day,
   updateSchedule,
+  disabled,
 }: SelectWeekdayProps) => {
   const { weekdays } = getScheduleStrings();
   const label = useMemo(() => getScheduleComponentLabel("weekday"), []);
@@ -183,6 +195,7 @@ export const SelectWeekday = ({
         updateSchedule("schedule_day", value)
       }
       data={weekdays}
+      disabled={disabled}
       aria-label={label}
       data-testid="select-weekday"
     />
@@ -196,6 +209,7 @@ export type SelectWeekdayOfMonthProps = {
     | Weekday
     | { label: string; value: "calendar-day" }
   )[];
+  disabled?: boolean;
 };
 
 /** Selects the weekday of the month, such as the first Monday of the month or the last Tuesday of the month.
@@ -205,6 +219,7 @@ export const SelectWeekdayOfMonth = ({
   schedule_day,
   updateSchedule,
   weekdayOfMonthOptions = getScheduleStrings().weekdayOfMonthOptions,
+  disabled,
 }: SelectWeekdayOfMonthProps) => {
   const label = useMemo(() => getScheduleComponentLabel("weekdayOfMonth"), []);
   return (
@@ -214,6 +229,7 @@ export const SelectWeekdayOfMonth = ({
         updateSchedule("schedule_day", value === "calendar-day" ? null : value)
       }
       data={weekdayOfMonthOptions}
+      disabled={disabled}
       aria-label={label}
       data-testid="select-weekday-of-month"
     />
@@ -224,10 +240,12 @@ export const SelectMinute = ({
   schedule_minute,
   updateSchedule,
   range = minutes,
+  disabled,
 }: {
   schedule_minute: ScheduleSettings["schedule_minute"];
   updateSchedule: UpdateSchedule;
   range?: typeof minutes;
+  disabled?: boolean;
 }) => {
   const minuteOfHour =
     isNotNull(schedule_minute) && !Number.isNaN(schedule_minute)
@@ -238,6 +256,7 @@ export const SelectMinute = ({
     <AutoWidthSelect
       value={minuteOfHour.toString()}
       data={range}
+      disabled={disabled}
       onChange={(value: string) =>
         updateSchedule("schedule_minute", Number(value))
       }

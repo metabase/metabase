@@ -855,7 +855,8 @@
 (def ^:private trigger-columns
   "The columns whose change can move the sync triggers of a Database, as written or as its before-update derives the
   schedules from them."
-  #{:details :engine :is_stub :is_full_sync :is_on_demand :metadata_sync_schedule :cache_field_values_schedule})
+  #{:details :engine :is_stub :is_full_sync :is_on_demand
+    :metadata_sync_schedule :cache_field_values_schedule :settings})
 
 (defn- add-client-secrets
   "`changes` to the stored Database `stored`, with the client secrets of the connection details they change stored as
@@ -908,6 +909,20 @@
           (and uploads_enabled (not (:uploads_enabled (id->stored id)))))
         updates))
 
+(defn- restore-scheduled-sync
+  "When `row` turns off or drops custom scheduling on `stored` while scheduled sync is disabled, unset
+  `:database-enable-scheduled-sync` so the database returns to Metabase's default schedule."
+  [stored row]
+  (let [settings (if (contains? row :settings) (:settings row) (:settings stored))]
+    (if (and (get-in stored [:details :let-user-control-scheduling])
+             (map? (:details row))
+             (not (get-in row [:details :let-user-control-scheduling]))
+             (map? settings)
+             (false? (get-in stored [:settings :database-enable-scheduled-sync]))
+             (false? (:database-enable-scheduled-sync settings)))
+      (assoc row :settings (not-empty (dissoc settings :database-enable-scheduled-sync)))
+      row)))
+
 (defn- prepared-updates!
   "Each of `updates` whose Database is one of `id->stored`, sanitized in an import, `writer` `:import`, with the client
   secrets of the connection details it changes stored as Secrets."
@@ -915,7 +930,8 @@
   (into []
         (keep (fn [{:keys [id] :as row}]
                 (when-let [database (id->stored id)]
-                  (let [row (cond-> row (= :import writer) warehouses.serialization/sanitized-row)]
+                  (let [row (cond-> row (= :import writer) warehouses.serialization/sanitized-row)
+                        row (restore-scheduled-sync database row)]
                     (assoc (add-client-secrets database (dissoc row :id)) :id id)))))
         updates))
 
@@ -1001,16 +1017,17 @@
           :initial_sync_status "complete"
           :initial_sync_error  nil}))
 
-(def ^:private connecting-settings
-  "The Database-local settings that make Metabase connect to the Database on its own, which a stub cannot have."
-  [:database-enable-actions :persist-models-enabled])
+(def ^:private stub-cleared-settings
+  "The Database-local settings cleared when turning a Database into a stub: those that make Metabase connect on its
+  own, plus `:database-enable-scheduled-sync` (since clearing `:details` drops `:let-user-control-scheduling`)."
+  [:database-enable-actions :persist-models-enabled :database-enable-scheduled-sync])
 
 (defn- stub-update
   "The update that turns the stored `database` into a stub."
   [{:keys [id settings]}]
   (cond-> (assoc stubbed :id id)
-    (some #(contains? settings %) connecting-settings)
-    (assoc :settings (not-empty (apply dissoc settings connecting-settings)))))
+    (some #(contains? settings %) stub-cleared-settings)
+    (assoc :settings (not-empty (apply dissoc settings stub-cleared-settings)))))
 
 (defmulti check-stub-for-databases
   "Throw when rows of `model` keep one of the Database rows `databases` from becoming a stub, as [[stub-databases!]]

@@ -1265,6 +1265,13 @@
   :driver-feature :actions
   :encryption     :when-encryption-key-set)
 
+(defsetting ^:private test-boolean-db-local-setting
+  (deferred-tru "test boolean db-local Setting")
+  :type           :boolean
+  :default        true
+  :database-local :only
+  :encryption     :when-encryption-key-set)
+
 (deftest driver-feature-validation-test
   (testing "A setting with :driver-feature must be :database-local"
     (is (thrown-with-msg?
@@ -1284,7 +1291,8 @@
            :driver-feature :actions/data-editing
            :encryption     :when-encryption-key-set))))
   (testing "Having :database-local :only is OK"
-    (is (some? test-driver-feature-only-setting))))
+    (is (some? test-driver-feature-only-setting))
+    (is (some? test-boolean-db-local-setting))))
 
 (deftest validate-settable-for-db-test
   (testing "validate-settable-for-db validates database feature requirements"
@@ -1301,7 +1309,20 @@
              #"Setting test-driver-feature-only-setting requires driver feature :actions, but the database does not support it"
              (setting/validate-settable-for-db setting-with-driver-feature database driver-supports-nothing?))))
       (testing "should succeed for settings without driver-feature requirement"
-        (is (nil? (setting/validate-settable-for-db setting-without-driver-feature database driver-supports-nothing?)))))))
+        (is (nil? (setting/validate-settable-for-db setting-without-driver-feature database driver-supports-nothing?))))
+      (testing "should reject non-boolean values for :boolean settings"
+        (doseq [bad-val ["false" "banana" 123]]
+          (is (thrown-with-msg?
+               ExceptionInfo
+               #"Setting test-boolean-db-local-setting must be a boolean\."
+               (setting/validate-settable-for-db :test-boolean-db-local-setting
+                                                 (assoc database :settings {:test-boolean-db-local-setting bad-val})
+                                                 driver-supports-everything?))))
+        (doseq [good-val [true false nil]]
+          (is (nil? (setting/validate-settable-for-db
+                     :test-boolean-db-local-setting
+                     (assoc database :settings {:test-boolean-db-local-setting good-val})
+                     driver-supports-everything?))))))))
 
 ;;; ------------------------------------------------ Database-enabled Settings ----------------------------------------
 

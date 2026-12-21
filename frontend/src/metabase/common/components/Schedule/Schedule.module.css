@@ -7,6 +7,10 @@
   font-weight: var(--schedule-font-weight, normal);
 }
 
+.Disabled {
+  color: var(--mb-color-text-disabled);
+}
+
 .ControlGroup {
   display: flex;
   gap: 0.25rem;
