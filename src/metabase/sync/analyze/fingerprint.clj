@@ -519,8 +519,8 @@
   (let [limit  (sync.settings/fingerprint-max-fields-per-table)
         grown  (grown-table-ids nil (:db_id table) [table])
         fields (get (fields-to-fingerprint [table] grown (inc limit)) (:id table))]
-    (:stats (first (save-fingerprints-of-tables! [(table-fingerprints nil table fields limit
-                                                                         (contains? grown (:id table)))])))))
+    (:stats (first (save-fingerprints-of-tables!
+                    [(table-fingerprints nil table fields limit (contains? grown (:id table)))])))))
 
 (defn- add-table-stats
   "`acc` with the `stats` of one Table added, a failure of the Table counting as one failed fingerprint."
