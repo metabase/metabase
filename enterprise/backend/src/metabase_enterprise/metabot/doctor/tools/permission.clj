@@ -102,8 +102,9 @@
 
 (defn- candidate-lines [kind rows]
   (if (= :user kind)
-    (doctor.common/candidate-lines "People and API keys that match:" rows user-line "Call again with the user id.")
-    (doctor.common/candidate-lines "Groups that match:" rows group-line
+    (doctor.common/candidate-lines "People and API keys that match:" (map user-line rows)
+                                   "Call again with the user id.")
+    (doctor.common/candidate-lines "Groups that match:" (map group-line rows)
                                    "Call again with group_id, which is read only as an id.")))
 
 (defn- named-group [{:keys [group-id group-name]}]

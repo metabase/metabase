@@ -89,7 +89,7 @@
        (search/reindex! {:async? false :in-place? true})
        ~@body)))
 
-(defmacro with-legacy-search
+(defmacro ^{:deprecated "0.67.0"} with-legacy-search
   "Ensure legacy search, which doesn't require an index, is used.
    Semantic queries go to :search.engine/semantic and keyword queries fall back to :search.engine/in-place."
   [& body]
@@ -102,7 +102,7 @@
                                                                 [:search.engine/semantic]))]
      ~@body))
 
-(defmacro with-appdb-search-if-available-otherwise-legacy
+(defmacro ^{:deprecated "0.67.0"} with-appdb-search-if-available-otherwise-legacy
   "Create a temporary index table for the duration of the body, or run it under legacy search."
   [& body]
   `(if (search.engine/supported-engine? :search.engine/appdb)
@@ -118,7 +118,7 @@
   `(when (search.engine/supported-engine? :search.engine/appdb)
      (with-appdb-search-if-available* ~@body)))
 
-(defmacro with-appdb-search-and-legacy-search
+(defmacro ^{:deprecated "0.67.0"} with-appdb-search-and-legacy-search
   "Run the body twice, once with the legacy search engine, and once with the appdb search engine."
   [& body]
   `(do

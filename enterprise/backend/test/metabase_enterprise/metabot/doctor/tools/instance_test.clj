@@ -28,8 +28,7 @@
       (is (str/includes? out (str "Application database: " (name (mdb/db-type))))))))
 
 (def ^:private server-line-patterns
-  [#"(?m)^Hosting environment \(from its environment variables\): (elastic-beanstalk|heroku|unknown)$"
-   #"(?m)^Java: \d" #"(?m)^OS: " #"(?m)^JVM memory: max .+, available processors \d+"
+  [#"(?m)^Java: \d" #"(?m)^OS: " #"(?m)^JVM memory: max .+, available processors \d+"
    #"(?m)^Application database version: "])
 
 (deftest instance-status-self-hosted-test
@@ -40,6 +39,8 @@
         (is (re-find #"(?m)^Hosting: self-hosted$" out))
         (doseq [pattern server-line-patterns]
           (is (re-find pattern out) (str pattern)))
+        (testing "no hosting environment, as `DATABASE_URL` does not tell the host"
+          (is (not (str/includes? out "Hosting environment"))))
         (is (str/includes? out (str "Application database version: " (:name database) " " (:version database)
                                     ", JDBC driver " (:name jdbc-driver) " " (:version jdbc-driver))))))))
 

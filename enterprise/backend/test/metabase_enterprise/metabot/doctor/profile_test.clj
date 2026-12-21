@@ -79,9 +79,10 @@
                "notification_task_history" "task_history" "alerts_and_subscriptions" "user_status" "sign_in_status"
                "settings" "read_resource" "search" "search_docs" "read_doc" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
-  (testing "no Metabot permission grants the doctor scope, so only the shared `read_resource` and `search` stay"
+  (testing (str "no Metabot permission grants the doctor scope, so only the shared `read_resource` and `search` stay, "
+                "and with no skill left there is no `load_skill`")
     (binding [scope/*current-user-scope* (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
-      (is (= #{"read_resource" "search" "load_skill"}
+      (is (= #{"read_resource" "search"}
              (set (keys (profiles/get-tools-for-profile :doctor #{}))))))))
 
 (defn- searched-ids
@@ -123,13 +124,14 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-cant-see-data" "troubleshoot-filters"
-    "troubleshoot-slow-dashboards"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards" "troubleshoot-cant-see-data"
+    "troubleshoot-filters"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
-    (testing "the doctor's catalog has the read-resource skill and its own troubleshooting skills"
-      (is (= (conj doctor-skill-ids "read-resource")
+    (testing (str "the doctor's catalog has the database, notification and sign-in troubleshooting skills, "
+                  "and not `read-resource`, which only the SQL editor gets")
+      (is (= doctor-skill-ids
              (catalog-ids :doctor))))
     (testing "other profiles do not get them"
       (is (not-any? doctor-skill-ids (catalog-ids :internal))))
@@ -156,28 +158,6 @@
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
 
-(deftest doctor-cant-see-data-safety-lines-test
-  (testing "the lines of the skill that keep the doctor from a wrong cause, and from asking for what its tool reads"
-    (doseq [line ["has no Metabase user, so groups, permissions and row and column security don't apply"
-                  "call `permission_status` for them"]]
-      (is (str/includes? (:body (skills/get-skill :troubleshoot-cant-see-data)) line) line))))
-
-(deftest doctor-filters-safety-lines-test
-  (testing "the lines of the filters skill that keep an admin from showing data to the wrong people, or from a wrong fix"
-    (doseq [line ["never suggest unlocking it"
-                  "Keep the locked parameter connected to every card it filters now"
-                  "map it on each card to the same column, reached the same way"
-                  (str "If a card's column is a custom column or a column of a SQL question's results, Metabase "
-                       "gets the values by running the card, and the locked parameter doesn't narrow them")
-                  (str "When some cards map it to a table column and others to such a column, the values come only "
-                       "from the table columns")
-                  (str "A guest embed is a modular embed or a React SDK component, such as StaticDashboard, that "
-                       "loads with a signed token")
-                  "When the values come from the connected columns, \"Dropdown list\" and \"Search box\" don't decide"
-                  "Do not ask the admin for what it shows"
-                  "scheduled scans and re-scans of the table or the database skip it"]]
-      (is (str/includes? (:body (skills/get-skill :troubleshoot-filters)) line) line))))
-
 (deftest doctor-prompt-docs-pages-test
   (testing "each docs page that the how-to lines of the prompt name is a page of the docs"
     (let [pages (re-seq #"https://www\.metabase\.com/docs/latest/[\w/#-]+\.html" (render-doctor-prompt {}))]
@@ -203,6 +183,28 @@
 (deftest doctor-slow-dashboards-skill-test
   (testing "the skill says that the logs do not show ordinary slowness, so that an empty log does not rule it out"
     (is (str/includes? (:body (skills/get-skill :troubleshoot-slow-dashboards)) "Ordinary slowness isn't logged"))))
+
+(deftest doctor-cant-see-data-safety-lines-test
+  (testing "the lines of the skill that keep the doctor from a wrong cause, and from asking for what its tool reads"
+    (doseq [line ["has no Metabase user, so groups, permissions and row and column security don't apply"
+                  "call `permission_status` for them"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-cant-see-data)) line) line))))
+
+(deftest doctor-filters-safety-lines-test
+  (testing "the lines of the filters skill that keep an admin from showing data to the wrong people, or from a wrong fix"
+    (doseq [line ["never suggest unlocking it"
+                  "Keep the locked parameter connected to every card it filters now"
+                  "map it on each card to the same column, reached the same way"
+                  (str "If a card's column is a custom column or a column of a SQL question's results, Metabase "
+                       "gets the values by running the card, and the locked parameter doesn't narrow them")
+                  (str "When some cards map it to a table column and others to such a column, the values come only "
+                       "from the table columns")
+                  (str "A guest embed is a modular embed or a React SDK component, such as StaticDashboard, that "
+                       "loads with a signed token")
+                  "When the values come from the connected columns, \"Dropdown list\" and \"Search box\" don't decide"
+                  "Do not ask the admin for what it shows"
+                  "scheduled scans and re-scans of the table or the database skip it"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-filters)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}

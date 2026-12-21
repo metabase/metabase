@@ -42,14 +42,7 @@
   (e.g. during a transient token-check failure) and fail closed instead of leaking data."
   :feature :none
   []
-  (boolean
-   (when-not *is-superuser?*
-     (if *current-user-id*
-       (let [group-ids (impersonation.db/group-ids-for-user *current-user-id*)]
-         (seq
-          (when (seq group-ids)
-            (impersonation.db/impersonations-for-groups group-ids))))
-       ;; If no *current-user-id* is bound we can't check for impersonations, so we should throw in this case to avoid
-       ;; returning `false` for users who should actually be using impersonation.
-       (throw (ex-info (str (tru "No current user found"))
-                       {:status-code 403}))))))
+  (cond
+    *is-superuser?*   false
+    *current-user-id* (impersonation.db/impersonation-exists-for-user? *current-user-id*)
+    :else             (throw (ex-info (str (tru "No current user found")) {:status-code 403}))))

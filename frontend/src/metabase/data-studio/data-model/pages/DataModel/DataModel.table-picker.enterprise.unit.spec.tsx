@@ -11,6 +11,7 @@ import {
   setupRemoteSyncCurrentTaskEndpoint,
   setupRemoteSyncDirtyEndpoint,
   setupRemoteSyncHasRemoteChangesEndpoint,
+  setupTableListEndpoint,
   setupTableQueryMetadataNotFoundEndpoint,
   setupTableSearchEndpoint,
   setupTableStoreEndpoints,
@@ -195,6 +196,9 @@ function setup({
     ),
   );
 
+  setupTableListEndpoint(
+    databases.flatMap((database) => database.tables ?? []),
+  );
   setupDatabasesEndpoints(databases);
   setupCardDataset();
   setupTablesBulkEndpoints();

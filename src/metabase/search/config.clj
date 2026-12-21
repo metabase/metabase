@@ -509,6 +509,9 @@
    [:model-counts?                       {:optional true} :boolean]
    [:include-dashboard-questions?        {:optional true} :boolean]
    [:include-metadata?                   {:optional true} :boolean]
+   ;; The time that recency scores count from, the database's current time unless given. A search that runs more than
+   ;; one query and merges their results by score gives all of them the same one.
+   [:scored-at                           {:optional true} (ms/InstanceOfClass java.time.OffsetDateTime)]
    [:enabled-transform-source-types      [:set ms/NonBlankString]]])
 
 (defmulti column->string
