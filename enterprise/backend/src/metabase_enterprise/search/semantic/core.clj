@@ -38,6 +38,12 @@
 (defn- fallback-results [ctx fallback]
   (search.engine/results (assoc ctx :search-engine fallback, :telemetry-engine :search.engine/semantic)))
 
+(defn- mark-truncated
+  "`results`, marked as cut short by a limit when `truncated?`; see [[search.engine/results]]."
+  [results truncated?]
+  (cond-> results
+    truncated? (vary-meta assoc ::search.engine/truncated? true)))
+
 (defn- index-active? [pgvector index-metadata]
   (boolean (semantic.index-metadata/get-active-index-state pgvector index-metadata)))
 
@@ -117,7 +123,13 @@
                          ;; agent can search again, so a short list stays short rather than mixing in another
                          ;; engine's matches.
                          (= :metabot (:context search-ctx)))))
-          results
+          ;; The SQL limit applies before the permission check, the collection filter and the choice of vector hits,
+          ;; so search cannot count the rows it cut. Under the default brute-force strategy the limit applies after
+          ;; the SQL filters and any distance cutoff, so the query fills it whenever more candidates match, and an
+          ;; exact fit also reads as cut. The HNSW strategies pick their candidates before the filters or stop
+          ;; scanning early, so a result they cut can read as whole. The flag counts rows the user cannot read, so
+          ;; it says only that the SQL query found a limit's worth of candidates; it reveals nothing about which.
+          (mark-truncated results (>= raw-count (semantic.settings/semantic-search-results-limit)))
           ;; Supplement a short result list for an eligible search, including a blank query.
           (let [fallback (fallback-engine)]
             (log/debugf "Semantic search returned %d final results (< %d) from %d raw results, supplementing with %s search"
@@ -135,15 +147,19 @@
                                        ;; goes with the engine (BOT-2874).
                                        (= :search.engine/in-place fallback)
                                        (into [] (comp (map t2.realize/realize)
-                                                      (take total-limit))))
+                                                      (take (inc total-limit)))))
                                      (catch Throwable t
                                        (log/warnf "Semantic search fallback errored, ignoring: %s" (ex-message t))
                                        []))
-                  fallback-results (take total-limit fallback-results)
-                  _                (analytics/observe! :metabase-search/semantic-fallback-results-usage (count fallback-results))
+                  fallback-results (take (inc total-limit) fallback-results)
+                  _                (analytics/observe! :metabase-search/semantic-fallback-results-usage
+                                                       (min total-limit (count fallback-results)))
                   combined-results (concat results (with-zero-semantic-distance-score search-ctx fallback-results))
-                  deduped-results  (m/distinct-by (juxt :model :id) combined-results)]
-              (take total-limit deduped-results)))))
+                  deduped-results  (m/distinct-by (juxt :model :id) combined-results)
+                  ;; Like the row cap in search, this counts the rows the limit cut before search scores and
+                  ;; checks them, so the result reads as cut when a dropped row could have matched.
+                  [kept extra]     (split-at total-limit deduped-results)]
+              (mark-truncated kept (or (>= raw-count total-limit) (seq extra)))))))
       (catch Exception e
         (log/errorf "Error executing semantic search, falling back to appdb: %s" (ex-message e))
         (let [fallback (fallback-engine)]
