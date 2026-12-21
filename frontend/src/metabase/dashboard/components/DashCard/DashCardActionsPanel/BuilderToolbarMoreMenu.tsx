@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import { moveDashCardToTab } from "metabase/dashboard/actions";
+import { getSelectedTabId, getTabs } from "metabase/dashboard/selectors";
 import { supportsInlineParameters } from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { useDispatch } from "metabase/redux";
+import { useDispatch, useSelector } from "metabase/redux";
 import { Icon, Menu, UnstyledButton } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
@@ -12,7 +14,11 @@ import {
 } from "metabase/utils/dashboard";
 import { getVisualizationRaw } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
-import type { DashCardSeries, DashboardCard } from "metabase-types/api";
+import type {
+  DashCardId,
+  DashCardSeries,
+  DashboardCard,
+} from "metabase-types/api";
 
 import {
   getDashboardParameterSections,
@@ -98,7 +104,12 @@ export function BuilderToolbarMoreMenu({
     isQuestionDashCard(dashcard) &&
     !isInNotebookMode(dashcard) &&
     !isNativeDatasetQuery(dashcard.card.dataset_query);
-  const hasActions = canEditInNotebook || canAddClickBehavior || canAddFilter;
+  const otherTabs = useOtherTabs();
+  const hasActions =
+    canEditInNotebook ||
+    canAddClickBehavior ||
+    canAddFilter ||
+    otherTabs.length > 0;
 
   const handleEditInNotebook = () => {
     dispatch(switchToNotebookMode(dashcard.id));
@@ -133,6 +144,7 @@ export function BuilderToolbarMoreMenu({
           >{t`Add click behavior`}</Menu.Item>
         )}
         {canAddFilter && <AddFilterSubMenu onAdd={onAddParameter} />}
+        <MoveToTabSubMenu dashcardId={dashcard.id} />
         {hasActions && goToLink != null && <Menu.Divider />}
         {goToLink != null && (
           <Menu.Item
@@ -147,6 +159,48 @@ export function BuilderToolbarMoreMenu({
         )}
       </Menu.Dropdown>
     </Menu>
+  );
+}
+
+function useOtherTabs() {
+  const tabs = useSelector(getTabs);
+  const selectedTabId = useSelector(getSelectedTabId);
+  return tabs.filter((tab) => tab.id !== selectedTabId);
+}
+
+/** "Move to tab", with the other tabs of the dashboard. Nothing when there is one tab. */
+export function MoveToTabSubMenu({ dashcardId }: { dashcardId: DashCardId }) {
+  const dispatch = useDispatch();
+  const otherTabs = useOtherTabs();
+  if (otherTabs.length === 0) {
+    return null;
+  }
+  return (
+    <Menu.Sub>
+      <Menu.Sub.Target>
+        <Menu.Sub.Item
+          leftSection={<Icon name="move_card" />}
+        >{t`Move to tab`}</Menu.Sub.Item>
+      </Menu.Sub.Target>
+      <Menu.Sub.Dropdown>
+        {otherTabs.map((tab) => (
+          <Menu.Item
+            key={tab.id}
+            maw={300}
+            onClick={() =>
+              dispatch(
+                moveDashCardToTab({
+                  dashCardId: dashcardId,
+                  destinationTabId: tab.id,
+                }),
+              )
+            }
+          >
+            {tab.name}
+          </Menu.Item>
+        ))}
+      </Menu.Sub.Dropdown>
+    </Menu.Sub>
   );
 }
 

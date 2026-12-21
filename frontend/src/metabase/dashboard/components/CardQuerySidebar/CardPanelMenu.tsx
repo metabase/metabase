@@ -15,14 +15,17 @@ import {
   removeCardFromDashboard,
 } from "../../actions";
 import { showClickBehaviorSidebar } from "../../actions/ui";
-import { AddFilterSubMenu } from "../DashCard/DashCardActionsPanel/BuilderToolbarMoreMenu";
+import {
+  AddFilterSubMenu,
+  MoveToTabSubMenu,
+} from "../DashCard/DashCardActionsPanel/BuilderToolbarMoreMenu";
 import { canEditQuestion } from "../DashCard/DashCardMenu/utils";
 
 import S from "./CardQuerySidebar.module.css";
 
 /**
  * PROTOTYPE: the "…" menu in the top bar of the card's panel, with the card's actions:
- * "Duplicate", "Add click behavior", "Add a filter" and "Delete". They follow the rules of the
+ * "Duplicate", "Add click behavior", "Add a filter", "Move to tab" and "Delete". They follow the rules of the
  * same actions in the toolbar that a card shows on hover. "Edit in Notebook" comes first, while
  * the card is in "simple mode".
  */
@@ -75,6 +78,7 @@ export function CardPanelMenu({
           }
         />
       )}
+      <MoveToTabSubMenu dashcardId={dashcard.id} />
     </CardActionsMenu>
   );
 }

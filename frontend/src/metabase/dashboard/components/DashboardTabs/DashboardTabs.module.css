@@ -30,3 +30,16 @@
   position: relative;
   top: -2px; /* Matches tab bottom border so this aligns vertically centered with tab labels */
 }
+
+/* A tab under a card that is dragged: the drop moves the card to it */
+.dashboardTabs :global([data-card-drop-target]) {
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mb-color-core-brand);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-core-brand) 12%,
+    transparent
+  );
+  outline: 2px solid var(--mb-color-core-brand);
+  outline-offset: -2px;
+}

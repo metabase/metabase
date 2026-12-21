@@ -55,6 +55,7 @@ import {
   duplicateCard,
   fetchCardData,
   markNewCardSeen,
+  moveDashCardToTab,
   removeCardFromDashboard,
   replaceCard,
   replaceCardWithVisualization,
@@ -130,6 +131,7 @@ const mapDispatchToProps = {
   trashDashboardQuestion,
   showClickBehaviorSidebar,
   markNewCardSeen,
+  moveDashCardToTab,
   setMultipleDashCardAttributes,
   setDashCardAttributes,
   replaceCard,
@@ -485,7 +487,7 @@ class DashboardGridInner extends Component<
   };
 
   onDragStart: ItemCallback = (
-    _layout,
+    layout,
     oldItem,
     _newItem,
     _placeholder,
@@ -498,6 +500,8 @@ class DashboardGridInner extends Component<
     // a drag that never stopped leaves nothing behind
     this.copyDrag?.ghost?.remove();
     this.copyDrag = null;
+    this.layoutBeforeDrag = layout;
+    this.setTabDropTarget(null);
     if (dashcard == null) {
       return;
     }
@@ -507,16 +511,49 @@ class DashboardGridInner extends Component<
     window.addEventListener("keyup", this.onCopyKey);
   };
 
+  // The grid's layout when the drag started, and the tab under the pointer: a card dropped on
+  // another tab moves to it, and the cards it pushed aside go back
+  layoutBeforeDrag: ReactGridLayout.Layout[] = [];
+  tabDropTarget: { id: number; element: Element } | null = null;
+
+  setTabDropTarget = (target: { id: number; element: Element } | null) => {
+    if (this.tabDropTarget?.element === target?.element) {
+      return;
+    }
+    this.tabDropTarget?.element.removeAttribute("data-card-drop-target");
+    target?.element.setAttribute("data-card-drop-target", "");
+    this.tabDropTarget = target;
+  };
+
+  findTabDropTarget = (event: MouseEvent) => {
+    for (const element of document.elementsFromPoint(
+      event.clientX,
+      event.clientY,
+    )) {
+      const tab = element.closest("[data-dashboard-tab-id]");
+      if (tab != null) {
+        const id = Number(tab.getAttribute("data-dashboard-tab-id"));
+        return tab.getAttribute("aria-selected") === "true" || Number.isNaN(id)
+          ? null
+          : { id, element: tab };
+      }
+    }
+    return null;
+  };
+
   // we need to track whether or not we're dragging so we can disable pointer events on action buttons :-/
   onDrag: ItemCallback = (_layout, _oldItem, _newItem, _placeholder, event) => {
     if (!this.state.isDragging) {
       this.setState({ isDragging: true });
     }
     this.setCopyMode(event.altKey);
+    this.setTabDropTarget(this.findTabDropTarget(event));
   };
 
-  onDragStop: ItemCallback = (_layout, oldItem, newItem) => {
+  onDragStop: ItemCallback = (layout, oldItem, newItem) => {
     this.setState({ isDragging: false });
+    const tabDropTarget = this.tabDropTarget;
+    this.setTabDropTarget(null);
     const copyDrag = this.copyDrag;
     if (copyDrag == null) {
       return;
@@ -526,6 +563,12 @@ class DashboardGridInner extends Component<
     window.removeEventListener("keyup", this.onCopyKey);
     const { element, ghost } = copyDrag;
     element.style.cursor = "";
+    if (tabDropTarget != null) {
+      ghost?.remove();
+      // after the grid has saved the layout of the drop
+      setTimeout(() => this.moveToTab(copyDrag.id, tabDropTarget.id, layout));
+      return;
+    }
     if (
       !copyDrag.isCopy ||
       (oldItem.x === newItem.x && oldItem.y === newItem.y)
@@ -551,6 +594,33 @@ class DashboardGridInner extends Component<
         element.style.visibility = "";
         element.style.transition = "";
       }, 150);
+    });
+  };
+
+  moveToTab = (
+    dashcardId: DashCardId,
+    tabId: number,
+    layout: ReactGridLayout.Layout[],
+  ) => {
+    const changes = this.layoutBeforeDrag.flatMap((before) => {
+      const after = layout.find((item) => item.i === before.i);
+      return before.i !== String(dashcardId) &&
+        after != null &&
+        (after.x !== before.x || after.y !== before.y)
+        ? [
+            {
+              id: Number(before.i),
+              attributes: { col: before.x, row: before.y },
+            },
+          ]
+        : [];
+    });
+    if (changes.length > 0) {
+      this.props.setMultipleDashCardAttributes({ dashcards: changes });
+    }
+    this.props.moveDashCardToTab({
+      dashCardId: dashcardId,
+      destinationTabId: tabId,
     });
   };
 
