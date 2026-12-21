@@ -733,8 +733,8 @@
 
 (mu/defn stamp-full-field-values-scanned!
   "Set `last_scanned_at` to `scanned-at` on the full FieldValues of the Fields with `field-ids`, and return the number
-  of rows updated. Pass a time from the application database's clock. Writes the table, not the model, so `updated_at`
-  keeps the time the values last changed."
+  of rows updated. Pass a time from the application database's clock. Writes the table, not the model, so
+  `updated_at` does not change."
   [field-ids  :- [:sequential ::lib.schema.id/field]
    scanned-at :- ms/TemporalInstant]
   (app-db/sum-batched app-db/update-partition-size
