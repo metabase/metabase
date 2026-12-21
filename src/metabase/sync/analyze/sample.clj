@@ -7,6 +7,8 @@
    [malli.error :as me]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.util :as sync-util]
    [metabase.util.malli :as mu]
@@ -26,10 +28,12 @@
   ((get-method driver/table-random-sample ::driver/driver)
    (driver.u/database->driver (:db_id table)) table fields rff opts))
 
-(defn better-sample-supported?
-  "Whether the `driver` of the Database `database-id` reads a better sample than the first rows: it supports
+(mu/defn better-sample-supported? :- :boolean
+  "Whether the `driver` of the Database `database-id` supports a better sample than the first rows, the feature
   `:table-random-sample`. `database` is the Lib metadata of the Database, or nil to read it."
-  [driver database-id database]
+  [driver      :- :keyword
+   database-id :- ::lib.schema.id/database
+   database    :- [:maybe ::lib.schema.metadata/database]]
   (fingerprint-run/supports? driver :table-random-sample database-id database))
 
 (defn- better-sample-allowed?

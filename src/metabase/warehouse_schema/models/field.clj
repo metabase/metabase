@@ -142,10 +142,10 @@
     (when (mr/validate ::warehouse-schema.schema/field.fingerprint-origin decoded)
       decoded)))
 
-(defn decode-fingerprint-origin
+(mu/defn stored-fingerprint-origin :- [:maybe ::warehouse-schema.schema/field.fingerprint-origin]
   "The origin in `stored`, the JSON text of a stored fingerprint origin, as [[read-fingerprint-origin]] reads it, or nil
   when it cannot be read."
-  [stored]
+  [stored :- [:maybe :string]]
   (some-> (try
             (json/decode+kw stored)
             (catch Exception _
@@ -159,7 +159,7 @@
   [field-ids]
   (into {}
         (keep (fn [{field-id :id stored :fingerprint_origin}]
-                (let [origin (decode-fingerprint-origin stored)]
+                (let [origin (stored-fingerprint-origin stored)]
                   (if origin
                     [field-id origin]
                     (log/warnf "The fingerprint origin of Field %d does not match its schema; it is read as unknown"

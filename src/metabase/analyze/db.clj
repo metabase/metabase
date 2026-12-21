@@ -130,9 +130,10 @@
 (mu/defn fingerprint-origins-of-tables :- [:sequential [:map {:closed true}
                                                         [:table_id           ::lib.schema.id/table]
                                                         [:fingerprint_origin :string]]]
-  "The Table id and the stored `fingerprint_origin` text of each Field of the Tables with `table-ids` that sync
-  fingerprints and that has a fingerprint origin. Reads the table, not the model, which does not return the column."
+  "The Table id and the stored `fingerprint_origin` text of each Field that has an origin and that sync fingerprints,
+  of the Tables with `table-ids`."
   [table-ids :- ::table-ids]
+  ;; reads the table, not the model, which does not return the column
   (app-db/select-batched
    #(t2/select [(t2/table-name :model/Field) :table_id :fingerprint_origin]
                {:where [:and

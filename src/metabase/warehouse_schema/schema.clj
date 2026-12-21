@@ -93,9 +93,9 @@
   from a sample of rows. `:method` is how the sample was read: `:unspecified` when [[metabase.driver/table-rows-sample]]
   read it. `:fraction` is the part of the Table's rows that the sample read, and `:runs` the number of separate runs of
   rows that it read; a method that has neither leaves them out. `:row-count` is the row count estimate of the Table
-  when the fingerprint was taken (nil when the Table has none). `:tried-row-count` is the row count estimate of the Table
-  at the latest failed try to fingerprint it again, which left this fingerprint in place. `:collected-at` is the time the fingerprint was taken,
-  as an ISO-8601 instant in UTC.
+  when the fingerprint was taken (nil when the Table has none). `:tried-row-count` is the largest row count estimate of
+  the Table at a failed try to fingerprint it again, which left this fingerprint in place. `:collected-at` is the time
+  the fingerprint was taken, as an ISO-8601 instant in UTC.
 
   When statistics from the database's catalog fill some parts of a fingerprint, `:parts` holds the origin of each of
   them, as entries with the `:part`, such as `global.distinct-count`, and its `:source`, `:kind` and `:collected-at`.
