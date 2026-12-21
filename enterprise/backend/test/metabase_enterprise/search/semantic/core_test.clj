@@ -333,6 +333,15 @@
             (is (empty? (semantic.core/results search-context)))
             (is (not @fallback-called?))))))))
 
+(deftest test-semantic-search-scoped-fallback-without-hits-test
+  (testing "a query scoped to a Collection with no hits in it still gets the fallback engine's matches"
+    (mt/with-premium-features #{:semantic-search}
+      (let [fallback-results [(make-card-result 1 "fallback-card-1")]]
+        (with-search-engine-mocks! {:results [] :raw-count 0} fallback-results
+          (fn []
+            (is (= fallback-results
+                   (semantic.core/results (assoc-in search-context [:filters :collection-id] 1))))))))))
+
 (deftest test-semantic-search-fallback-empty-or-nil-search-string
   (testing "fallback to backup search engine if :search-string is empty or nil"
     (mt/with-premium-features #{:semantic-search}
