@@ -4,23 +4,17 @@
   as JSON, and the tool descriptions tell it how the rows are laid out.
 
   An output holds the columns of each row, the TaskRun of the row with the name of its question, dashboard or
-  database, and the `task_details` as the task stored them, also error messages and their `ex-data`. Each of the
-  configured values of [[secret-values]] in the `task_details` shows as `[redacted]`, and the stack
-  trace is left out. [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
+  database, and the `task_details` as the task stored them, also error messages and their `ex-data`, with no stack
+  trace. [[metabase-enterprise.metabot.doctor.tools.common/tool-output]] replaces each secret of the instance in them
+  with `[redacted]`. [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
-   [metabase.channel.core :as channel]
-   [metabase.channel.settings :as channel.settings]
    [metabase.metabot.tools.core :as tools]
    [metabase.task-history.core :as task-history]
-   [metabase.util.json :as json]
-   [metabase.util.malli :as mu])
-  (:import
-   (java.net URL URLDecoder URLEncoder)
-   (java.nio.charset StandardCharsets)))
+   [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
 
@@ -77,49 +71,10 @@
      :entity-id       entity-id
      :notification-id notification-id}))
 
-(defn- url-secrets
-  "The parts of a webhook `url` that the doctor replaces in error texts: the URL and its user info. The host
-  stays, as `notification_channels` also shows it."
-  [url]
-  (let [^URL parsed (doctor.common/parse-url url)]
-    (cons url (when-let [user-info (some-> parsed .getUserInfo)]
-                [user-info (URLDecoder/decode user-info StandardCharsets/UTF_8)]))))
-
-(defn- auth-info-values
-  "The strings and the numbers, as text, anywhere in the webhook `auth-info`, and the URL-encoded form of each that is
-  different. The API stores only string values, but a webhook saved by an older version can hold a number or a nested
-  map. The send puts a `query-param` auth value URL-encoded in the URL, and the receiver can quote it in its error."
-  [auth-info]
-  (distinct
-   (for [value   (tree-seq coll? #(if (map? %) (vals %) (seq %)) auth-info)
-         :when   (or (string? value) (number? value))
-         variant [(str value) (URLEncoder/encode (str value) StandardCharsets/UTF_8)]]
-     variant)))
-
-(mu/defn secret-values :- [:vector :string]
-  "The configured values that error texts can quote and that the doctor does not show: the SMTP user and password, also
-  those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and the
-  [[auth-info-values]] of each webhook. It keeps only strings."
-  []
-  ;; not the SMTP host: `notification_channels` shows it
-  (filterv
-   string?
-   (concat
-    [(channel.settings/email-smtp-username) (channel.settings/email-smtp-password)
-     (channel.settings/email-smtp-username-override) (channel.settings/email-smtp-password-override)
-     (channel.settings/unobfuscated-slack-app-token)]
-    (for [{channel-type :type :keys [details]} (channel/channels)
-          :when (= :channel/http channel-type)
-          value (concat (url-secrets (:url details))
-                        (when (map? (:auth-info details)) (auth-info-values (:auth-info details))))]
-      value))))
-
 (defn- row-json
-  "One row as a line of JSON, with each string of its `task_details` put through `redactor`, and with no stack trace and
-  no nil value."
-  [redactor row]
-  (let [row (update row :task_details #(walk/postwalk (fn [x] (if (string? x) (redactor x) x))
-                                                      (dissoc % :stacktrace)))]
+  "One row as a line of JSON, with no stack trace and no nil value."
+  [row]
+  (let [row (update row :task_details dissoc :stacktrace)]
     ;; `apply array-map` keeps the order at any size; `into` makes a hash map past 8 entries
     (json/encode (apply array-map (mapcat (fn [k] (when (some? (get row k)) [k (get row k)])) row-keys)))))
 
@@ -130,15 +85,15 @@
         {:keys [total rows]} (task-history/matching-rows (filters args) limit)]
     (if (zero? total)
       (str "No rows match. The task names in the task history: " (str/join ", " (task-history/unique-tasks)) ".")
-      (let [redactor (doctor.common/redactor (secret-values))]
-        (str/join
-         "\n"
-         (concat
-          [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")]
-          (map #(row-json redactor %) rows)
-          [(str "In task_details, each configured SMTP user and password, Slack app token, and webhook URL, user "
-                "info and auth info value shows as [redacted]. A part of such a value, for example the token in the "
-                "path of a webhook URL, is not replaced. The stack traces are left out.")]))))))
+      (str/join
+       "\n"
+       (concat
+        [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")]
+        (map row-json rows)
+        [(str "Each secret that Metabase stores, for example a database password, the SMTP password, the Slack app "
+              "token or a webhook URL, shows as [redacted], when it has " redact/min-value-length " characters or "
+              "more. A shorter value, and a part of such a value, for example the token in the path of a webhook "
+              "URL, is not replaced. The stack traces are left out.")])))))
 
 (defn- output
   "The tool result for `args`: the rows, or the error of an argument that cannot be read."

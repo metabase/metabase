@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
    [metabase.config.core :as config]
    [metabase.driver.util :as driver.u]
@@ -11,6 +12,7 @@
    [metabase.metabot.tools.core :as tools.core]
    [metabase.task-history.core :as task-history]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [toucan2.core :as t2])
@@ -19,6 +21,9 @@
    (org.apache.logging.log4j.core.config LoggerConfig)))
 
 (set! *warn-on-reflection* true)
+
+;; the tool reads the secrets of the instance from the app DB to redact its output
+(use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private now
   "The time of the test events. [[logs-text]] runs with a clock fixed at this time, so the time filter does not depend
@@ -46,11 +51,15 @@
    (event 90 Level/ERROR "metabase.query-processor.middleware.catch-exceptions" "Error processing query: timeout")])
 
 (defn- logs-text
+  "The text of [[doctor.logs/logs-text]] for `args`, with the text filter after `redact-text`, by default no
+  redaction."
   ([args] (logs-text events args))
   ([events args] (logs-text events 0 args))
-  ([events dropped args]
+  ([events dropped args] (logs-text events dropped args str))
+  ([events dropped args redact-text]
    (t/with-clock (t/mock-clock now)
-     (#'doctor.logs/logs-text {:events events, :dropped dropped, :max-entries 2500, :max-chars 4000000} args))))
+     (#'doctor.logs/logs-text {:events events, :dropped dropped, :max-entries 2500, :max-chars 4000000} args
+                              redact-text))))
 
 (defn- event-lines [out]
   (filterv #(re-find #"^\d{4}-\d\d-\d\dT" %) (str/split-lines out)))
@@ -118,7 +127,7 @@
   (testing "the filters line names each filter"
     (is (str/includes? (logs-text {:level "error" :minutes 10 :namespace "metabase.sync" :text "x"})
                        (str "Filters: level ERROR and above, the last 10 minutes, "
-                            "namespace metabase.sync and the namespaces under it, text \"x\""))))
+                            "namespace metabase.sync and the namespaces under it, the text of the call"))))
   (testing "one match"
     (is (str/includes? (logs-text {:text "PASSWORD auth"}) "1 event matches.")))
   (testing "no match"
@@ -180,7 +189,7 @@
             out  (logs-text [huge] {})]
         (is (= 1 (count (event-lines out))))
         (is (< (count out) 32000))
-        (is (str/ends-with? out "\n  ... the rest of this event is cut"))))))
+        (is (str/ends-with? out "...\n  the rest of this event is cut"))))))
 
 (deftest custom-log-level-test
   (testing "the coverage line names a custom Log4j level of the metabase logger"
@@ -205,6 +214,49 @@
                   (part #"function monitorLogs\(\) \{\s*return `\$\{ROOT_URL\}([^`]+)`")
                   (part #"function monitorLogLevels\(\) \{\s*return `\$\{monitorLogs\(\)\}([^`]+)`"))
              @#'doctor.logs/log-levels-path)))))
+
+(deftest ^:parallel read-logs-text-filter-after-redaction-test
+  (let [redact-text (redact/redactor ["hunter2-secret"])
+        secret-log  [(event 0 Level/ERROR "metabase.driver.sql-jdbc.connection"
+                            "Connection to jdbc:postgresql://db?password=hunter2-secret refused")]]
+    (testing "a search for a part of a secret finds no event, so it cannot tell that the secret is in the logs"
+      (doseq [text ["hunter2" "hunter2-secret" "password=hunter"]]
+        (is (str/includes? (logs-text secret-log 0 {:text text} redact-text) "No event matches.") text)))
+    (testing "a search for another part of the event finds it"
+      (is (str/includes? (logs-text secret-log 0 {:text "refused"} redact-text) "1 event matches.")))
+    (testing "the description of the filter does not quote the search text"
+      (is (not (str/includes? (logs-text secret-log 0 {:text "hunter2"} redact-text) "hunter2"))))
+    (testing "a search for a text with [redacted], as the output showed it, finds the event"
+      (doseq [text ["password=[redacted] refused" "[REDACTED]" "redacted] refused" "password=[red" "dacte"]]
+        (is (str/includes? (logs-text secret-log 0 {:text text} redact-text) "1 event matches.") text)))
+    (testing "a search for [redacted] finds no event whose text does not hold it after the redaction"
+      (is (str/includes? (logs-text events 0 {:text "[redacted]"} redact-text) "No event matches.")))
+    (testing "a search for the quote that the redaction adds around a secret number in JSON finds the event"
+      (let [json-log [(event 0 Level/ERROR "metabase.driver" "Details {\"port\": 314159}")]]
+        (is (str/includes? (logs-text json-log 0 {:text "\"port\": \"["} (redact/redactor ["314159"]))
+                           "1 event matches."))))
+    (testing "the output shows the message as the filter searched it, so a search for a text of the output finds the
+              event, also where the log header in front of the message would change how the redaction shows"
+      (let [comma-log [(event 0 Level/ERROR "metabase.driver" "hunter2-secret, connection refused")]
+            out       (logs-text comma-log 0 {} redact-text)
+            shown     (re-find #"metabase\.driver: .*" out)]
+        (is (= "metabase.driver: [redacted], connection refused" shown))
+        (testing "the final redaction of the whole output keeps the text that the filter searched"
+          (is (= out (redact-text out))))
+        (doseq [text [(subs shown (count "metabase.driver: ")) "[redacted], connection"]]
+          (is (str/includes? (logs-text comma-log 0 {:text text} redact-text) "1 event matches.") text))))))
+
+(deftest read-logs-tool-redacts-test
+  (testing "the tool redacts the events that it shows with the secrets of the instance"
+    (mt/with-temporary-setting-values [email-smtp-password "hunter2-smtp"]
+      (let [marker (str "read-logs-tool-redacts-test " (random-uuid))]
+        (log/error (str marker " SMTP login with hunter2-smtp refused"))
+        (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
+          (is (str/includes? out (str marker " SMTP login with [redacted] refused")))
+          (is (not (str/includes? out "hunter2-smtp"))))
+        (testing "a search for the secret finds nothing"
+          (is (str/includes? (:output (tools.core/handle doctor.logs/read-logs-tool {:text "hunter2-smtp"} nil))
+                             "No event matches.")))))))
 
 (deftest read-logs-tool-test
   (testing "the tool reads the log buffer of this node"

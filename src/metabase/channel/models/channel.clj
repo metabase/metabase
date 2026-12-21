@@ -52,9 +52,12 @@
   (cond-> details
     (map? (:auth-info details)) (update :auth-info update-keys u/qualified-name)))
 
+(def ^:private details-transform
+  (update (mi/transform-encrypted-json "channel.details") :out #(comp stringify-auth-info-keys %)))
+
 (t2/deftransforms :model/Channel
   {:type    (mi/transform-validator mi/transform-keyword (partial mi/assert-namespaced "channel"))
-   :details (update (mi/transform-encrypted-json "channel.details") :out #(comp stringify-auth-info-keys %))})
+   :details details-transform})
 
 (t2/deftransforms :model/ChannelTemplate
   {:channel_type  (mi/transform-validator mi/transform-keyword (partial mi/assert-namespaced "channel"))
@@ -351,3 +354,19 @@
 
 (defmethod app-db-copy/spec :model/ChannelTemplate [_model]
   {:skip? false})
+
+(mu/defn webhook-details :- [:sequential :map]
+  "The decrypted `details` of each HTTP Channel, also of the inactive ones. A row whose details do not decrypt to a map
+  is left out, with a warning when the decrypt fails, so one bad row does not stop the read of the others. It does not
+  check the current user."
+  []
+  (into []
+        (keep (fn [{:keys [id details]}]
+                (try
+                  (let [details ((:out details-transform) details)]
+                    (when (map? details)
+                      details))
+                  (catch Throwable e
+                    (log/warnf e "Cannot read the details of Channel %d" id)
+                    nil))))
+        (channel.db/http-channel-rows)))

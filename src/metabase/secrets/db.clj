@@ -13,6 +13,13 @@
   [id :- ms/PositiveInt]
   (t2/select-one :model/Secret :id id {:order-by [[:version :desc]]}))
 
+(mu/defn password-secret-rows
+  "The id and the `value` of each version of each Secret of kind `password`, as the app DB stores them: the value is
+  encrypted bytes. It reads the table, not the Secret model, so the caller decrypts each row by itself, and one row
+  that does not decrypt does not stop the read of the others."
+  []
+  (t2/select [(t2/table-name :model/Secret) :id :value] :kind "password"))
+
 (mu/defn insert-secret!
   "Insert the Secret `row` and return the inserted instance."
   [row :- [:map {:closed true}

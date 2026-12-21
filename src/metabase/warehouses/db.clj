@@ -72,6 +72,13 @@
              :router_database_id nil
              {:order-by [[[:lower :name] :asc] [:id :asc]]}))
 
+(mu/defn databases-with-details
+  "The id, engine and each set of connection details of every Database, as the app DB stores them: the details are
+  encrypted JSON text. It reads the table, not the Database model, so the after-select hook of the model does not run.
+  That hook lets a driver normalize the details of a Database, and a driver can save the normalized details."
+  []
+  (t2/select [(t2/table-name :model/Database) :id :engine :details :write_data_details :admin_details]))
+
 (mu/defn databases-with-uploads-enabled
   "The Databases that have uploads enabled."
   []

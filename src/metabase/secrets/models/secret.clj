@@ -36,8 +36,11 @@
   (derive ::mi/read-policy.superuser)
   (derive ::mi/write-policy.superuser))
 
+(def ^:private value-transform
+  (mi/transform-secret-value "secret.value"))
+
 (t2/deftransforms :model/Secret
-  {:value  (mi/transform-secret-value "secret.value")
+  {:value  value-transform
    :kind   mi/transform-keyword
    :source mi/transform-keyword})
 
@@ -441,3 +444,17 @@
 
 (defmethod app-db-copy/spec :model/Secret [_model]
   {:skip? false})
+
+(mu/defn password-values :- [:vector :string]
+  "The value of each version of each Secret of kind `password`, as text, in one read. A row whose value does not
+  decrypt is left out, with a warning, so one bad row does not stop the read of the others. It does not check the
+  current user."
+  []
+  (into []
+        (keep (fn [{:keys [id value]}]
+                (try
+                  (unresolved-value-string ((:out value-transform) value))
+                  (catch Throwable e
+                    (log/warnf e "Cannot read the value of Secret %d" id)
+                    nil))))
+        (secrets.db/password-secret-rows)))

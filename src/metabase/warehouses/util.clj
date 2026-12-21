@@ -3,6 +3,8 @@
    [metabase.api.common :as api]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.models.interface :as mi]
+   [metabase.secrets.core :as secret]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]
@@ -98,3 +100,50 @@
      (some-> (test-database-connection engine details)
              (assoc :valid false))
      details)))
+
+(defn- password-secret-names
+  "The names of the secret connection properties of `driver` that hold a password, not a file, key or certificate."
+  [driver]
+  (keep (fn [[prop-name {:keys [secret-kind]}]]
+          (when (= "password" (some-> secret-kind name))
+            prop-name))
+        (secret/secret-conn-props-by-name driver)))
+
+(defn- details-sensitive-values
+  "The sensitive values of the set of details `details-key` of the Database row `db`: the values of the fields of
+  [[driver.u/sensitive-fields]] and the value of each secret of the driver that holds a password and that the details
+  hold themselves, not by the id of a Secret. A number shows as text. A secret that cannot be read is left out."
+  [{:keys [id engine] :as db} details-key]
+  (let [driver  (keyword engine)
+        decode  (mi/decrypt-error-context (str "metabase_database." (name details-key)) mi/encrypted-json-out)
+        details (some-> (get db details-key) decode)]
+    (when (map? details)
+      (keep #(cond (string? %) % (number? %) (str %))
+            (concat (vals (select-keys details (driver.u/sensitive-fields driver)))
+                    (for [secret-name (password-secret-names driver)]
+                      (try
+                        ;; without the id, the secret is read from the details, with no query
+                        (secret/value-as-string driver (dissoc details (keyword (str secret-name "-id"))) secret-name)
+                        (catch Throwable e
+                          (log/debugf e "Cannot read the secret %s of Database %d" secret-name id)
+                          nil))))))))
+
+(mu/defn sensitive-detail-values :- [:vector :string]
+  "The values of the sensitive connection details of every Database, in each set of details (`details`,
+  `write_data_details` and `admin_details`), as [[details-sensitive-values]] gives them, and the value of each
+  password Secret, which a Database refers to by its id. It reads them in two queries, whatever the number of
+  Databases. A set of details or a Secret that cannot be read, for example because it does not decrypt, is left out,
+  so one bad row does not stop the read of the others. Metabase cannot use such a value either, so no output can quote
+  it. It does not check the current user. It reads the rows without the Database model, so no driver changes a
+  Database when this reads it."
+  []
+  (into (secret/password-values)
+        (mapcat (fn [{:keys [id] :as db}]
+                  (mapcat (fn [details-key]
+                            (try
+                              (doall (details-sensitive-values db details-key))
+                              (catch Throwable e
+                                (log/warnf e "Cannot read the %s of Database %d" (name details-key) id)
+                                nil)))
+                          [:details :write_data_details :admin_details])))
+        (warehouses.db/databases-with-details)))

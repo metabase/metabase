@@ -147,15 +147,14 @@
       {:auth-method "none" :fe-form-type "basic"}         "none"
       {}                                                  "none")))
 
-(deftest ^:parallel url-origin-test
-  (are [url expected] (= expected (#'doctor.notification/url-origin url))
-    "https://hooks.example.com/a/b?c=d" "https://hooks.example.com"
-    "http://u:p@10.0.0.1:8080/x"        "http://10.0.0.1:8080"
-    "http://alert_receiver:9000/hook"    "http://alert_receiver:9000"
-    "not a url"                          "not a valid URL"
-    "http://bad host/x"                  "not a valid URL"
-    "http:///no-host"                    "not a valid URL"
-    nil                                  "not a valid URL"))
+(deftest notification-channels-root-url-test
+  (testing "a webhook whose URL is only a scheme, a host and a port shows its host"
+    (mt/with-temp [:model/Channel {hook-id :id} {:name    "Root hook"
+                                                 :type    :channel/http
+                                                 :active  true
+                                                 :details {:url "https://root-hook.example.com" :auth-method "none"}}]
+      (is (str/includes? (channels-out) (str "- \"Root hook\" (channel id " hook-id "), active, sends to "
+                                             "https://root-hook.example.com, auth method none"))))))
 
 ;;; -------------------------------------------- alerts_and_subscriptions --------------------------------------------
 

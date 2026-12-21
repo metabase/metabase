@@ -3,10 +3,15 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.docs-test :as docs-test]
+   [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.malli.registry :as mr]))
+
+;; each tool reads the secrets of the instance from the app DB to redact its output
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn- search-output [& queries]
   (:output (tools.core/call doctor.tools.docs/search-docs-tool {:queries (vec queries)} nil)))
@@ -218,6 +223,19 @@
         (testing "the text of a cut page comes before its list"
           (is (re-find #"(?s)yyy.*\[The page is cut here.*Sections of this page.*environment-variable-number-0"
                        (read-output "many.md"))))))))
+
+(deftest redactor-built-once-per-call-test
+  (testing "a call reads the secrets of the instance once, also with several queries or paths"
+    (docs-test/with-docs docs-test/fixture-pages
+      (fn []
+        (let [builds (atom 0)
+              build  redact/instance-redactor]
+          (with-redefs [redact/instance-redactor (fn [] (swap! builds inc) (build))]
+            (search-output "sync schedule" "filters" "zebra")
+            (is (= 1 @builds))
+            (reset! builds 0)
+            (read-output "troubleshooting-guide/sync.md" "questions/filters.md")
+            (is (= 1 @builds))))))))
 
 (deftest ^:parallel no-docs-test
   (docs-test/with-docs {}

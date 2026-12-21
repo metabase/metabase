@@ -2,10 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.metabot.doctor.redact :as redact]
-   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
-   [metabase.test :as mt]
-   [metabase.util.string :as u.str]))
+   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]))
 
 (deftest ^:parallel error-text-test
   (testing "a multi-line error becomes one line"
@@ -20,14 +17,6 @@
       (is (= error (doctor.common/error-text error)))))
   (testing "a shorter cap can be given"
     (is (= "eeeeeee..." (doctor.common/error-text (apply str (repeat 20 "e")) 10)))))
-
-(deftest error-text-redacts-the-whole-error-first-test
-  (testing "the redaction gets the error as it is, before the lines are joined and the text is cut"
-    (let [error (str "connect failed\n" (apply str (repeat 600 "e")) "\npassword=split")
-          seen  (atom nil)]
-      (mt/with-dynamic-fn-redefs [redact/redact (fn [s] (reset! seen s) (str s))]
-        (doctor.common/error-text error))
-      (is (= error @seen)))))
 
 (deftest ^:parallel without-url-credentials-test
   (doseq [[why cases]
@@ -65,66 +54,3 @@
     (is (= "not yet" (doctor.common/format-time nil))))
   (testing "a time with no offset does not pass the schema"
     (is (thrown? clojure.lang.ExceptionInfo (doctor.common/format-time #t "2026-12-01T10:15:30")))))
-
-(defn- redact
-  "`text` as the function of [[doctor.common/redactor]] for `values` gives it."
-  [text values]
-  ((doctor.common/redactor values) text))
-
-(deftest ^:parallel redactor-test
-  (testing "each value is replaced, ignoring case, the longest first"
-    (is (= "connect to [redacted] at [redacted] failed"
-           (redact "connect to SMTP.example.com at https://h.example.com/T0K failed"
-                   ["smtp.example.com" "h.example.com" "https://h.example.com/T0K"]))))
-  (testing "of two values with the same start, the longer one is replaced whole"
-    (is (= "user [redacted] refused" (redact "user admin123 refused" ["admin" "admin123"])))
-    (is (= "user [redacted] refused" (redact "user admin123 refused" ["admin123" "admin"]))))
-  (testing "nil and blank values are skipped"
-    (is (= "a b" (redact "a b" [nil "" "  "])))
-    (is (= "a b" (redact "a b" nil)))))
-
-(deftest ^:parallel redactor-one-pass-test
-  (testing "a shorter value does not match inside an earlier [redacted]"
-    (is (= "login [redacted] refused" (redact "login secret-password refused" ["secret-password" "red"]))))
-  (testing "a value is trimmed, and it also matches a part of a word"
-    (is (= "[redacted]istrator" (redact "administrator" [" admin "])))))
-
-(deftest ^:parallel redactor-overlapping-values-test
-  (testing "no part of a value stays when it overlaps with another value"
-    (is (= "login [redacted] refused" (redact "login admin-secret-pw refused" ["admin" "min-secret-pw"])))
-    (is (= "login [redacted] refused" (redact "login abcdefgh refused" ["abcd" "cdef" "efgh"]))))
-  (testing "a value that overlaps with itself is replaced whole"
-    (is (= "key [redacted] refused" (redact "key abababa refused" ["ababa"]))))
-  (testing "two values next to each other are replaced one by one"
-    (is (= "login [redacted][redacted]" (redact "login bobS3CRET" ["bob" "s3cret"])))))
-
-(deftest ^:parallel redactor-non-ascii-case-test
-  (testing "a match ignores the case of letters outside ASCII too"
-    (is (= "login [redacted] refused" (redact "login JÖRG refused" ["jörg"])))
-    (is (= "login [redacted] refused" (redact "login JÖRG-secret refused" ["jörg" "rg-secret"])))
-    (is (= "login [redacted]..." (redact "login JÖRG-SEC..." ["jörg-secret"])))))
-
-(deftest ^:parallel redactor-value-across-the-cut-test
-  (testing "a whole value that the start of another value at the cut overlaps is replaced whole"
-    (let [url "https://prod:pw@hooks.example.com/SECRET/prod"]
-      (is (= "[redacted]..." (redact (str url ":...") [url "prod:pw"]))))
-    (is (= "login [redacted]..." (redact "login admin-secret-p..." ["admin" "min-secret-pw"]))))
-  (testing "a value that holds the `...` is replaced whole"
-    (is (= "login [redacted]" (redact "login s3cret..." ["s3cret..."])))))
-
-(deftest ^:parallel redactor-cut-text-test
-  (testing "at the end of a text cut with `...`, the start of a value is replaced"
-    (is (= "connect to [redacted]..." (redact "connect to hooks.exa..." ["hooks.example.com"]))))
-  (testing "a start of fewer than 4 characters stays"
-    (is (= "connect to hoo..." (redact "connect to hoo..." ["hooks.example.com"]))))
-  (testing "a text that is not cut keeps the start of a value"
-    (is (= "connect to hooks.exa" (redact "connect to hooks.exa" ["hooks.example.com"]))))
-  (testing "the start of a cut URL is replaced also when its user info is a value too"
-    (let [url "https://bob:hunter2pass@hooks.example.com/services/T000/B000/SECRETTOKENVALUE123456"]
-      (is (= "Invalid webhook URL: [redacted]..."
-             (redact (u.str/elide (str "Invalid webhook URL: " url) 80) [url "bob:hunter2pass"])))))
-  (testing "a whole value before the `...` is replaced, and a value earlier in the text too"
-    (is (= "user [redacted] token [redacted]..." (redact "user Bob token S3CRET-T0KEN..." ["bob" "s3cret-t0ken"]))))
-  (testing "a long value that is cut is replaced"
-    (let [token (apply str (repeat 1000 "aB3+/="))]
-      (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))

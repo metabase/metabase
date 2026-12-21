@@ -21,5 +21,6 @@
   disable-auto-sync]
  [metabase.warehouses.util
   get-database
+  sensitive-detail-values
   test-connection-details
   test-database-connection])

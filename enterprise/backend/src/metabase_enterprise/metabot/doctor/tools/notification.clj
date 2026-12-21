@@ -12,6 +12,7 @@
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
+   [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.channel.core :as channel]
    [metabase.channel.settings :as channel.settings]
@@ -20,9 +21,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.pulse.core :as pulse]
    [metabase.util :as u]
-   [metabase.util.quoting :as quoting])
-  (:import
-   (java.net URL)))
+   [metabase.util.quoting :as quoting]))
 
 (set! *warn-on-reflection* true)
 
@@ -72,14 +71,6 @@
            "number, shows a successful channel-send although nothing went out. The other channels of the send get "
            "their messages.")])))
 
-(defn- url-origin
-  "The scheme, host and port of `url`, without its user info, path and query, which can hold a token."
-  [url]
-  (let [^URL url (doctor.common/parse-url url)]
-    (if (seq (some-> url .getHost))
-      (str (.getProtocol url) "://" (.getHost url) (when (pos? (.getPort url)) (str ":" (.getPort url))))
-      "not a valid URL")))
-
 (def ^:private form-auth-method-names
   "The name of each auth method of the webhook form, by its `fe-form-type` and `auth-method`."
   {["basic" "header"]        "Basic"
@@ -96,7 +87,7 @@
 
 (defn- webhook-line [{channel-name :name :keys [id active details]}]
   (str "- " (doctor.common/quoted-name channel-name) " (channel id " id "), " (if active "active" "inactive")
-       ", sends to " (url-origin (:url details))
+       ", sends to " (or (redact/url-origin (:url details)) "not a valid URL")
        ", auth method " (auth-method-name details)))
 
 (defn- webhook-channels

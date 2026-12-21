@@ -57,6 +57,7 @@
    [metabase.util.log.capture :as log.capture]
    [metabase.util.random :as u.random]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
+   [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [ring.util.codec :as codec]
    [toucan2.core :as t2])
@@ -735,6 +736,26 @@
         "space and numb3r5"
         "special,./;'[]-=`~!@#$%^&*()_+|}{:?><}chars"
         "üñïçodé"))))
+
+(deftest sensitive-detail-values-key-pair-passphrase-test
+  (testing (str "the key-pair passphrase of a stored Database is a sensitive detail value, and the connect string of "
+                "the driver, which the driver quotes when the string does not parse, holds it form-encoded. The doctor "
+                "redacts the sensitive detail values in each form, see metabase-enterprise.metabot.doctor.redact-test")
+    (let [passphrase "my key pass&1"
+          details    {:account                "acct.us-east-2.aws"
+                      :user                   "SVC"
+                      :db                     "ANALYTICS"
+                      :auth-mode              "key-pair"
+                      :use-password           false
+                      :private-key-options    "uploaded"
+                      :private-key-value      (mt/priv-key->base64-uri
+                                               "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----")
+                      :private-key-passphrase passphrase}]
+      (mt/with-temp [:model/Database _ {:engine :snowflake :details details}]
+        (let [url (some #(when (and (string? %) (str/includes? % "private_key_pwd=")) %)
+                        (vals (sql-jdbc.conn/connection-details->spec :snowflake details)))]
+          (is (contains? (set (warehouses/sensitive-detail-values)) passphrase))
+          (is (str/includes? url (str "private_key_pwd=" (codec/form-encode passphrase)))))))))
 
 (deftest ^:parallel ddl-statements-test
   (testing "make sure we didn't break the code that is used to generate DDL statements when we add new test datasets"

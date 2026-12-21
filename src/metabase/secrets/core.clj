@@ -10,6 +10,7 @@
   clean-secret-properties-from-database
   clean-secret-properties-from-details
   latest-for-id
+  password-values
   protected-password
   secret-conn-props-by-name
   to-json-hydrate-redacted-secrets

@@ -169,6 +169,14 @@
   [k xs]
   (into [] (comp (map str/trim) (distinct) (map (fn [x] {k x}))) xs))
 
+(defn- item-output
+  "The result of `handle`, with `text` as its output. It does not redact `text`: [[tools/call]] runs these tools only
+  through [[tools/run-batched]], and `compose` makes the output of the call from the docs of its entries, not from
+  this text. So `compose` alone gives its output through [[doctor.common/tool-output]], and a call reads the secrets
+  of the instance once, not once for each query or path."
+  [text]
+  {:output text})
+
 (defrecord SearchDocsTool []
   tools/Tool
   (declaration [_]
@@ -183,9 +191,9 @@
     (if (doctor.docs/available?)
       (let [hits (doctor.docs/search query)]
         ;; `compose` reads the hits of each query, to cut them and to mark the hits that an earlier query listed.
-        (assoc (doctor.common/tool-output (queries-text [{:item {:query query}, :structured-output hits}]))
+        (assoc (item-output (queries-text [{:item {:query query}, :structured-output hits}]))
                :structured-output hits))
-      (doctor.common/tool-output no-docs)))
+      (item-output no-docs)))
 
   tools/BatchedTool
   (batched-declaration [_ declared]
@@ -224,9 +232,9 @@
     (if (doctor.docs/available?)
       (if-let [doc (doctor.docs/read-doc path)]
         ;; `docs-text` reads the doc of each path, to share the length limit of the call among them.
-        (assoc (doctor.common/tool-output (doc-text doc max-read-length max-read-length)) :structured-output doc)
+        (assoc (item-output (doc-text doc max-read-length max-read-length)) :structured-output doc)
         (doc-not-found! {:path path}))
-      (doctor.common/tool-output no-docs)))
+      (item-output no-docs)))
 
   tools/BatchedTool
   (batched-declaration [_ declared]

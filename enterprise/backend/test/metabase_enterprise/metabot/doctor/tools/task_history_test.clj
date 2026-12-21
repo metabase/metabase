@@ -175,8 +175,21 @@
              (testing "the start of a secret at the end of a cut error is replaced"
                (is (str/includes? out "x [redacted]..."))
                (is (not (str/includes? out "hunter"))))
+             (testing "the output tells the model that a value shorter than the shortest redacted value shows"
+               (is (str/includes? out "shows as [redacted], when it has 6 characters or more. A shorter value")))
              (doseq [secret ["mailer-user" "hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
                (is (not (str/includes? (u/lower-case-en out) (u/lower-case-en secret))) secret)))))))))
+
+(deftest task-history-number-secret-test
+  (testing "a number of a row that holds a secret shows as a JSON string, so each row stays valid JSON"
+    (mt/with-temporary-setting-values [email-smtp-password "123456"]
+      (mt/with-temp [:model/TaskHistory {id :id} {:task       "doctor-number-secret-test"
+                                                  :status     :success
+                                                  :started_at (t/offset-date-time)
+                                                  :ended_at   (t/offset-date-time)
+                                                  :duration   1234567}]
+        (is (=? [{:id id :duration "[redacted]"}]
+                (rows (run-tool doctor.task-history/task-history-tool {:task ["doctor-number-secret-test"]}))))))))
 
 (deftest notification-task-history-real-send-test
   (testing (str "the rows of a real send: a failed channel send, and a message that failed before the send, which has "
@@ -350,39 +363,3 @@
               (is (= {["channel-send" "success"] 2, ["notification-send" "success"] 2}
                      (frequencies (map (juxt :task :status) sends))))
               (is (= 1 (count (distinct (map :run_id sends))))))))))))
-
-(deftest ^:parallel url-secrets-test
-  (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"
-    (is (= ["http://u:p%40ss@alert_receiver:9000/hook" "u:p%40ss" "u:p@ss"]
-           (#'doctor.task-history/url-secrets "http://u:p%40ss@alert_receiver:9000/hook"))))
-  (testing "a URL with a bad escape, which the webhook send also refuses, is the only secret"
-    (is (= ["http://u:p%zz@hooks.example.com"]
-           (#'doctor.task-history/url-secrets "http://u:p%zz@hooks.example.com"))))
-  (testing "a URL with no user info is the only secret"
-    (is (= ["https://hooks.example.com/T0K3N"] (#'doctor.task-history/url-secrets "https://hooks.example.com/T0K3N")))))
-
-(deftest ^:parallel auth-info-values-test
-  (testing "the strings and the numbers of a webhook auth info are secrets, also in a nested map or a list"
-    (is (= #{"Bearer s3cret" "Bearer+s3cret" "987654321" "n3sted-s3cret" "l1st-s3cret"}
-           (set (#'doctor.task-history/auth-info-values {"Authorization" "Bearer s3cret"
-                                                         "token"         987654321
-                                                         "creds"         {"secret" "n3sted-s3cret" "on" true}
-                                                         "keys"          ["l1st-s3cret" nil]})))))
-  (testing "a value that the send puts URL-encoded in a query param is also a secret in that form"
-    (is (= ["Zk9+aB/cD=" "Zk9%2BaB%2FcD%3D"] (#'doctor.task-history/auth-info-values {"api_key" "Zk9+aB/cD="})))))
-
-(deftest secret-values-test
-  (testing "the SMTP credentials, also those of the Cloud SMTP server, and the URL, user info and auth values of a webhook"
-    (mt/with-premium-features #{:cloud-custom-smtp}
-      (mt/with-temporary-setting-values [email-smtp-username          "smtp-us3r"
-                                         email-smtp-password          "smtp-pa55"
-                                         email-smtp-username-override "cloud-us3r"
-                                         email-smtp-password-override "cloud-pa55"]
-        (mt/with-temp [:model/Channel _ {:name    "Heron hook"
-                                         :type    :channel/http
-                                         :details {:url         "https://u:p%40ss@hooks.example.com/T0K3N"
-                                                   :auth-method "query-param"
-                                                   :auth-info   {"creds" {"api_key" "n3sted key"}}}}]
-          (is (set/subset? #{"smtp-us3r" "smtp-pa55" "cloud-us3r" "cloud-pa55"
-                             "https://u:p%40ss@hooks.example.com/T0K3N" "u:p%40ss" "u:p@ss" "n3sted key" "n3sted+key"}
-                           (set (#'doctor.task-history/secret-values)))))))))

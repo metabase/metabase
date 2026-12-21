@@ -37,6 +37,7 @@
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.serialization :as warehouses.serialization]
+   [metabase.warehouses.util :as warehouses.util]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -1605,3 +1606,89 @@
                (some #(when (= marker (str (:msg %)))
                         (select-keys (:context %) ["db-id" "db-name"]))
                      (logger/messages))))))))
+
+(deftest sensitive-detail-values-test
+  (binding [api/*current-user-id* (mt/user->id :crowberto)]
+    (mt/with-model-cleanup [:model/Database :model/Secret]
+      (mt/with-temp [:model/Database _ {:engine             :postgres
+                                        :details            {:host "pg.example.com" :user "metabase"
+                                                             :password "pg-password-1" :tunnel-pass "tunnel-pass-1"}
+                                        :write_data_details {:password "write-password-1"}
+                                        :admin_details      {:password "admin-password-1"}}]
+        (database/create-databases! [{:engine  :secret-test-driver
+                                      :name    "Secret driver DB"
+                                      :details {:host                    "secret.example.com"
+                                                :keystore-password-value "keystore-password-1"}}])
+        (let [values (set (warehouses.util/sensitive-detail-values))]
+          (testing "the sensitive details of each set of details are in the values"
+            (is (contains? values "pg-password-1"))
+            (is (contains? values "tunnel-pass-1"))
+            (is (contains? values "write-password-1"))
+            (is (contains? values "admin-password-1")))
+          (testing "a password that the secrets table holds is in the values"
+            (is (contains? values "keystore-password-1")))
+          (testing "the details that are not secret are not in the values"
+            (is (not-any? #{"pg.example.com" "metabase" "secret.example.com"} values))))))))
+
+(deftest sensitive-detail-values-query-count-test
+  (testing "the number of queries does not grow with the number of Databases whose passwords the secrets table holds"
+    (binding [api/*current-user-id* (mt/user->id :crowberto)]
+      (mt/with-model-cleanup [:model/Database :model/Secret]
+        (let [create!     (fn [n]
+                            (database/create-databases!
+                             (for [i (range n)]
+                               {:engine  :secret-test-driver
+                                :name    (str "Secret driver DB " (random-uuid))
+                                :details {:keystore-password-value (str "keystore-count-" i "-" (random-uuid))}})))
+              call-count  (fn []
+                            (t2/with-call-count [call-count]
+                              (warehouses.util/sensitive-detail-values)
+                              (call-count)))
+              _           (create! 1)
+              one-count   (call-count)
+              _           (create! 3)
+              four-count  (call-count)]
+          (is (= one-count four-count)))))))
+
+(driver/register! ::normalize-test-driver, :parent #{:h2})
+
+(def ^:private ^:dynamic *normalized-db-ids*
+  "An atom with the ids of the Databases that [[driver/normalize-db-details]] of `::normalize-test-driver` gets."
+  nil)
+
+(defmethod driver/normalize-db-details ::normalize-test-driver
+  [_ database]
+  (some-> *normalized-db-ids* (swap! conj (:id database)))
+  database)
+
+(deftest sensitive-detail-values-no-after-select-test
+  (testing "the values are read without the after-select hook of the Database model, so no driver normalizes, and can
+            save, the details of a Database"
+    (mt/with-temp [:model/Database {db-id :id} {:engine  ::normalize-test-driver
+                                                :details {:password "normalize-password-1"}}]
+      (binding [*normalized-db-ids* (atom #{})]
+        (testing "a select of the model calls the driver"
+          (t2/select-one :model/Database :id db-id)
+          (is (contains? @*normalized-db-ids* db-id)))
+        (reset! *normalized-db-ids* #{})
+        (is (contains? (set (warehouses.util/sensitive-detail-values)) "normalize-password-1"))
+        (is (not (contains? @*normalized-db-ids* db-id)))))))
+
+(deftest sensitive-detail-values-number-test
+  (testing "a password stored as a number is in the values as text"
+    (mt/with-temp [:model/Database _ {:engine :postgres :details {:host "pg.example.com" :password 987654321}}]
+      (is (contains? (set (warehouses.util/sensitive-detail-values)) "987654321")))))
+
+(deftest sensitive-detail-values-unreadable-test
+  (testing "a set of details that does not decrypt is left out, and the details of the other Databases are read"
+    (mt/with-temp [:model/Database _ {:engine :postgres :details {:password "readable-password-1"}}
+                   :model/Database _ {:engine :postgres :details {:password "unreadable-password-1"}}]
+      ;; as the decrypt of a value that is not encrypted with the key of the instance fails; the test instance has no
+      ;; key, so the other values are plain JSON
+      (mt/with-dynamic-fn-redefs [mi/encrypted-json-out (fn [v]
+                                                          (if (str/includes? (str v) "unreadable-password-1")
+                                                            (throw (ex-info "Expected an encrypted value" {}))
+                                                            (json/decode+kw v)))]
+        (let [values (set (warehouses.util/sensitive-detail-values))]
+          (is (contains? values "readable-password-1"))
+          (is (not (contains? values "unreadable-password-1"))))))))
