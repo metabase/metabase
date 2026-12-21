@@ -202,11 +202,17 @@
      ;; manage-table-metadata
      (defaults non-admin-groups :perms/manage-table-metadata :no))))
 
+(defn- non-magic-and-tenant-users-groups
+  "The groups whose permissions on a new table default to those of a non-magic group: the non-magic groups and the All
+  tenant users group."
+  []
+  (conj (perms/non-magic-groups) (perms/all-external-users-group)))
+
 (defn- set-new-table-permissions!
   [table]
   (perms/with-db-scoped-permissions-lock (:db_id table)
     (let [all-users-group  (perms/all-users-group)
-          non-magic-groups (perms/non-magic-groups)
+          non-magic-groups (non-magic-and-tenant-users-groups)
           non-admin-groups (conj non-magic-groups all-users-group)]
       (perms/set-default-table-permissions!
        table
@@ -221,7 +227,7 @@
   (when (seq tables)
     (perms/with-db-scoped-permissions-lock db-id
       (let [all-users-group  (perms/all-users-group)
-            non-magic-groups (perms/non-magic-groups)
+            non-magic-groups (non-magic-and-tenant-users-groups)
             non-admin-groups (conj non-magic-groups all-users-group)
             tables+defaults  (mapv (fn [t]
                                      [t (group-perm-defaults t all-users-group
