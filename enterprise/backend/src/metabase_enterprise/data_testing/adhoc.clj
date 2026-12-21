@@ -1,9 +1,9 @@
 (ns metabase-enterprise.data-testing.adhoc
   "Ad hoc runs: the transform, card, segment and measure tests in a serialization archive, each run against the entity
   it names and with the fixtures its inputs name. Each of those entities and each fixture is the archive's, or else
-  this instance's, and so is each card, metric, measure, segment and snippet their queries use, and each table an
-  archive transform writes (see [[data-testing.archive-content]]). A test in the archive of another type is refused.
-  Nothing is saved."
+  this instance's, and so is each card, metric, measure, segment and snippet their queries use. A table that an
+  archive transform writes is the archive's only when this instance has no table, active or not, with its schema and
+  name (see [[data-testing.archive-content]]). A test in the archive of another type is refused. Nothing is saved."
   (:require
    [java-time.api :as t]
    [malli.error :as me]

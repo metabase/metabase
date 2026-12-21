@@ -1193,3 +1193,76 @@
           (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
             (is (=? {:status "passed" :results [{:status "passed"}]}
                     (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-unimportable-segment-and-measure-test
+  (testing (str "archive content on a table that nobody has: a card is imported when the subject compiles, so its test "
+                "is refused; a segment's or measure's table is looked up when the transform imports, so its test is an "
+                "error, as for a transform that names a missing table")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              no-table   {:source-table (people-ref "no_such_table")}
+              people     [(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+              archive    (archive-content-archive
+                          {"card"    {:files {"collections/c/broken.yaml"
+                                              (card-entity "adhocNoTableCard00001" "question" (mbql-stage no-table))}
+                                      :query (mbql-stage {:source-card "adhocNoTableCard00001"})
+                                      :test  [people [(only-ann)]]}
+                           "segment" {:files {"databases/d/segment.yaml"
+                                              (definition-entity "Segment" "adhocNoTableSegment01"
+                                                (mbql-stage (assoc no-table :filters
+                                                                   [["not-null" {} (people-ref "no_such_table" "name")]])))}
+                                      :query (mbql-stage (assoc (named-people-stage people-tbl)
+                                                                :filters [["segment" {} "adhocNoTableSegment01"]]))
+                                      :test  [people [(only-ann)]]}
+                           "measure" {:files {"databases/d/measure.yaml"
+                                              (definition-entity "Measure" "adhocNoTableMeasure01"
+                                                (mbql-stage (assoc no-table :aggregation [["count" {}]])))}
+                                      :query (mbql-stage {:source-table (people-ref)
+                                                          :aggregation  [["measure" {} "adhocNoTableMeasure01"]]})
+                                      :test  [people [(people-count-expectation "count" 2)]]}})
+              {:keys [results]} (post-archive :crowberto 200 archive)
+              result     #(result-for results (str "collections/transforms/" % "/test.yaml"))]
+          (is (=? {:status "refused"
+                   :error  {:error_code "transform-test.uncompilable-subject"
+                            :message    #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                  (result "card")))
+          (doseq [content ["segment" "measure"]]
+            (testing content
+              (is (=? {:status "error"
+                       :error  {:message #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                      (result content))))))))))
+
+(deftest adhoc-run-archive-table-has-new-column-test
+  (testing (str "a table that an archive transform writes and this instance has is this instance's, with its columns: "
+                "a transform whose MBQL reads a column that only the archive's version adds is an error (a limit)")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema]} (data-testing.test-util/table-ref :people)
+              archive {"collections/transforms/writer.yaml"
+                       (query-transform "adhocNewColumnWriter1" "adhoc_new_column"
+                                        {:lib/type "mbql/query"
+                                         :database (:name (mt/db))
+                                         :stages   [{:lib/type "mbql.stage/native"
+                                                     :native   (str "SELECT id, name FROM "
+                                                                    (data-testing.test-util/qualified :people))}]})
+                       "collections/transforms/reader.yaml"
+                       (query-transform "adhocNewColumnReader1" "adhoc_new_column_reader"
+                                        (mbql-stage (named-people-stage "adhoc_new_column")))
+                       "collections/transforms/reader/test.yaml"
+                       (test-entity "adhocNewColumnTest001" "adhocNewColumnReader1"
+                                    [(assoc (people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])
+                                            :table {:schema schema :name "adhoc_new_column"})]
+                                    [(only-ann)])}]
+          (testing "control: this instance does not have the table, so the archive serves it with the declared columns"
+            (is (=? {:status "passed" :results [{:entity_id "adhocNewColumnTest001" :status "passed"}]}
+                    (post-archive :crowberto 200 archive))))
+          (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :schema schema :name "adhoc_new_column" :active true}
+                         :model/Field _ {:table_id      table-id
+                                         :name          "id"
+                                         :base_type     :type/Integer
+                                         :database_type "int4"}]
+            (is (=? {:results [{:entity_id "adhocNewColumnTest001"
+                                :status    "error"
+                                :error     {:message #"Field .*adhoc_new_column.*name.* was not found"}}]}
+                    (post-archive :crowberto 200 archive)))))))))
