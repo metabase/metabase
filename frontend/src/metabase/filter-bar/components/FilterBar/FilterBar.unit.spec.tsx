@@ -387,6 +387,17 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Active users"]);
       expect(onChange).not.toHaveBeenCalled();
     });
+
+    it("replaces the bar when the host sends the same filters", async () => {
+      const value = [leaf(mockFilter("id", "=", "1"))];
+      const { sendValue } = await setup({ value });
+      await focusBar();
+      await typeText("sub");
+
+      await sendValue(value);
+
+      expect(getEditor()).not.toHaveTextContent("sub");
+    });
   });
 
   describe("editing", () => {

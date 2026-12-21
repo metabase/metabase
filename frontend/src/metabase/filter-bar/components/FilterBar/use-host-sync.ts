@@ -65,7 +65,7 @@ export const useHostSync = <F>({
   const setValue = useCallback(
     (editor: Editor, value?: FilterTrees<F>) => {
       const result = sync(editor, value);
-      if (result?.isDocumentStale) {
+      if (result && (value || result.isDocumentStale)) {
         replaceDocument(editor, result.nextTokens, { emitUpdate: false });
       }
       onReplaceRef.current(editor);
