@@ -68,16 +68,18 @@ function setup({
 }
 
 describe("TroubleshootingChat", () => {
-  it("names the chat after the Metabot and says what it reads and where the text goes", async () => {
+  it("says what the chat reads and where the text goes", async () => {
     setup();
 
     expect(
       await screen.findByRole("heading", {
-        name: `Troubleshoot with ${METABOT_NAME}`,
+        name: "Get help from an AI assistant",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/looks at this instance/)).toHaveTextContent(
-      `${METABOT_NAME} looks at this instance to help find the cause of a problem, without changing your settings or content. Your messages and what it reads, including some of your data, go to your AI provider.`,
+    expect(
+      screen.getByText(/look at the state of your instance/),
+    ).toHaveTextContent(
+      "AI assistant will look at the state of your instance and its content to help find the cause of a problem. It will not change any settings or content. Your messages and the information the assistant reads, including some of your data, will be sent to your AI provider.",
     );
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
@@ -235,7 +237,7 @@ describe("TroubleshootingChat", () => {
 
     expect(
       screen.queryByRole("heading", {
-        name: `Troubleshoot with ${METABOT_NAME}`,
+        name: "Get help from an AI assistant",
       }),
     ).not.toBeInTheDocument();
   });
@@ -248,6 +250,9 @@ describe("TroubleshootingChat", () => {
     expect(
       await screen.findByRole("button", { name: "connect to a model" }),
     ).toBeInTheDocument();
+    expect(screen.getByText(/To use the AI assistant/)).toHaveTextContent(
+      "To use the AI assistant, please connect to a model.",
+    );
     expect(screen.queryByTestId("metabot-chat-input")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Recent conversations" }),
