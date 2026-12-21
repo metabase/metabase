@@ -9,5 +9,7 @@ export type SettingsFormValues = {
   protectMainBranch: boolean;
   markOfficial: boolean;
   syncTransforms: boolean;
+  /** Absent without custom visualizations, so a save leaves their sync alone */
+  syncCustomViz?: boolean;
   collectionIds: Record<RegularCollectionId, boolean>;
 };

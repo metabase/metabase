@@ -45,6 +45,10 @@ export function getInitialValues(
     syncTransforms: settings["git-sync-enabled"]
       ? Boolean(settings["git-sync-transforms"])
       : true,
+    syncCustomViz: settings["token-features"]["custom-viz-available"]
+      ? !settings["git-sync-enabled"] ||
+        Boolean(settings["git-sync-custom-viz"])
+      : undefined,
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
@@ -103,6 +107,7 @@ function getSyncedContentRequest(
 
   return {
     "git-sync-transforms": values.syncTransforms,
+    "git-sync-custom-viz": values.syncCustomViz,
     collections: getCollectionChanges(values, collections),
   };
 }

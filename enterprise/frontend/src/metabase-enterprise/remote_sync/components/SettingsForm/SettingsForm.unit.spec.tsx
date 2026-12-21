@@ -123,6 +123,8 @@ type SetupOpts = {
   worktrees?: RemoteSyncWorktree[];
   branchReadOnly?: boolean;
   markOfficial?: boolean;
+  hasCustomViz?: boolean;
+  syncCustomViz?: boolean;
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -152,11 +154,14 @@ function setup({
   worktrees = [],
   branchReadOnly = false,
   markOfficial = true,
+  hasCustomViz = false,
+  syncCustomViz = false,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "show-metabase-links": showMetabaseLinks,
     "token-features": createMockTokenFeatures({
       whitelabel: !showMetabaseLinks,
+      "custom-viz-available": hasCustomViz,
     }),
     "use-tenants": tenantCollections != null,
     "git-sync-enabled": isEnabled,
@@ -167,6 +172,7 @@ function setup({
     "git-sync-auto-import-rate": autoImportRate,
     "git-sync-branch-read-only": branchReadOnly,
     "git-sync-mark-official": markOfficial,
+    "git-sync-custom-viz": syncCustomViz,
   });
   const onSaved = jest.fn<void, []>();
   let serverSettings = settings;
@@ -817,6 +823,55 @@ describe("SettingsForm", () => {
       "git-sync-transforms": true,
       collections: { [LIBRARY.id]: true },
     });
+  });
+
+  it("syncs custom visualizations of new setups", async () => {
+    setup({ hasCustomViz: true });
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
+    expect(
+      await screen.findByLabelText("Sync custom visualizations"),
+    ).toBeChecked();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
+    );
+
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-custom-viz": true,
+    });
+  });
+
+  it("syncs custom visualizations of existing setups that didn't sync them when asked", async () => {
+    setup({ isEnabled: true, hasCustomViz: true, syncCustomViz: false });
+
+    const customVizSwitch = await screen.findByLabelText(
+      "Sync custom visualizations",
+    );
+    expect(customVizSwitch).not.toBeChecked();
+    await userEvent.click(customVizSwitch);
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-custom-viz": true,
+    });
+  });
+
+  it("leaves custom visualization sync alone without custom visualizations", async () => {
+    setup({ isEnabled: true, hasCustomViz: false });
+
+    await userEvent.click(await screen.findByLabelText("Sync transforms"));
+    expect(
+      screen.queryByLabelText("Sync custom visualizations"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await getSettingsRequestBody()).not.toHaveProperty(
+      "git-sync-custom-viz",
+    );
   });
 
   it("tests repository connection", async () => {

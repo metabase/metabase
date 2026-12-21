@@ -6,7 +6,7 @@ import { t } from "ttag";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
-import { useToast } from "metabase/common/hooks";
+import { useHasTokenFeature, useToast } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   Form,
@@ -49,6 +49,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
+import { CustomVizSwitch } from "./CustomVizSwitch";
 import { LibrarySwitch } from "./LibrarySwitch";
 import { MainCollectionList } from "./MainCollectionList";
 import { MarkOfficialSwitch } from "./MarkOfficialSwitch";
@@ -430,6 +431,7 @@ function CollectionsSection({
   tenantCollections,
 }: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const hasCustomViz = useHasTokenFeature("custom-viz-available");
   const library = regularCollections.find(({ type }) => type === "library");
   const mainCollections = regularCollections.filter(
     ({ type }) => type !== "library",
@@ -439,6 +441,7 @@ function CollectionsSection({
     <>
       {library && <LibrarySwitch library={library} />}
       <TransformsSwitch />
+      {hasCustomViz && <CustomVizSwitch />}
       <MainCollectionList collections={mainCollections} />
       {isTenantsEnabled && (
         <TenantCollectionList collections={tenantCollections} />
