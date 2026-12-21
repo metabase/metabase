@@ -53,8 +53,8 @@
 
 (mu/defn coverage-subject :- [:maybe ::data-testing.schema/coverage-subject]
   "The subject for the dependency graph's entity of `entity-type` whose id, name and, for a card or an action, type are
-  in `row`. Nil for an entity of a type that no saved test has, and for an implicit action, which no test can cover. A
-  Python transform is a subject, though no test of it can be saved."
+  in `row`. Nil for an entity whose type is not a test type, such as a table, and for an implicit action, which no test
+  can cover. A Python transform is a subject, though no test of it can be saved."
   [entity-type :- :keyword
    row         :- ::graph-row]
   (let [{:keys [id], entity-name :name, subtype :type} row]
@@ -64,19 +64,6 @@
        :kind (if (= :card entity-type) subtype entity-type)
        :id   id
        :name entity-name})))
-
-(mu/defn readable-subjects :- [:sequential ::data-testing.schema/coverage-subject]
-  "Those of `subjects` that the current user can read, by the read check that a saved test applies to its subject. The
-  number of app-DB statements does not grow with the number of subjects."
-  [subjects :- [:sequential ::data-testing.schema/coverage-subject]]
-  (let [readable (into #{}
-                       (mapcat (fn [[test-type of-type]]
-                                 (let [model                   (:model (data-testing.test-type/spec test-type))
-                                       {load-subjects :subjects} (data-testing.models/saved-test-spec model)]
-                                   (map (fn [subject] [test-type (:id subject)])
-                                        (mi/readable (load-subjects (mapv :id of-type)))))))
-                       (group-by :type subjects))]
-    (filterv (fn [{test-type :type, subject-id :id}] (readable [test-type subject-id])) subjects)))
 
 (mr/def ::subject-test
   "A saved test as coverage reads it: its id, its name, and the id, status and start time of its newest run, or nil."
@@ -92,27 +79,43 @@
   "Saved tests by the test type and id of their subject."
   [:map-of [:tuple ::data-testing.schema/test-type ms/PositiveInt] [:sequential ::subject-test]])
 
-(mu/defn subject-tests :- ::subject-tests
-  "The saved tests of `subjects` that the current user can read, each with its id, its name and its newest run's id,
-  status and start time, by the test type and id of its subject. The number of app-DB statements does not grow with
-  the number of subjects or tests. Applies each test's read check itself, so `subjects` need not have passed
-  [[readable-subjects]]."
+(mr/def ::readable-subject-tests
+  "The subjects that the current user can read, and their saved tests."
+  [:map {:closed true}
+   [:subjects [:sequential ::data-testing.schema/coverage-subject]]
+   [:tests    ::subject-tests]])
+
+(mu/defn- subject-test :- ::subject-test
+  [saved-test :- :map]
+  (-> (select-keys saved-test [:id :name :last_run])
+      (update :last_run #(some-> % (select-keys [:id :status :start_time])))))
+
+(mu/defn readable-subject-tests :- ::readable-subject-tests
+  "Those of `subjects` that the current user can read, in their order, by the read check that a saved test applies to
+  its subject, and the saved tests of those subjects, each with its newest run, by the test type and id of its
+  subject. Reads and checks each subject once: a saved test's read check is its subject's. The number of app-DB
+  statements does not grow with the number of tests, nor with the number of subjects, except that for a data analyst
+  it can grow with the number of distinct source queries among the transforms."
   [subjects :- [:sequential ::data-testing.schema/coverage-subject]]
-  (into {}
-        (mapcat (fn [[test-type of-type]]
-                  (let [model                 (:model (data-testing.test-type/spec test-type))
-                        {:keys [subject-key]} (data-testing.models/saved-test-spec model)
-                        saved-tests           (mi/readable (data-testing.db/saved-tests-where model
-                                                                                              subject-key
-                                                                                              (mapv :id of-type)))]
-                    (update-vals (group-by (fn [saved-test] [test-type (subject-key saved-test)])
-                                           (t2/hydrate saved-tests :last_run))
-                                 (fn [tests]
-                                   (mapv (fn [saved-test]
-                                           (-> (select-keys saved-test [:id :name :last_run])
-                                               (update :last_run #(some-> % (select-keys [:id :status :start_time])))))
-                                         tests))))))
-        (group-by :type subjects)))
+  (let [checked  (for [[test-type of-type] (group-by :type subjects)]
+                   (let [model                                          (:model (data-testing.test-type/spec test-type))
+                         {load-subjects :subjects, :keys [subject-key]} (data-testing.models/saved-test-spec model)
+                         readable-ids                                   (into []
+                                                                              (map :id)
+                                                                              (mi/readable
+                                                                               (load-subjects (mapv :id of-type))))
+                         saved-tests                                    (when (seq readable-ids)
+                                                                          (t2/hydrate
+                                                                           (data-testing.db/saved-tests-where
+                                                                            model subject-key readable-ids)
+                                                                           :last_run))]
+                     {:readable (into #{} (map (fn [subject-id] [test-type subject-id])) readable-ids)
+                      :tests    (update-vals (group-by (fn [saved-test] [test-type (subject-key saved-test)])
+                                                       saved-tests)
+                                             #(mapv subject-test %))}))
+        readable (into #{} (mapcat :readable) checked)]
+    {:subjects (filterv (fn [{test-type :type, subject-id :id}] (readable [test-type subject-id])) subjects)
+     :tests    (into {} (mapcat :tests) checked)}))
 
 (def ^:private failing-statuses
   "The newest-run statuses that make a subject `failing`."
@@ -139,7 +142,7 @@
 (mu/defn- by-name :- [:tuple :string ms/PositiveInt]
   "A sort key: lower-case name, then id. Not a locale collation: runs of digits compare character by character (\"case
   10\" before \"case 9\"), and punctuation and accented letters by code point (\"a1\" before \"a_b\")."
-  [{:keys [id], entity-name :name} :- [:map [:id ms/PositiveInt] [:name :string]]]
+  [{:keys [id], entity-name :name} :- [:or ::data-testing.schema/coverage-subject ::subject-test]]
   [(u/lower-case-en entity-name) id])
 
 (mu/defn- coverage-entity :- ::data-testing.schema/coverage-entity
@@ -180,9 +183,9 @@
         (mc/children (mr/resolve-schema ::data-testing.schema/coverage-kind))))
 
 (mu/defn coverage :- ::data-testing.schema/coverage
-  "The coverage of `subjects`, given their tests in `tests-by-subject` as [[subject-tests]] returns them. Lists the
-  subjects in kind and then name order, each with its status and its tests in name order, and counts over every
-  subject. Leaves out a test of a subject outside `subjects`."
+  "The coverage of `subjects`, given their tests in `tests-by-subject` as [[readable-subject-tests]] returns them.
+  Lists the subjects in kind and then name order, each with its status and its tests in name order, and counts over
+  every subject. Leaves out a test of a subject outside `subjects`."
   [subjects         :- [:sequential ::data-testing.schema/coverage-subject]
    tests-by-subject :- ::subject-tests]
   (let [entities (into []

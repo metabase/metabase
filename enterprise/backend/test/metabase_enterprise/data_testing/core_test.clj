@@ -58,7 +58,7 @@
   {:id id :name (str "test " id) :last_run last-run})
 
 (defn- transform-tests
-  "Saved tests of the transform with `transform-id`, as [[data-testing/subject-tests]] gives them."
+  "Saved tests of the transform with `transform-id`, as [[data-testing/readable-subject-tests]] gives them."
   [transform-id & tests]
   {[:transform transform-id] (vec tests)})
 

@@ -650,9 +650,10 @@
    [:covered  nat-int?]
    [:tests    nat-int?]])
 
-(defn- counts-by
-  "A closed map of a count under each of `fixed-keys` and each value of the enum `schema`."
-  [fixed-keys schema]
+(mu/defn- counts-by :- vector?
+  "The schema of a closed map of a count under each of `fixed-keys` and each value of the enum `schema`."
+  [fixed-keys :- [:sequential :keyword]
+   schema     :- :keyword]
   (into [:map {:closed true}]
         (map (fn [k] [k nat-int?]))
         (concat fixed-keys (mc/children (mr/resolve-schema schema)))))

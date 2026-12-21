@@ -554,8 +554,8 @@
 (mu/defn- readable-upstream-nodes! :- [:sequential ::deps.schema/node]
   "The entity of `entity-type` with `id`, and every entity that the current user can see and that it reaches through
   entities the user can see, directly or transitively, archived ones included. Throws unless the current user can read
-  the entity. When this node's scheduler is disabled, first computes the dependencies that await computation, which
-  writes to the app DB."
+  the entity. After that check, on a server whose scheduler is disabled, computes the dependencies that await
+  computation, which writes to the app DB."
   [entity-type :- [:maybe ::deps.dependency-types/dependency-types]
    id          :- [:maybe ::deps.dependency-types/entity-id]]
   (api/read-check (dependencies.db/entity entity-type id))
@@ -683,19 +683,21 @@
    [:display_name {:optional true} [:maybe :string]]])
 
 (mu/defn- node-rows :- [:map-of ::deps.schema/node ::node-row]
-  "The row of each of `nodes` that exists, by node."
+  "The row of each of `nodes` that exists, by node, with the columns of `::node-row` that the graph responses select
+  for its type."
   [nodes :- [:sequential ::deps.schema/node]]
   (into {}
         (mapcat (fn [[entity-type type-nodes]]
-                  (map (fn [row] [[entity-type (:id row)] (select-keys row [:id :name :type :slug :display_name])])
+                  (map (fn [row] [[entity-type (:id row)] row])
                        (dependencies.db/entities-with-columns entity-type
-                                                              (entity-select-fields entity-type)
+                                                              (filterv (set (entity-select-fields entity-type))
+                                                                       [:id :name :type :slug :display_name])
                                                               (mapv second type-nodes)))))
         (group-by first nodes)))
 
 (mr/def ::coverage-scope
-  "The entity a coverage report starts from: its type, its id, its name as `GET /graph` names it (a table by its
-  display name; nil for a sandbox), and a data app's slug."
+  "The entity a coverage report starts from: its type, its id, its name (for a table, its display name; nil for a
+  sandbox or for a table without a display name), and a data app's slug."
   [:map {:closed true}
    [:type ::deps.dependency-types/dependency-types]
    [:id   ::deps.dependency-types/entity-id]
@@ -718,23 +720,26 @@
   transforms testing feature."
   [_route-params
    {root-id :id, root-type :type} :- [:map {:closed true}
-                                      [:id   ms/PositiveInt]
-                                      [:type ::deps.dependency-types/dependency-types]]]
+                                      [:id   ::deps.dependency-types/entity-id]
+                                      [:type ::deps.dependency-types/dependency-types]]
+   _body
+   _request]
   (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing"))
   (api/check-data-studio-access)
   ;; The nodes of `GET /graph`, from its permission walk. The walk can show a node that the user cannot read, such as
-  ;; a transform that reads a table a data analyst may not query. `subject-tests` leaves out such a node's tests, so
-  ;; without this read check the node would show as `uncovered`.
+  ;; a transform that reads a table a data analyst may not query. `readable-subject-tests` leaves out such a node and
+  ;; its tests: listed without its tests, it would show as `uncovered`.
   (let [nodes    (readable-upstream-nodes! root-type root-id)
         rows     (node-rows nodes)
         root     (rows [root-type root-id])
-        subjects (data-testing/readable-subjects
-                  (into []
-                        (keep (fn [[entity-type :as node]]
-                                (when-let [row (rows node)]
-                                  (data-testing/coverage-subject entity-type (select-keys row [:id :name :type])))))
-                        nodes))]
-    (assoc (data-testing/coverage subjects (data-testing/subject-tests subjects))
+        {:keys [subjects tests]} (data-testing/readable-subject-tests
+                                  (into []
+                                        (keep (fn [[entity-type :as node]]
+                                                (when-let [row (rows node)]
+                                                  (data-testing/coverage-subject entity-type
+                                                                                 (select-keys row [:id :name :type])))))
+                                        nodes))]
+    (assoc (data-testing/coverage subjects tests)
            :scope (cond-> {:type root-type
                            :id   root-id
                            :name (entity-name {:id   root-id

@@ -212,13 +212,13 @@
                   (:entities (coverage :crowberto 200 "measure" measure-id)))))))))
 
 (deftest ^:synchronized coverage-table-scope-name-test
-  (testing "the scope of a table, which is no subject, is named by its display name, as GET /graph names it"
+  (testing "the scope of a table, which is no subject, is named by its display name"
     (mt/with-premium-features features
       (is (= {:type "table" :id (mt/id :orders) :name "Orders"}
              (:scope (coverage :crowberto 200 "table" (mt/id :orders))))))))
 
-(deftest ^:synchronized subject-tests-read-checks-each-test-test
-  (testing "`subject-tests`, called without `readable-subjects`, leaves out a test whose subject the user may not read"
+(deftest ^:synchronized readable-subject-tests-read-checks-each-subject-test
+  (testing "`readable-subject-tests`, called on its own, leaves out a subject the user may not read, and its tests"
     (mt/with-premium-features features
       (mt/with-temp-copy-of-db
         (mt/with-no-data-perms-for-all-users!
@@ -233,7 +233,7 @@
                                 (mt/with-test-user user
                                   (into {}
                                         (map (fn [[k tests]] [k (mapv :id tests)]))
-                                        (data-testing/subject-tests [subject]))))]
+                                        (:tests (data-testing/readable-subject-tests [subject])))))]
                  (mt/with-data-analyst-role! (mt/user->id :lucky)
                    (testing "control: an analyst who may query every table the transform reads gets its test"
                      (is (= {[:transform transform-id] [test-id]} (test-ids :lucky))))
