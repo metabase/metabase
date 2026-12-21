@@ -44,7 +44,8 @@ public final class CompactEe {
             case "pack" -> pack(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]),
                     "true".equals(System.getenv("COMPACT_LAZY")));
             case "verify" -> verify(Path.of(args[1]), Path.of(args[2]));
-            case "stage" -> stage(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+            case "stage" -> stage(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]),
+                    args.length > 4 ? Path.of(args[4]) : null);
             default -> throw new IllegalArgumentException("Expected pack, verify or stage");
         }
     }
@@ -211,7 +212,7 @@ public final class CompactEe {
                     // The uberjar raw-copies unambiguous DEFLATED entries with their original metadata.
                     if (entry.getMethod() == ZipEntry.DEFLATED && unique.contains(entry.getName())) {
                         copyStoredEntry(jar, entry, inner);
-                        if (staged.isEmpty()) {
+                        if (timings != null && staged.isEmpty()) {
                             Files.writeString(timings, Long.toString(System.currentTimeMillis()));
                         }
                         staged.add(entry.getName());
@@ -234,12 +235,47 @@ public final class CompactEe {
         }
     }
 
-    private static void stage(Path stock, Path work, Path classes) throws Exception {
+    private static Set<String> replayClasses(List<Path> dependencies, ZipOutputStream inner, FrameSink sink,
+                                             Path frame) throws IOException {
+        try (var cached = new ZstdInputStream(Files.newInputStream(frame))) {
+            var comparison = new BufferedOutputStream(new OutputStream() {
+                private final byte[] actual = new byte[64 * 1024];
+
+                @Override public void write(int value) throws IOException {
+                    if (cached.read() != (value & 0xff)) {
+                        throw new IOException("Cached dependency ZIP records differ from current dependencies");
+                    }
+                }
+
+                @Override public void write(byte[] expected, int offset, int length) throws IOException {
+                    while (length > 0) {
+                        int count = Math.min(length, actual.length);
+                        if (cached.readNBytes(actual, 0, count) != count
+                                || !Arrays.equals(expected, offset, offset + count, actual, 0, count)) {
+                            throw new IOException("Cached dependency ZIP records differ from current dependencies");
+                        }
+                        offset += count;
+                        length -= count;
+                    }
+                }
+            }, 64 * 1024);
+            sink.frame = comparison;
+            var staged = stageClasses(dependencies, inner, null);
+            comparison.flush();
+            if (cached.read() != -1) {
+                throw new IOException("Cached dependency frame contains extra ZIP data");
+            }
+            return staged;
+        } finally {
+            sink.frame = OutputStream.nullOutputStream();
+        }
+    }
+
+    private static void stage(Path stock, Path work, Path classes, Path cachedFrame) throws Exception {
         var dependencies = Arrays.stream(Files.readString(work.resolve("classpath")).strip()
                         .split(Pattern.quote(File.pathSeparator)))
                 .filter(path -> path.endsWith(".jar")).map(Path::of).distinct().toList();
         var frame = work.resolve("dependencies.zst");
-        var timings = work.resolve("zstd-start");
         var sink = new FrameSink();
         try (var inner = new ZipOutputStream(sink)) {
             // Reserve a fixed local-record length so the dependency ZIP offsets don't need to be rewritten.
@@ -255,11 +291,20 @@ public final class CompactEe {
             inner.closeEntry();
 
             Set<String> staged;
-            try (var bytes = new BufferedOutputStream(Files.newOutputStream(frame)); var zstd = zstdFrame(bytes, 1)) {
-                sink.frame = zstd;
-                staged = stageClasses(dependencies, inner, timings);
+            if (cachedFrame == null) {
+                try (var bytes = new BufferedOutputStream(Files.newOutputStream(frame));
+                     var zstd = zstdFrame(bytes, 1).setChecksum(true)) {
+                    sink.frame = zstd;
+                    staged = stageClasses(dependencies, inner, work.resolve("zstd-start"));
+                }
+            } else {
+                long replayStart = System.nanoTime();
+                // Validate a private copy so assembly uses the same bytes even if the cache changes.
+                Files.copy(cachedFrame, frame);
+                staged = replayClasses(dependencies, inner, sink, frame);
+                logPhase("dependency frame copy and checked class replay", replayStart, System.nanoTime());
             }
-            long zstdEnd = System.currentTimeMillis();
+            long dependenciesReady = System.currentTimeMillis();
             int stagedCount = staged.size();
             while (!Files.exists(work.resolve("stock-ready"))) {
                 Thread.sleep(25);
@@ -300,7 +345,7 @@ public final class CompactEe {
                 logPhase("outer ZIP finalization", finishStart, finishEnd);
                 System.out.printf("Reused %,d staged Zstd bytes for %,d classes without re-encoding%n", reused, stagedCount);
             }
-            Files.writeString(work.resolve("staged-times"), zstdEnd + " " + System.currentTimeMillis());
+            Files.writeString(work.resolve("staged-times"), dependenciesReady + " " + System.currentTimeMillis());
         }
         verify(stock, work.resolve("staged.jar"));
     }

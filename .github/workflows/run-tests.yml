@@ -100,9 +100,49 @@ jobs:
       - uses: ./.github/actions/prepare-backend
         with:
           java-version: '25'
-      - name: Build once, measure overlap and check both packers
+      - name: Key the dependency frame from resolved EE JARs
+        id: compact-cache-key
         shell: bash
         run: |
+          inputs="$RUNNER_TEMP/compact-ee-inputs"
+          trial_start=$(date +%s%3N)
+          key=$(python3 bin/build/compact-ee-parallel.py --cache-key "$inputs")
+          printf '%s\n' "$trial_start" > "$inputs/trial-start"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          date +%s%3N > "$inputs/restore-start"
+      - name: Restore exact dependency frame
+        id: compact-cache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/compact-ee-dependency-frames/${{ steps.compact-cache-key.outputs.key }}.zst
+          key: compact-ee-dependencies-v1-${{ steps.compact-cache-key.outputs.key }}
+      - name: Build once and check both packers
+        id: compact-trial
+        shell: bash
+        env:
+          COMPACT_CACHE_DIR: ${{ runner.temp }}/compact-ee-dependency-frames
+          COMPACT_CACHE_INPUTS: ${{ runner.temp }}/compact-ee-inputs
+          FRAME_KEY: ${{ steps.compact-cache-key.outputs.key }}
+          EXACT_CACHE_HIT: ${{ steps.compact-cache-restore.outputs.cache-hit }}
+        run: |
+          restore_end=$(date +%s%3N)
+          trial_start=$(< "$COMPACT_CACHE_INPUTS/trial-start")
+          restore_start=$(< "$COMPACT_CACHE_INPUTS/restore-start")
+          awk -v key_ms="$((restore_start - trial_start))" -v restore_ms="$((restore_end - restore_start))" 'BEGIN {
+            printf "Compact EE timing: cache key: %.3f s\n", key_ms / 1000
+            printf "Compact EE timing: cache restore incl. step overhead: %.3f s\n", restore_ms / 1000
+          }' | tee -a "$GITHUB_STEP_SUMMARY"
+
+          frame="$COMPACT_CACHE_DIR/$FRAME_KEY.zst"
+          if [[ "$EXACT_CACHE_HIT" == true ]]; then
+            if [[ ! -s "$frame" ]]; then
+              echo 'Exact cache hit did not restore a dependency frame' >&2
+              exit 1
+            fi
+          else
+            rm -f -- "$frame"
+          fi
+
           work=$(mktemp -d -- "$RUNNER_TEMP/compact-ee.XXXXXX")
           trap 'rm -rf -- "$work"' EXIT
           stock="$PWD/target/uberjar/metabase.jar"
@@ -111,8 +151,12 @@ jobs:
 
           shadow_status=0
           bash bin/build/compact-ee-parallel.sh "$staged" 2>&1 | tee "$work/shadow.log" || shadow_status=$?
+          shadow_end=$(date +%s%3N)
           grep -E '^(Compact EE |Reused |Classes-hot entry)' "$work/shadow.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
           if (( shadow_status != 0 )); then exit "$shadow_status"; fi
+          awk -v elapsed="$((shadow_end - trial_start))" 'BEGIN {
+            printf "Compact EE timing: key and restore through verified staged JAR: %.3f s\n", elapsed / 1000
+          }' | tee -a "$GITHUB_STEP_SUMMARY"
 
           export COMPACT_LAZY=true
           TIMEFORMAT='%3R'
@@ -122,7 +166,20 @@ jobs:
           java -Djava.io.tmpdir="$work" --enable-native-access=ALL-UNNAMED -cp "$stock" \
             bin/build/CompactEe.java verify "$stock" "$serial" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 bin/build/compact-ee-benchmark.py "$stock" "$staged" | tee -a "$GITHUB_STEP_SUMMARY"
-          awk -v serial="$serial_seconds" '
+          cp "$work/serial.seconds" "$COMPACT_CACHE_INPUTS/serial.seconds"
+          awk '/^Compact EE timing: post-stock residual:/' "$work/shadow.log" > "$COMPACT_CACHE_INPUTS/residual"
+      - name: Save verified dependency frame
+        if: ${{ steps.compact-cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/compact-ee-dependency-frames/${{ steps.compact-cache-key.outputs.key }}.zst
+          key: compact-ee-dependencies-v1-${{ steps.compact-cache-key.outputs.key }}
+      - name: Check staged repack timing
+        if: ${{ !cancelled() && steps.compact-trial.outcome == 'success' }}
+        shell: bash
+        run: |
+          inputs="$RUNNER_TEMP/compact-ee-inputs"
+          awk -v serial="$(< "$inputs/serial.seconds")" '
             /^Compact EE timing: post-stock residual:/ { residual = $6; found = 1 }
             END {
               if (!found || residual > 10 || residual >= serial) {
@@ -130,7 +187,7 @@ jobs:
                 exit 1
               }
             }
-          ' "$work/shadow.log"
+          ' "$inputs/residual"
 
   containerize:
     needs: [uberjar, runners]
