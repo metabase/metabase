@@ -14,10 +14,13 @@ export const CUSTOM_EXPRESSION_EDITOR_KEY = "custom-expression";
 export const FILTER_PICKER_EDITOR_KEY = "filter-picker";
 
 export const toFilterColumn = (
+  query: Lib.Query,
+  stageIndex: number,
   column: Lib.ColumnMetadata,
   label: string,
 ): FilterColumn => ({
-  key: Lib.columnUniqueKey(column),
+  // `Lib.columnUniqueKey` repeats for implicitly joined and later-stage columns
+  key: JSON.stringify(Lib.legacyRef(query, stageIndex, column)),
   value: column,
   label,
   icon: getColumnIcon(column),
@@ -55,7 +58,12 @@ export const getColumnGroups = (
           items: columnItems.map(
             ({ column, displayName, longDisplayName }) => ({
               type: "column",
-              column: toFilterColumn(column, longDisplayName),
+              column: toFilterColumn(
+                query,
+                stageIndex,
+                column,
+                longDisplayName,
+              ),
               label: displayName,
               targetTree: stageIndexes.indexOf(stageIndex),
             }),

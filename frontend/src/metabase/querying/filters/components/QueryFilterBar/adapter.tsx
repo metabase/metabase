@@ -81,7 +81,10 @@ const toPillColumn = (
   const column =
     Lib.findMatchingColumn(query, stageIndex, columnArg, columns) ?? columnArg;
   const { longDisplayName } = Lib.displayInfo(query, stageIndex, column);
-  return { column, filterColumn: toFilterColumn(column, longDisplayName) };
+  return {
+    column,
+    filterColumn: toFilterColumn(query, stageIndex, column, longDisplayName),
+  };
 };
 
 const toParts = (
