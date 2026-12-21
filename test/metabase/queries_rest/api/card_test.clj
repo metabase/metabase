@@ -7092,6 +7092,27 @@
               (testing "the table ignores the lines, which only the curves have"
                 (is (= (cells-of (orders-cohorts-analysis))
                        (cells-of (assoc (orders-cohorts-analysis) :cohorts.lines "average")))))))
+          (testing "the curves by date give each cell its date, and leave out the periods nobody did anything in"
+            (let [gappy   (lib/filter base-query (lib/or (lib/< created-at "2018-01-01")
+                                                         (lib/>= created-at "2018-04-01")))
+                  orders  (orders-of gappy)
+                  periods (into #{} (map (comp month-number second)) orders)
+                  card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
+                                                        :base_query     gappy
+                                                        :cohorts.view   "curves"
+                                                        :cohorts.x_axis "date"))]
+              (is (contains? periods (month-number "2017-12")))
+              (is (not (contains? periods (month-number "2018-02"))))
+              (is (= (for [[cohort offset size retained] (expected-cohort-cells orders {:start?      any?
+                                                                                        :return?     any?
+                                                                                        :return-rule :exactly
+                                                                                        :last-period range-end})
+                           :when (contains? periods (+ cohort offset))]
+                       [cohort (+ cohort offset) offset size retained])
+                     (for [[cohort date offset size retained]
+                           (-> (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))
+                               :data :rows)]
+                       [(month-number cohort) (month-number date) offset (long size) (long retained)])))))
           (testing "the saved analysis keeps its Cohorts settings"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
                                                         :cohorts.start  {:name "Big order", :conditions [(lib/> quantity 4)]}
@@ -7208,7 +7229,26 @@
                                                  :dimensions [{:column (column-key cells-query "offset")
                                                                :value  offset}]}))))]
             (is (pos? retained))
-            (is (== retained (count people)))))))))
+            (is (== retained (count people)))))
+        (when (= :exactly return-rule)
+          (testing (str (if date-range "in" "without") " a date range: "
+                        "a drill from the curves by date lists the people who came back in the cell's period")
+            (let [by-date     (fn [drill]
+                                (assoc (state return-rule date-range drill)
+                                       :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date))
+                  cells-query (lib.analysis/->mbql (by-date nil))
+                  [cohort date _offset _size retained] (m/find-first (fn [[_cohort _date offset _size retained]]
+                                                                       (and (= 3 offset) (pos? retained)))
+                                                                     (mt/rows (qp/process-query cells-query)))
+                  people      (mt/rows (qp/process-query
+                                        (lib.analysis/->mbql
+                                         (by-date {:type       :actors
+                                                   :dimensions [{:column (column-key cells-query "cohort")
+                                                                 :value  cohort}
+                                                                {:column (column-key cells-query "date")
+                                                                 :value  date}]}))))]
+              (is (pos? retained))
+              (is (== retained (count people))))))))))
 
 (defn- expected-group-cells
   "The cells a Cohorts analysis by month, broken out, has for `orders`, rows of user, timestamp and the breakout's

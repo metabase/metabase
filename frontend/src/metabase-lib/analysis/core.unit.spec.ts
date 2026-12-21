@@ -1093,6 +1093,46 @@ describe("buildQuery for Cohorts", () => {
     ]);
   });
 
+  it("gives the curves by date a row per cohort and date", () => {
+    const byDate = setup({
+      kind: "cohorts",
+      changes: { "cohorts.view": "curves", "cohorts.x_axis": "date" },
+    });
+
+    expect(getColumnNames(LibAnalysis.buildQuery(byDate))).toEqual([
+      "cohort",
+      "date",
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+      "retention",
+    ]);
+  });
+
+  it.each<[string, AnalysisChanges]>([
+    ["the table", { "cohorts.view": "table" }],
+    ["the average", { "cohorts.view": "curves", "cohorts.lines": "average" }],
+    [
+      'the "or later" rule',
+      { "cohorts.view": "curves", "cohorts.return_rule": "or-later" },
+    ],
+    [
+      "a breakout",
+      { "cohorts.view": "curves", breakout: getBreakout("Product → Category") },
+    ],
+  ])("builds the query of %s whatever the x-axis is", (_name, changes) => {
+    const setupXAxis = (xAxis: "since-start" | "date") =>
+      setup({
+        kind: "cohorts",
+        changes: { ...changes, "cohorts.x_axis": xAxis },
+      });
+
+    expect(
+      areBuiltQueriesEqual(setupXAxis("since-start"), setupXAxis("date")),
+    ).toBe(true);
+  });
+
   it("gives a breakout a row per group, whatever the lines are", () => {
     const setupGroups = (changes: AnalysisChanges) =>
       setup({

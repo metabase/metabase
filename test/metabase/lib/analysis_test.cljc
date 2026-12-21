@@ -689,6 +689,64 @@
         (is (= ["USER_ID" "cohort" "offset" "events"]
                (take 4 (map :name (lib/returned-columns drill)))))))))
 
+(deftest ^:parallel cohorts-by-date-test
+  (let [by-date (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date)
+        query   (analysis/->mbql by-date)
+        columns (fn [analysis] (map :name (lib/returned-columns (analysis/->mbql analysis))))]
+    (testing "the curves by date have a row per cohort and date, with the offset as a value"
+      (is (mr/validate ::lib.schema/query query))
+      (is (=? {:aggregation [[:max {:name "offset"} [:field {} "offset"]]
+                             [:max {:name "cohort_size"} some?]
+                             [:max {:name "retained"} some?]
+                             [:max {:name "avg_events"} some?]
+                             [:/ {:name "retention"} some? some?]]
+               :breakout    [[:field {:temporal-unit :week} "cohort"]
+                             [:field {:temporal-unit :week} "date"]]}
+              (last (:stages query))))
+      (is (= ["cohort" "date" "offset" "cohort_size" "retained" "avg_events" "retention"]
+             (columns by-date))))
+    (testing "a date is a period somebody did something in, so the cells of the other periods are left out"
+      (is (=? [{:source-cte some?
+                :breakout   [[:field {} "CREATED_AT"]]}
+               {:joins       [{:alias      "cohorts"
+                               :strategy   :inner-join
+                               :conditions [[:>= {}
+                                             [:field {} "CREATED_AT"]
+                                             [:field {:join-alias "cohorts"} "cohort"]]]}]
+                :expressions [[:datetime-diff {:lib/expression-name "offset"}
+                               [:field {:join-alias "cohorts"} "cohort"]
+                               [:field {} "CREATED_AT"]
+                               :week]
+                              [:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
+                              [:field {:lib/expression-name "cohort_size", :join-alias "cohorts"} "cohort_size"]
+                              [:field {:lib/expression-name "date"} "CREATED_AT"]]}]
+              (take 2 (:stages query))))
+      (testing "without a row generator, which only the offsets need"
+        (is (not-any? :source-sequence (:stages query)))))
+    (testing "only the curves of each cohort by the \"exactly\" rule can run along the dates"
+      (doseq [[description changes] {"the table"         {:cohorts.view :table}
+                                     "the average"       {:cohorts.lines :average}
+                                     "the periods since" {:cohorts.x-axis :since-start}
+                                     "\"or later\""       {:cohorts.return-rule :or-later}
+                                     "a breakout"        {:breakout (lib/ref (meta/field-metadata :orders :discount))}}]
+        (testing description
+          (is (not-any? #{"date"} (columns (merge by-date changes)))))))
+    (testing "a drill names the cohort and the date, and lists the people who came back in that period"
+      (let [result-cols (m/index-by :name (lib/returned-columns query))
+            drill       (analysis/->mbql
+                         (assoc by-date :drill {:type       :actors
+                                                :dimensions [{:column (column/column-unique-key (result-cols "cohort"))
+                                                              :value  "2026-01-05T00:00:00Z"}
+                                                             {:column (column/column-unique-key (result-cols "date"))
+                                                              :value  "2026-01-19T00:00:00Z"}]}))]
+        (is (mr/validate ::lib.schema/query drill))
+        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
+                           [:= {} [:field {} "cohort"] "2026-01-05T00:00:00Z"]
+                           [:= {} [:field {} "date"] "2026-01-19T00:00:00Z"]]}
+                (last (:stages drill))))
+        (is (= ["USER_ID" "cohort" "offset" "events" "date"]
+               (take 5 (map :name (lib/returned-columns drill)))))))))
+
 (deftest ^:parallel cohorts-drill-test
   (let [analysis    (make-cohorts-analysis)
         result-cols (m/index-by :name (lib/returned-columns (analysis/->mbql analysis)))
