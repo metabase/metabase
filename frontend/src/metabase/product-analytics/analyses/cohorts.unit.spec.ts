@@ -4,6 +4,7 @@ import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   CardDisplayType,
+  CohortsReturnRule,
   ProductAnalysisGranularity,
   RowValue,
 } from "metabase-types/api";
@@ -254,10 +255,23 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
           },
           [getColumnKey({ name: "offset" })]: { column_title: title },
           [getColumnKey({ name: "events" })]: { column_title: "Return events" },
+          [getColumnKey({ name: "date" })]: {
+            column_title: "Came back",
+            time_enabled: null,
+          },
         },
       });
     },
   );
+
+  it("titles the cohort by the breakout, whose groups the cohorts are", () => {
+    expect(
+      COHORTS_CONFIG.getDrillVizSettings(
+        { ...INFO, breakout: BY_CATEGORY },
+        { breakoutQuery: TABLE_QUERY, eventQuery: TABLE_QUERY },
+      ).column_settings?.[getColumnKey({ name: "cohort" })],
+    ).toEqual({ column_title: "Product → Category" });
+  });
 });
 
 describe("COHORTS_CONFIG.describeDrill", () => {
@@ -291,6 +305,82 @@ describe("COHORTS_CONFIG.describeDrill", () => {
           { ...INFO, granularity },
           getDrillValues(cohort, 3),
         ),
+      ).toBe(title);
+    },
+  );
+
+  it.each<[ProductAnalysisGranularity, CohortsReturnRule, string]>([
+    ["day", "exactly", "Came back on day 2"],
+    ["day", "or-later", "Came back on day 2 or later"],
+    ["week", "exactly", "Came back in week 2"],
+    ["week", "or-later", "Came back in week 2 or later"],
+    ["month", "exactly", "Came back in month 2"],
+    ["month", "or-later", "Came back in month 2 or later"],
+  ])(
+    "names only the period for a point of the average: %s, %s",
+    (granularity, returnRule, title) => {
+      expect(
+        COHORTS_CONFIG.describeDrill(
+          { ...AVERAGE, granularity, "cohorts.return_rule": returnRule },
+          getDrillValues(undefined, 2),
+        ),
+      ).toBe(title);
+    },
+  );
+
+  it.each<[ProductAnalysisGranularity, CohortsReturnRule, string]>([
+    ["day", "exactly", "Widget, came back on day 2"],
+    ["day", "or-later", "Widget, came back on day 2 or later"],
+    ["week", "exactly", "Widget, came back in week 2"],
+    ["week", "or-later", "Widget, came back in week 2 or later"],
+    ["month", "exactly", "Widget, came back in month 2"],
+    ["month", "or-later", "Widget, came back in month 2 or later"],
+  ])(
+    "names the group of a breakout: %s, %s",
+    (granularity, returnRule, title) => {
+      expect(
+        COHORTS_CONFIG.describeDrill(
+          {
+            ...INFO,
+            granularity,
+            "cohorts.return_rule": returnRule,
+            breakout: BY_CATEGORY,
+          },
+          getDrillValues("Widget", 2),
+        ),
+      ).toBe(title);
+    },
+  );
+
+  it.each<[ProductAnalysisGranularity, string, string, string]>([
+    [
+      "day",
+      "January 4, 2026",
+      "January 6, 2026",
+      "Started January 4, 2026 and came back on January 6, 2026",
+    ],
+    [
+      "week",
+      "January 4, 2026",
+      "January 18, 2026",
+      "Started January 4, 2026 and came back in the week of January 18, 2026",
+    ],
+    [
+      "month",
+      "January 2026",
+      "March 2026",
+      "Started January 2026 and came back in March 2026",
+    ],
+  ])(
+    "names the cohort and the date of a point by date: %s",
+    (granularity, cohort, date, title) => {
+      const values = new Map<string, DrillValue>([
+        ["cohort", { value: "2026-01-04T00:00:00Z", displayValue: cohort }],
+        ["date", { value: "2026-01-18T00:00:00Z", displayValue: date }],
+      ]);
+
+      expect(
+        COHORTS_CONFIG.describeDrill({ ...BY_DATE, granularity }, values),
       ).toBe(title);
     },
   );
