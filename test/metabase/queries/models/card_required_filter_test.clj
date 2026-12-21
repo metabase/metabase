@@ -210,6 +210,23 @@
     (is (violation-of-orders?
          (mt/user-http-request :crowberto :post 400 "card" (card-body (orders) :source_card_id card-id))))))
 
+(deftest ^:synchronized source-card-id-with-the-stored-query-makes-a-copy-test
+  (with-rule [card-id]
+    (mt/with-temp [:model/Collection {coll-id :id} {}]
+      (let [source (mt/user-http-request :crowberto :get 200 (str "card/" card-id))
+            copy   (mt/user-http-request :crowberto :post 200 "card"
+                                         (card-body (:dataset_query source)
+                                                    :source_card_id card-id
+                                                    :name           "Copy of Orders by month"
+                                                    :description    "A copy"
+                                                    :collection_id  coll-id))]
+        (testing "the copy keeps the name, description and Collection of the request"
+          (is (=? {:name "Copy of Orders by month" :description "A copy" :collection_id coll-id} copy)))
+        (testing "the copy is a new question: a change of its query with no date filter is rejected"
+          (is (violation-of-orders?
+               (mt/user-http-request :crowberto :put 400 (str "card/" (:id copy))
+                                     {:dataset_query (body-query (lib/limit (orders-by-month) 10))}))))))))
+
 ;;; ------------------------------------------------------ Copies --------------------------------------------------
 
 (deftest ^:synchronized copies-are-not-checked-test
