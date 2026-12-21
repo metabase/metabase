@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.health :as data-testing.health]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib.core :as lib]
@@ -163,3 +164,14 @@
             (let [health (health! "MIN(id)")]
               (is (=? {:verdict :killed} (mutant-with health "drop-group-key")))
               (is (not= :killed (:verdict (mutant-with health "aggregate-swap")))))))))))
+
+(deftest failed-expectation-beside-an-errored-one-is-a-catch-test
+  (testing "a run in which one expectation fails and another errors caught the mutant: it is failed, naming the failed one"
+    (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                (fn [& _]
+                                  {:status       :failed
+                                   :expectations [{:name "only Bob" :status :failed}
+                                                  {:name "share named" :status :error :error {:message "division by zero"}}
+                                                  {:name "no nulls" :status :passed}]})]
+      (is (= {:status :failed :expectations ["only Bob"]}
+             (#'data-testing.health/outcome! {} {} (atom {})))))))

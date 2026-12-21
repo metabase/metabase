@@ -981,8 +981,8 @@
 
 (mr/def ::adhoc-run.mutant-verdict
   "Whether a mutant's tests caught it. `:killed`: a test failed; `:caught_by` names each test that failed and its
-  expectations that did not pass. `:survived`: every test passed. `:invalid`: no test failed, and a run was refused or
-  failed, as `:error` says; it leaves the catch rate."
+  expectations that failed. `:survived`: every test passed. `:invalid`: no test failed, and a run was refused or
+  failed, or had an expectation that could not be evaluated, as `:error` says; it leaves the catch rate."
   (mutant-verdict []))
 
 (mr/def ::adhoc-run.mutant

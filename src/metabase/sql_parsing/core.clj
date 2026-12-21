@@ -570,12 +570,13 @@
   itself, quoted as before; not when the select reads the key after grouping other than in select-list columns or
   aliases of itself), swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`. The database can still
   reject a dropped key: when it has no `MIN` for the key's type, or when another select-list item depends on the key
-  as a primary key. An edit that cannot change the rows is not made: a number that is a select-list position in
-  `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also inside parentheses, `ROLLUP`, `CUBE` or `GROUPING SETS`), the number
-  of `COUNT(1)` or of an `EXISTS` subquery's select list, a `UNION` under `IN` or `EXISTS`, and the `DISTINCT` of a
-  select that lists every key of its `GROUP BY`. Some mutants still cannot change the rows, and survive any test:
-  `LEFT JOIN` to `JOIN` when `WHERE` rejects the rows with nulls it adds, and a dropped key or `COUNT(DISTINCT ...)`
-  over a primary key. A mutant's `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree,
+  as a primary key. These edits, which mostly cannot change the rows, are not made: a number that is a select-list
+  position in `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also inside parentheses, `ROLLUP`, `CUBE` or `GROUPING
+  SETS`), the number of `COUNT(1)` or of an `EXISTS` subquery's select list, a `UNION` under `IN` or `EXISTS`, and
+  the `DISTINCT` of a select that lists every key of its `GROUP BY`. Some mutants still cannot change the rows, for
+  example `LEFT JOIN` to `JOIN` when `WHERE` rejects the rows with nulls it adds; a dropped key that `WHERE` sets to
+  a constant beside another key (`WHERE k = 1 ... GROUP BY k, a`); and a dropped key that a join makes equal to
+  another key (`ON t.k = u.k ... GROUP BY t.k, u.k`). A mutant's `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree,
   with `.<k>` when one operator edits one node in more than one way (a dropped conjunct's `k` is its position), so
   the same SQL gives the same ids in the same order. The mutations are taken round-robin across operators and
   rendered one at a time until `max-mutants` of them render other than `:original`, so the work grows with

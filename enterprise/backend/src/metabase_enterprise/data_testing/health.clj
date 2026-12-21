@@ -25,7 +25,8 @@
 (def time-budget-ms
   "How long after a request starts its health may still start a run, chosen under the 290 s deadline of the CLI's
   request. A transform not measured by then is `not_measured` with the reason `time-budget`. A run in flight then
-  finishes, and the tests' own runs have no time limit, so the response can still come after that deadline."
+  finishes, and nothing limits the tests' own runs but the query timeout of each statement, so the response can still
+  come after that deadline."
   240000)
 
 (defn- out-of-time?
@@ -66,20 +67,20 @@
 
 (defn- outcome!
   "What running the test with `definition` against `transform` gives: `{:status :passed}`, `{:status :failed
-  :expectations names}` with the names of the expectations that did not pass, or `{:status :invalid :message m}` when
-  the run was refused or failed, or an expectation could not be evaluated. An expectation that errors tells nothing
-  about the mutant: a warehouse error, or a mutant that only renames an output column the expectation reads, would
-  otherwise count as caught."
+  :expectations names}` with the names of the expectations that failed, or else `{:status :invalid :message m}` when
+  the run was refused or failed, or an expectation could not be evaluated. A failed expectation caught the mutant,
+  whatever another one does. An expectation that errors tells nothing about the mutant: a warehouse error, or a mutant
+  that only renames an output column the expectation reads, would otherwise count as caught."
   [transform definition privilege-verdicts]
   (try
     (let [{:keys [status expectations]} (data-testing.runner/run-adhoc-test! :transform transform definition
-                                                                             privilege-verdicts)]
-      (if-let [errored (first (filter #(= :error (:status %)) expectations))]
-        {:status :invalid :message (get-in errored [:error :message] "")}
-        (if (= :passed status)
-          {:status :passed}
-          {:status       :failed
-           :expectations (into [] (comp (remove #(= :passed (:status %))) (map :name)) expectations)})))
+                                                                             privilege-verdicts)
+          with-status (fn [s] (filter #(= s (:status %)) expectations))]
+      (cond
+        (= :passed status)          {:status :passed}
+        (seq (with-status :failed)) {:status :failed :expectations (mapv :name (with-status :failed))}
+        :else                       {:status  :invalid
+                                     :message (get-in (first (with-status :error)) [:error :message] "")}))
     (catch InterruptedException e
       (throw e))
     (catch Exception e

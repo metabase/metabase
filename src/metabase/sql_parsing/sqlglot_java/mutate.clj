@@ -210,11 +210,11 @@
   (ast/create "Literal" {"this" (str (.add (BigDecimal. ^String (ast/this node)) BigDecimal/ONE)) "is_string" false}))
 
 (defn- number-literal?
-  "Whether `node` is a number literal whose shift can change the rows: outside a `LIMIT`, an `OFFSET` and a type; not
-  a select-list position in `ORDER BY`, `GROUP BY` or `DISTINCT ON`, also inside parentheses, `ROLLUP`, `CUBE` or
-  `GROUPING SETS`, since shifting a position reorders rows no test sees, or breaks the query; not the argument of
-  `COUNT`, which counts every row for any number; and not a select-list item of an `EXISTS` subquery, which `EXISTS`
-  does not read."
+  "Whether `node` is a number literal that is shifted: outside a `LIMIT`, an `OFFSET` and a type; not a select-list
+  position in `ORDER BY`, `GROUP BY` or `DISTINCT ON`, also inside parentheses, `ROLLUP`, `CUBE` or `GROUPING SETS`,
+  since shifting a position mostly reorders rows no test sees, or breaks the query; not the argument of `COUNT`, which
+  counts every row for any number; and not an unaliased select-list item of an `EXISTS` subquery, which `EXISTS` does
+  not read."
   [node]
   (let [parent (ast/parent node)]
     (and (= "Literal" (type-name node))
