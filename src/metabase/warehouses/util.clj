@@ -109,18 +109,26 @@
             prop-name))
         (secret/secret-conn-props-by-name driver)))
 
+(def ^:private details-decoders
+  "The decrypting `:out` of [[mi/transform-encrypted-json]] for each column of a Database that holds a set of
+  connection details, as the Database model has it. The model namespace cannot be required here: it loads this
+  module's API."
+  (into {}
+        (map (fn [details-key]
+               [details-key (:out (mi/transform-encrypted-json (str "metabase_database." (name details-key))))]))
+        [:details :write_data_details :admin_details]))
+
 (defn- details-sensitive-values
-  "The sensitive values of the set of details `details-key` of the Database row `db`: the values of the fields of
-  [[driver.u/sensitive-fields]] and the value of each secret of the driver that holds a password and that the details
-  hold themselves, not by the id of a Secret. A number shows as text. A secret that cannot be read is left out."
-  [{:keys [id engine] :as db} details-key]
+  "The sensitive values of the set of details `details-key` of the Database row `db`: the values of the
+  `sensitive-fields` of the driver and the value of each of its `password-secret-names` that the details hold
+  themselves, not by the id of a Secret. A number shows as text. A secret that cannot be read is left out."
+  [{:keys [id engine] :as db} details-key {:keys [sensitive-fields password-secret-names]}]
   (let [driver  (keyword engine)
-        decode  (mi/decrypt-error-context (str "metabase_database." (name details-key)) mi/encrypted-json-out)
-        details (some-> (get db details-key) decode)]
+        details (some-> (get db details-key) ((details-decoders details-key)))]
     (when (map? details)
       (keep #(cond (string? %) % (number? %) (str %))
-            (concat (vals (select-keys details (driver.u/sensitive-fields driver)))
-                    (for [secret-name (password-secret-names driver)]
+            (concat (vals (select-keys details sensitive-fields))
+                    (for [secret-name password-secret-names]
                       (try
                         ;; without the id, the secret is read from the details, with no query
                         (secret/value-as-string driver (dissoc details (keyword (str secret-name "-id"))) secret-name)
@@ -132,18 +140,22 @@
   "The values of the sensitive connection details of every Database, in each set of details (`details`,
   `write_data_details` and `admin_details`), as [[details-sensitive-values]] gives them, and the value of each
   password Secret, which a Database refers to by its id. It reads them in two queries, whatever the number of
-  Databases. A set of details or a Secret that cannot be read, for example because it does not decrypt, is left out,
-  so one bad row does not stop the read of the others. Metabase cannot use such a value either, so no output can quote
-  it. It does not check the current user. It reads the rows without the Database model, so no driver changes a
-  Database when this reads it."
+  Databases, and reads the connection properties of each driver once. A set of details or a Secret that cannot be
+  read, for example because it does not decrypt, is left out, so one bad row does not stop the read of the others.
+  Metabase cannot use such a value either, so no output can quote it. It does not check the current user. It reads
+  the rows without the Database model, so no driver changes a Database when this reads it."
   []
-  (into (secret/password-values)
-        (mapcat (fn [{:keys [id] :as db}]
-                  (mapcat (fn [details-key]
-                            (try
-                              (doall (details-sensitive-values db details-key))
-                              (catch Throwable e
-                                (log/warnf e "Cannot read the %s of Database %d" (name details-key) id)
-                                nil)))
-                          [:details :write_data_details :admin_details])))
-        (warehouses.db/databases-with-details)))
+  (let [driver-fields (memoize (fn [engine]
+                                 (let [driver (keyword engine)]
+                                   {:sensitive-fields      (driver.u/sensitive-fields driver)
+                                    :password-secret-names (password-secret-names driver)})))]
+    (into (secret/password-values)
+          (mapcat (fn [{:keys [id engine] :as db}]
+                    (mapcat (fn [details-key]
+                              (try
+                                (doall (details-sensitive-values db details-key (driver-fields engine)))
+                                (catch Throwable e
+                                  (log/warnf e "Cannot read the %s of Database %d" (name details-key) id)
+                                  nil)))
+                            (keys details-decoders))))
+          (warehouses.db/databases-with-details))))

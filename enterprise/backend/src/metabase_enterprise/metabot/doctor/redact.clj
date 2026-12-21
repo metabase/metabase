@@ -48,7 +48,7 @@
 
 ;;; ------------------------------------------------- The matching ---------------------------------------------------
 
-(def marker
+(def ^:private marker
   "The text that the redaction puts in place of a secret."
   "[redacted]")
 
@@ -78,10 +78,10 @@
   [^String value]
   (let [form-encoded (URLEncoder/encode value StandardCharsets/UTF_8)
         json-encoded (json/encode value)]
-    (distinct [value
-               form-encoded
-               (str/replace form-encoded "+" "%20")
-               (subs json-encoded 1 (dec (count json-encoded)))])))
+    [value
+     form-encoded
+     (str/replace form-encoded "+" "%20")
+     (subs json-encoded 1 (dec (count json-encoded)))]))
 
 (defn- value-regex
   "The regex of `value`, in which each run of whitespace matches each run of whitespace of a text. So a value still

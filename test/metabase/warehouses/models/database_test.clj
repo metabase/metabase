@@ -32,6 +32,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform :as transform]
    [metabase.util :as u]
+   [metabase.util.encryption :as encryption]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.quick-task :as quick-task]
@@ -1682,13 +1683,15 @@
 (deftest sensitive-detail-values-unreadable-test
   (testing "a set of details that does not decrypt is left out, and the details of the other Databases are read"
     (mt/with-temp [:model/Database _ {:engine :postgres :details {:password "readable-password-1"}}
-                   :model/Database _ {:engine :postgres :details {:password "unreadable-password-1"}}]
-      ;; as the decrypt of a value that is not encrypted with the key of the instance fails; the test instance has no
-      ;; key, so the other values are plain JSON
-      (mt/with-dynamic-fn-redefs [mi/encrypted-json-out (fn [v]
-                                                          (if (str/includes? (str v) "unreadable-password-1")
-                                                            (throw (ex-info "Expected an encrypted value" {}))
-                                                            (json/decode+kw v)))]
-        (let [values (set (warehouses.util/sensitive-detail-values))]
-          (is (contains? values "readable-password-1"))
-          (is (not (contains? values "unreadable-password-1"))))))))
+                   :model/Database {bad-id :id} {:engine :postgres :details {:password "unreadable-password-1"}}]
+      ;; a stored value that no read has cached yet, which the decrypt refuses, as it refuses a value that is not
+      ;; encrypted with the key of the instance; the test instance has no key, so the other values are plain JSON
+      (let [bad-details (json/encode {:password "unreadable-password-1" :nonce (str (random-uuid))})]
+        (t2/update! (t2/table-name :model/Database) :id bad-id {:details bad-details})
+        (mt/with-dynamic-fn-redefs [encryption/maybe-decrypt (fn [v & _]
+                                                               (if (= bad-details v)
+                                                                 (throw (ex-info "Expected an encrypted value" {}))
+                                                                 v))]
+          (let [values (set (warehouses.util/sensitive-detail-values))]
+            (is (contains? values "readable-password-1"))
+            (is (not (contains? values "unreadable-password-1")))))))))
