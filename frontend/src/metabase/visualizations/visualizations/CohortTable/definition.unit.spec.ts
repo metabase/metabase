@@ -98,7 +98,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
         "cohort.color_scale": "row",
         "cohort.show_initial_count": "hide",
         "cohort.density": "tiny",
-        "cohort.period_unit": 7,
+        "cohort.period_unit": "fortnight",
       };
       const defaults = getComputedSettingsForSeries(createSeries());
 

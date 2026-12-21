@@ -1,33 +1,37 @@
+import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import type { CohortsAnalysisDisplayInfo } from "metabase-lib/analysis";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { createNewAnalysis } from "../new-analysis";
 import {
-  EVENTS_PROVIDER,
+  COHORTS_EVENTS_PROVIDER,
+  createCohortsAnalysis,
   getBreakoutClause,
   getCohortsInfo,
-  getTableQuery,
 } from "../test-utils";
 
 import { type CohortsLayout, getCohortsLayout } from "./cohorts-layout";
 
-const INFO = getCohortsInfo(
-  createNewAnalysis("cohorts", ORDERS_ID, EVENTS_PROVIDER),
-);
+const ANALYSIS = createCohortsAnalysis(ORDERS_ID, COHORTS_EVENTS_PROVIDER);
+
+const INFO = getCohortsInfo(ANALYSIS);
 
 const BY_CATEGORY = getBreakoutClause(
-  getTableQuery(SAMPLE_PROVIDER, ORDERS_ID),
+  LibAnalysis.breakoutQuery(ANALYSIS),
   "Product → Category",
 );
 
-/** Curves with every setting that only some curves have. */
-const CURVES: CohortsAnalysisDisplayInfo = {
+const AVERAGE_BY_DATE: CohortsAnalysisDisplayInfo = {
   ...INFO,
   "cohorts.view": "curves",
   "cohorts.lines": "average",
   "cohorts.x_axis": "date",
 };
+
+const getColumnNames = (query: Lib.Query) =>
+  Lib.returnedColumns(query, -1).map(
+    (column) => Lib.displayInfo(query, -1, column).name,
+  );
 
 describe("getCohortsLayout", () => {
   it.each<[string, Partial<CohortsAnalysisDisplayInfo>, CohortsLayout]>([
@@ -41,6 +45,7 @@ describe("getCohortsLayout", () => {
         isAverage: false,
         canPickXAxis: false,
         isByDate: false,
+        isStackedArea: false,
       },
     ],
     [
@@ -53,6 +58,7 @@ describe("getCohortsLayout", () => {
         isAverage: true,
         canPickXAxis: false,
         isByDate: false,
+        isStackedArea: false,
       },
     ],
     [
@@ -65,6 +71,7 @@ describe("getCohortsLayout", () => {
         isAverage: false,
         canPickXAxis: true,
         isByDate: true,
+        isStackedArea: false,
       },
     ],
     [
@@ -77,6 +84,7 @@ describe("getCohortsLayout", () => {
         isAverage: false,
         canPickXAxis: false,
         isByDate: false,
+        isStackedArea: false,
       },
     ],
     [
@@ -89,10 +97,11 @@ describe("getCohortsLayout", () => {
         isAverage: false,
         canPickXAxis: false,
         isByDate: false,
+        isStackedArea: false,
       },
     ],
     [
-      "counts in place of percentages",
+      "counts by date are a stacked area",
       { "cohorts.lines": "each", "cohorts.values": "count" },
       {
         isCurves: true,
@@ -101,15 +110,65 @@ describe("getCohortsLayout", () => {
         isAverage: false,
         canPickXAxis: true,
         isByDate: true,
+        isStackedArea: true,
+      },
+    ],
+    [
+      "counts since the start are lines",
+      {
+        "cohorts.lines": "each",
+        "cohorts.x_axis": "since-start",
+        "cohorts.values": "count",
+      },
+      {
+        isCurves: true,
+        isPercent: false,
+        canPickLines: true,
+        isAverage: false,
+        canPickXAxis: true,
+        isByDate: false,
+        isStackedArea: false,
       },
     ],
   ])("%s", (_name, changes, layout) => {
-    expect(getCohortsLayout({ ...CURVES, ...changes })).toEqual(layout);
+    expect(getCohortsLayout({ ...AVERAGE_BY_DATE, ...changes })).toEqual(
+      layout,
+    );
   });
 
-  it("keeps each cohort's curve along the periods since its start by default", () => {
-    expect(
-      getCohortsLayout({ ...INFO, "cohorts.view": "curves" }),
-    ).toMatchObject({ canPickXAxis: true, isAverage: false, isByDate: false });
+  describe("against the planner, which picks the query by the same rules", () => {
+    const CASES = (["table", "curves"] as const).flatMap((view) =>
+      (["each", "average"] as const).flatMap((lines) =>
+        (["since-start", "date"] as const).flatMap((xAxis) =>
+          (["exactly", "or-later"] as const).flatMap((returnRule) =>
+            [null, BY_CATEGORY].map((breakout) => ({
+              name: [view, lines, xAxis, returnRule, breakout && "breakout"]
+                .filter(Boolean)
+                .join(", "),
+              changes: {
+                "cohorts.view": view,
+                "cohorts.lines": lines,
+                "cohorts.x_axis": xAxis,
+                "cohorts.return_rule": returnRule,
+                breakout,
+              },
+            })),
+          ),
+        ),
+      ),
+    );
+
+    it.each(CASES)(
+      "has the average and the dates when the query does: $name",
+      ({ changes }) => {
+        const analysis = LibAnalysis.updateAnalysis(ANALYSIS, changes);
+        const columnNames = getColumnNames(LibAnalysis.buildQuery(analysis));
+
+        expect(getCohortsLayout(getCohortsInfo(analysis))).toMatchObject({
+          isAverage: !columnNames.includes("cohort"),
+          isByDate: columnNames.includes("date"),
+        });
+      },
+    );
   });
 });

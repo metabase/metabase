@@ -100,6 +100,22 @@ export const COHORTS_DATABASE_FEATURES: DatabaseFeature[] = [
   ...LibAnalysis.requiredFeatures("cohorts"),
 ];
 
+/** `EVENTS_PROVIDER` on a database that can run a Cohorts analysis. */
+export const COHORTS_EVENTS_PROVIDER = createMetadataProvider({
+  metadata: createMockMetadata({
+    databases: [
+      createSampleDatabase({
+        features: COHORTS_DATABASE_FEATURES,
+        tables: [
+          ORDERS_EVENT_TABLE,
+          createPeopleTable(),
+          createProductsTable(),
+        ],
+      }),
+    ],
+  }),
+});
+
 /** A query on the table with nothing added. Throws when the table isn't in the metadata provider. */
 export const getTableQuery = (
   metadataProvider: Lib.MetadataProvider,
@@ -159,6 +175,18 @@ export function createHabitAnalysis(
 ): LibAnalysis.Analysis {
   return LibAnalysis.updateAnalysis(
     createNewAnalysis("habit", tableId, metadataProvider),
+    changes,
+  );
+}
+
+/** A new Cohorts analysis of an event table, with `changes`. */
+export function createCohortsAnalysis(
+  tableId: TableId,
+  metadataProvider: Lib.MetadataProvider,
+  changes: LibAnalysis.AnalysisChanges<"cohorts"> = {},
+): LibAnalysis.Analysis {
+  return LibAnalysis.updateAnalysis(
+    createNewAnalysis("cohorts", tableId, metadataProvider),
     changes,
   );
 }

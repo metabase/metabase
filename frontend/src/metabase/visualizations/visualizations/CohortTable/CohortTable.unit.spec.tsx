@@ -134,6 +134,7 @@ describe("CohortTable", () => {
         ["Free", 1, 1200, 600, 2.5],
         ["Pro", 0, 2000, 2000, 3],
         ["Pro", 1, 2000, 300, 1],
+        [null, 0, 40, 40, 1],
       ],
       settings: { "cohort.period_unit": "month" },
     });
@@ -142,6 +143,9 @@ describe("CohortTable", () => {
       screen.getAllByRole("columnheader").map((header) => header.textContent),
     ).toEqual(["Cohort", "Initial count", "Month 0", "Month 1"]);
     expect(getCellTexts(getRow(/Pro/))).toEqual(["2,000", "100%", "15%"]);
+    expect(
+      screen.getAllByRole("rowheader").map((header) => header.textContent),
+    ).toEqual(["Free", "Pro", "(empty)"]);
   });
 
   it("shows a row per cohort, with its initial count and its percentages", () => {

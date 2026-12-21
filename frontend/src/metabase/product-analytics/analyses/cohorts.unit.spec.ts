@@ -1,19 +1,33 @@
 import { color } from "metabase/ui/colors";
+import { registerVisualizations } from "metabase/visualizations/register";
+import * as LibAnalysis from "metabase-lib/analysis";
 import type { CohortsAnalysisDisplayInfo } from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   CardDisplayType,
   CohortsReturnRule,
+  DatasetColumn,
   ProductAnalysisGranularity,
+  RawSeries,
   RowValue,
 } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockColumn,
+  createMockDatasetData,
+} from "metabase-types/api/mocks";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import type { DrillValue } from "../drills/drill";
-import { createNewAnalysis } from "../new-analysis";
 import {
+  type DrillValue,
+  getClickedDrill,
+  getDrillValues as getClickedDrillValues,
+} from "../drills/drill";
+import {
+  COHORTS_EVENTS_PROVIDER,
   EVENTS_PROVIDER,
+  createCohortsAnalysis,
   getBreakoutClause,
   getCohortsInfo,
   getTableQuery,
@@ -21,12 +35,12 @@ import {
 
 import { COHORTS_CONFIG } from "./cohorts";
 
+registerVisualizations();
+
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 const BY_CATEGORY = getBreakoutClause(TABLE_QUERY, "Product → Category");
 
-const INFO = getCohortsInfo(
-  createNewAnalysis("cohorts", ORDERS_ID, EVENTS_PROVIDER),
-);
+const INFO = getCohortsInfo(createCohortsAnalysis(ORDERS_ID, EVENTS_PROVIDER));
 
 const CURVES: CohortsAnalysisDisplayInfo = {
   ...INFO,
@@ -130,13 +144,28 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
         getColumnKey({ name: "cohort_size" }),
         getColumnKey({ name: "retained" }),
       ],
-      column_settings: {
-        [getColumnKey({ name: "retention" })]: {
-          column_title: "Retained",
-          number_style: "percent",
-        },
-      },
     });
+  });
+
+  it("titles the tooltip's columns, and leaves the cohort as it is: it can be a breakout's value", () => {
+    const columnSettings = {
+      [getColumnKey({ name: "cohort_size" })]: { column_title: "Cohort size" },
+      [getColumnKey({ name: "retained" })]: {
+        column_title: "Retained people",
+      },
+      [getColumnKey({ name: "retention" })]: {
+        column_title: "Retained",
+        number_style: "percent",
+      },
+    };
+
+    expect(COHORTS_CONFIG.getVizSettings(CURVES).column_settings).toEqual(
+      columnSettings,
+    );
+    expect(
+      COHORTS_CONFIG.getVizSettings({ ...CURVES, breakout: BY_CATEGORY })
+        .column_settings,
+    ).toEqual(columnSettings);
   });
 
   it("draws counts, with the percentage in the tooltip", () => {
@@ -393,5 +422,151 @@ describe("COHORTS_CONFIG.describeDrill", () => {
     expect(
       COHORTS_CONFIG.describeDrill(INFO, getDrillValues(cohort, offset)),
     ).toBeNull();
+  });
+});
+
+describe("a click on the chart of a Cohorts analysis", () => {
+  const PERIOD = {
+    base_type: "type/DateTime",
+    effective_type: "type/DateTime",
+  };
+  const COHORT = createMockColumn({ ...PERIOD, name: "cohort", unit: "week" });
+  const DATE = createMockColumn({ ...PERIOD, name: "date", unit: "week" });
+  const OFFSET = createMockColumn({
+    name: "offset",
+    base_type: "type/Integer",
+  });
+  const GROUP = createMockColumn({ name: "cohort", base_type: "type/Text" });
+  const HOUR = createMockColumn({ ...PERIOD, name: "cohort", unit: "hour" });
+
+  const BREAKOUT_QUERY = LibAnalysis.breakoutQuery(
+    createCohortsAnalysis(ORDERS_ID, COHORTS_EVENTS_PROVIDER),
+  );
+
+  type Click = [DatasetColumn, RowValue][];
+
+  /** The title of the drill from a click on these values, or null without a drill. */
+  const getClickTitle = (
+    changes: LibAnalysis.AnalysisChanges<"cohorts">,
+    click: Click,
+  ) => {
+    const analysis = createCohortsAnalysis(
+      ORDERS_ID,
+      COHORTS_EVENTS_PROVIDER,
+      changes,
+    );
+    const info = getCohortsInfo(analysis);
+    const query = LibAnalysis.buildQuery(analysis);
+    const drill = getClickedDrill(query, {
+      dimensions: click.map(([column, value]) => ({ column, value })),
+    });
+    if (drill === null) {
+      return null;
+    }
+    const series: RawSeries = [
+      {
+        card: createMockCard({
+          display: COHORTS_CONFIG.getDisplay(info),
+          visualization_settings: COHORTS_CONFIG.getVizSettings(info),
+        }),
+        data: createMockDatasetData({
+          cols: click.map(([column]) => column),
+          rows: [],
+        }),
+      },
+    ];
+    return COHORTS_CONFIG.describeDrill(
+      info,
+      getClickedDrillValues(query, series, drill),
+    );
+  };
+
+  const JANUARY_4 = "2026-01-04T00:00:00Z";
+  const JANUARY_18 = "2026-01-18T00:00:00Z";
+  const CURVES_VIEW = { "cohorts.view": "curves" } as const;
+
+  it.each<[string, LibAnalysis.AnalysisChanges<"cohorts">, Click, string]>([
+    [
+      "a cell of the table",
+      {},
+      [
+        [COHORT, JANUARY_4],
+        [OFFSET, 2],
+      ],
+      "Started January 4, 2026 and came back in week 2",
+    ],
+    [
+      "a point of a cohort's curve",
+      CURVES_VIEW,
+      [
+        [OFFSET, 2],
+        [COHORT, JANUARY_4],
+      ],
+      "Started January 4, 2026 and came back in week 2",
+    ],
+    [
+      "a point of the average",
+      { ...CURVES_VIEW, "cohorts.lines": "average" },
+      [[OFFSET, 2]],
+      "Came back in week 2",
+    ],
+    [
+      "a point of a cohort's curve by date",
+      { ...CURVES_VIEW, "cohorts.x_axis": "date" },
+      [
+        [DATE, JANUARY_18],
+        [COHORT, JANUARY_4],
+      ],
+      "Started January 4, 2026 and came back in the week of January 18, 2026",
+    ],
+    [
+      "a point of a group's curve",
+      {
+        ...CURVES_VIEW,
+        breakout: getBreakoutClause(BREAKOUT_QUERY, "Product → Category"),
+      },
+      [
+        [OFFSET, 2],
+        [GROUP, "Widget"],
+      ],
+      "Widget, came back in week 2",
+    ],
+    [
+      "a point of a group's curve, with the time of a group by the hour",
+      {
+        ...CURVES_VIEW,
+        breakout: getBreakoutClause(BREAKOUT_QUERY, "Created At", "hour"),
+      },
+      [
+        [OFFSET, 2],
+        [HOUR, "2026-01-04T10:00:00Z"],
+      ],
+      "January 4, 2026, 10:00 AM, came back in week 2",
+    ],
+    [
+      "a point of the group without a value",
+      {
+        ...CURVES_VIEW,
+        breakout: getBreakoutClause(BREAKOUT_QUERY, "Product → Category"),
+      },
+      [
+        [OFFSET, 2],
+        [GROUP, null],
+      ],
+      "(empty), came back in week 2",
+    ],
+  ])("drills from %s", (_name, changes, click, title) => {
+    expect(getClickTitle(changes, click)).toBe(title);
+  });
+
+  it.each<[string, LibAnalysis.AnalysisChanges<"cohorts">, Click]>([
+    ["a legend item of the curves", CURVES_VIEW, [[COHORT, JANUARY_4]]],
+    [
+      "a legend item of the curves by date",
+      { ...CURVES_VIEW, "cohorts.x_axis": "date" },
+      [[COHORT, JANUARY_4]],
+    ],
+  ])("doesn't drill from %s", (_name, changes, click) => {
+    expect(getClickTitle(changes, click)).toBeNull();
   });
 });

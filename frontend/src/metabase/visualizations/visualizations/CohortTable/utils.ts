@@ -3,7 +3,9 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { alpha, getTextColorForBackground } from "metabase/ui/colors";
+import { getNullDisplayValue } from "metabase/utils/constants";
 import { formatNumber } from "metabase/utils/formatting";
+import { isEmpty } from "metabase/utils/validate";
 import { formatValue } from "metabase/value-formatting";
 import type { DataPoint } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
@@ -197,7 +199,10 @@ export const formatCohortLabel = (
   row: CohortRow,
   columns: CohortColumns,
   getColumnSettings: GetColumnSettings,
-): string => formatColumnValue(row.cohort, columns.cohort, getColumnSettings);
+): string =>
+  isEmpty(row.cohort)
+    ? getNullDisplayValue()
+    : formatColumnValue(row.cohort, columns.cohort, getColumnSettings);
 
 export const formatInitialCount = (
   row: CohortRow,
@@ -273,14 +278,23 @@ export const getCellClickObject = (
   };
 };
 
-export const getCellTooltipData = (
-  row: CohortRow,
-  cell: CohortCell,
-  columns: CohortColumns,
-  periodHeader: string,
-  cellText: string,
-  getColumnSettings: GetColumnSettings,
-): DataPoint[] => [
+type CellTooltipOpts = {
+  row: CohortRow;
+  cell: CohortCell;
+  columns: CohortColumns;
+  periodHeader: string;
+  cellText: string;
+  getColumnSettings: GetColumnSettings;
+};
+
+export const getCellTooltipData = ({
+  row,
+  cell,
+  columns,
+  periodHeader,
+  cellText,
+  getColumnSettings,
+}: CellTooltipOpts): DataPoint[] => [
   { key: t`Cohort`, value: row.cohort, col: columns.cohort },
   { key: periodHeader, value: cellText, col: null },
   ...cell.details.map(({ value, column }) => ({

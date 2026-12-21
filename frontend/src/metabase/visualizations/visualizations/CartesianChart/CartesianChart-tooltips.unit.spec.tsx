@@ -503,6 +503,7 @@ describe("CartesianChart tooltips", () => {
             ],
             column_settings: {
               '["name","QUANTITY"]': { column_title: "Items" },
+              '["name","DISCOUNT"]': { column_title: "" },
             },
           },
         }),

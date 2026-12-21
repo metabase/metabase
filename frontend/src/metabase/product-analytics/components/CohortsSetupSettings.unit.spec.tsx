@@ -10,9 +10,9 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { createNewAnalysis } from "../new-analysis";
 import {
   EVENTS_PROVIDER,
+  createCohortsAnalysis,
   getBreakoutClause,
   getCohortsInfo,
 } from "../test-utils";
@@ -25,10 +25,10 @@ type SetupOpts = {
 };
 
 const setup = ({ granularity = "week", changes = {} }: SetupOpts = {}) => {
-  const analysis = LibAnalysis.updateAnalysis(
-    createNewAnalysis("cohorts", ORDERS_ID, EVENTS_PROVIDER),
-    { ...changes, granularity },
-  );
+  const analysis = createCohortsAnalysis(ORDERS_ID, EVENTS_PROVIDER, {
+    ...changes,
+    granularity,
+  });
   const onChange = jest.fn<void, [LibAnalysis.AnalysisChanges<"cohorts">]>();
   renderWithProviders(
     <CohortsSetupSettings
@@ -90,12 +90,11 @@ describe("CohortsSetupSettings", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each<[string, LibAnalysis.AnalysisChanges<"cohorts">]>([
-    ["the view", { "cohorts.view": "curves" }],
-    ["the values", { "cohorts.values": "count" }],
-  ])("changes %s", async (_name, change) => {
+  it.each<[string, string, LibAnalysis.AnalysisChanges<"cohorts">]>([
+    ["the view", "Retention curves", { "cohorts.view": "curves" }],
+    ["the values", "Counts", { "cohorts.values": "count" }],
+  ])("changes %s", async (_name, label, change) => {
     const { onChange } = setup();
-    const label = "cohorts.view" in change ? "Retention curves" : "Counts";
 
     await userEvent.click(screen.getByRole("radio", { name: label }));
 
@@ -156,12 +155,13 @@ describe("CohortsSetupSettings", () => {
   });
 
   it("has no lines or x-axis to pick with a breakout", () => {
-    const analysis = createNewAnalysis("cohorts", ORDERS_ID, EVENTS_PROVIDER);
     setup({
       changes: {
         "cohorts.view": "curves",
         breakout: getBreakoutClause(
-          LibAnalysis.breakoutQuery(analysis),
+          LibAnalysis.breakoutQuery(
+            createCohortsAnalysis(ORDERS_ID, EVENTS_PROVIDER),
+          ),
           "Product → Category",
         ),
       },

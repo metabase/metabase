@@ -12,18 +12,13 @@ import type {
 
 import { getBreakoutName } from "../breakout";
 import { findColumnByUniqueKey } from "../columns";
-import { CohortsSetupSettings } from "../components/CohortsSetupSettings";
-
 import {
-  type CohortsLayout,
-  getCohortsLayout,
+  CohortsSetupSettings,
   getOffsetTitle,
-} from "./cohorts-layout";
-import {
-  getAxisTitleSettings,
-  getSeriesColorSlot,
-  getSeriesSettings,
-} from "./series-settings";
+} from "../components/CohortsSetupSettings";
+
+import { type CohortsLayout, getCohortsLayout } from "./cohorts-layout";
+import { getSeriesColorSlot, getSeriesSettings } from "./series-settings";
 import type { AnalysisConfig, ToolbarOptions } from "./types";
 
 /** The planner's result columns. */
@@ -56,45 +51,37 @@ const getTableSettings = (
   },
 });
 
+const getCurvesDimensions = ({ isAverage, isByDate }: CohortsLayout) => {
+  if (isAverage) {
+    return [OFFSET_COLUMN];
+  }
+  return [isByDate ? DATE_COLUMN : OFFSET_COLUMN, COHORT_COLUMN];
+};
+
 const getCurvesSettings = (
   info: CohortsAnalysisDisplayInfo,
-  { isPercent, isAverage, isByDate }: CohortsLayout,
+  layout: CohortsLayout,
 ): VisualizationSettings => {
+  const { isPercent, isAverage, isByDate, isStackedArea } = layout;
   const metric = isPercent ? RETENTION_COLUMN : RETAINED_COLUMN;
   const otherValue = isPercent ? RETAINED_COLUMN : RETENTION_COLUMN;
-  const yTitle = isPercent ? t`Retained` : t`Retained people`;
   return {
-    "graph.dimensions": isAverage
-      ? [OFFSET_COLUMN]
-      : [isByDate ? DATE_COLUMN : OFFSET_COLUMN, COHORT_COLUMN],
+    "graph.dimensions": getCurvesDimensions(layout),
     "graph.metrics": [metric],
     "graph.x_axis.scale": isByDate ? "timeseries" : "ordinal",
+    "graph.y_axis.title_text": isPercent ? t`Retained` : t`Retained people`,
+    // Dates need no title.
+    ...(isByDate
+      ? { "graph.x_axis.labels_enabled": false }
+      : { "graph.x_axis.title_text": getOffsetTitle(info.granularity) }),
     "graph.tooltip_columns": [COHORT_SIZE_COLUMN, otherValue].map((name) =>
       getColumnKey({ name }),
     ),
-    // Counts by date add up to the people who came back in each period.
-    ...(isByDate && !isPercent && { "stackable.stack_type": "stacked" }),
+    ...(isStackedArea && { "stackable.stack_type": "stacked" }),
     ...(isAverage &&
       getSeriesSettings(metric, t`All cohorts`, info["display.colors"])),
-    ...(isByDate
-      ? {
-          "graph.x_axis.labels_enabled": false,
-          "graph.y_axis.title_text": yTitle,
-        }
-      : getAxisTitleSettings({
-          x: getOffsetTitle(info.granularity),
-          y: yTitle,
-        })),
+    // Titles for the tooltip's rows. A chart reads no other column's title.
     column_settings: {
-      // A cohort is the start of a period, so its time of day says nothing.
-      [getColumnKey({ name: COHORT_COLUMN })]: {
-        column_title: t`Cohort`,
-        time_enabled: null,
-      },
-      [getColumnKey({ name: OFFSET_COLUMN })]: {
-        column_title: getOffsetTitle(info.granularity),
-      },
-      [getColumnKey({ name: DATE_COLUMN })]: { column_title: t`Date` },
       [getColumnKey({ name: COHORT_SIZE_COLUMN })]: {
         column_title: t`Cohort size`,
       },
@@ -109,7 +96,6 @@ const getCurvesSettings = (
   };
 };
 
-/** People of a cohort who came back a number of periods after it. */
 const describeCohortReturn = (
   granularity: ProductAnalysisGranularity,
   returnRule: CohortsReturnRule,
@@ -155,7 +141,6 @@ const describeCohortReturn = (
     )
     .exhaustive();
 
-/** People of every cohort who came back a number of periods after their own. */
 const describeAverageReturn = (
   granularity: ProductAnalysisGranularity,
   returnRule: CohortsReturnRule,
@@ -200,7 +185,6 @@ const describeAverageReturn = (
     )
     .exhaustive();
 
-/** People of a breakout's group who came back a number of periods after they started. */
 const describeGroupReturn = (
   granularity: ProductAnalysisGranularity,
   returnRule: CohortsReturnRule,
@@ -252,7 +236,6 @@ const describeGroupReturn = (
     )
     .exhaustive();
 
-/** People of a cohort who came back in the period of a date. */
 const describeDateReturn = (
   granularity: ProductAnalysisGranularity,
   cohort: string,
@@ -284,11 +267,11 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   SetupSettings: CohortsSetupSettings,
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: (info) => {
-    const { isCurves, isByDate, isPercent } = getCohortsLayout(info);
+    const { isCurves, isStackedArea } = getCohortsLayout(info);
     if (!isCurves) {
       return "cohort";
     }
-    return isByDate && !isPercent ? "area" : "line";
+    return isStackedArea ? "area" : "line";
   },
   getVizSettings: (info) => {
     const layout = getCohortsLayout(info);

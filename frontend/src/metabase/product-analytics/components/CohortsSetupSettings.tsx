@@ -11,12 +11,19 @@ import type {
   ProductAnalysisGranularity,
 } from "metabase-types/api";
 
-import { getCohortsLayout, getOffsetTitle } from "../analyses/cohorts-layout";
+import { getCohortsLayout } from "../analyses/cohorts-layout";
 import type { SetupSettingsProps } from "../analyses/types";
 
 import { SegmentedControlWidget } from "./SegmentedControlWidget";
 import { SetupSetting } from "./SetupSetting";
 import { EventDefinitionWidget } from "./event-definition/EventDefinitionWidget";
+
+export const getOffsetTitle = (granularity: ProductAnalysisGranularity) =>
+  match(granularity)
+    .with("day", () => t`Days since start`)
+    .with("week", () => t`Weeks since start`)
+    .with("month", () => t`Months since start`)
+    .exhaustive();
 
 type ReturnRuleLabels = Record<CohortsReturnRule, string>;
 

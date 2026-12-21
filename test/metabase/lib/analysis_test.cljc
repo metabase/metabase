@@ -248,6 +248,23 @@
                                  [:field {} "periods"]]}
                   stage2)))))))
 
+(deftest ^:parallel extraction-breakout-test
+  (testing "a breakout by an extraction, like the day of the week, is taken from the column once: it gives integers"
+    (let [analysis (make-analysis)
+          columns  (m/index-by :name (lib/returned-columns (:base-query analysis)))
+          breakout (lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :day-of-week)
+          absent   (symbol "nil #_\"key is not present.\"")
+          [_stage0 stage1 stage2] (:stages (analysis/->mbql (assoc analysis
+                                                                   :breakout     breakout
+                                                                   :habit.values :percent)))]
+      (is (=? [:field {:temporal-unit :day-of-week} "breakout"]
+              (-> stage1 :breakout second)))
+      (is (=? {:aggregation [[:/ {} [:count {}] [:window {} some? {:partition-by [[:field {:temporal-unit absent}
+                                                                                   "breakout"]]}]]]
+               :breakout    [[:field {:temporal-unit absent} "breakout"]
+                             [:field {} "periods"]]}
+              stage2)))))
+
 (deftest ^:parallel breakout-column-inherits-fingerprint-test
   (testing "the breakout column carries the underlying field's fingerprint — it's drawn from first-value, whose result
             values are drawn from the field, so min/max still hold and the QP's binner can resolve bin bounds"
@@ -378,14 +395,17 @@
                                            [:= {} [:field {} "offset"] [:field {:join-alias "returns"} "offset"]]]}]
                :expressions [[:coalesce {:lib/expression-name "retained"}
                               [:field {:join-alias "returns"} "returners"] 0]
-                             [:/ {:lib/expression-name "avg_events"}
-                              [:field {:join-alias "returns"} "events"]
-                              [:field {:join-alias "returns"} "returners"]]]}
+                             [:coalesce {:lib/expression-name "events"}
+                              [:field {:join-alias "returns"} "events"] 0]
+                             [:coalesce {:lib/expression-name "returners"}
+                              [:field {:join-alias "returns"} "returners"] 0]]}
               joined)))
     (testing "the last stage counts the people of each cohort and offset, and those who came back, also as a share"
       (is (=? {:aggregation [[:max {:name "cohort_size"} [:field {} "cohort_size"]]
                              [:max {:name "retained"} [:field {} "retained"]]
-                             [:max {:name "avg_events"} [:field {} "avg_events"]]
+                             [:/ {:name "avg_events"}
+                              [:max {} [:field {} "events"]]
+                              [:max {} [:field {} "returners"]]]
                              [:/ {:name "retention"}
                               [:max {} [:field {} "retained"]]
                               [:max {} [:field {} "cohort_size"]]]]
@@ -556,6 +576,7 @@
                               [:sum {} [:coalesce {} [:field {:join-alias "returns"} "last_returners"] 0]]
                               {:partition-by [[:field {} "cohort"]]
                                :order-by     [[[:field {} "offset"] :desc]]}]
+                             some?
                              some?]}]
     (testing "\"or later\" counts the people whose last return is at the offset or later"
       (is (=? or-later
@@ -567,7 +588,7 @@
                           some?]
                :returns  [{:expressions [some?]}
                           {:aggregation [some? some?]}]
-               :cells    [[:coalesce {:lib/expression-name "retained"} some? 0] some?]}
+               :cells    [[:coalesce {:lib/expression-name "retained"} some? 0] some? some?]}
               (plan (make-cohorts-analysis)))))
     (testing "the rule can come in as JSON, under its API name"
       (let [->json (fn [x] (walk/postwalk #(cond-> % (keyword? %) u/qualified-name) x))
@@ -659,16 +680,26 @@
               (-> (join-named query "people") :stages last)))
       (is (=? [[:field {:lib/expression-name "cohort", :join-alias "people"} "group"] some? some?]
               (-> query :stages second :expressions))))
-    (testing "a temporal bucket or a binning of the breakout is on the groups and on the result's cohort"
-      (doseq [[breakout options] [[(lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :month)
-                                   {:temporal-unit :month}]
-                                  [(lib/with-binning (lib/ref (columns "DISCOUNT")) {:strategy :num-bins, :num-bins 10})
-                                   {:binning {:strategy :num-bins, :num-bins 10}}]]
+    (testing "a temporal bucket or a binning of the breakout is on the groups"
+      (doseq [[description breakout on-groups on-cohort]
+              [["A truncation is on the result's cohort too, which then has its unit."
+                (lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :month)
+                {:temporal-unit :month}
+                {:temporal-unit :month}]
+               ["An extraction gives integers, which it can't be taken from again."
+                (lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :day-of-week)
+                {:temporal-unit :day-of-week}
+                {:temporal-unit absent}]
+               ["A binning needs the field's fingerprint, which the result's cohort doesn't have."
+                (lib/with-binning (lib/ref (columns "DISCOUNT")) {:strategy :num-bins, :num-bins 10})
+                {:binning {:strategy :num-bins, :num-bins 10}}
+                {:binning absent}]]
               :let [query (analysis/->mbql (assoc analysis :breakout breakout))]]
-        (is (=? [[:field {} (:id (columns "USER_ID"))] [:field options "breakout"]]
-                (-> (join-named query "groups") :stages last :breakout)))
-        (is (=? [[:field options "cohort"] [:field {} "offset"]]
-                (:breakout (last (:stages query)))))))
+        (testing description
+          (is (=? [[:field {} (:id (columns "USER_ID"))] [:field on-groups "breakout"]]
+                  (-> (join-named query "groups") :stages last :breakout)))
+          (is (=? [[:field on-cohort "cohort"] [:field {} "offset"]]
+                  (:breakout (last (:stages query))))))))
     (testing "the groups have no average: a breakout keeps a row per group whatever the lines are"
       (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
              (map :name (lib/returned-columns
@@ -698,7 +729,7 @@
       (is (=? {:aggregation [[:max {:name "offset"} [:field {} "offset"]]
                              [:max {:name "cohort_size"} some?]
                              [:max {:name "retained"} some?]
-                             [:max {:name "avg_events"} some?]
+                             [:/ {:name "avg_events"} some? some?]
                              [:/ {:name "retention"} some? some?]]
                :breakout    [[:field {:temporal-unit :week} "cohort"]
                              [:field {:temporal-unit :week} "date"]]}
@@ -719,7 +750,9 @@
                                :week]
                               [:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
                               [:field {:lib/expression-name "cohort_size", :join-alias "cohorts"} "cohort_size"]
-                              [:field {:lib/expression-name "date"} "CREATED_AT"]]}]
+                              [:field {:lib/expression-name "date"} "CREATED_AT"]]
+                ;; Like the offsets, the dates stop where the cohort can't be observed yet.
+                :filters     [[:<= {} [:expression {} "offset"] [:field {:join-alias "cohorts"} "max_offset"]]]}]
               (take 2 (:stages query))))
       (testing "without a row generator, which only the offsets need"
         (is (not-any? :source-sequence (:stages query)))))

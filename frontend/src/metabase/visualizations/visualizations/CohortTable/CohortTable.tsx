@@ -211,14 +211,14 @@ const CohortGridView = memo(function CohortGridView({
                       onHover={(element) =>
                         onHoverChange({
                           element,
-                          data: getCellTooltipData(
+                          data: getCellTooltipData({
                             row,
                             cell,
                             columns,
-                            periodHeaders[index],
-                            text,
+                            periodHeader: periodHeaders[index],
+                            cellText: text,
                             getColumnSettings,
-                          ),
+                          }),
                         })
                       }
                       onLeave={() => onHoverChange(null)}

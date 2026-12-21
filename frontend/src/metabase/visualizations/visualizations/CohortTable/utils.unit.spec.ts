@@ -429,6 +429,17 @@ describe("formatting and cell data", () => {
         ),
       ).toBe("Pro");
     });
+
+    it("names a cohort without a value, like a group of people who lack the property", () => {
+      const columns = {
+        ...COLUMNS,
+        cohort: createMockColumn({ name: "cohort" }),
+      };
+
+      expect(
+        formatCohortLabel({ ...ROW, cohort: null }, columns, getColumnSettings),
+      ).toBe("(empty)");
+    });
   });
 
   describe("formatInitialCount", () => {
@@ -536,14 +547,14 @@ describe("formatting and cell data", () => {
   describe("getCellTooltipData", () => {
     it("lists the cohort, the period with the cell's text, and the details", () => {
       expect(
-        getCellTooltipData(
-          ROW,
-          CELL,
-          COLUMNS,
-          "Month 2",
-          "41.1%",
+        getCellTooltipData({
+          row: ROW,
+          cell: CELL,
+          columns: COLUMNS,
+          periodHeader: "Month 2",
+          cellText: "41.1%",
           getColumnSettings,
-        ),
+        }),
       ).toEqual([
         { key: "Cohort", value: JANUARY, col: COLUMNS.cohort },
         { key: "Month 2", value: "41.1%", col: null },
@@ -558,14 +569,14 @@ describe("formatting and cell data", () => {
       });
 
       expect(
-        getCellTooltipData(
-          ROW,
-          CELL,
-          COLUMNS,
-          "Month 2",
-          "41.1%",
-          getTitledSettings,
-        ).at(-1),
+        getCellTooltipData({
+          row: ROW,
+          cell: CELL,
+          columns: COLUMNS,
+          periodHeader: "Month 2",
+          cellText: "41.1%",
+          getColumnSettings: getTitledSettings,
+        }).at(-1),
       ).toMatchObject({ key: "Events per returning person" });
     });
   });
