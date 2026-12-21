@@ -669,17 +669,17 @@ When a schema is used in 2+ places or has a name worth documenting, extract it i
 `mr/def` keys are always `::namespaced` keywords; downstream callers reference via the fully-qualified keyword. Single-use schemas stay inline in the `mu/defn`'s `:-` annotation — no need to extract.
 
 **Never bind a schema to a var with plain `def`** (`(def Foo [:map …])`). A named schema always goes through `mr/def`
-with a `::qualified` keyword, and other schemas reference it by that keyword (or by `[:ref ::x]`, see below), not by
-var. This holds in `dev/` and research code too: registered schemas resolve through the default registry, get cached
-validators and explainers, and `mr/def` takes a docstring.
+with a `::qualified` keyword, and other schemas reference it by that keyword, bare or in `[:ref ::x]` (see below), not
+by var. This holds in `dev/` and research code too: registered schemas resolve through the default registry, get
+cached validators and explainers, and `mr/def` takes a docstring.
 
 ### Big or recursive schemas: refer with `[:ref ::x]`
 
-Inside another schema, a bare registered keyword compiles its own copy of the schema it names, and a `:map` or
-`:multi` compiles every child up front. Refer to a large schema named from many keys or branches, or to a recursive
-schema from outside it, with `[:ref ::x]`: a ref compiles on first use, and nested refs to the same schema reuse it.
-Bare keywords in the columns of `SearchIndexRow` held 428 MB until #90777. Small leaf schemas, and top-level
-`:- ::x` annotations (already wrapped in a ref), can stay as they are.
+Inside another schema, a bare registered keyword compiles its own copy of the schema it names. A `:map` or `:multi`
+compiles every child up front, so the copies multiply. Use `[:ref ::x]` for a large schema referenced by many keys or
+branches, or for a recursive schema referenced from outside itself. A ref compiles on first use, and nested refs to
+the same schema reuse it. Bare keywords in the columns of `SearchIndexRow` held 428 MB until #90777. Small leaf
+schemas and top-level `:- ::x` annotations (already wrapped in a ref) can stay as they are.
 
 ### Decoders — `mr/cached` + `mr/explain`, not a `def`'d `mc/coercer`
 
