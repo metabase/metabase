@@ -83,7 +83,7 @@ describe("TroubleshootingChat", () => {
     expect(
       screen.getByText(/look at the state of your instance/),
     ).toHaveTextContent(
-      "AI assistant will look at the state of your instance and its content to help find the cause of a problem. It will not change any settings or content. Your messages and the information the assistant reads, including some of your data, will be sent to your AI provider.",
+      "The AI assistant will look at the state of your instance and its content to help find the cause of a problem. It will not change any settings or content. Your messages and the information the assistant reads, including some of your data, will be sent to your AI provider.",
     );
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });

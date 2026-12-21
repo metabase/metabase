@@ -58,7 +58,7 @@ export function DoctorChat() {
   return (
     <SettingsSection
       title={t`Get help from an AI assistant`}
-      description={t`AI assistant will look at the state of your instance and its content to help find the cause of a problem. It will not change any settings or content. Your messages and the information the assistant reads, including some of your data, will be sent to your AI provider.`}
+      description={t`The AI assistant will look at the state of your instance and its content to help find the cause of a problem. It will not change any settings or content. Your messages and the information the assistant reads, including some of your data, will be sent to your AI provider.`}
     >
       <Stack gap="md">
         {isConfigured && (
