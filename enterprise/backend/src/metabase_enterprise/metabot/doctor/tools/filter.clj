@@ -197,8 +197,7 @@
           0 (selector-not-found! {:kind :column})
           1 (field-lines (first found))
           (doctor.common/candidate-lines "Columns that match:"
-                                         found
-                                         (fn [{:keys [id name display_name]}]
+                                         (for [{:keys [id name display_name]} found]
                                            (str (doctor.common/quoted-name name) " (" (doctor.common/quoted-name display_name)
                                                 ", field id " id ")"))
                                          "Call again with field_id."))))))
@@ -395,7 +394,7 @@
         (case (count found)
           0 (selector-not-found! {:kind :filter})
           1 (filter-lines dashboard (first found) parameters cards)
-          (doctor.common/candidate-lines "Filters that match:" found filter-label "Call again with the filter id.")))
+          (doctor.common/candidate-lines "Filters that match:" (map filter-label found) "Call again with the filter id.")))
 
       (= 1 (count parameters))
       (filter-lines dashboard (first parameters) parameters cards)
