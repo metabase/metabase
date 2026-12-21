@@ -688,9 +688,13 @@
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-model-cleanup [:model/Card]
           (mt/with-temp [:model/Collection coll {}
-                         :model/Dashboard  dash {:collection_id (:id coll)}]
+                         :model/Dashboard  dash {:collection_id (:id coll)}
+                         :model/Document   doc  {:name          "Q3 report"
+                                                 :collection_id (:id coll)
+                                                 :document      document-ast}]
             (doseq [[destination-name destination] {"a collection" {:target_type "collection" :collection_id (:id coll)}
-                                                    "a dashboard"  {:target_type "dashboard" :dashboard_id (:id dash)}}
+                                                    "a dashboard"  {:target_type "dashboard" :dashboard_id (:id dash)}
+                                                    "a document"   {:target_type "document" :document_id (:id doc)}}
                     [memory-name memory]           {"in this turn" (memory)
                                                     "read back"    (persisted (memory))}]
               (testing (str destination-name ", " memory-name)
