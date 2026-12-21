@@ -80,10 +80,12 @@
                        "lock_wait_timeout = ?, max_execution_time = ?")
                   (long row-lock-seconds) (long metadata-lock-seconds) (long select-millis)]))
 
-(defn do-with-mysql-session-timeouts
+(mu/defn do-with-mysql-session-timeouts
   "Run `thunk` with native MySQL lock and SELECT time limits, then restore the session settings.
   Preserve any shorter limits already set on the connection."
-  [conn timeout-seconds thunk]
+  [conn            :- (ms/InstanceOfClass java.sql.Connection)
+   timeout-seconds :- ms/PositiveInt
+   thunk           :- ifn?]
   (let [{row-lock-seconds :row_lock, metadata-lock-seconds :metadata_lock, select-millis :select_ms}
         (t2/query-one conn {:select [[[:system-variable :innodb_lock_wait_timeout] :row_lock]
                                      [[:system-variable :lock_wait_timeout] :metadata_lock]

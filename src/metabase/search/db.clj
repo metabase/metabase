@@ -811,10 +811,14 @@
   (t2/delete! :conn conn :search_index_lease
               :engine engine :version version :lang_code lang-code :owner owner))
 
-(defn collect-expired-leases!
+(mu/defn collect-expired-leases!
   "Collect at most eight expired leases other than `coordinate`.
   The scan has a one-second query timeout. Servers that reject the JDBC timeout get MySQL's native limits instead."
-  [conn {engine :engine, version :version, lang-code :lang_code}]
+  [conn :- (ms/InstanceOfClass java.sql.Connection)
+   {engine :engine, version :version, lang-code :lang_code} :- [:map
+                                                                [:engine    :string]
+                                                                [:version   :string]
+                                                                [:lang_code :string]]]
   (let [now     [:clock-timestamp :utc]
         expired (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout 1)]
                   (t2/query conn {:select [:engine :version :lang_code :owner]

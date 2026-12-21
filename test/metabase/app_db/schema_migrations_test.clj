@@ -6590,7 +6590,6 @@
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
 
-
 (deftest create-search-index-lease-table-test
   (testing "search reindexes get a granular renewable lease table"
     (impl/test-migrations ["r428su" "cw6hb9"] [migrate!]
