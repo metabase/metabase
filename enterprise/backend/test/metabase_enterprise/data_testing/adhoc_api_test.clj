@@ -875,7 +875,7 @@
                                  {:name          "named people"
                                   :entity_id     "adhocSnippetCard00001"
                                   :creator_id    "someone@example.com"
-                                  :content       (str "SELECT id, name FROM {{" tag "}}")
+                                  :content       (str "SELECT id, name FROM {{" tag "}} AS named")
                                   :template_tags {tag {:type         "card"
                                                        :name         tag
                                                        :display-name "Named"
