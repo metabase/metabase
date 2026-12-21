@@ -75,11 +75,11 @@
 (defn- walk-export-result-metadata
   "The exported `result_metadata` of `card`, its ids replaced by what `visit` resolves them to. Native cards, models
   included, keep the keys of their columns, which can't be derived from the query without running it; other models
-  keep the keys a model preserves; other cards export none."
+  keep the keys a model preserves, unless their overrides are known; other cards export none."
   [visit {:keys [result_metadata dataset_query] :as card}]
   (let [field #(serialization/visit-some :model/Field % visit)]
     (cond
-      (empty? result_metadata)
+      (or (empty? result_metadata) (queries.schema/result-metadata-derived? card))
       nil
 
       (lib/native? dataset_query)
@@ -253,8 +253,12 @@
 
 (defn- export-card-dependencies
   "The `[model id]` dependencies of a Card row, its Database included."
-  [{:keys [database_id] :as card}]
-  (cond-> (card-dependencies card export-walkers)
+  [{:keys [database_id result_metadata_overrides] :as card}]
+  (cond-> (into (card-dependencies (cond-> card (queries.schema/result-metadata-derived? card) (dissoc :result_metadata)) export-walkers)
+                (for [column   (vals result_metadata_overrides)
+                      field-id [(:id column) (:fk_target_field_id column)]
+                      :when    field-id]
+                  [:model/Field field-id]))
     database_id (conj [:model/Database database_id])))
 
 (defn- import-card-dependencies
@@ -313,6 +317,21 @@
                (or (card.metadata/infer-metadata-with-model-overrides query (assoc row :result_metadata overrides))
                    metadata))))))
 
+(defn- derive-metadata
+  "The imported `row` of a model whose result metadata the export leaves out. Its result metadata comes from its query
+  and its overrides, or is left out when the `local` row, nil for a new Card, has the same overrides."
+  [{query :dataset_query :as row} local]
+  (cond
+    (empty? query)
+    row
+
+    (= (:result_metadata_overrides row) (:result_metadata_overrides local))
+    (dissoc row :result_metadata)
+
+    :else
+    (assoc row :result_metadata
+           (card.metadata/infer-metadata-with-model-overrides query (dissoc row :result_metadata)))))
+
 (defn- keep-local-metadata
   "The imported `row` of an existing Card, keeping the local `:result_metadata` and `:database_id` when it has none."
   [row]
@@ -323,19 +342,22 @@
 (defn new-card-row
   "The imported `row` of a new Card, its model metadata applied."
   [row]
-  (with-model-metadata row nil))
+  (if (queries.schema/result-metadata-derived? row)
+    (derive-metadata row nil)
+    (with-model-metadata row nil)))
 
 (defn updated-card-row
   "The imported `row` of the Card `local`, holding its primary key and the columns that change, keeping the local
-  metadata and Database the export leaves out and applying the model metadata."
+  Database and result metadata that the export leaves out, unless the result metadata has to be derived again."
   [row local]
-  (let [row (keep-local-metadata row)]
-    (if (contains? row :result_metadata)
-      (let [merged (with-model-metadata (merge local row) local)]
-        (if (contains? merged :result_metadata)
-          (assoc row :result_metadata (:result_metadata merged))
-          (dissoc row :result_metadata)))
-      row)))
+  (let [row     (keep-local-metadata row)
+        card    (merge local row)
+        derived (cond
+                  (queries.schema/result-metadata-derived? card) (derive-metadata card local)
+                  (contains? row :result_metadata)               (with-model-metadata card local))]
+    (if (contains? derived :result_metadata)
+      (assoc row :result_metadata (:result_metadata derived))
+      (dissoc row :result_metadata))))
 
 (mr/def ::load-item
   "A load item of a Card: `:row` is the row its entity deserializes to."

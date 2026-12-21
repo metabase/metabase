@@ -1,10 +1,12 @@
 (ns metabase.serialization.card-test
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card.metadata :as card.metadata]
+   [metabase.queries.serialization :as queries.serialization]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -115,6 +117,56 @@
                                         (fn [& _] (swap! inferred inc) nil)]
               (serialization/load :model/Card [exported]))
             (is (zero? @inferred))))))))
+
+(deftest exported-result-metadata-test
+  (let [mp        (mt/metadata-provider)
+        native    (lib/native-query mp "SELECT ID FROM VENUES")
+        metadata  [{:name "ID" :display_name "Venue" :base_type :type/Integer :semantic_type :type/PK}]
+        overrides {"ID" {:display_name "Venue"}}
+        exported  (fn [card]
+                    (:result_metadata (extract-one :model/Card (assoc card :result_metadata metadata))))]
+    (mt/with-temp [:model/Card card {:dataset_query native}]
+      (testing "a native Card of any type exports all of its metadata"
+        (is (=? metadata (exported card)))
+        (is (=? metadata (exported (assoc card :type :model))))
+        (is (=? metadata (exported (assoc card :type :model :result_metadata_overrides overrides)))))
+      (testing "another model exports its overrides in its metadata only when they are unknown"
+        (let [model (assoc card :type :model :dataset_query (venues-query))]
+          (is (=? [{:display_name "Venue"}] (exported model)))
+          (is (nil? (exported (assoc model :result_metadata_overrides {}))))
+          (is (nil? (exported (assoc model :result_metadata_overrides overrides)))))))))
+
+(deftest import-model-overrides-test
+  (testing "an import derives the metadata of a model from its query and its overrides"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Collection {coll-id :id} {}
+                     :model/Card       card          {:collection_id             coll-id
+                                                      :type                      :model
+                                                      :dataset_query             (lib/with-fields (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                                   [(lib.metadata/field mp (mt/id :venues :name))])
+                                                      :result_metadata_overrides {"NAME" {:display_name "Old"}}}]
+        (let [exported (assoc (extract-one :model/Card (t2/select-one :model/Card :id (:id card)))
+                              :result_metadata_overrides {"NAME" {:display_name "New" :description "Text"}})
+              stored   #(t2/select-one-fn :result_metadata :model/Card :entity_id (:entity_id card))
+              expected [{:name "NAME" :display_name "New" :description "Text" :base_type :type/Text}]]
+          (testing "of an existing Card"
+            (serialization/load :model/Card [exported])
+            (is (=? expected (stored))))
+          (testing "of an existing Card that no longer overrides anything"
+            (serialization/load :model/Card [(assoc exported :result_metadata_overrides {})])
+            (is (=? [{:name "NAME" :display_name "Name"}] (stored))))
+          (testing "of a new Card"
+            (t2/delete! :model/Card :id (:id card))
+            (serialization/load :model/Card [exported])
+            (is (=? expected (stored)))))))))
+
+(deftest export-dependencies-of-result-metadata-overrides-test
+  (testing "a model depends on the Fields that its overrides refer to"
+    (is (set/subset? #{[:model/Field 1] [:model/Field 2]}
+                     (first (queries.serialization/export-dependencies
+                             [{:type                      :model
+                               :dataset_query             (venues-query)
+                               :result_metadata_overrides {"ID" {:id 1 :fk_target_field_id 2}}}]))))))
 
 (deftest import-of-changed-native-query-resets-metadata-test
   (testing "an import that changes the query of a native Card, with the metadata it stores, resets that metadata to NULL"

@@ -10,6 +10,16 @@ dataset_query:
   - native: SELECT * FROM ORDERS
     lib/type: mbql.stage/native
   lib/type: mbql/query
+result_metadata:
+- base_type: type/Integer
+  display_name: ID
+  effective_type: type/Integer
+  field_ref:
+  - field
+  - ID
+  - base-type: type/Integer
+  name: ID
+  semantic_type: type/PK
 visualization_settings:
   card.title: text
   click_behavior:
