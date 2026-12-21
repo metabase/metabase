@@ -227,6 +227,22 @@
       (is (= "Values: none, the widget is an Input box" (line-with (run-tool {:dashboard_id dashboard-id :filter "n"})
                                                                    "Values:"))))))
 
+(deftest dashboard-expression-target-test
+  (let [mp    (mt/metadata-provider)
+        query (lib/expression (table-query :venues) "Up" (lib/+ (lib.metadata/field mp (mt/id :venues :price)) 1))]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Venues up" :dataset_query query}
+                   :model/Dashboard {dashboard-id :id}
+                   {:name "Up" :parameters [{:id "u" :slug "up" :name "Up" :type :number/=}]}
+                   :model/DashboardCard _
+                   {:dashboard_id dashboard-id :card_id card-id
+                    :parameter_mappings [{:parameter_id "u" :card_id card-id
+                                          :target [:dimension [:expression "Up"]]}]}]
+      (testing "a filter connected to a custom column names the custom column, not a column that is not found"
+        (let [out (run-tool {:dashboard_id dashboard-id})]
+          (is (line-with out (str "- The custom column \"Up\" of the card, which is not a table column. "
+                                  "Cards: \"Venues up\"")))
+          (is (not (line-with out "not found"))))))))
+
 (deftest dashboard-series-test
   (mt/with-temp [:model/Card {actuals-id :id} {:name "Actuals" :dataset_query (table-query :venues)}
                  :model/Card {forecast-id :id} {:name "Forecast" :dataset_query (table-query :venues)}

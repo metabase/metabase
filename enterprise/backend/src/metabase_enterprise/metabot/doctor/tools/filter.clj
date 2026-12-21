@@ -327,22 +327,29 @@
   (let [targets (params/dashcard-mapping-targets pairs)
         fields  (u/index-by :id (schema.field/filter-settings (vec (keep :field-id targets))))
         groups  (->> (map (fn [[dashcard] target] (update target :card #(card-text dashcard %))) pairs targets)
-                     (group-by (fn [{:keys [kind field-id]}] (if (get fields field-id) [:field field-id] [kind nil])))
-                     (sort-by (fn [[[kind field-id]]]
-                                (let [field (get fields field-id)]
-                                  [(if (and field (= :list (:effective_has_field_values field))) 1 0) (str kind)]))))
-        group-line (fn [[[kind field-id] entries]]
+                     (group-by (fn [{:keys [kind field-id column-name]}]
+                                 (if (get fields field-id) [:field field-id] [kind column-name])))
+                     (sort-by (fn [[[kind id-or-name]]]
+                                (let [field (when (= :field kind) (get fields id-or-name))]
+                                  [(if (= :list (:effective_has_field_values field)) 1 0) (str kind)]))))
+        ;; a group of a Field is keyed by `[:field field-id]`, any other by `[kind column-name]`
+        group-line (fn [[[kind id-or-name] entries]]
                      (let [cards (doctor.common/capped-lines (map :card entries) max-cards "cards")]
                        (str "- "
-                            (if-let [field (get fields field-id)]
-                              (str "Column " (column-name field) " (field id " field-id ", table id " (:table_id field)
+                            (if-let [field (when (= :field kind) (get fields id-or-name))]
+                              (str "Column " (column-name field) " (field id " id-or-name
+                                   ", table id " (:table_id field)
                                    "): Filtering " (with-label (:effective_has_field_values field) filtering-labels)
                                    ", Visibility " (some-> (:visibility_type field) name)
                                    (when-not (:active field) ", not active"))
                               (case kind
                                 :sql-variable "A basic SQL variable, no column"
                                 :field-filter "A SQL field filter whose column is not found"
-                                :column       "A column by name that is not found in a table"
+                                :expression   (str "The custom column " (doctor.common/quoted-name id-or-name)
+                                                   " of the card, which is not a table column")
+                                :column       (str "A column"
+                                                   (some->> id-or-name doctor.common/quoted-name (str " "))
+                                                   " that is not found in a table")
                                 "A target that is not understood"))
                             ". Cards: " (str/join ", " cards))))]
     {:lines  (doctor.common/capped-lines (map group-line groups) max-columns "columns")
