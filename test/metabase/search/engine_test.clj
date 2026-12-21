@@ -274,13 +274,19 @@
       (is (=? [{:level   :warn
                 :message (str "The in-place search engine is deprecated and will be removed in a future release. "
                               "It is configured in the app database, where it can no longer be changed. Set "
-                              "MB_SEARCH_ENGINE to appdb, which overrides it, to use the app database index.")}]
+                              "MB_SEARCH_ENGINE to semantic, which overrides it, to use the default engine.")}]
               (mt/with-log-messages-for-level [messages :warn]
                 (search.engine/warn-in-place-configured!)
-                (messages))))))
+                (messages)))))
+    (testing "naming appdb where semantic search is not supported"
+      (with-engines {:supported #{:search.engine/appdb :search.engine/in-place} :configured :in-place :source :database}
+        (is (=? [{:level :warn, :message #".*Set MB_SEARCH_ENGINE to appdb, which overrides it.*"}]
+                (mt/with-log-messages-for-level [messages :warn]
+                  (search.engine/warn-in-place-configured!)
+                  (messages)))))))
   (testing "MB_SEARCH_ENGINE and a stored row that both say in-place warn with what overrides the row"
     (with-engines {:supported all-engines :configured :in-place :stored "in-place"}
-      (is (=? [{:level :warn, :message #".*It is configured in the app database.*Set MB_SEARCH_ENGINE to appdb.*"}]
+      (is (=? [{:level :warn, :message #".*It is configured in the app database.*Set MB_SEARCH_ENGINE to semantic.*"}]
               (mt/with-log-messages-for-level [messages :warn]
                 (search.engine/warn-in-place-configured!)
                 (messages))))))
