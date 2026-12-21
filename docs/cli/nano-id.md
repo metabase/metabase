@@ -1,14 +1,14 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb nano-id"
-summary: "Mint random NanoIDs, the entity IDs Metabase serializes content by."
+summary: "Mint random NanoIDs, the entity IDs of Metabase content."
 ---
 
 # mb nano-id
 
-Mint random NanoIDs, the entity IDs Metabase serializes content by.
+Mint random NanoIDs, the entity IDs of Metabase content.
 
-For the values that must be an entity ID: the `entityId` of a data app\'s `defineQuery` and `defineAction` definitions.
+For the values that must be an entity ID: the `entity_id` of a serialized file written by hand, such as a data app\'s question or action.
 
 ```sh
 mb nano-id [flags]

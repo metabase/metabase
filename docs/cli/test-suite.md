@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb test-suite"
-summary: "Manage test suites — named sets of data tests run together."
+summary: "Manage test suites — sets of data tests run together."
 ---
 
 # mb test-suite
 
-Manage test suites — named sets of data tests run together.
+Manage test suites — sets of data tests run together.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

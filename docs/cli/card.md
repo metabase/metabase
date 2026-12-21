@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb card"
-summary: "Manage Metabase cards (questions, models, metrics)."
+summary: "Manage cards (questions, models, metrics)."
 ---
 
 # mb card
 
-Manage Metabase cards (questions, models, metrics).
+Manage cards (questions, models, metrics).
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
@@ -61,7 +61,7 @@ mb card get 1 --json
 
 Run a saved card and return results (json envelope, or stream CSV/JSON/XLSX via \--export-format).
 
-With `--export-format`, the export streams to stdout, capped at the server\'s download row limit, and `--full`, `--fields`, `--max-bytes`, `--limit` and `--ignore-cache` are refused (exit 2).
+With `--export-format`, the export streams to stdout, capped at the server\'s download row limit, and `--full`, `--fields`, `--max-bytes`, `--limit` and `--ignore-cache` are refused (exit 2). A stream runs for as long as the server keeps sending. One that sends nothing for 30000 ms, or breaks off, exits 1 and leaves what arrived on stdout, so check the exit code before you use the output.
 
 Without `--export-format`, text output is a table of the rows, and JSON output is the result (`status`, `row_count`, `data: { rows, cols }`, …), which `--full` prints as Metabase sends it. Rows stop at the server\'s row limit; when they\'re cut, `data.rows_truncated` (`pivot_rows_truncated` for a pivot) gives the limit. A cached result carries the time it was computed in `cached`.
 
