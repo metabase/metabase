@@ -673,6 +673,30 @@ When a schema is used in 2+ places or has a name worth documenting, extract it i
 `dev/` and research code too: registered schemas resolve through the default registry, get cached validators and
 explainers, and `mr/def` takes a docstring.
 
+### Big or recursive schemas: refer with `[:ref ::x]`
+
+Inside another schema, a bare registered keyword builds its own copy of the schema it names, down to the next ref. The
+form `[:ref ::x]` points to that schema and builds lazily. A `:map`, `:or` or `:multi` builds a validator for every
+child up front, so every optional key or `:multi` branch that names a big schema compiles the whole thing.
+
+When a schema is recursive, large, or repeated across many keys or branches, refer to it with `[:ref ::x]` at every
+use, not only where it recurses into itself. A ref can only reuse a validator that an enclosing ref is building, so a
+recursive schema entered by bare keyword still compiles a fresh copy at each nested position.
+
+```clojure
+;; each column compiles its own copy of the whole expression schema
+[column {:optional true} ::funnysql.schema/expr]
+;; each column points at it
+[column {:optional true} [:ref ::funnysql.schema/expr]]
+```
+
+The registry shares a ref instance only when it has no properties, so write `[:ref ::x]`, not `[:ref {:description
+"..."} ::x]`. Inside a sequence schema such as `:cat`, write `[:schema [:ref ::x]]` to match one item. Small leaf
+schemas are fine as bare keywords.
+
+With bare keywords, the search index row check held 428 MB of heap on an idle instance, and switching to `[:ref ...]`
+took it to 3 MB (#90777).
+
 ### Decoders — `mr/cached` + `mr/explain`, not a `def`'d `mc/coercer`
 
 Building an `mc/decoder` is expensive. Don't bind one with `def` (it is built at load time and goes stale when a
