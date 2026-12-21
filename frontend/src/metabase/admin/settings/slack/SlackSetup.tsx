@@ -11,17 +11,7 @@ import { Markdown } from "metabase/common/components/Markdown";
 import { useDocsUrl } from "metabase/common/hooks";
 import { useSetting } from "metabase/settings";
 import { SettingsSection } from "metabase/settings-components";
-import {
-  Badge,
-  Box,
-  Button,
-  Divider,
-  Flex,
-  HoverCard,
-  Icon,
-  Stack,
-  Text,
-} from "metabase/ui";
+import { Badge, Box, Button, Divider, Flex, Stack, Text } from "metabase/ui";
 
 import {
   useGetSlackManifestQuery,
@@ -34,11 +24,9 @@ import { SlackSetupForm } from "./SlackSetupForm";
 const SlackConnectionStatus = ({
   isValid,
   docsUrl,
-  token,
 }: {
   isValid: boolean;
   docsUrl: string;
-  token: string | null;
 }) => {
   const [updateSlackSettings] = useUpdateSlackSettingsMutation();
   const [isOpened, { open: handleOpen, close: handleClose }] =
@@ -61,24 +49,6 @@ const SlackConnectionStatus = ({
           <Text>
             {isValid ? t`Slack app is working` : t`Slack app is not working.`}
           </Text>
-          {token && (
-            <HoverCard position="bottom">
-              <HoverCard.Target>
-                <Icon
-                  name="info"
-                  c="text-secondary"
-                  size={14}
-                  style={{ cursor: "pointer" }}
-                />
-              </HoverCard.Target>
-              <HoverCard.Dropdown>
-                <Stack gap="xxs" p="lg">
-                  <Text c="text-secondary">{t`Slack Bot OAuth Token`}</Text>
-                  <Text fw="bold">{token}</Text>
-                </Stack>
-              </HoverCard.Dropdown>
-            </HoverCard>
-          )}
           {!isValid && (
             <Text ml="sm" inline>
               {jt`Need help? ${<ExternalLink key="link" href={docsUrl}>{t`See our docs`}</ExternalLink>}.`}
@@ -105,8 +75,7 @@ const SlackConnectionStatus = ({
 };
 
 export const SlackSetup = () => {
-  const slackAppToken = useSetting("slack-app-token");
-  const hasCompletedSetup = !!slackAppToken;
+  const hasCompletedSetup = !!useSetting("slack-configured?");
   const isValid = useSetting("slack-token-valid?") ?? false;
   const { url: docsUrl } = useDocsUrl("configuring-metabase/slack");
 
@@ -135,11 +104,7 @@ export const SlackSetup = () => {
           <Markdown>
             {t`First, click "**Install to workspace**" to authorize it, then copy the **Bot User OAuth Token** and paste it here.`}
           </Markdown>
-          <SlackSetupForm
-            initialValues={{
-              "slack-app-token": slackAppToken ?? "",
-            }}
-          />
+          <SlackSetupForm />
         </Stack>
       </SettingsSection>
     );
@@ -148,11 +113,7 @@ export const SlackSetup = () => {
   return (
     <SettingsSection stackProps={{ pt: "xl" }}>
       <Box>
-        <SlackConnectionStatus
-          isValid={isValid}
-          docsUrl={docsUrl}
-          token={slackAppToken}
-        />
+        <SlackConnectionStatus isValid={isValid} docsUrl={docsUrl} />
         <Divider w="calc(100% + 4rem)" ml="-2rem" my="xl" />
         <SlackConfiguration />
       </Box>

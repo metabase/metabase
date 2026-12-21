@@ -1,7 +1,8 @@
 (ns metabase.slackbot.settings
   (:require
    [metabase.server.settings :as server.settings]
-   [metabase.settings.core :refer [defsetting]]))
+   [metabase.settings.core :refer [defsetting]]
+   [metabase.sso.settings :as sso.settings]))
 
 (defn metabot-slack-signing-secret
   "Signing secret for verifying requests from the Metabot Slack app.
@@ -14,6 +15,17 @@
    Delegates to [[metabase.server.settings/unobfuscated-metabot-slack-signing-secret]]."
   []
   (server.settings/unobfuscated-metabot-slack-signing-secret))
+
+(defsetting metabot-slack-configured?
+  "Whether the Slack client id, client secret, and signing secret for Metabot in Slack are all set."
+  :type       :boolean
+  :visibility :admin
+  :setter     :none
+  :export?    false
+  :doc        false
+  :getter     #(boolean (and (sso.settings/slack-connect-client-id)
+                             (sso.settings/unobfuscated-slack-connect-client-secret)
+                             (unobfuscated-metabot-slack-signing-secret))))
 
 (defsetting slackbot-event-handler-pool-size
   "Maximum number of concurrent Slack event handler threads."

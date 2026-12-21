@@ -27,7 +27,7 @@ const setup = async ({
   bugReporting = false,
 }: SetupOptions = {}) => {
   const settings = createMockSettings({
-    "slack-app-token": configured ? "xoxb-test-token" : null,
+    "slack-configured?": configured,
     "slack-token-valid?": configured && isValid,
     "bug-reporting-enabled": bugReporting,
   });
@@ -75,6 +75,27 @@ describe("SlackSetup", () => {
       await screen.findByText("Create a Slack app and connect to it."),
     ).toBeInTheDocument();
     expect(await screen.findByText("Create Slack App")).toBeInTheDocument();
+  });
+
+  it("should show the connected state without the token in session properties", async () => {
+    await setup({ configured: true });
+
+    expect(await screen.findByText("Slack app is working")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Create a Slack app and connect to it."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Slack bot user OAuth token"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should show the setup form when Slack is not configured", async () => {
+    await setup({ configured: false });
+
+    expect(
+      await screen.findByLabelText("Slack bot user OAuth token"),
+    ).toHaveValue("");
+    expect(screen.queryByText(/Slack app is/)).not.toBeInTheDocument();
   });
 
   it("should show token input", async () => {
