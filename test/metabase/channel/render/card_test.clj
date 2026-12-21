@@ -391,24 +391,13 @@
                                                                                 [:field (mt/id :orders :total) {:base-type :type/Float}]
                                                                                 [:expression "Tax Rate"]]
                                                                  :limit        10}}}
-                     :model/Card {model-card-id  :id
-                                  model-query    :dataset_query
-                                  model-metadata :result_metadata
-                                  :as            model-card} {:type            :model
-                                                              :dataset_query   {:type     :query
-                                                                                :database (mt/id)
-                                                                                :query    {:source-table (format "card__%s" base-card-id)}}
-                                                              :result_metadata [{:name         "TAX"
-                                                                                 :display_name "Tax"
-                                                                                 :base_type    :type/Float}
-                                                                                {:name         "TOTAL"
-                                                                                 :display_name "Total"
-                                                                                 :base_type    :type/Float}
-                                                                                {:name          "Tax Rate"
-                                                                                 :display_name  "Tax Rate"
-                                                                                 :base_type     :type/Float
-                                                                                 :semantic_type :type/Percentage
-                                                                                 :field_ref     [:field "Tax Rate" {:base-type :type/Float}]}]}
+                     :model/Card {model-card-id :id
+                                  model-query   :dataset_query
+                                  :as           model-card} {:type                      :model
+                                                             :dataset_query             {:type     :query
+                                                                                         :database (mt/id)
+                                                                                         :query    {:source-table (format "card__%s" base-card-id)}}
+                                                             :result_metadata_overrides {"Tax Rate" {:semantic_type :type/Percentage}}}
                      :model/Card {question-query :dataset_query
                                   :as            question-card} {:dataset_query {:type     :query
                                                                                  :database (mt/id)
@@ -433,9 +422,10 @@
                      :actual   (mapcat (fn [row]
                                          (:content (nth row tax-rate-col)))
                                        (map :content (rest rows)))}))]
-          (testing "To apply the custom metadata to a model, you must explicitly pass the result metadata"
+          (testing "To apply the custom metadata to a model, you must explicitly pass its overrides"
             (let [query-results (qp/process-query
-                                 (assoc-in model-query [:info :metadata/model-metadata] model-metadata))
+                                 (assoc model-query :info {:metadata/model-overrides  {"Tax Rate" {:semantic-type :type/Percentage}}
+                                                           :metadata/own-model-query? true}))
                   {:keys [expected actual]} (create-comparison-results query-results model-card)]
               (is (= expected actual))))
           (testing "A question based on a model will use the underlying model's metadata"

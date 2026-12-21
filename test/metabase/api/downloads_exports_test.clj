@@ -1179,21 +1179,11 @@
                                                                    :query    {:source-table (mt/id :orders)
                                                                               :limit        10}}
                                           :visualization_settings {:table.cell_column "SUBTOTAL"}
-                                          :result_metadata        [{:description
-                                                                    "The raw, pre-tax cost of the order."
-                                                                    :semantic_type      :type/Currency
-                                                                    :coercion_strategy  nil
-                                                                    :name               "SUBTOTAL"
-                                                                    :settings           {:currency_style "code"
-                                                                                         :currency       "CAD"
-                                                                                         :scale          0.01}
-                                                                    :fk_target_field_id nil
-                                                                    :field_ref          [:field (mt/id :orders :subtotal) nil]
-                                                                    :effective_type     :type/Float
-                                                                    :id                 (mt/id :orders :subtotal)
-                                                                    :visibility_type    :normal
-                                                                    :display_name       "Subtotal"
-                                                                    :base_type          :type/Float}]}]
+                                          :result_metadata_overrides
+                                          {"SUBTOTAL" {:semantic_type :type/Currency
+                                                       :settings      {:currency_style "code"
+                                                                       :currency       "CAD"
+                                                                       :scale          0.01}}}}]
           (let [card-result     (card-download card {:export-format :csv :format-rows true})
                 dashcard-result (dashcard-download card {:export-format :csv :format-rows true})]
             (is (= {:card-download     ["Subtotal (CAD)" "0.38"]

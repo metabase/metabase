@@ -648,7 +648,8 @@
                                   :type     :native
                                   :native   {:template-tags {} :query "select 1 as a1, 2 as a2;"}}
                 :result-metadata [(result-metadata-for "A1")
-                                  (result-metadata-for "A2")]}
+                                  (result-metadata-for "A2")]
+                :result-metadata-overrides {}}
                {:name            "Model B"
                 :id              2
                 :database-id     (meta/id)
@@ -657,7 +658,8 @@
                                   :type     :native
                                   :native   {:template-tags {} :query "select 1 as b1, 2 as b2;"}}
                 :result-metadata [(result-metadata-for "B1")
-                                  (result-metadata-for "B2")]}
+                                  (result-metadata-for "B2")]
+                :result-metadata-overrides {}}
                {:name          "Joined"
                 :id            3
                 :database-id   (meta/id)

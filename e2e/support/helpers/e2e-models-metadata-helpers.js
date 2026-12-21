@@ -1,3 +1,5 @@
+import _ from "underscore";
+
 import {
   interceptIfNotPreviouslyDefined,
   popover,
@@ -80,11 +82,38 @@ export function mapColumnTo({ table, column } = {}) {
     .should("contain", `${table} → ${column}`);
 }
 
+const OVERRIDE_KEYS = [
+  "id",
+  "display_name",
+  "description",
+  "semantic_type",
+  "fk_target_field_id",
+  "settings",
+  "visibility_type",
+];
+
+function getColumnOverrides(column, newColumn) {
+  return _.pick(
+    newColumn,
+    (value, key) =>
+      OVERRIDE_KEYS.includes(key) && !_.isEqual(value, column[key]),
+  );
+}
+
 export function setModelMetadata(modelId, callback) {
   return cy.request("GET", `/api/card/${modelId}`).then((response) => {
     const { result_metadata } = response.body;
+    const newMetadata = result_metadata.map(callback);
+    const overrides = result_metadata.map((column, index) => [
+      column["lib/desired-column-alias"],
+      getColumnOverrides(column, newMetadata[index]),
+    ]);
+
     return cy.request("PUT", `/api/card/${modelId}`, {
-      result_metadata: result_metadata.map(callback),
+      result_metadata: newMetadata,
+      result_metadata_overrides: Object.fromEntries(
+        overrides.filter(([, override]) => !_.isEmpty(override)),
+      ),
     });
   });
 }

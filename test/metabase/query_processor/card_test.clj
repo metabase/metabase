@@ -356,13 +356,15 @@
                 :type/Float   :type/Cost
                 :type/Text    :type/Name
                 base-type))
-            (add-user-edits [cols]
+            (user-edits [cols]
               (assert (seq cols))
-              (for [col cols]
-                (assoc col
-                       :description   "user description"
-                       :display_name  "user display name"
-                       :semantic_type (base-type->semantic-type (:base_type col)))))]
+              (into {}
+                    (map (fn [col]
+                           [(:lib/desired-column-alias col)
+                            {:description   "user description"
+                             :display_name  "user display name"
+                             :semantic_type (base-type->semantic-type (:base_type col))}]))
+                    cols))]
       ;; use a MetadataProvider to build cards and populate metadata, but we have to use `with-temp` before
       ;; calling [[run-query-for-card]] since the Card QP code does not currently fully support metadata providers.
       (let [mp (as-> (mt/metadata-provider) mp
@@ -375,9 +377,10 @@
                     :type     :query
                     :query    {:source-table "card__1"}}]))]
         (mt/with-temp [:model/Card card-1 (let [card-1 (lib.metadata/card mp 1)]
-                                            {:dataset_query   (:dataset-query card-1)
-                                             :type            :model
-                                             :result_metadata (add-user-edits (:result-metadata card-1))})
+                                            {:dataset_query             (:dataset-query card-1)
+                                             :type                      :model
+                                             :result_metadata           (:result-metadata card-1)
+                                             :result_metadata_overrides (user-edits (:result-metadata card-1))})
                        :model/Card card-2 (let [card-2 (lib.metadata/card mp 2)
                                                 mp     (mt/metadata-provider)]
                                             {:dataset_query (lib/query mp (lib.metadata/card mp (:id card-1)))

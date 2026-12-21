@@ -1,5 +1,6 @@
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { SECOND_COLLECTION_ID } from "e2e/support/cypress_sample_instance_data";
+import type { DatasetColumn } from "metabase-types/api";
 
 const { H } = cy;
 const { DetailView } = H;
@@ -100,17 +101,15 @@ describe("detail view", () => {
       });
 
       createOrdersJoinProductsModel().then(({ body: card }) => {
-        cy.request("PUT", `/api/card/${card.id}`, {
-          result_metadata: card.result_metadata.map((column) =>
-            column.name === "Order image"
-              ? {
-                  ...column,
-                  semantic_type: "type/ImageURL",
-                  settings: { view_as: "image" },
-                }
-              : column,
-          ),
-        });
+        H.setModelMetadata(card.id, (column: DatasetColumn) =>
+          column.name === "Order image"
+            ? {
+                ...column,
+                semantic_type: "type/ImageURL",
+                settings: { view_as: "image" },
+              }
+            : column,
+        );
 
         DetailView.visitModel(card.id, 1);
       });

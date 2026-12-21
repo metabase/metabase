@@ -341,20 +341,7 @@
   (mt/with-temporary-setting-values [custom-formatting nil]
     (let [q (sql-time-query "2023-12-11 15:30:45.123" 20)]
       (letfn [(model-metadata-fn [col]
-                (assoc col :display_name (u.humanization/name->human-readable-name :simple (:name col))))
-              (metamodel-metadata-fn [{column-name :name :as col}]
-                (let [settings (case column-name
-                                 "EXAMPLE_TIMESTAMP_WITH_TIME_ZONE"
-                                 {:date_separator "-"
-                                  :date_style     "YYYY/M/D"
-                                  :time_style     "HH:mm"}
-
-                                 "EXAMPLE_TIMESTAMP"
-                                 {:time_enabled "seconds"}
-
-                                 nil)]
-                  (cond-> col
-                    settings (assoc :settings settings))))]
+                (assoc col :display_name (u.humanization/name->human-readable-name :simple (:name col))))]
         (mt/with-temp [:model/Card {native-card-id :id} (-> (mt/card-with-source-metadata-for-query
                                                              (mt/native-query {:query q}))
                                                             (assoc :name "NATIVE"))
@@ -365,6 +352,11 @@
                                                               :query    (model-query native-card-id)})
                                                             (merge {:name "MODEL"
                                                                     :type :model})
+                                                            (as-> card (assoc card :result_metadata_overrides
+                                                                              (into {}
+                                                                                    (map (juxt :lib/desired-column-alias
+                                                                                               #(select-keys (model-metadata-fn %) [:display_name])))
+                                                                                    (:result_metadata card))))
                                                             (update :result_metadata
                                                                     #(mapv model-metadata-fn %)))
                        :model/Card {meta-model-card-metadata :result_metadata
@@ -373,6 +365,13 @@
                                                                    {:source-table (format "card__%s" model-card-id)}))
                                                                 (assoc :name "METAMODEL"
                                                                        :type :model
+                                                                       :result_metadata_overrides
+                                                                       {"EXAMPLE_TIMESTAMP_WITH_TIME_ZONE"
+                                                                        {:settings {:date_separator "-"
+                                                                                    :date_style     "YYYY/M/D"
+                                                                                    :time_style     "HH:mm"}}
+                                                                        "EXAMPLE_TIMESTAMP"
+                                                                        {:settings {:time_enabled "seconds"}}}
                                                                        :visualization_settings
                                                                        {:column_settings {"[\"name\",\"FULL_DATETIME_UTC\"]"
                                                                                           {:date_abbreviate true
@@ -383,8 +382,7 @@
                                                                                           "[\"name\",\"EXAMPLE_TIME\"]"
                                                                                           {:time_enabled nil}
                                                                                           "[\"name\",\"FULL_DATETIME_PACIFIC\"]"
-                                                                                          {:time_enabled nil}}})
-                                                                (update :result_metadata #(mapv metamodel-metadata-fn %)))
+                                                                                          {:time_enabled nil}}}))
                        :model/Dashboard {dash-id :id} {:name "The Dashboard"}
                        :model/DashboardCard {base-dash-card-id :id} {:dashboard_id dash-id
                                                                      :card_id      native-card-id}
@@ -542,14 +540,13 @@
                                                          :dataset_query          query
                                                          :visualization_settings viz-settings}
                        :model/Card {model-card-name :name
-                                    model-card-id   :id
-                                    model-metadata  :result_metadata} (mt/card-with-metadata
-                                                                       {:name          "MODEL"
-                                                                        :type          :model
-                                                                        :dataset_query {:database (mt/id)
-                                                                                        :type     :query
-                                                                                        :query    {:source-table
-                                                                                                   (format "card__%s" base-card-id)}}})
+                                    model-card-id   :id} (mt/card-with-metadata
+                                                          {:name          "MODEL"
+                                                           :type          :model
+                                                           :dataset_query {:database (mt/id)
+                                                                           :type     :query
+                                                                           :query    {:source-table
+                                                                                      (format "card__%s" base-card-id)}}})
                        :model/Card {meta-model-card-name :name
                                     meta-model-card-id   :id} {:name            "MODEL_WITH_META"
                                                                :type            :model
@@ -557,16 +554,10 @@
                                                                                  :type     :query
                                                                                  :query    {:source-table
                                                                                             (format "card__%s" model-card-id)}}
-                                                               :result_metadata (mapv
-                                                                                 (fn [{column-name :name :as col}]
-                                                                                   (cond-> col
-                                                                                     (= "DISCOUNT" column-name)
-                                                                                     (assoc :display_name "Amount of Discount")
-                                                                                     (= "TOTAL" column-name)
-                                                                                     (assoc :display_name "Grand Total")
-                                                                                     (= "QUANTITY" column-name)
-                                                                                     (assoc :display_name "N")))
-                                                                                 model-metadata)}
+                                                               :result_metadata_overrides
+                                                               {"DISCOUNT" {:display_name "Amount of Discount"}
+                                                                "TOTAL"    {:display_name "Grand Total"}
+                                                                "QUANTITY" {:display_name "N"}}}
                        :model/Card {question-card-name :name
                                     question-card-id   :id} {:name                   "FINAL_QUESTION"
                                                              :dataset_query          {:database (mt/id)
@@ -915,18 +906,8 @@
             model     {:dataset_query   query
                        :type            :model
                        :entity_id       model-eid
-                       :result_metadata [{:name         "ID"
-                                          :display_name "ID"
-                                          :id           (mt/id :airport :id)
-                                          :base_type    :type/Integer}
-                                         {:semantic_type :type/Longitude
-                                          :name          "LONGITUDE"
-                                          :display_name  "Longitude"
-                                          :base_type     :type/Float}
-                                         {:semantic_type :type/Latitude
-                                          :name          "LATITUDE"
-                                          :display_name  "Latitude"
-                                          :base_type     :type/Float}]}]
+                       :result_metadata_overrides {"LONGITUDE" {:semantic_type :type/Longitude}
+                                                   "LATITUDE"  {:semantic_type :type/Latitude}}}]
         (mt/with-temp [:model/Card {card-id :id} base-card
                        :model/Card {model-id :id} model
                        :model/Dashboard {dash-id :id} {}

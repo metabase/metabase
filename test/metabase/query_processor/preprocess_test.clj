@@ -159,7 +159,11 @@
                      :database-id     (meta/id)
                      :dataset-query   query
                      :result-metadata (for [col (annotate/expected-cols (lib/query mp query))]
-                                        (assoc col :display_name (u.humanization/name->human-readable-name :simple (:name col))))})]})
+                                        (assoc col :display_name (u.humanization/name->human-readable-name :simple (:name col))))
+                     :result-metadata-overrides {"EXAMPLE_TIMESTAMP"   {:display-name "Example Timestamp"}
+                                                 "EXAMPLE_DATE"        {:display-name "Example Date"}
+                                                 "EXAMPLE_WEEK_NUMBER" {:display-name "Example Week Number"}
+                                                 "EXAMPLE_WEEK"        {:display-name "Example Week"}}})]})
                ;; Card 3 is a model that uses Card 2 (also a model) as a source
                (lib.tu/mock-metadata-provider
                 mp

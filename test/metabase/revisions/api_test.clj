@@ -365,6 +365,9 @@
     (let [column   (fn [display-name]
                      {:name "TOTAL" :display_name display-name :base_type "type/Float" :effective_type "type/Float"
                       :field_ref ["field" "TOTAL" {:base-type "type/Float"}]})
+          edit     (fn [display-name]
+                     {:result_metadata           [(column display-name)]
+                      :result_metadata_overrides {"TOTAL" {:display_name display-name}}})
           query    (lib/native-query (mt/metadata-provider) "SELECT TOTAL FROM ORDERS LIMIT 5")
           {card-id :id} (mt/user-http-request :crowberto :post 200 "card"
                                               {:name                   "Native Model"
@@ -372,11 +375,12 @@
                                                :dataset_query          query
                                                :display                "table"
                                                :visualization_settings {}
-                                               :result_metadata        [(column "TOTAL")]})
+                                               :result_metadata        [(column "TOTAL")]
+                                               :result_metadata_overrides {}})
           display  #(-> (t2/select-one :model/Card :id card-id) :result_metadata first :display_name)]
       (try
-        (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:result_metadata [(column "Pre-tax")]})
-        (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:result_metadata [(column "Tax")]})
+        (mt/user-http-request :crowberto :put 200 (str "card/" card-id) (edit "Pre-tax"))
+        (mt/user-http-request :crowberto :put 200 (str "card/" card-id) (edit "Tax"))
         (is (= "Tax" (display)))
         (let [revisions (mt/user-http-request :crowberto :get 200 "revision" :entity "card" :id card-id)
               pre-tax   (some #(when (= "Pre-tax" (-> % :diff :after :result_metadata first :display_name)) %) revisions)]
@@ -384,7 +388,9 @@
           (is (some? pre-tax))
           (mt/user-http-request :crowberto :post 200 "revision/revert"
                                 {:entity :card, :id card-id, :revision_id (:id pre-tax)})
-          (is (= "Pre-tax" (display))))
+          (is (= "Pre-tax" (display)))
+          (is (= {"TOTAL" {:display_name "Pre-tax"}}
+                 (t2/select-one-fn :result_metadata_overrides :model/Card :id card-id))))
         (finally
           (t2/delete! :model/Card :id card-id))))))
 
@@ -1214,21 +1220,27 @@
                                                      {:dataset_query (let [mp (mt/metadata-provider)]
                                                                        (lib/query mp (lib.metadata/table mp (mt/id :venues))))})
                                                     :type :model
+                                                    :result_metadata_overrides {}
                                                     :visualization_settings {})]
       (let [original-metadata (t2/select-one-fn :result_metadata :model/Card :id card-id)
             original-names    (map :display_name original-metadata)]
         (create-card-revision! card-id true :crowberto)
         (t2/update! :model/Card :id card-id
-                    {:result_metadata        (mapv #(assoc % :display_name "EDITED") original-metadata)
-                     :visualization_settings {:some_setting true}})
+                    {:result_metadata           (mapv #(assoc % :display_name "EDITED") original-metadata)
+                     :result_metadata_overrides (into {}
+                                                      (map (juxt :lib/desired-column-alias
+                                                                 (constantly {:display_name "EDITED"})))
+                                                      original-metadata)
+                     :visualization_settings    {:some_setting true}})
         (create-card-revision! card-id false :crowberto)
         ;; order by :id (monotonic), not :timestamp -- on Postgres `now()` is frozen for the whole test
         ;; transaction, so consecutive revisions here can tie on :timestamp and pick the wrong revision.
         (let [earlier-id (t2/select-one-pk :model/Revision :model "Card" :model_id card-id {:order-by [[:id :asc]]})]
           (mt/user-http-request :crowberto :post 200 "revision/revert"
                                 {:entity :card :id card-id :revision_id earlier-id})
-          (is (=? {:result_metadata        (mapv (fn [name] {:display_name name}) original-names)
-                   :visualization_settings {}}
+          (is (=? {:result_metadata           (mapv (fn [name] {:display_name name}) original-names)
+                   :result_metadata_overrides {}
+                   :visualization_settings    {}}
                   (t2/select-one :model/Card :id card-id))))))))
 
 (deftest revert-restores-card-type-test

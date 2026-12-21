@@ -202,9 +202,11 @@
       (mt/with-temp [:model/Card {model-id :id} {:type :model :dataset_query (table-query :orders)}
                      :model/Card {card-id :id}  {:dataset_query (card-query model-id)}]
         (run-jobs!)
-        (queries.card/update-cards! [{:id model-id :result_metadata (rename-column (t2/select-one-fn :result_metadata :model/Card
-                                                                                                     :id model-id)
-                                                                                   "TOTAL" "Grand total")}])
+        (queries.card/update-cards! [{:id                        model-id
+                                      :result_metadata           (rename-column (t2/select-one-fn :result_metadata :model/Card
+                                                                                                  :id model-id)
+                                                                                "TOTAL" "Grand total")
+                                      :result_metadata_overrides {"TOTAL" {:display_name "Grand total"}}}])
         (is (pending? card-id))
         (run-jobs!)
         (is (= "Grand total" (:display_name (column card-id "TOTAL"))))))))
@@ -214,9 +216,11 @@
     (with-dependencies-feature
       (mt/with-temp [:model/Card {model-id :id} {:type :model :dataset_query (table-query :orders)}]
         (run-jobs!)
-        (queries.card/update-cards! [{:id model-id :result_metadata (rename-column (t2/select-one-fn :result_metadata :model/Card
-                                                                                                     :id model-id)
-                                                                                   "TOTAL" "Grand total")}])
+        (queries.card/update-cards! [{:id                        model-id
+                                      :result_metadata           (rename-column (t2/select-one-fn :result_metadata :model/Card
+                                                                                                  :id model-id)
+                                                                                "TOTAL" "Grand total")
+                                      :result_metadata_overrides {"TOTAL" {:display_name "Grand total"}}}])
         (with-field-display-name! (mt/id :orders :total) "Order total"
           (is (pending? model-id))
           (run-jobs!)

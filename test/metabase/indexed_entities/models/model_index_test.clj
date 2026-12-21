@@ -253,7 +253,8 @@
   (testing scenario
     (mt/with-temp [:model/Card model (assoc (mt/card-with-source-metadata-for-query query)
                                             :type :model
-                                            :name "model index test")]
+                                            :name "model index test"
+                                            :result_metadata_overrides {})]
       (let [by-name     (fn [n] (or (some (fn [f]
                                             (when (= (-> f :display_name u/lower-case-en) (u/lower-case-en n))
                                               (:field_ref f)))

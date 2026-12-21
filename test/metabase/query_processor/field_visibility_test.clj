@@ -174,7 +174,7 @@
                        [(lib/query mp0 (lib.metadata/table mp0 (mt/id :people)))])
               mp      (lib.tu/merged-mock-metadata-provider
                        base-mp
-                       {:cards  [{:id 1, :type :model}]
+                       {:cards  [{:id 1, :type :model, :result-metadata-overrides {}}]
                         :fields [{:id (mt/id :people :password), :visibility-type :sensitive}]})]
           (qp.store/with-metadata-provider mp
             (let [col-names (into #{}

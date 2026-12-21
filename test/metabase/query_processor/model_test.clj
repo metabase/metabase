@@ -143,11 +143,7 @@
           mp                   (mt/metadata-provider)
           model-query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                    (lib/join (lib.metadata/table mp (mt/id :products))))
-          model-new-metadata   (mapv (fn [col]
-                                       (cond-> col
-                                         (= (:display-name col) "Products → ID")
-                                         (assoc :display-name "[RENAMED]")))
-                                     (lib.metadata.result-metadata/returned-columns model-query))]
+          model-new-metadata   (lib.metadata.result-metadata/returned-columns model-query)]
       (doseq [with-55-model-metadata?    [true false]
               with-bad-55-card-metadata? [true false]]
         (testing (format "with-55-model-metadata? = %b; with-bad-55-card-metadata? = %b"
@@ -161,7 +157,9 @@
                                    :dataset-query   model-query
                                    :result-metadata (if with-55-model-metadata?
                                                       model-metadata-55
-                                                      model-new-metadata)}]})
+                                                      model-new-metadata)
+                                   :result-metadata-overrides (when-not with-55-model-metadata?
+                                                                {"Products__ID" {:display-name "[RENAMED]"}})}]})
                         (lib.tu/mock-metadata-provider
                          $mp
                          {:cards [(let [query (lib/query $mp (lib.metadata/card $mp 1))]
