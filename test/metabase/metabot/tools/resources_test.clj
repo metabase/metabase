@@ -264,6 +264,21 @@
       (is (str/starts-with? (:description batched) (:description single)))
       (is (str/includes? (:description batched) "Up to 5 URIs")))))
 
+(deftest ^:parallel description-holds-the-reading-tips-test
+  (let [description (:description (tools/declaration read-resource/read-resource-tool))
+        tips        ["Read a URI that you already have"
+                     "Collections never appear in search results"
+                     "read its `/tables` instead"
+                     "questions, models and metrics"
+                     "A `query` transform is never in `/derived`"
+                     "`dashcard_id`, position and size"
+                     "no page comes after this one"]]
+    (testing "the description carries the facts of the read-resource skill"
+      (doseq [text tips]
+        (is (str/includes? description text) text)))
+    (testing "the description does not mention SQL"
+      (is (not (re-find #"(?i)\bsql\b" description))))))
+
 (deftest ^:parallel an-undeclared-failure-is-not-a-partial-result-test
   (testing "a bug inside one read fails the whole call rather than being reported as that item's
            text — five results and one Java message is a worse thing to hand a model than nothing"
