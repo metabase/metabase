@@ -1561,4 +1561,8 @@
                 settings {"[\"name\",\"CONVERSION_RATE\"]" {:number_style "percent" :decimals 1}}]
             (is (=? {:structured-output {:chart-type :bar :column-settings settings}
                      :data-parts        [{:data {:display "bar" :visualization_settings {:column_settings settings}}}]}
-                    result))))))))
+                    result))
+            (testing "the model is told to link the chart, since a link to the query would drop the formats"
+              (let [chart-id (get-in result [:structured-output :chart-id])]
+                (is (str/includes? (:output result) (str "metabase://chart/" chart-id)))
+                (is (not (str/includes? (:output result) "metabase://query/")))))))))))
