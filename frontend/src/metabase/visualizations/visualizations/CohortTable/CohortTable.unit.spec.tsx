@@ -118,6 +118,32 @@ describe("CohortTable", () => {
     ).toEqual(["Cohort", "Initial count", "Week 0", "Week 1", "Week 2"]);
   });
 
+  it("names the periods by the period unit when the cohorts are groups of people", () => {
+    setup({
+      cols: [
+        createMockColumn({
+          name: "cohort",
+          display_name: "Plan",
+          base_type: "type/Text",
+          effective_type: "type/Text",
+        }),
+        ...COLUMNS.slice(1),
+      ],
+      rows: [
+        ["Free", 0, 1200, 1200, 4],
+        ["Free", 1, 1200, 600, 2.5],
+        ["Pro", 0, 2000, 2000, 3],
+        ["Pro", 1, 2000, 300, 1],
+      ],
+      settings: { "cohort.period_unit": "month" },
+    });
+
+    expect(
+      screen.getAllByRole("columnheader").map((header) => header.textContent),
+    ).toEqual(["Cohort", "Initial count", "Month 0", "Month 1"]);
+    expect(getCellTexts(getRow(/Pro/))).toEqual(["2,000", "100%", "15%"]);
+  });
+
   it("shows a row per cohort, with its initial count and its percentages", () => {
     setup();
 

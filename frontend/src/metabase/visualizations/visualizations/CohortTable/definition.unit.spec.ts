@@ -70,6 +70,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
         "cohort.color_scale": "table",
         "cohort.show_initial_count": true,
         "cohort.density": "loose",
+        "cohort.period_unit": null,
       });
     });
 
@@ -81,6 +82,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
         "cohort.color_scale": "column",
         "cohort.show_initial_count": false,
         "cohort.density": "compact",
+        "cohort.period_unit": "week",
       };
 
       expect(
@@ -96,6 +98,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
         "cohort.color_scale": "row",
         "cohort.show_initial_count": "hide",
         "cohort.density": "tiny",
+        "cohort.period_unit": 7,
       };
       const defaults = getComputedSettingsForSeries(createSeries());
 
@@ -108,6 +111,7 @@ describe("COHORT_TABLE_DEFINITION", () => {
         "cohort.color_scale": "table",
         "cohort.show_initial_count": true,
         "cohort.density": "loose",
+        "cohort.period_unit": null,
       });
     });
   });

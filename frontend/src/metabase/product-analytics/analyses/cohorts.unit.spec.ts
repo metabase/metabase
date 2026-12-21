@@ -92,6 +92,7 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
   it("shows the table's percentages, with the events per returning person in a cell's tooltip", () => {
     expect(COHORTS_CONFIG.getVizSettings(INFO)).toEqual({
       "cohort.value_format": "percent",
+      "cohort.period_unit": "week",
       "cohort.tooltip_columns": ["avg_events"],
       column_settings: {
         [getColumnKey({ name: "avg_events" })]: {
@@ -99,6 +100,16 @@ describe("COHORTS_CONFIG.getVizSettings", () => {
         },
       },
     });
+  });
+
+  it("names the table's periods by the granularity, also with a breakout by another unit", () => {
+    expect(
+      COHORTS_CONFIG.getVizSettings({
+        ...INFO,
+        granularity: "day",
+        breakout: getBreakoutClause(TABLE_QUERY, "Created At", "month"),
+      }),
+    ).toMatchObject({ "cohort.period_unit": "day" });
   });
 
   it("shows the table's counts", () => {

@@ -128,6 +128,13 @@ const COHORT_TABLE_SETTINGS: CohortTableSettingDefinitions = {
       ],
     }),
   },
+  "cohort.period_unit": {
+    getDefault: () => null,
+    isValid: (_series, settings) => {
+      const unit: unknown = settings["cohort.period_unit"];
+      return unit === null || typeof unit === "string";
+    },
+  },
 };
 
 export const COHORT_TABLE_DEFINITION: VisualizationDefinition = {

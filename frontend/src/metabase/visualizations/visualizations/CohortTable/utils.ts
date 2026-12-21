@@ -11,6 +11,7 @@ import type {
   ColumnSettings,
   DatasetColumn,
   DatasetData,
+  DatetimeUnit,
   RowValue,
 } from "metabase-types/api";
 
@@ -214,8 +215,9 @@ export const formatInitialCount = (
 export const formatPeriodHeader = (
   columns: CohortColumns,
   offset: number,
+  periodUnit: DatetimeUnit | null,
 ): string => {
-  const { unit } = columns.cohort;
+  const unit = periodUnit ?? columns.cohort.unit;
   if (unit === undefined) {
     return String(offset);
   }
@@ -275,11 +277,12 @@ export const getCellTooltipData = (
   row: CohortRow,
   cell: CohortCell,
   columns: CohortColumns,
+  periodHeader: string,
   cellText: string,
   getColumnSettings: GetColumnSettings,
 ): DataPoint[] => [
   { key: t`Cohort`, value: row.cohort, col: columns.cohort },
-  { key: formatPeriodHeader(columns, cell.offset), value: cellText, col: null },
+  { key: periodHeader, value: cellText, col: null },
   ...cell.details.map(({ value, column }) => ({
     key: getColumnSettings(column).column_title ?? column.display_name,
     value,

@@ -40,10 +40,13 @@ const COHORTS_OPTIONS: ToolbarOptions = {
   granularity: ["day", "week", "month"],
 };
 
-const getTableSettings = ({
-  isPercent,
-}: CohortsLayout): VisualizationSettings => ({
+const getTableSettings = (
+  info: CohortsAnalysisDisplayInfo,
+  { isPercent }: CohortsLayout,
+): VisualizationSettings => ({
   "cohort.value_format": isPercent ? "percent" : "counts",
+  // A breakout's cohort column has the breakout's unit, or none.
+  "cohort.period_unit": info.granularity,
   "cohort.tooltip_columns": [AVG_EVENTS_COLUMN],
   column_settings: {
     [getColumnKey({ name: AVG_EVENTS_COLUMN })]: {
@@ -165,7 +168,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     const layout = getCohortsLayout(info);
     return layout.isCurves
       ? getCurvesSettings(info, layout)
-      : getTableSettings(layout);
+      : getTableSettings(info, layout);
   },
   getDefaultDisplaySettings: () => ({}),
   // Only the average is a single series. The palette colors the cohorts'
