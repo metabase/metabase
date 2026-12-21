@@ -29,7 +29,7 @@ const replaceWithDraft = (editor: Editor, range: Range, text: string) => {
   return true;
 };
 
-const wrapOnCompositioned = (editor: Editor) => {
+const wrapComposedText = (editor: Editor) => {
   // Korean IMEs start the next composition as soon as one ends
   if (editor.isDestroyed || editor.view.composing) {
     return;
@@ -79,7 +79,7 @@ const createTyping = (editor: Editor) =>
       handleDOMEvents: {
         compositionend: () => {
           // ProseMirror reads the final composed text after this event
-          setTimeout(() => wrapOnCompositioned(editor));
+          setTimeout(() => wrapComposedText(editor));
           return false;
         },
       },
