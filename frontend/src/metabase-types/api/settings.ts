@@ -775,7 +775,7 @@ export type {
 export type IllustrationSettingValue = "default" | "none" | "custom";
 export type TimeoutValue = { amount: number; unit: string };
 
-export type SearchEngineSettingValue = "semantic" | "appdb" | "in-place";
+export type SearchEngineSettingValue = "semantic" | "appdb";
 
 export type DatabaseReplicationConnections = Record<
   DatabaseId,

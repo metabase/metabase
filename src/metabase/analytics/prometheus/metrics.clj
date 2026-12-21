@@ -218,8 +218,8 @@
                                           "first failure, and a permit timeout is `error`.")
                         :labels      [:caller :outcome]})
    (prometheus/histogram :metabase-search/rank-duration-ms
-                         {:description (str "Duration in milliseconds of successful rank stages, by engine (`appdb`, "
-                                            "`in-place` or `semantic`), for nonblank API, Metabot and MCP queries. "
+                         {:description (str "Duration in milliseconds of successful rank stages, by engine (`appdb` "
+                                            "or `semantic`), for nonblank API, Metabot and MCP queries. "
                                             "Includes engine execution and permission filtering, and on the semantic "
                                             "engine any keyword fallback. One Metabot or MCP search can execute "
                                             "several ranks in parallel.")

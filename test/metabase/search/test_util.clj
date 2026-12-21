@@ -75,8 +75,8 @@
        (with-temp-index-table (thunk#))
        (thunk#))))
 
-(defmacro with-appdb-search-if-available*
-  "Create a temporary index table for the duration of the body."
+(defmacro with-appdb-search
+  "Serve searches with the appdb engine, from a temporary index table, for the duration of the body."
   [& body]
   `(mt/with-dynamic-fn-redefs [search.engine/default-engine (constantly :search.engine/appdb)
                                ;; active-engines derives from the default engine, so pinning the default
@@ -89,41 +89,12 @@
        (search/reindex! {:async? false :in-place? true})
        ~@body)))
 
-(defmacro ^{:deprecated "0.67.0"} with-legacy-search
-  "Ensure legacy search, which doesn't require an index, is used.
-   Semantic queries go to :search.engine/semantic and keyword queries fall back to :search.engine/in-place."
-  [& body]
-  `(mt/with-dynamic-fn-redefs [search.engine/default-engine (constantly :search.engine/in-place)
-                               search.engine/supported-engines (constantly [:search.engine/semantic :search.engine/in-place])
-                               ;; active-engines derives from the default engine; semantic must stay active
-                               ;; when supported for semantic queries to reach it.
-                               search.engine/active-engines (fn []
-                                                              (when (search.engine/supported-engine? :search.engine/semantic)
-                                                                [:search.engine/semantic]))]
-     ~@body))
-
-(defmacro ^{:deprecated "0.67.0"} with-appdb-search-if-available-otherwise-legacy
-  "Create a temporary index table for the duration of the body, or run it under legacy search."
-  [& body]
-  `(if (search.engine/supported-engine? :search.engine/appdb)
-     (with-appdb-search-if-available* ~@body)
-     ;; Pin the engine rather than taking whatever the default is. Semantic can be active here, and the body is
-     ;; expects an index that this app DB cannot hold.
-     (with-legacy-search ~@body)))
-
 (defmacro with-appdb-search-if-available-without-fallback
   "Create a temporary index table for the duration of the body.
    Only runs if the app DB search engine is supported."
   [& body]
   `(when (search.engine/supported-engine? :search.engine/appdb)
-     (with-appdb-search-if-available* ~@body)))
-
-(defmacro ^{:deprecated "0.67.0"} with-appdb-search-and-legacy-search
-  "Run the body twice, once with the legacy search engine, and once with the appdb search engine."
-  [& body]
-  `(do
-     (with-legacy-search ~@body)
-     (with-appdb-search-if-available-without-fallback ~@body)))
+     (with-appdb-search ~@body)))
 
 (defmacro with-index-disabled
   "Skip any index maintenance during this test."

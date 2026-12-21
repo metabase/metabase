@@ -147,7 +147,7 @@
            util
            warehouses
            workspaces}
-   :model-exports #{:model/Action :model/ImplicitAction :model/QueryAction}
+   :model-exports #{:model/Action :model/ImplicitAction}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -2767,7 +2767,6 @@
            metabase.search.config
            metabase.search.core
            metabase.search.engine
-           metabase.search.in-place.scoring
            metabase.search.index-health
            metabase.search.ingestion
            metabase.search.init
@@ -2780,24 +2779,20 @@
            api-scope
            app-db
            appearance
-           audit-app
            collections
            data-apps
            events
            funnysql
            global-system
            health-inspector
-           lib
            lib.be
            lib.schema
            models
            permissions
            premium-features
-           queries
            query-processor
            queue-listener
            request
-           revisions
            settings
            startup
            task
@@ -2812,7 +2807,6 @@
                     :model/CollectionBookmark
                     :model/Dashboard
                     :model/DashboardBookmark
-                    :model/DashboardCard
                     :model/DataApp
                     :model/Database
                     :model/Document
@@ -2820,9 +2814,6 @@
                     :model/Exploration
                     :model/ExplorationBookmark
                     :model/Measure
-                    :model/ModelIndex
-                    :model/ModerationReview
-                    :model/QueryAction
                     :model/RecentViews
                     :model/Revision
                     :model/Segment
@@ -4939,7 +4930,7 @@
                      enterprise/search.entity-retrieval
                      enterprise/search.semantic}
    :api  #{}
-   :uses #{api premium-features search}}
+   :uses #{premium-features search}}
 
   enterprise/search.embeddings
   {:team "Metabot"

@@ -57,11 +57,15 @@
                            :max-age   0}))))
 
 (defn- param->engine
-  "Parse a search_engine param or cookie value into an engine keyword, nil when blank.
+  "Parse a search_engine param or cookie value into an engine keyword, nil when blank or when it names a removed
+  engine, which gets the default one, with a warning.
   Malformed non-blank values parse to an unknown engine rather than nil, so explicit requests 400."
   [value]
   (when-not (str/blank? value)
-    (search.engine/canonical-engine value)))
+    (let [engine (search.engine/canonical-engine value)]
+      (if (search.engine/removed-engine? engine)
+        (search.engine/warn-removed-engine-requested! engine)
+        engine))))
 
 (defn- check-engine-serves!
   "400 when an explicitly requested engine cannot serve searches, naming the cause."
@@ -335,8 +339,7 @@
     Matches no items while Git sync marks synced content as official.
   - `curated`: set to true to search for Library content and the official content in effect. When Git sync marks
     synced content as official, synced collections supply the official content. Otherwise, verified items and
-    Official collections do. Published tables qualify only at the `final` data layer. The in-place engine omits
-    Library cards and dashboards.
+    Official collections do. Published tables qualify only at the `final` data layer.
 
   Supported item types vary by filter."
   {:paging [:limit :offset]

@@ -108,7 +108,7 @@
 
 (defmethod analytics.core/initial-value :metabase-search/engine-active
   [_ {:keys [engine]}]
-  ;; Can the engine serve queries: in-place always can, indexed engines only while their index is maintained.
+  ;; Can the engine serve queries: only while its index is maintained.
   (if (= :ok (search.engine/engine-status (keyword "search.engine" engine)))
     1
     0))
@@ -171,8 +171,8 @@
             (throw (ex-info msg {:env-var "MB_SEMANTIC_SEARCH_ENABLED"}))
             (log/warn msg)))))))
 
-(defmethod startup/def-startup-validation! ::check-for-deprecated-engine [_]
-  (search.engine/warn-in-place-configured!))
+(defmethod startup/def-startup-validation! ::check-configured-engine [_]
+  (search.engine/check-configured-engine!))
 
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))

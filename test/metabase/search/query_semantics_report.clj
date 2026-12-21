@@ -19,8 +19,8 @@
     :holds {:appdb-mysql {:A true}, :appdb-postgres :none}}
    {:case  "cjk-prefix"
     :text  (str "MySQL and PostgreSQL find Chinese word prefixes, but miss the internal occurrence in "
-                "\"历史订单\" that in-place finds.")
-    :holds {:appdb-mysql {:C false}, :appdb-postgres {:C false}, :in-place {:C true}}}
+                "\"历史订单\".")
+    :holds {:appdb-mysql {:C false}, :appdb-postgres {:C false}}}
    {:case  "email-identifier"
     :text  (str "MySQL also matches space-separated words for a quoted email address. "
                 "PostgreSQL preserves the email token.")
@@ -30,9 +30,9 @@
                 "opposite of what was asked.")
     :holds {:appdb-postgres {:A true}}}
    {:case  "or-only-operator"
-    :text  (str "Typing `or` on the way to \"orders\" finds nothing on PostgreSQL, while in-place and H2 "
-                "also match \"Store locations\".")
-    :holds {:appdb-postgres :none, :in-place {:C true}, :appdb-h2 {:C true}}}
+    :text  (str "Typing `or` on the way to \"orders\" finds nothing on PostgreSQL, while H2 "
+                "also matches \"Store locations\".")
+    :holds {:appdb-postgres :none, :appdb-h2 {:C true}}}
    {:case  "or-branch-prefix"
     :text  "The query `cust or rev` misses \"Customers\" on PostgreSQL, which completes only the last word as a prefix."
     :holds {:appdb-postgres {:A false}}}

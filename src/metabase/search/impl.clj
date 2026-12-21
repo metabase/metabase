@@ -12,12 +12,6 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
-   ;; the in-place engine's model filter, until the engine is removed (BOT-2874)
-   ^{:clj-kondo/ignore [:deprecated-namespace]}
-   [metabase.search.in-place.filter :as search.in-place.filter]
-   ;; `top-results` ranks every engine's results; it moves out of here when in-place is removed (BOT-2874)
-   ^{:clj-kondo/ignore [:deprecated-namespace]}
-   [metabase.search.in-place.scoring :as scoring]
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.worktree :as search.worktree]
@@ -99,63 +93,47 @@
              (assoc search-result :effective_location nil)))
          search-results)))
 
-(def ^:private ^:const displayed-columns
-  "All the result components that by default are displayed by the frontend."
-  #{:name :display_name :collection_name :description})
-
 ;;; TODO OMG mix of kebab-case and snake_case here going to make me throw up, we should use all kebab-case in Clojure
 ;;; land and then convert the stuff that actually gets sent over the wire in the REST API to snake_case in the API
 ;;; endpoint itself, not in the search impl.
 (defn serialize
   "Massage the raw result from the DB and match data into something more useful for the client"
-  [{:as result :keys [all-scores relevant-scores name display_name collection_id collection_name
+  [{:as result :keys [all-scores name display_name collection_id collection_name
                       collection_authority_level collection_type effective_parent
                       archived_directly model]}]
-  (let [matching-columns    (into #{} (keep :column relevant-scores))
-        match-context-thunk (some :match-context-thunk relevant-scores)
-        remove-thunks       (partial mapv #(dissoc % :match-context-thunk))
-        use-display-name?   (and display_name
-                                 ;; This collection will be empty unless we used in-place matching.
-                                 ;; For now, for simplicity and performance reasons, we are not bothering to check
-                                 ;; *where* the matches in the tsvector came from.
-                                 (or (empty? matching-columns)
-                                     (contains? matching-columns :display_name)))]
-    (-> result
-        (assoc
-         :name           (if use-display-name? display_name name)
-         :context        (when (and match-context-thunk
-                                    (empty?
-                                     (remove matching-columns displayed-columns)))
-                           (match-context-thunk))
-         :collection     (if (and archived_directly (not= "collection" model))
-                           (select-keys (collection/trash-collection)
-                                        [:id :name :authority_level :type])
-                           (merge {:id              (if (and (nil? collection_id) (some? collection_name))
-                                                      "root"
-                                                      collection_id)
-                                   :name            collection_name
-                                   :authority_level collection_authority_level
-                                   :type            collection_type}
-                                  ;; for non-root collections, override :collection with the values for its effective parent
-                                  effective_parent))
-         :scores          (remove-thunks all-scores))
-        (dissoc
-         :all-scores
-         :dataset_query
-         :document
-         :document_id
-         :relevant-scores
-         :collection_id
-         :collection_is_remote_synced
-         :collection_location
-         :collection_name
-         :collection_type
-         :archived_directly
-         :display_name
-         :effective_parent
-         :slug)
-        (cond-> (= model "transform")
-          (dissoc :source :target)))))
+  (-> result
+      (assoc
+       :name       (or display_name name)
+       ;; Only the removed in-place engine filled this in; the key stays for API clients.
+       :context    nil
+       :collection (if (and archived_directly (not= "collection" model))
+                     (select-keys (collection/trash-collection)
+                                  [:id :name :authority_level :type])
+                     (merge {:id              (if (and (nil? collection_id) (some? collection_name))
+                                                "root"
+                                                collection_id)
+                             :name            collection_name
+                             :authority_level collection_authority_level
+                             :type            collection_type}
+                            ;; for non-root collections, override :collection with the values for its effective parent
+                            effective_parent))
+       :scores     (vec all-scores))
+      (dissoc
+       :all-scores
+       :dataset_query
+       :document
+       :document_id
+       :collection_id
+       :collection_is_remote_synced
+       :collection_location
+       :collection_name
+       :collection_type
+       :archived_directly
+       :display_name
+       :effective_parent
+       :slug)
+      (cond-> (= model "transform")
+        (dissoc :source :target))))
 
 (defn- bit->boolean
   "Coerce a bit returned by some MySQL/MariaDB versions in some situations to Boolean."
@@ -165,25 +143,20 @@
     v))
 
 (defn- worktree-engine
-  "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
-  when asked for, else one that serves the worktree from an index of it.
+  "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: one that
+  serves the worktree from an index of it.
   Without one, requests the index's build and throws, as a search with no index does in the default worktree. Requests
   no build in tests, where it would outlive the test's worktree."
   [engine]
-  (cond
-    (= :search.engine/in-place engine)
-    engine
-
-    :else
-    (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
-        ;; Don't serve the worktree from the default worktree's index until its own is built: that index holds the
-        ;; default worktree's rows. A worktree's copy of an entity has an id of its own, so a hit there names a row this
-        ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
-        ;; misses what only the worktree has. A worktree has no index only until its first build after its creation, an
-        ;; upgrade or a change to a new site locale. A rebuild keeps the old index serving until the new one is ready.
-        (do (when-not config/is-test?
-              (search.worktree/request-index-build!))
-            (throw (search.worktree/index-not-found-exception))))))
+  (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
+      ;; Don't serve the worktree from the default worktree's index until its own is built: that index holds the
+      ;; default worktree's rows. A worktree's copy of an entity has an id of its own, so a hit there names a row this
+      ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
+      ;; misses what only the worktree has. A worktree has no index only until its first build after its creation, an
+      ;; upgrade or a change to a new site locale. A rebuild keeps the old index serving until the new one is ready.
+      (do (when-not config/is-test?
+            (search.worktree/request-index-build!))
+          (throw (search.worktree/index-not-found-exception)))))
 
 (defn- requested-engine
   "The engine a search asks for with `value`: `value` when it names a supported engine, else the default one."
@@ -191,15 +164,14 @@
   (or (when-not (str/blank? value)
         (let [engine (search.engine/canonical-engine value)]
           (cond
+            (search.engine/removed-engine? engine)
+            (search.engine/warn-removed-engine-requested! engine)
+
             (not (search.engine/known-engine? engine))
             (log/warnf "Search-engine is unknown: %s" value)
 
             (not (search.engine/supported-engine? engine))
             (log/warnf "Search-engine is not supported: %s" value)
-
-            (= :search.engine/in-place engine)
-            (u/prog1 engine
-              (search.engine/warn-in-place-requested!))
 
             :else
             engine)))
@@ -277,10 +249,7 @@
                             (search.config/filter-default engine context :filter-items-in-personal-collection))})]
     (when (and (seq (:id filters)) (not= (count models) 1))
       (throw (ex-info (tru "Filtering by ids work only when you ask for a single model") {:status-code 400})))
-    (assoc ctx :models
-           (if (= :search.engine/in-place engine)
-             (search.in-place.filter/search-context->applicable-models ctx)
-             (search.filter/search-context->applicable-models ctx)))))
+    (assoc ctx :models (search.filter/search-context->applicable-models ctx))))
 
 (defn- to-toucan-instance [row]
   (let [model (-> row :model search.config/model-to-db-model :db-model)]
@@ -535,6 +504,31 @@
     (merge (response search-ctx ranked page)
            (result-counts search-ctx model-set-fn ranked false))))
 
+(defn- compare-score
+  "Compare maps of scores and results. Returns a negative number, zero, or a positive number.
+  Equal scores are ordered by model, id and model index, so the same search always returns the same order."
+  [{score-1 :score result-1 :result} {score-2 :score result-2 :result}]
+  (let [by-score (compare score-1 score-2)]
+    (if (zero? by-score)
+      ;; Most models have integer ids and some have string ones, and `compare` throws on a number against a string.
+      ;; Indexed entities of two model indexes can share an id, and their model index tells them apart.
+      ;; Higher scores sort first, but ties use ascending keys.
+      (compare (mapv #(str (% result-2)) [:model :id :model_index_id])
+               (mapv #(str (% result-1)) [:model :id :model_index_id]))
+      by-score)))
+
+(defn- top-results
+  "Return up to `max-results` results in descending score order, breaking ties by model, ID and model index ID.
+  The caller must bound the input.
+  The transducer `xf` emits maps with `:score` and `:result` keys."
+  [reducible-results max-results xf]
+  ;; ranked-results already caps the input at *db-max-results*. Sorting that bounded batch
+  ;; takes advantage of the score order from AppDB, especially when many rows tie.
+  (->> (into [] xf reducible-results)
+       (sort #(compare-score %2 %1))
+       (take max-results)
+       (map :result)))
+
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
   [[search.config/max-filtered-results]]. Rows are normalized index records — not yet paginated,
@@ -548,7 +542,6 @@
   (search.instrumentation/with-stage search-ctx :rank
     (fn []
       (let [reducible-results (search.engine/results search-ctx)
-            scoring-ctx       (select-keys search-ctx [:search-engine :search-string :search-native-query])
             raw-count         (volatile! 0)
             xf                (comp
                                (take search.config/*db-max-results*)
@@ -557,8 +550,8 @@
                                (mapcat (partial hydrate-checks search-ctx (if (:archived? search-ctx) :archived :read)))
                                (filter (partial check-permissions-for-model search-ctx))
                                (map (partial normalize-result-more search-ctx))
-                               (keep #(search.engine/score scoring-ctx %)))
-            ranked            (scoring/top-results reducible-results search.config/max-filtered-results xf)]
+                               (map (fn [result] {:score (:score result) :result (dissoc result :score)})))
+            ranked            (top-results reducible-results search.config/max-filtered-results xf)]
         (vary-meta ranked assoc ::capped? (or (>= @raw-count search.config/*db-max-results*)
                                               (>= (count ranked) search.config/max-filtered-results)))))))
 
@@ -569,12 +562,11 @@
     #(search-results search-ctx search.engine/model-set (ranked-results search-ctx))))
 
 (mu/defn available-models
-  "Return matching types without hydrating a page. In-place search can list types without ranking results."
+  "Return matching types without hydrating a page."
   [search-ctx :- SearchContext]
   (search.instrumentation/with-stage search-ctx :request
     (fn []
-      (let [rank?  (not= :search.engine/in-place (:search-engine search-ctx))
-            ctx    (-> search-ctx (dissoc :limit-int :offset-int) (assoc :model-counts? rank?))
-            ranked (if rank? (ranked-results ctx) [])]
+      (let [ctx    (-> search-ctx (dissoc :limit-int :offset-int) (assoc :model-counts? true))
+            ranked (ranked-results ctx)]
         (merge (response (assoc ctx :limit-int 0) ranked [])
                (result-counts ctx search.engine/model-set ranked true))))))

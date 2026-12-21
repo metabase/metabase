@@ -36,7 +36,6 @@
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
-   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
@@ -58,7 +57,7 @@
 (def ^:private default-collection {:id false :name nil :authority_level nil :type nil})
 
 (use-fixtures :each (fn [thunk] (binding [search.ingestion/*force-sync* true]
-                                  (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk)))))
+                                  (search.tu/with-appdb-search (thunk)))))
 
 (def ^:private default-search-row
   {:archived                   false
@@ -452,35 +451,43 @@
                                 #"not enabled"
                                 (#'search.api/check-engine-serves! :search.engine/appdb)))))))
   (testing "a servable explicit engine is accepted"
-    (is (=? {:engine "search.engine/in-place"}
-            (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "in-place"))))
+    (is (=? {:engine "search.engine/appdb"}
+            (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "appdb"))))
   (testing "a blank engine is treated as absent"
     (is (=? {:engine string?}
             (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine ""))))
   (testing "the fully qualified form the API returns in :engine is accepted"
-    (is (=? {:engine "search.engine/in-place"}
-            (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "search.engine/in-place"))))
+    (is (=? {:engine "search.engine/appdb"}
+            (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "search.engine/appdb"))))
   (testing "a repeated search_engine param fails validation rather than erroring"
     (is (=? {:errors {:search_engine some?}}
-            (mt/user-http-request :crowberto :get 400 "search" :q "x" :search_engine ["appdb" "in-place"])))))
+            (mt/user-http-request :crowberto :get 400 "search" :q "x" :search_engine ["appdb" "semantic"])))))
+
+(deftest removed-engine-request-test
+  (testing "a search that names the removed in-place engine is served as if it named no engine"
+    (doseq [value ["in-place" "search.engine/in-place"]]
+      (testing value
+        (is (=? {:engine (u/qualified-name (search.engine/default-engine))}
+                (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine value)))))))
 
 (def ^:private engine-cookie-name @#'search.api/engine-cookie-name)
 
 (deftest engine-cookie-staleness-test
   (testing "a cookie engine that can still serve is honored"
-    ;; in-place serves on every app db
-    (is (= "in-place" (#'search.api/cookie-engine {:cookies {engine-cookie-name {:value "in-place"}}}))))
+    (is (= "appdb" (#'search.api/cookie-engine {:cookies {engine-cookie-name {:value "appdb"}}}))))
   (testing "a cookie engine that cannot serve degrades to the default"
     ;; appdb is either unsupported on this app db, or supported with no maintained index
     (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [])]
       (is (nil? (#'search.api/cookie-engine {:cookies {engine-cookie-name {:value "appdb"}}})))))
   (testing "an unknown cookie engine degrades to the default"
-    (is (nil? (#'search.api/cookie-engine {:cookies {engine-cookie-name {:value "wut"}}})))))
+    (is (nil? (#'search.api/cookie-engine {:cookies {engine-cookie-name {:value "wut"}}}))))
+  (testing "a removed engine's cookie degrades to the default"
+    (is (nil? (#'search.api/cookie-engine {:cookies {engine-cookie-name {:value "in-place"}}})))))
 
 (deftest engine-cookie-request-test
-  (let [pinned {:request-options {:cookies {engine-cookie-name {:value "in-place"}}}}]
+  (let [pinned {:request-options {:cookies {engine-cookie-name {:value "appdb"}}}}]
     (testing "a pinned engine cookie selects the engine"
-      (is (=? {:engine "search.engine/in-place"}
+      (is (=? {:engine "search.engine/appdb"}
               (mt/user-http-request :crowberto :get 200 "search" pinned :q "x"))))
     (testing "an explicit blank search_engine unpins: the cookie is ignored and the default serves"
       (is (=? {:engine (u/qualified-name (search.engine/default-engine))}
@@ -494,17 +501,17 @@
                          (some #(second (re-find cookie-pattern %))
                                (u/one-or-many (get-in response [:headers "Set-Cookie"]))))]
     (testing "an explicit engine pins: the response sets the engine cookie"
-      (let [response (mt/user-http-request-full-response :crowberto :get 200 "search" :q "x" :search_engine "in-place")]
-        (is (= "in-place" (engine-cookie response)))
-        (is (=? {:engine "search.engine/in-place"} (:body response)))))
+      (let [response (mt/user-http-request-full-response :crowberto :get 200 "search" :q "x" :search_engine "appdb")]
+        (is (= "appdb" (engine-cookie response)))
+        (is (=? {:engine "search.engine/appdb"} (:body response)))))
     (testing "a request carrying the cookie serves the pinned engine"
-      (is (=? {:engine "search.engine/in-place"}
+      (is (=? {:engine "search.engine/appdb"}
               (mt/user-http-request :crowberto :get 200 "search"
-                                    {:request-options {:cookies {engine-cookie-name {:value "in-place"}}}}
+                                    {:request-options {:cookies {engine-cookie-name {:value "appdb"}}}}
                                     :q "x"))))
     (testing "a blank explicit engine unpins: the response deletes the cookie and the default serves"
       (let [response (mt/user-http-request-full-response :crowberto :get 200 "search"
-                                                         {:request-options {:cookies {engine-cookie-name {:value "in-place"}}}}
+                                                         {:request-options {:cookies {engine-cookie-name {:value "appdb"}}}}
                                                          :q "x" :search_engine "")]
         (is (= "" (engine-cookie response)))
         (is (str/includes? (str/join " " (u/one-or-many (get-in response [:headers "Set-Cookie"])))
@@ -719,12 +726,8 @@
         (mt/with-temp [:model/Dashboard {dash-id :id} {} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-3 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id} :model/DashboardCard _ {:card_id card-id-5 :dashboard_id dash-id}]
           ;; We do not synchronously update dashboard count
           (search/reindex! {:async? false :in-place? true})
-          (testing "and the in-place engine, which serves when appdb is not supported, returns no query type"
-            (is (= (sort-by :dashboardcard_count
-                            (cond->> (cleaned-results dashboard-count-results)
-                              (not (search.engine/supported-engine? :search.engine/appdb))
-                              (map #(dissoc % :query_type))))
-                   (sort-by :dashboardcard_count (unsorted-search-request-data :rasta :q "dashboard-count"))))))))))
+          (is (= (sort-by :dashboardcard_count (cleaned-results dashboard-count-results))
+                 (sort-by :dashboardcard_count (unsorted-search-request-data :rasta :q "dashboard-count")))))))))
 
 (deftest moderated-status-test
   (let [search-term "moderated-status-test"]
@@ -952,25 +955,6 @@
                                 #(assoc % :bookmark true)
                                 (default-results-with-collection))
                (search-request-data :crowberto :q "test")))))))
-
-(deftest in-place-document-and-exploration-bookmarks-test
-  (testing "The in-place engine flags and ranks bookmarked documents and explorations, as appdb does"
-    (doseq [[search-model  model             bookmark-model             fk]
-            [["document"    :model/Document    :model/DocumentBookmark    :document_id]
-             ["exploration" :model/Exploration :model/ExplorationBookmark :exploration_id]]]
-      (testing search-model
-        (let [search-name (str "in-place bookmarked " search-model)]
-          ;; Same name, so the text scores tie, and a tie keeps the older one first. Crowberto bookmarks the newer one.
-          (mt/with-temp [model          {older :id} {:name search-name}
-                         model          {newer :id} {:name search-name}
-                         bookmark-model _           {fk newer, :user_id (mt/user->id :crowberto)}
-                         bookmark-model _           {fk older, :user_id (mt/user->id :rasta)}]
-            (is (= [[newer true] [older false]]
-                   (->> (mt/user-http-request :crowberto :get 200 "search"
-                                              :q search-name :models search-model :search_engine "in-place")
-                        :data
-                        (filter (comp #{older newer} :id))
-                        (map (juxt :id :bookmark)))))))))))
 
 (defn- archived [m]
   (assoc m :archived true))
@@ -1374,7 +1358,7 @@
             (mt/with-no-data-perms-for-all-users!
               (perms/set-database-permission! (perms/all-users-group) allowed-db-id :perms/view-data :unrestricted)
               (perms/set-database-permission! (perms/all-users-group) allowed-db-id :perms/create-queries :query-builder)
-              (search.tu/with-appdb-search-and-legacy-search
+              (search.tu/with-appdb-search
                 (with-redefs [search.config/*db-max-results* 2]
                   (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term :models "table")]
                     (testing (:engine response)
@@ -1804,7 +1788,7 @@
                  :model/Card       {verified-id :id} {:name "verifiedsignal verified card" :collection_id plain-id}
                  :model/Card       _                 {:name "verifiedsignal plain card" :collection_id plain-id}]
     (mt/with-verified! {:card [verified-id]}
-      (search.tu/with-appdb-search-and-legacy-search
+      (search.tu/with-appdb-search
         (mt/with-premium-features #{:content-verification :remote-sync}
           (let [search       (fn [& params]
                                (apply mt/user-http-request :crowberto :get 200 "search"
@@ -1850,7 +1834,7 @@
                                                      :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                      :name (str search-term " model") :type :model}])]
           (mt/with-temp [:model/Action {action-id :id} {:name (str search-term " with model") :model_id model-id :type :query} :model/Action _ {:name (str search-term " without model") :model_id nil :type :query}]
-            (search.tu/with-appdb-search-and-legacy-search
+            (search.tu/with-appdb-search
               (is (= #{action-id}
                      (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term :models "action")
                           :data
@@ -1953,17 +1937,16 @@
 (deftest model-counts-test
   (let [search-term "Model counts"]
     (with-search-items-in-root-collection search-term
-      (doseq [engine ["appdb" "in-place"]]
-        (testing (str engine ": include_model_counts counts the results of each model")
-          (is (=? {:model_counts (update-keys (result-model-counts search-term :search_engine engine) keyword)}
-                  (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine engine
-                                        :include_model_counts true :limit 1))))
-        (testing (str engine ": the counts follow the models filter, like the results")
-          (is (= {:card 1}
-                 (-> (mt/user-http-request :crowberto :get 200 "search" :q search-term :search_engine engine
-                                           :models "card" :include_model_counts true)
-                     :model_counts
-                     (select-keys [:card :dashboard])))))))))
+      (testing "include_model_counts counts the results of each model"
+        (is (=? {:model_counts (update-keys (result-model-counts search-term) keyword)}
+                (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                      :include_model_counts true :limit 1))))
+      (testing "the counts follow the models filter, like the results"
+        (is (= {:card 1}
+               (-> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                         :models "card" :include_model_counts true)
+                   :model_counts
+                   (select-keys [:card :dashboard]))))))))
 
 (deftest model-counts-past-the-result-cap-test
   (let [search-term "Capped counts"]
@@ -1976,10 +1959,10 @@
             (is (not (contains? response :model_counts_capped)))))
         (testing "at the cap, the counts are lower bounds and the types the cap left out are still listed"
           (with-redefs [search.config/*db-max-results* 2]
-            (doseq [[engine context] [["appdb" "search-app"] ["appdb" "type-filter"] ["in-place" "search-app"]]]
-              (testing (str engine " " context)
+            (doseq [context ["search-app" "type-filter"]]
+              (testing context
                 (let [response (mt/user-http-request :crowberto :get 200 "search" :q search-term
-                                                     :search_engine engine :include_model_counts true
+                                                     :search_engine "appdb" :include_model_counts true
                                                      :context context)]
                   (is (=? {:model_counts_capped true
                            :model_counts        #(<= (reduce + (vals %)) 2)
@@ -2020,15 +2003,7 @@
       (testing "a search with no results has no types"
         (is (=? {:data [] :available_models [] :model_counts {}}
                 (mt/user-http-request :crowberto :get 200 "search" :q "no result matches this term"
-                                      :search_engine "appdb" :context "type-filter"))))
-      (testing "the in-place engine lists the types without running the search, and gives no counts"
-        (let [models   (set (keys (result-model-counts search-term :search_engine "in-place")))
-              response (mt/with-dynamic-fn-redefs [search.impl/ranked-results
-                                                   (fn [_] (throw (ex-info "ran the ranked search" {})))]
-                         (mt/user-http-request :crowberto :get 200 "search" :q search-term
-                                               :search_engine "in-place" :context "type-filter"))]
-          (is (=? {:data [] :available_models #(= models (set %))} response))
-          (is (not (contains? response :model_counts))))))))
+                                      :search_engine "appdb" :context "type-filter")))))))
 
 (deftest ^:synchronized search-native-query-test
   (let [search-term "search-native-query"]
@@ -2279,20 +2254,7 @@
             (is (not (contains? (search-with-context :crowberto) ["card" card-sub-rasta]))
                 "Admin should not see rasta's sub-collection card in search-app context with default filter")
             (is (contains? (search-with-context :crowberto) ["dataset" model-crowberto])
-                "Admin should still see their own personal collection items")))
-        (testing "in-place engine: search-app context default should still exclude others' personal collections (#UXW-3238)"
-          (search.tu/with-legacy-search
-            (let [search-with-context (fn [user]
-                                        (->> (mt/user-http-request user :get 200 "search"
-                                                                   :q search-term
-                                                                   :context "search-app")
-                                             :data
-                                             (map (juxt :model :id))
-                                             set))]
-              (is (not (contains? (search-with-context :crowberto) ["card" card-rasta]))
-                  "Admin should not see rasta's card even with in-place engine")
-              (is (not (contains? (search-with-context :crowberto) ["card" card-sub-rasta]))
-                  "Admin should not see rasta's sub-collection card even with in-place engine"))))))))
+                "Admin should still see their own personal collection items")))))))
 
 (deftest collection-effective-parent-test
   (mt/with-model-cleanup [:model/Collection]
@@ -2948,11 +2910,6 @@
       (let [table-name (mt/random-name)]
         (mt/with-temp [:model/Table {table-id :id} {:name table-name}
                        :model/TableUserSettings _ {:table_id table-id :is_published true}]
-          (testing "in-place engine"
-            (let [rows (:data (mt/user-http-request :crowberto :get 200 "search"
-                                                    :q table-name :models "table" :search_engine "in-place"))]
-              (is (seq rows))
-              (is (every? (comp nil? :is_published) rows))))
           (when (search/supports-index?)
             (testing "appdb engine"
               (search.tu/with-temp-index-table
@@ -2962,15 +2919,6 @@
                   (is (seq rows))
                   (is (every? (comp nil? :is_published) rows)))))))))))
 
-(deftest exploration-description-searchable-in-place-test
-  (testing "explorations match on :description in the in-place engine (parity with the appdb spec)"
-    (let [description (mt/random-name)]
-      (mt/with-temp [:model/Exploration _ {:name        "desc-probe-exploration"
-                                           :description description
-                                           :creator_id  (mt/user->id :crowberto)}]
-        (is (=? [{:model "exploration" :name "desc-probe-exploration"}]
-                (search-request-data :crowberto :q description :search_engine "in-place")))))))
-
 (deftest ^:synchronized collection-search-by-description-test
   ;; Create the index table before `with-temp` opens its transaction, as in
   ;; `search-results-do-not-expose-is-published-test`, so DDL on H2 and MySQL cannot commit it.
@@ -2979,8 +2927,6 @@
       (let [description (mt/random-name)
             expected    [{:model "collection", :name "desc-probe-collection", :description description}]]
         (mt/with-temp [:model/Collection _ {:name "desc-probe-collection", :description description}]
-          (testing "in-place engine"
-            (is (=? expected (search-request-data :crowberto :q description :search_engine "in-place"))))
           (when (search/supports-index?)
             (testing "appdb engine"
               (search.tu/with-temp-index-table
@@ -2998,7 +2944,6 @@
                        :model/PermissionsGroupMembership _        {:user_id  (mt/user->id :rasta)
                                                                    :group_id (u/the-id group)}]
           (perms/grant-collection-read-permissions! group (u/the-id readable))
-          (is (=? expected (search-request-data :rasta :q description :search_engine "in-place")))
           (search.tu/with-temp-index-table
             (search/reindex! {:async? false :in-place? true})
             (is (=? expected (search-request-data :rasta :q description :search_engine "appdb")))))))))
@@ -3041,7 +2986,7 @@
     (let [segment-name "Creator Filter Segment Probe"
           search       (fn [user-id]
                          (search-request-data :crowberto :q segment-name :models "segment" :created_by user-id))]
-      (search.tu/with-appdb-search-and-legacy-search
+      (search.tu/with-appdb-search
         (mt/with-model-cleanup [:model/Segment]
           (segment/create-segments! [(assoc (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
                                             :name       segment-name
@@ -3052,7 +2997,7 @@
                  (search (mt/user->id :crowberto)))))))))
 
 (defn- keyword-engines []
-  (filter search.engine/supported-engine? [:search.engine/in-place :search.engine/appdb]))
+  [:search.engine/appdb])
 
 (deftest native-query-false-preserves-models-test
   (let [search-term (mt/random-name)]

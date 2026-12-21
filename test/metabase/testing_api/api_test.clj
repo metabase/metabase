@@ -215,7 +215,7 @@
                                {:retriever "general", :arguments {:keyword_queries ["orders"]}}))))
 
 (deftest metabot-retrieve-debug-test
-  (search.tu/with-legacy-search
+  (search.tu/with-appdb-search
     (let [body   {:retriever "general", :arguments {:keyword_queries [(str (random-uuid))]}}
           replay #(mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve" %)]
       (doseq [[rule k] [[:cutoff nil] [:floor 12]]]
@@ -223,7 +223,7 @@
                                            metabot-search-vector-k         12]
           (let [plain (replay body)]
             (is (= #{:output} (set (keys plain))))
-            (is (= (assoc plain :debug {:engines          ["in-place"]
+            (is (= (assoc plain :debug {:engines          ["appdb"]
                                         :vector_selection (name rule)
                                         :vector_k         k
                                         :candidates       0

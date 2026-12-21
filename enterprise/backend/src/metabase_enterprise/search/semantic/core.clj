@@ -20,8 +20,7 @@
    [metabase.util.log :as log]
    [next.jdbc :as jdbc]
    [next.jdbc.result-set :as jdbc.rs]
-   [potemkin :as p]
-   [toucan2.realize :as t2.realize]))
+   [potemkin :as p]))
 
 ;; import-vars requires full namespace symbols, so it can't use the alias
 #_{:clj-kondo/ignore [:aliased-namespace-symbol]}
@@ -128,14 +127,7 @@
               (log/warn "Using an offset with semantic search will produce strange results, e.g. missing expected results, or duplicating them across pages"))
             (let [total-limit      (semantic.settings/semantic-search-results-limit)
                   fallback-results (try
-                                     (cond->> (fallback-results search-ctx fallback)
-                                       ;; The in-place engine returns a reducible (but not seqable) result that needs to
-                                       ;; be realized before we concat and dedup with the semantic engine results.
-                                       ;; Only a test makes it the fallback, since it left the engine precedence; this
-                                       ;; goes with the engine (BOT-2874).
-                                       (= :search.engine/in-place fallback)
-                                       (into [] (comp (map t2.realize/realize)
-                                                      (take total-limit))))
+                                     (fallback-results search-ctx fallback)
                                      (catch Throwable t
                                        (log/warnf "Semantic search fallback errored, ignoring: %s" (ex-message t))
                                        []))

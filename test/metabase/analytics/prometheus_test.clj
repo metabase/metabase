@@ -364,10 +364,8 @@
       (is (set/superset? #{0 1} (set (vals (engine->value :metabase-search/engine-default))))))
     (testing "The default engine is active"
       (is (= 1 (value :metabase-search/engine-active (search.engine/default-engine)))))
-    (testing "In-place can always serve, so it is always active"
-      (is (= 1 (value :metabase-search/engine-active :in-place))))
-    (testing "Beyond in-place, engines are active iff their index is maintained"
-      (is (= (inc (count (remove #{:search.engine/in-place} (search.engine/active-engines))))
+    (testing "Engines are active iff their index is maintained"
+      (is (= (count (search.engine/active-engines))
              (sum :metabase-search/engine-active))))
     (testing "There is only one default"
       (is (= 1 (sum :metabase-search/engine-default))))))

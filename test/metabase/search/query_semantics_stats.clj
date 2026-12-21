@@ -8,7 +8,7 @@
 (def engines
   "The engines compared in each corpus case.
   Semantic search has two views: its vector arm alone, and its combined results with the app-db fallback."
-  [:in-place :appdb-h2 :appdb-mysql :appdb-postgres :semantic-only :semantic-with-fallback])
+  [:appdb-h2 :appdb-mysql :appdb-postgres :semantic-only :semantic-with-fallback])
 
 (def goal-kinds
   "The kinds of user goal an adapted-query comparison can have, in display order."

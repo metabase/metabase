@@ -17,7 +17,7 @@
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
 ;; The index table is created here, outside the tests' rollback-only `with-temp`: creating it is DDL, which commits.
-(use-fixtures :each (fn [thunk] (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk))))
+(use-fixtures :each (fn [thunk] (search.tu/with-appdb-search (thunk))))
 
 (def ^:private search-term "sandpiper")
 
@@ -57,12 +57,6 @@
   [group-id app-id]
   (perms/grant-collection-read-permissions! group-id (t2/select-one-fn :resource_collection_id :model/DataApp :id app-id)))
 
-(defn- with-each-engine
-  "Run `check!` with the index engine when the app DB supports it, then with the legacy engine."
-  [check!]
-  (check!)
-  (search.tu/with-legacy-search (check!)))
-
 (deftest search-finds-the-data-apps-the-user-can-read-test
   (mt/with-premium-features #{:data-apps}
     (mt/with-model-cleanup [:model/DataApp :model/Collection]
@@ -71,19 +65,17 @@
         (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
                        :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
           (grant-app-access! group-id granted-id)
-          (with-each-engine
-            (fn []
-              (testing "an admin finds every app, by its slug or its display name"
-                (is (= #{slug-match-id granted-id}
-                       (set (keys (found-data-apps :crowberto :models "data-app"))))))
-              (testing "another user finds the apps whose collection one of their groups can read, with display name and slug"
-                (is (= {granted-id {:name "Sandpiper counts" :data_app_slug "plovers"}}
-                       (found-data-apps :rasta :models "data-app"))))
-              (testing "a user in no group with access finds none"
-                (is (= {} (found-data-apps :lucky :models "data-app"))))
-              (testing "a search that names no models, as global search does, finds them too"
-                (is (= #{slug-match-id granted-id}
-                       (set (keys (found-data-apps :crowberto)))))))))))))
+          (testing "an admin finds every app, by its slug or its display name"
+            (is (= #{slug-match-id granted-id}
+                   (set (keys (found-data-apps :crowberto :models "data-app"))))))
+          (testing "another user finds the apps whose collection one of their groups can read, with display name and slug"
+            (is (= {granted-id {:name "Sandpiper counts" :data_app_slug "plovers"}}
+                   (found-data-apps :rasta :models "data-app"))))
+          (testing "a user in no group with access finds none"
+            (is (= {} (found-data-apps :lucky :models "data-app"))))
+          (testing "a search that names no models, as global search does, finds them too"
+            (is (= #{slug-match-id granted-id}
+                   (set (keys (found-data-apps :crowberto)))))))))))
 
 (deftest search-finds-disabled-and-outdated-data-apps-the-user-can-read-test
   (mt/with-premium-features #{:data-apps}
@@ -97,15 +89,13 @@
           (grant-app-access! group-id outdated-id)
           (grant-app-access! group-id disabled-id)
           (with-redefs [data-apps.config/supported-app-version 2]
-            (with-each-engine
-              (fn []
-                (doseq [params [[] [:models "data-app"]]]
-                  (testing (str "an admin searching with " (pr-str params) " finds disabled and outdated apps too")
-                    (is (= #{current-id outdated-id disabled-id}
-                           (set (keys (apply found-data-apps :crowberto params))))))
-                  (testing (str "another user searching with " (pr-str params) " finds outdated apps, but no disabled one")
-                    (is (= #{current-id outdated-id}
-                           (set (keys (apply found-data-apps :rasta params)))))))))))))))
+            (doseq [params [[] [:models "data-app"]]]
+              (testing (str "an admin searching with " (pr-str params) " finds disabled and outdated apps too")
+                (is (= #{current-id outdated-id disabled-id}
+                       (set (keys (apply found-data-apps :crowberto params))))))
+              (testing (str "another user searching with " (pr-str params) " finds outdated apps, but no disabled one")
+                (is (= #{current-id outdated-id}
+                       (set (keys (apply found-data-apps :rasta params)))))))))))))
 
 (deftest search-without-models-finds-only-the-data-apps-the-user-can-read-test
   (mt/with-premium-features #{:data-apps :tenants}
@@ -121,16 +111,14 @@
                          :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
             (grant-app-access! group-id enabled-id)
             (grant-app-access! group-id disabled-id)
-            (with-each-engine
-              (fn []
-                (testing "an admin finds every app"
-                  (is (= #{enabled-id disabled-id ungranted-id} (set (keys (found-data-apps :crowberto))))))
-                (testing "another user finds only the enabled apps whose collection one of their groups can read"
-                  (is (= #{enabled-id} (set (keys (found-data-apps :rasta))))))
-                (testing "a user in no group with access finds none"
-                  (is (= {} (found-data-apps :lucky))))
-                (testing "a tenant user finds none"
-                  (is (= {} (found-data-apps (:id tenant-user)))))))))))))
+            (testing "an admin finds every app"
+              (is (= #{enabled-id disabled-id ungranted-id} (set (keys (found-data-apps :crowberto))))))
+            (testing "another user finds only the enabled apps whose collection one of their groups can read"
+              (is (= #{enabled-id} (set (keys (found-data-apps :rasta))))))
+            (testing "a user in no group with access finds none"
+              (is (= {} (found-data-apps :lucky))))
+            (testing "a tenant user finds none"
+              (is (= {} (found-data-apps (:id tenant-user)))))))))))
 
 (deftest type-filter-offers-data-apps-only-to-users-who-can-read-one-test
   (mt/with-premium-features #{:data-apps}
@@ -143,14 +131,12 @@
                        :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
           (grant-app-access! other-group-id enabled-id)
           (grant-app-access! group-id disabled-id)
-          (with-each-engine
-            (fn []
-              (testing "an admin is offered data apps"
-                (is (offers-data-app-type? :crowberto)))
-              (testing "a user in no group with access is not offered data apps"
-                (is (not (offers-data-app-type? :lucky))))
-              (testing "a user whose groups can read only a disabled app's collection is not offered data apps"
-                (is (not (offers-data-app-type? :rasta)))))))))))
+          (testing "an admin is offered data apps"
+            (is (offers-data-app-type? :crowberto)))
+          (testing "a user in no group with access is not offered data apps"
+            (is (not (offers-data-app-type? :lucky))))
+          (testing "a user whose groups can read only a disabled app's collection is not offered data apps"
+            (is (not (offers-data-app-type? :rasta)))))))))
 
 (deftest type-filter-offers-no-data-apps-without-the-feature-test
   (mt/with-premium-features #{}
@@ -159,18 +145,9 @@
         (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
                        :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
           (grant-app-access! group-id app-id)
-          (with-each-engine
-            (fn []
-              (doseq [user [:crowberto :rasta :lucky]]
-                (testing (str user " is not offered data apps")
-                  (is (not (offers-data-app-type? user))))))))))))
-
-(defn- without-app-db-index
-  "Run `thunk` as on an app DB that cannot hold the search index, such as MySQL and MariaDB."
-  [thunk]
-  (search.tu/with-legacy-search
-    (mt/with-dynamic-fn-redefs [search.index/active-table (constantly nil)]
-      (thunk))))
+          (doseq [user [:crowberto :rasta :lucky]]
+            (testing (str user " is not offered data apps")
+              (is (not (offers-data-app-type? user))))))))))
 
 (deftest semantic-type-filter-offers-data-apps-only-to-users-who-can-read-one-test
   (mt/with-premium-features #{:data-apps}
@@ -179,24 +156,18 @@
         (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
                        :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
           (grant-app-access! group-id app-id)
-          (doseq [[app-db with-app-db] [["this app DB" (fn [thunk] (thunk))]
-                                        ["an app DB without the search index" without-app-db-index]]]
-            (with-app-db
-              (fn []
-                (testing app-db
-                  (testing "an admin is offered data apps"
-                    (is (semantic-engine-offers-data-app-type? :crowberto)))
-                  (testing "a user in a group with access is offered data apps"
-                    (is (semantic-engine-offers-data-app-type? :rasta)))
-                  (testing "a user in no group with access is not offered data apps"
-                    (is (not (semantic-engine-offers-data-app-type? :lucky)))))))))))))
+          (testing "an admin is offered data apps"
+            (is (semantic-engine-offers-data-app-type? :crowberto)))
+          (testing "a user in a group with access is offered data apps"
+            (is (semantic-engine-offers-data-app-type? :rasta)))
+          (testing "a user in no group with access is not offered data apps"
+            (is (not (semantic-engine-offers-data-app-type? :lucky)))))))))
 
 (deftest search-finds-no-data-apps-without-the-feature-test
   (mt/with-premium-features #{}
     (mt/with-model-cleanup [:model/DataApp :model/Collection]
       (let [_ (data-app/create-data-apps! [(merge (mt/with-temp-defaults :model/DataApp) {:slug "sandpiper-sightings" :name "Shorebirds"})])]
-        (with-each-engine
-          #(is (= {} (found-data-apps :crowberto :models "data-app"))))))))
+        (is (= {} (found-data-apps :crowberto :models "data-app")))))))
 
 ;; Delete capture purges the index only once the delete commits, which never happens inside `with-temp`'s
 ;; rollback-only transaction, so this test inserts and deletes for real.

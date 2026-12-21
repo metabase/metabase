@@ -67,7 +67,7 @@
 (deftest routed-users-do-not-see-indexed-entities-test
   (mt/dataset airports
     ;; the engine fixture goes outside `with-temp`: a temp Database created around it is not cleaned up on H2
-    (search.tu/with-appdb-search-and-legacy-search
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card           model {:type          :model
                                                   :dataset_query (let [mp (mt/metadata-provider)]
                                                                    (lib/query mp (lib.metadata/table mp (mt/id :municipality))))
@@ -97,7 +97,7 @@
 (deftest unrelated-router-does-not-hide-indexed-entities-test
   (testing "a router on a database the user is blocked from does not hide indexed values from other databases"
     (mt/dataset airports
-      (search.tu/with-appdb-search-and-legacy-search
+      (search.tu/with-appdb-search
         (mt/with-temp [:model/Card           model  {:type          :model
                                                      :dataset_query (let [mp (mt/metadata-provider)]
                                                                       (lib/query mp (lib.metadata/table mp (mt/id :municipality))))

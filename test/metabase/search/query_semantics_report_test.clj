@@ -19,8 +19,7 @@
    :config "simple"
    :query  "alpha"
    :docs   {:A {:name "Alpha"}}
-   :expect {:in-place       [:A]
-            :appdb-h2       [:A]
+   :expect {:appdb-h2       [:A]
             :appdb-mysql    [:A]
             :appdb-postgres [:A]
             :semantic       {:keyword [:A], :vector [:A]}}})

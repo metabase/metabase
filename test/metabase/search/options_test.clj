@@ -6,7 +6,6 @@
    [metabase.lib.core :as lib]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
-   [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
@@ -66,7 +65,7 @@
 (defn do-with-filter-fixture!
   "Call a test runner with search options, expected hits, and matching index rows for every registered filter."
   [thunk]
-  (search.tu/with-appdb-search-if-available-otherwise-legacy
+  (search.tu/with-appdb-search
     (binding [search.ingestion/*force-sync* true]
       (let [search-term   (mt/random-name)
             query-term    (mt/random-name)
@@ -183,19 +182,18 @@
   (do-with-filter-fixture!
    (fn [{:keys [cases boundary-cases base rows]}]
      (is (= (set (keys search.config/filters)) (set (keys cases))))
-     (doseq [engine (filter search.engine/supported-engine? [:search.engine/appdb :search.engine/in-place])]
-       (let [run-search (fn [options]
-                          (->> (search/search (search.impl/search-context
-                                               (merge base {:search-engine engine} options)))
-                               :data (map :id) set))]
-         (is (= (into #{} (comp (remove :archived) (map (comp parse-long :model_id))) rows)
-                (run-search {})))
-         (doseq [[filter-key {:keys [expected], :as filter-case}] (concat cases boundary-cases)]
-           (testing (str engine " " filter-key)
-             (is (= expected (run-search (filter-options filter-key filter-case)))))))))))
+     (let [run-search (fn [options]
+                        (->> (search/search (search.impl/search-context
+                                             (merge base {:search-engine :search.engine/appdb} options)))
+                             :data (map :id) set))]
+       (is (= (into #{} (comp (remove :archived) (map (comp parse-long :model_id))) rows)
+              (run-search {})))
+       (doseq [[filter-key {:keys [expected], :as filter-case}] (concat cases boundary-cases)]
+         (testing (str filter-key)
+           (is (= expected (run-search (filter-options filter-key filter-case))))))))))
 
 (deftest database-filter-scopes-tables-test
-  (search.tu/with-appdb-search-if-available-otherwise-legacy
+  (search.tu/with-appdb-search
     (let [search-term (mt/random-name)]
       (mt/with-temp [:model/Database {first-db :id} {}
                      :model/Database {second-db :id} {}
@@ -203,23 +201,19 @@
                      :model/Table _ {:db_id second-db, :name search-term}]
         (search/reindex! {:async? false, :in-place? true})
         (mt/with-test-user :crowberto
-          (doseq [engine (filter search.engine/supported-engine? [:search.engine/appdb :search.engine/in-place])]
-            (testing (str engine)
-              (let [ctx (search.impl/search-context
-                         (assoc params :current-user-id (mt/user->id :crowberto)
-                                :search-string search-term :search-engine engine
-                                :models #{"table"} :filters {:database-id first-db}))]
-                (is (= #{first-table} (into #{} (map :id) (:data (search/search ctx)))))))))))))
+          (let [ctx (search.impl/search-context
+                     (assoc params :current-user-id (mt/user->id :crowberto)
+                            :search-string search-term :search-engine :search.engine/appdb
+                            :models #{"table"} :filters {:database-id first-db}))]
+            (is (= #{first-table} (into #{} (map :id) (:data (search/search ctx)))))))))))
 
 (deftest id-filter-supports-available-models-test
   (do-with-filter-fixture!
    (fn [{:keys [cases base]}]
-     (let [id-case (:id cases)]
-       (doseq [engine (filter search.engine/supported-engine? [:search.engine/appdb :search.engine/in-place])]
-         (testing (str engine)
-           (let [ctx (search.impl/search-context
-                      (merge base (filter-options :id id-case)
-                             {:search-engine engine, :calculate-available-models? true}))
-                 response (search/search ctx)]
-             (is (= (:expected id-case) (into #{} (map :id) (:data response))))
-             (is (= #{"card"} (:available_models response))))))))))
+     (let [id-case  (:id cases)
+           ctx      (search.impl/search-context
+                     (merge base (filter-options :id id-case)
+                            {:search-engine :search.engine/appdb, :calculate-available-models? true}))
+           response (search/search ctx)]
+       (is (= (:expected id-case) (into #{} (map :id) (:data response))))
+       (is (= #{"card"} (:available_models response)))))))

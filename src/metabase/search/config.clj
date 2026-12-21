@@ -2,8 +2,6 @@
   (:require
    [metabase.api.common :as api]
    [metabase.config.core :as config]
-   [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
    [metabase.search.settings :as search.settings]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -37,10 +35,6 @@
   The larger this value, the longer it will take for the score to approach 1.0. It will never quite reach it."
   0.99)
 
-(def ^:const surrounding-match-context
-  "Show this many words of context before/after matches in long search results"
-  2)
-
 (def model->db-model
   "Mapping of model name to :db_model and :alias"
   (cond-> api/model->db-model
@@ -73,7 +67,7 @@
 
 (def curated-search-models
   "Search models that can carry a curation signal, so the `:curated` filter restricts to these (and
-  keeps them consistent across the appdb and in-place engines). Includes `table`, which is exactly why
+  keeps them consistent across engines). Includes `table`, which is exactly why
   curated content stays visible where the older verified-only filter dropped it (BOT-1536).
   Measures and segments count as curated when their parent table is published into the Library."
   #{"card"
@@ -316,7 +310,7 @@
 
 ;; This gets called *a lot* during a search request, so we'll almost certainly need to optimize it. Maybe just TTL.
 (defn weights
-  "Strength of the various scorers. Copied from metabase.search.in-place.scoring, but allowing divergence."
+  "Strength of the various scorers."
   ([]
    (weights {}))
   ([{request-overrides :weights, :keys [context]}]
@@ -513,20 +507,3 @@
    ;; one query and merges their results by score gives all of them the same one.
    [:scored-at                           {:optional true} (ms/InstanceOfClass java.time.OffsetDateTime)]
    [:enabled-transform-source-types      [:set ms/NonBlankString]]])
-
-(defmulti column->string
-  "Turn a complex column into a string"
-  {:arglists '([column-value model column-name])}
-  (fn [_column-value model column-name]
-    [(keyword model) column-name]))
-
-(defmethod column->string :default
-  [value _ _]
-  value)
-
-(defmethod column->string [:card :dataset_query]
-  [value _ _]
-  (or (when-let [query (not-empty ((lib-be/transform-query :out) value))]
-        (when (lib/native-only-query? query)
-          (lib/raw-native-query query)))
-      ""))

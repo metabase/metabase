@@ -11,7 +11,6 @@
 (defn- engine-label [engine]
   (case engine
     (:search.engine/appdb :search.engine/fulltext) "appdb"
-    :search.engine/in-place "in-place"
     :search.engine/semantic "semantic"
     :shared "shared"
     :mixed "mixed"
@@ -92,7 +91,7 @@
         summed?     (and caller (summed-stage? stage))
         timed-rank? (and caller
                          (= stage :rank)
-                         (#{"appdb" "in-place" "semantic"} engine)
+                         (#{"appdb" "semantic"} engine)
                          (not (str/blank? search-string)))
         started     (when summed? (u/start-timer))
         outcome     (volatile! "error")]
