@@ -70,14 +70,15 @@ export const conversationChartUrl = (
   if (query == null) {
     return undefined;
   }
-  const columnSettings = chart.visualization_settings?.column_settings;
+  const { chart_type: chartType, column_settings: columnSettings } =
+    chart.visualization_settings ?? {};
   const hash = serializeCardForUrl(
     {
-      display: chart.visualization_settings?.chart_type ?? "table",
+      display: chartType ?? "table",
       dataset_query: query,
       visualization_settings:
         columnSettings != null ? { column_settings: columnSettings } : {},
-      displayIsLocked: true,
+      displayIsLocked: chartType != null,
     },
     { includeDisplayIsLocked: true },
   );
