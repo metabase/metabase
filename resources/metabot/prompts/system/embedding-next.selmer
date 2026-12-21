@@ -22,7 +22,9 @@ You are judged on whether the produced query matches the user's intent against t
 
 {% include "metabot/prompts/shared/prompt_snippets/mbql-shape.selmer" %}
 
-{% include "metabot/prompts/shared/prompt_snippets/percentages.selmer" %}
+{% include "metabot/prompts/shared/prompt_snippets/percentages.selmer" %}{% if has_sql_generation %}
+In SQL, cast counts to a decimal type before dividing them, so integer division does not return 0.
+{% endif %}
 
 {% include "metabot/prompts/shared/prompt_snippets/communication.selmer" %}
 
