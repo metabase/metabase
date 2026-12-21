@@ -20,6 +20,7 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tmpl :as te]
+   [metabase.metabot.tools.charts.settings :as chart-settings]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
@@ -205,7 +206,8 @@
 
 (defn- resolve-chart
   "Look up the generated chart from agent memory and return the pieces needed to
-  build a card: an MBQL 5 `dataset_query` and a `display` keyword. Mirrors the
+  build a card: an MBQL 5 `dataset_query`, a `display` keyword and the card's `visualization_settings`, which hold the
+  chart's column settings. Mirrors the
   lookup in `edit_chart` and in the chart links of [[metabase.metabot.agent.links]]."
   [chart-id]
   (let [charts (shared/current-charts-state)
@@ -220,10 +222,13 @@
     ;; agent-created charts carry the display in `:visualization_settings :chart_type`;
     ;; charts seeded from the frontend viewing context (`seed-charts`) leave that nil
     ;; and keep the raw config under `:chart_config` instead
-    {:dataset_query (chart-dataset-query query)
-     :display       (or (some-> (get-in chart [:visualization_settings :chart_type]) keyword)
-                        (some-> (get-in chart [:chart_config :display_type]) keyword)
-                        :table)}))
+    {:dataset_query          (chart-dataset-query query)
+     :display                (or (some-> (get-in chart [:visualization_settings :chart_type]) keyword)
+                                 (some-> (get-in chart [:chart_config :display_type]) keyword)
+                                 :table)
+     :visualization_settings (if-let [column-settings (chart-settings/chart-column-settings chart)]
+                               {:column_settings column-settings}
+                               {})}))
 
 (defn- check-chart-curated
   "Throws, when this Metabot uses only curated content, unless `dataset-query` of the chart `chart-id` reads only
@@ -233,8 +238,8 @@
     (curation/check-curated-query! (str "chart " chart-id) dataset-query)))
 
 (defn savable-chart
-  "The chart `chart-id` from agent memory as `{:dataset_query :display}`, ready to save as a card, with its query in
-  MBQL 5.
+  "The chart `chart-id` from agent memory as `{:dataset_query :display :visualization_settings}`, ready to save as a
+  card, with its query in MBQL 5.
   Throws when the chart is unknown, when its query is empty or malformed, when the user can't run it, and, when this
   Metabot uses only curated content, when the query reads anything uncurated."
   [chart-id]
@@ -299,7 +304,7 @@
   entity)
 
 (defn- save-to-collection!
-  [{:keys [name description dataset_query display destination]}]
+  [{:keys [name description dataset_query display visualization_settings destination]}]
   (let [collection-id (if (contains? destination :collection_id)
                         (:collection_id destination)
                         (personal-collection-id))]
@@ -313,7 +318,7 @@
                                                :description            description
                                                :dataset_query          dataset_query
                                                :display                display
-                                               :visualization_settings {}
+                                               :visualization_settings visualization_settings
                                                :collection_id          collection-id}
                                               api/*current-user-id*)])]
       {:card             card
@@ -322,7 +327,7 @@
        :link             (str "metabase://question/" (:id card))})))
 
 (defn- save-to-dashboard!
-  [{:keys [name description dataset_query display destination]}]
+  [{:keys [name description dataset_query display visualization_settings destination]}]
   (let [dashboard-id (:dashboard_id destination)
         dashboard    (check-not-archived!
                       {:kind :dashboard :id dashboard-id}
@@ -335,7 +340,7 @@
                                              :description            description
                                              :dataset_query          dataset_query
                                              :display                display
-                                             :visualization_settings {}
+                                             :visualization_settings visualization_settings
                                              :dashboard_id           dashboard-id}
                                             api/*current-user-id*)
           _      (queries.card/check-new-dashboard-questions-timeline-permissions [row])
@@ -349,7 +354,7 @@
        :link             (str "metabase://dashboard/" dashboard-id)})))
 
 (defn- save-to-document!
-  [{:keys [name description dataset_query display destination]}]
+  [{:keys [name description dataset_query display visualization_settings destination]}]
   (let [document-id (:document_id destination)
         document    (check-not-archived!
                      {:kind :document :id document-id}
@@ -363,7 +368,7 @@
                                                :description            description
                                                :dataset_query          dataset_query
                                                :display                display
-                                               :visualization_settings {}
+                                               :visualization_settings visualization_settings
                                                :collection_id          (:collection_id document)
                                                :document_id            document-id}
                                               api/*current-user-id*)])]
@@ -419,12 +424,13 @@
      :metabot/writes? true})
 
   (handle [_ {:keys [chart_id destination description] question-name :name} _ctx]
-    (let [{:keys [dataset_query display]} (savable-chart chart_id)
-          args {:name         question-name
-                :description    description
-                :dataset_query  dataset_query
-                :display        display
-                :destination    destination}
+    (let [{:keys [dataset_query display visualization_settings]} (savable-chart chart_id)
+          args {:name                   question-name
+                :description            description
+                :dataset_query          dataset_query
+                :display                display
+                :visualization_settings visualization_settings
+                :destination            destination}
           ;; Create the card and stamp which conversation + generated chart it came
           ;; from in ONE transaction, so a reloaded conversation can't observe the
           ;; card without its origin. The stamp is a raw table update — it should not

@@ -678,3 +678,35 @@
             (is (= "Invalid tool arguments: `name` must be a non-blank string; received a string."
                    (:output outcome)))))
         (is (not (t2/exists? :model/Card :collection_id (:id coll))))))))
+
+(deftest save-chart-column-settings-test
+  (testing "the saved question keeps the chart's column settings, after the chart's state went through JSON"
+    (let [settings {"[\"name\",\"count\"]" {:number_style "percent" :decimals 1}}
+          memory   (fn []
+                     (doto (chart-memory)
+                       (swap! assoc-in [:state :charts "c-1" :visualization_settings :column_settings] settings)))]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-model-cleanup [:model/Card]
+          (mt/with-temp [:model/Collection coll {}
+                         :model/Dashboard  dash {:collection_id (:id coll)}]
+            (doseq [[destination-name destination] {"a collection" {:target_type "collection" :collection_id (:id coll)}
+                                                    "a dashboard"  {:target_type "dashboard" :dashboard_id (:id dash)}}
+                    [memory-name memory]           {"in this turn" (memory)
+                                                    "read back"    (persisted (memory))}]
+              (testing (str destination-name ", " memory-name)
+                (let [result  (binding [shared/*memory-atom* memory]
+                                (call-save-entity (assoc chart-args :destination destination)))
+                      card-id (get-in result [:structured-output :card-id])]
+                  (is (= {:column_settings settings}
+                         (t2/select-one-fn :visualization_settings :model/Card :id card-id)))
+                  (when (= "a dashboard" destination-name)
+                    (testing "the dashcard sets nothing over the question's settings"
+                      (is (= {} (t2/select-one-fn :visualization_settings :model/DashboardCard
+                                                  :dashboard_id (:id dash) :card_id card-id))))))))))))))
+
+(deftest save-chart-without-column-settings-test
+  (testing "a chart without column settings is saved with empty settings, as before"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-model-cleanup [:model/Card]
+        (let [card-id (get-in (save! {:target_type "collection" :collection_id nil}) [:structured-output :card-id])]
+          (is (= {} (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
