@@ -79,9 +79,10 @@
                "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource" "search"
                "search_docs" "read_doc" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
-  (testing "no Metabot permission grants the doctor scope, so only the shared `read_resource` and `search` stay"
+  (testing (str "no Metabot permission grants the doctor scope, so only the shared `read_resource` and `search` stay, "
+                "and with no skill left there is no `load_skill`")
     (binding [scope/*current-user-scope* (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
-      (is (= #{"read_resource" "search" "load_skill"}
+      (is (= #{"read_resource" "search"}
              (set (keys (profiles/get-tools-for-profile :doctor #{}))))))))
 
 (defn- searched-ids
@@ -127,8 +128,9 @@
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
-    (testing "the doctor's catalog has the database, notification and sign-in troubleshooting skills"
-      (is (= (conj doctor-skill-ids "read-resource")
+    (testing (str "the doctor's catalog has the database, notification and sign-in troubleshooting skills, "
+                  "and not `read-resource`, which only the SQL editor gets")
+      (is (= doctor-skill-ids
              (catalog-ids :doctor))))
     (testing "other profiles do not get them"
       (is (not-any? doctor-skill-ids (catalog-ids :internal))))

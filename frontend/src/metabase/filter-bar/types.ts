@@ -7,6 +7,8 @@ import type { FilterTree, FilterTrees } from "./model/tree";
 export type { FilterTree, FilterTrees };
 
 export type FilterColumn = {
+  /** The same for every read of the same column */
+  key: string;
   value: unknown;
   label: string;
   icon: IconName;
@@ -47,16 +49,7 @@ type OpaquePillContent = {
   icon: IconName;
   editor?: string;
 };
-type ExpressionPillContent = {
-  type: "expression";
-  expression: string;
-  editor?: string;
-};
-
-export type PillContent =
-  | PartsPillContent
-  | OpaquePillContent
-  | ExpressionPillContent;
+export type PillContent = PartsPillContent | OpaquePillContent;
 
 export type ColumnItem<F> =
   | {
@@ -148,7 +141,3 @@ export const isPartsPillContent = (
 export const isOpaquePillContent = (
   content: PillContent,
 ): content is OpaquePillContent => content.type === "opaque";
-
-export const isExpressionPillContent = (
-  content: PillContent,
-): content is ExpressionPillContent => content.type === "expression";

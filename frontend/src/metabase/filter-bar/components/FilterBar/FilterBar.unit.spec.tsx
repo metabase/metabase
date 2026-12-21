@@ -29,6 +29,7 @@ import {
   MOCK_ADAPTER,
   type MockFilter,
   and,
+  compose,
   leaf,
   mockExpression,
   mockFilter,
@@ -108,6 +109,7 @@ const MockFocusedValuePicker = ({
 };
 
 const EDITOR_COLUMN: FilterColumn = {
+  key: "time",
   value: "time",
   label: "Time",
   icon: "clock",
@@ -727,6 +729,16 @@ describe("FilterBar", () => {
       expect(screen.queryByText("Summaries")).not.toBeInTheDocument();
     });
 
+    it("filters the columns by text composed with an IME", async () => {
+      await setup();
+      await focusBar();
+
+      await act(() => compose(checkNotNull(getTiptapEditor()), "sub"));
+
+      expect(screen.getByText("Subtotal")).toBeInTheDocument();
+      expect(screen.queryByText("Status")).not.toBeInTheDocument();
+    });
+
     it("selects no column until text is typed", async () => {
       await setup();
       await focusBar();
@@ -751,6 +763,29 @@ describe("FilterBar", () => {
       expect(within(getEditor()).queryByText("ID")).not.toBeInTheDocument();
       expect(screen.queryByText("Orders")).not.toBeInTheDocument();
       expect(getSelectedOption()).toHaveTextContent("is between");
+    });
+
+    it("keeps the operator on Tab after Shift+Tab back to it", async () => {
+      await setup({ value: [leaf(mockFilter("subtotal", ">", "10"))] });
+      await editPill(0);
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(screen.getByText("is between")).toBeInTheDocument();
+
+      await userEvent.keyboard("{Tab}5{Enter}");
+
+      expect(getPillTexts()).toEqual(["Subtotal>105"]);
+    });
+
+    it("goes from the operator to the start of a range on Tab", async () => {
+      await setup({
+        value: [leaf(mockFilter("subtotal", "between", "20", "100"))],
+      });
+      await editPill(0);
+      await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+
+      await userEvent.keyboard("{Tab}5{Enter}");
+
+      expect(getPillTexts()).toEqual(["Subtotalis between205and100"]);
     });
 
     it("selects the first operator", async () => {

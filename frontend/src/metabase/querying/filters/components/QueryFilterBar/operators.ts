@@ -6,7 +6,6 @@ import { parseNumber } from "metabase/utils/number";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 
-import * as CoordinatePicker from "../FilterPicker/CoordinateFilterPicker/utils";
 import * as DefaultPicker from "../FilterPicker/DefaultFilterPicker/utils";
 import * as NumberPicker from "../FilterPicker/NumberFilterPicker/utils";
 import * as StringPicker from "../FilterPicker/StringFilterPicker/utils";
@@ -93,13 +92,12 @@ const getNumberVariant = (column: Lib.ColumnMetadata): DisplayVariant =>
   Lib.isPrimaryKey(column) || Lib.isForeignKey(column) ? "default" : "number";
 
 const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
-  if (Lib.isBoolean(column) || Lib.isTemporal(column)) {
+  if (
+    Lib.isBoolean(column) ||
+    Lib.isTemporal(column) ||
+    (Lib.isNumeric(column) && Lib.isCoordinate(column))
+  ) {
     return [];
-  }
-  if (Lib.isCoordinate(column)) {
-    return CoordinatePicker.getAvailableOptions().flatMap(({ operator }) =>
-      operator === "inside" ? [] : [toNumberOperator({ operator }, "default")],
-    );
   }
   if (Lib.isNumeric(column)) {
     const variant = getNumberVariant(column);

@@ -17,10 +17,11 @@ const readPill = (query: Lib.Query, filter: Lib.FilterClause) => {
 
 describe("QueryFilterBar boolean operators", () => {
   it("lists is true and is false, styled as values, instead of a value operator", () => {
-    const column = findBooleanColumn(createQuery());
-    const operators = createQueryAdapter(createQuery(), [0])
+    const query = createQuery();
+    const column = findBooleanColumn(query);
+    const operators = createQueryAdapter(query, [0])
       .tree(0)
-      .operators(toFilterColumn(column, ""));
+      .operators(toFilterColumn(query, 0, column, ""));
 
     expect(
       operators.map((group) =>

@@ -72,11 +72,6 @@
              :router_database_id nil
              {:order-by [[[:lower :name] :asc] [:id :asc]]}))
 
-(mu/defn database-by-name
-  "The Database named `database-name`, or nil."
-  [database-name :- :string]
-  (t2/select-one :model/Database :name database-name))
-
 (mu/defn databases-with-uploads-enabled
   "The Databases that have uploads enabled."
   []

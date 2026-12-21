@@ -3,7 +3,7 @@ import { t } from "ttag";
 import { getColumnGroupIcon } from "metabase/common/utils/column-groups";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import type { ColumnGroup, FilterColumn } from "metabase/filter-bar";
-import type * as Lib from "metabase-lib";
+import * as Lib from "metabase-lib";
 
 import { getFilterColumnGroups } from "../FilterPicker/FilterColumnPicker";
 
@@ -14,9 +14,14 @@ export const CUSTOM_EXPRESSION_EDITOR_KEY = "custom-expression";
 export const FILTER_PICKER_EDITOR_KEY = "filter-picker";
 
 export const toFilterColumn = (
+  query: Lib.Query,
+  stageIndex: number,
   column: Lib.ColumnMetadata,
   label: string,
 ): FilterColumn => ({
+  // `Lib.columnUniqueKey` repeats for implicitly joined and later-stage columns.
+  // Refs by name repeat across stages, hence the stage index.
+  key: `${stageIndex}:${JSON.stringify(Lib.legacyRef(query, stageIndex, column))}`,
   value: column,
   label,
   icon: getColumnIcon(column),
@@ -54,7 +59,12 @@ export const getColumnGroups = (
           items: columnItems.map(
             ({ column, displayName, longDisplayName }) => ({
               type: "column",
-              column: toFilterColumn(column, longDisplayName),
+              column: toFilterColumn(
+                query,
+                stageIndex,
+                column,
+                longDisplayName,
+              ),
               label: displayName,
               targetTree: stageIndexes.indexOf(stageIndex),
             }),

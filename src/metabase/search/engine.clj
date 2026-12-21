@@ -2,6 +2,7 @@
 (ns metabase.search.engine
   (:require
    [clojure.string :as str]
+   [metabase.app-db.core :as mdb]
    [metabase.search.hierarchy :as search.hierarchy]
    [metabase.search.settings :as settings]
    [metabase.util :as u]
@@ -10,9 +11,10 @@
 (def ^:private default-engine-precedence
   "The engines to use as the default, in decreasing order of preference.
   The first supported one wins, unless overridden by the [[settings/search-engine]] setting."
+  ;; The deprecated in-place engine is not listed, so that nothing chooses it, as the default or as a fallback, unless
+  ;; the setting or a search asks for it.
   [:search.engine/semantic
-   :search.engine/appdb
-   :search.engine/in-place])
+   :search.engine/appdb])
 
 (defmulti supported-engine?
   "Can this instance run the given engine?
@@ -112,6 +114,45 @@
   (fn [engine _opts] engine)
   :hierarchy #'search.hierarchy/hierarchy)
 
+(defmulti indexes-worktree?
+  "Whether `engine` keeps an index of the remote sync worktree, other than the default one, that this thread
+  works in, so that its writes there update it."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod indexes-worktree? :default [_engine] false)
+
+(defmulti serves-worktree?
+  "Whether `engine` serves searches in the remote sync worktree, other than the default one, that this thread works in,
+  from an active index of it."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod serves-worktree? :default [_engine] false)
+
+(defmulti sync-worktree-tracking!
+  "Sync what `engine` tracks of the indexes of the remote sync worktree this thread works in with the app DB, so that
+  [[serves-worktree?]] reflects the current state rather than a cached one.
+  Returns nil."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod sync-worktree-tracking! :default [_engine] nil)
+
+(defmulti build-worktree-index!
+  "Build the index of the remote sync worktree, other than the default one, that this thread works in, and
+  make it active once it holds every document.
+  Returns a map of the number of documents indexed in each model, or nil when `engine` keeps no index of worktrees or
+  indexed no documents."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod build-worktree-index! :default [_engine] nil)
+
 (defmulti reset-tracking!
   "Stop tracking the current indexes. Used when resetting the appdb."
   {:arglists '([engine])}
@@ -147,8 +188,21 @@
     (swap! warned-engine-values conj value)
     (log/warn message)))
 
+(def ^:private in-place-deprecation
+  "The notice that the in-place engine is deprecated."
+  "The in-place search engine is deprecated and will be removed in a future release.")
+
+(defn warn-in-place-requested!
+  "Warn, once per process, that a search asked for the deprecated in-place engine."
+  []
+  (warn-once! [:deprecated :request]
+              (str in-place-deprecation " A search asked for it with the search_engine parameter, or the cookie that"
+                   " parameter sets. Searches that ask for no engine use the default one.")))
+
 (def ^:private legacy-engine-names
   "Renamed engines that may still arrive via old configuration or long-lived cookies."
+  ;; When the in-place engine is removed (BOT-2874), `search_engine=in-place` must still be served, by the default
+  ;; engine, as the API changelog promises, rather than rejected as unknown.
   {"fulltext" "appdb"})
 
 (defn canonical-engine
@@ -162,6 +216,12 @@
         stripped    (str/replace raw #"^search\.engine/" "")
         engine-name (if (str/blank? stripped) raw stripped)]
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
+
+(defn warn-in-place-configured!
+  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling."
+  []
+  (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
+    (log/warn (str in-place-deprecation " Unset MB_SEARCH_ENGINE to use the default engine."))))
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.
@@ -233,6 +293,14 @@
          distinct
          (remove #{:search.engine/in-place}))
     []))
+
+(defn writing-engines
+  "The active engines whose indexes a write in this thread's remote sync worktree updates.
+  When this thread works in one non-default worktree, those are the ones that keep an index of it, see
+  [[indexes-worktree?]]; otherwise, every one."
+  []
+  (cond->> (active-engines)
+    (mdb/non-default-worktree?) (filter indexes-worktree?)))
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.

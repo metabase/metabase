@@ -6,6 +6,7 @@ export type SuggestionItem<T> = {
   label: string;
   icon?: IconName;
   hint?: string;
+  isActive?: boolean;
   value: T;
 };
 

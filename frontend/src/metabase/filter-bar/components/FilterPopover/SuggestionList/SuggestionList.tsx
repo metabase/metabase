@@ -72,8 +72,8 @@ const GroupRow = <T,>({ row, onHover }: GroupRowProps<T>) =>
         {label}
       </Ellipsified>
     ))
-    .with({ type: "item" }, ({ key, label, icon, hint }) => (
-      <Combobox.Option value={key} onMouseEnter={onHover}>
+    .with({ type: "item" }, ({ key, label, icon, hint, isActive }) => (
+      <Combobox.Option value={key} active={isActive} onMouseEnter={onHover}>
         <Flex align="center" gap="sm" flex={1} miw={0}>
           {icon && <Icon name={icon} />}
           <Ellipsified flex={1}>{label}</Ellipsified>

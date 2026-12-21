@@ -35,19 +35,27 @@ import { setDraftValues } from "./layout";
 import { findPartStep, getDraftRange, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
-const ID: FilterColumn = { value: "id", label: "ID", icon: "int" };
+const ID: FilterColumn = { key: "id", value: "id", label: "ID", icon: "int" };
 const SUBTOTAL: FilterColumn = {
+  key: "subtotal",
   value: "subtotal",
   label: "Subtotal",
   icon: "int",
 };
-const COUNT: FilterColumn = { value: "count", label: "Count", icon: "sum" };
+const COUNT: FilterColumn = {
+  key: "count",
+  value: "count",
+  label: "Count",
+  icon: "sum",
+};
 const STATUS: FilterColumn = {
+  key: "status",
   value: "status",
   label: "Status",
   icon: "string",
 };
 const TIME: FilterColumn = {
+  key: "time",
   value: "time",
   label: "Time",
   icon: "clock",

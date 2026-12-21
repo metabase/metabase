@@ -54,9 +54,11 @@ import {
 
 import {
   createQuery,
+  createQueryWithCoordinateFilter,
   createQueryWithExcludeDateFilter,
   createQueryWithNumberFilter,
   createQueryWithSpecificDateFilter,
+  createQueryWithTimeFilter,
   createSummarizedQuery,
   findStringColumn,
   storeInitialState,
@@ -226,21 +228,55 @@ describe("QueryFilterBar", () => {
     expect(screen.queryByText("Ba")).not.toBeInTheDocument();
   });
 
-  it("adds a filter on a column without operators from the filter picker", async () => {
-    const { getNewQuery } = await setup();
-    await focusBar();
+  describe.each([
+    {
+      columnType: "time",
+      text: "time",
+      option: /Time$/,
+      pickerTestId: "time-filter-picker",
+      createFilteredQuery: () => createQueryWithTimeFilter().query,
+    },
+    {
+      columnType: "coordinate",
+      text: "latitude",
+      option: /Latitude$/,
+      pickerTestId: "coordinate-filter-picker",
+      input: { placeholder: "Min", value: "10" },
+      createFilteredQuery: () => createQueryWithCoordinateFilter().query,
+    },
+  ])(
+    "$columnType column without operators",
+    ({ text, option, pickerTestId, input, createFilteredQuery }) => {
+      it("adds a filter from the filter picker", async () => {
+        const { getNewQuery } = await setup();
+        await focusBar();
 
-    await typeText("time");
-    await userEvent.click(screen.getByRole("option", { name: /Time$/ }));
-    await userEvent.click(
-      within(screen.getByTestId("time-filter-picker")).getByRole("button", {
-        name: "Add filter",
-      }),
-    );
+        await typeText(text);
+        await userEvent.click(screen.getByRole("option", { name: option }));
+        const picker = screen.getByTestId(pickerTestId);
+        if (input) {
+          await userEvent.type(
+            within(picker).getByPlaceholderText(input.placeholder),
+            input.value,
+          );
+        }
+        await userEvent.click(
+          within(picker).getByRole("button", { name: "Add filter" }),
+        );
 
-    expect(getFilterNames(getNewQuery(), 0)).toHaveLength(1);
-    expect(screen.queryByTestId("time-filter-picker")).not.toBeInTheDocument();
-  });
+        expect(getFilterNames(getNewQuery(), 0)).toHaveLength(1);
+        expect(screen.queryByTestId(pickerTestId)).not.toBeInTheDocument();
+      });
+
+      it("edits a filter in the filter picker", async () => {
+        await setup({ query: createFilteredQuery() });
+
+        await editPill(0);
+
+        expect(await screen.findByTestId(pickerTestId)).toBeInTheDocument();
+      });
+    },
+  );
 
   it("adds a filter from the custom expression editor", async () => {
     const { getNewQuery } = await setup();
@@ -1101,15 +1137,6 @@ describe("QueryFilterBar", () => {
 
       expect(await screen.findByRole("slider")).toBeInTheDocument();
       expect(screen.queryByRole("option")).not.toBeInTheDocument();
-    });
-
-    it("shows no slider for a coordinate", async () => {
-      setupHistogram();
-      await setup({ query: createAutoRunQuery() });
-      await goToValues("latitude", "greater than");
-
-      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
-      expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
     });
 
     it("shows no slider for a foreign key", async () => {

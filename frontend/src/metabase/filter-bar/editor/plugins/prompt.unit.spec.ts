@@ -67,6 +67,21 @@ describe("prompt", () => {
     expect(getPrompt(editor)).toBeNull();
   });
 
+  it.each([
+    { name: "in an empty bar", tokens: [] },
+    { name: "at the end of the bar", tokens: [A] },
+  ])(
+    "is not shown after text composed $name before it's in a draft",
+    ({ tokens }) => {
+      const editor = setup({ tokens });
+      editor.view.dispatch(
+        editor.state.tr.insertText("か", editor.state.doc.content.size),
+      );
+      editor.commands.setTextSelection(editor.state.doc.content.size);
+      expect(getPrompt(editor)).toBeNull();
+    },
+  );
+
   it("is not shown while a filter is being typed", () => {
     const editor = setup({ tokens: [] });
     insertDraftWithColumn(
@@ -74,7 +89,7 @@ describe("prompt", () => {
       { from: 0, to: 0 },
       {
         type: "column",
-        column: { value: "count", label: "Count", icon: "sum" },
+        column: { key: "count", value: "count", label: "Count", icon: "sum" },
         targetTree: 0,
       },
     );

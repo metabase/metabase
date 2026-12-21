@@ -1,5 +1,6 @@
 import {
   type Editor,
+  type Range,
   findChildren,
   findParentNodeClosestToPos,
 } from "@tiptap/core";
@@ -40,6 +41,19 @@ export const findDraftAt = ($pos: ResolvedPos): DraftPos | undefined => {
     ? { node: found.node, pos: found.pos }
     : undefined;
 };
+
+/**
+ * The top-level text ending at `$pos`. Only composing with an IME outside
+ * a draft leaves such text, until it's wrapped in a draft.
+ */
+export const findLooseTextAt = ({
+  depth,
+  pos,
+  nodeBefore,
+}: ResolvedPos): Range | null =>
+  depth === 0 && nodeBefore?.isText
+    ? { from: pos - nodeBefore.nodeSize, to: pos }
+    : null;
 
 export const findDraftStartingAt = (doc: PmNode, pos: number) => {
   const node = doc.nodeAt(pos);

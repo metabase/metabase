@@ -16,10 +16,12 @@ import {
 import { createQueryAdapter } from "./adapter";
 import { toFilterColumn } from "./columns";
 
-const getOperatorGroups = (column: Lib.ColumnMetadata) =>
-  createQueryAdapter(createQuery(), [0])
+const getOperatorGroups = (column: Lib.ColumnMetadata) => {
+  const query = createQuery();
+  return createQueryAdapter(query, [0])
     .tree(0)
-    .operators(toFilterColumn(column, ""));
+    .operators(toFilterColumn(query, 0, column, ""));
+};
 
 const getMenuLabels = (column: Lib.ColumnMetadata) =>
   getOperatorGroups(column).map((group) =>

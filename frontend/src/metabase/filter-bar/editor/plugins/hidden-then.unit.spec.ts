@@ -64,7 +64,7 @@ describe("hidden then", () => {
       {
         column: {
           type: "column",
-          column: { value: "count", label: "Count", icon: "sum" },
+          column: { key: "count", value: "count", label: "Count", icon: "sum" },
           targetTree: 1,
         },
         operator: {

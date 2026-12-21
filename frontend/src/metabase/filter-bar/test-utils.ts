@@ -1,5 +1,8 @@
+import { fireEvent } from "@testing-library/react";
 import { type Editor, findChildren } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+
+import { delay } from "metabase/utils/promise";
 
 import type { EditorContext } from "./editor/context";
 import { documentToTokens } from "./editor/document";
@@ -24,7 +27,6 @@ import type {
   FilterOperatorGroup,
   FilterParts,
   FilterTree,
-  FilterTrees,
   PillContent,
 } from "./types";
 
@@ -156,32 +158,42 @@ type MockColumn = {
 
 const MOCK_COLUMNS: MockColumn[] = [
   {
-    column: { value: "id", label: "ID", icon: "int" },
+    column: { key: "id", value: "id", label: "ID", icon: "int" },
     operators: NUMBER_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "subtotal", label: "Subtotal", icon: "int" },
+    column: {
+      key: "subtotal",
+      value: "subtotal",
+      label: "Subtotal",
+      icon: "int",
+    },
     operators: NUMBER_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "status", label: "Status", icon: "string" },
+    column: { key: "status", value: "status", label: "Status", icon: "string" },
     operators: TEXT_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "state", label: "State", icon: "string" },
+    column: { key: "state", value: "state", label: "State", icon: "string" },
     operators: TEXT_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "created-at", label: "Created At", icon: "calendar" },
+    column: {
+      key: "created-at",
+      value: "created-at",
+      label: "Created At",
+      icon: "calendar",
+    },
     operators: DATE_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "count", label: "Count", icon: "sum" },
+    column: { key: "count", value: "count", label: "Count", icon: "sum" },
     operators: NUMBER_OPERATORS,
     treeIndex: 1,
   },
@@ -198,8 +210,9 @@ const toMockPill = (filter: MockFilter): PillContent => {
   }
   if (filter.type === "expression") {
     return {
-      type: "expression",
-      expression: filter.expression,
+      type: "opaque",
+      displayName: filter.expression,
+      icon: "function",
       editor: "custom-expression",
     };
   }
@@ -288,27 +301,6 @@ export const mockExpression = (expression: string): MockFilter => ({
   expression,
 });
 
-export const MOCK_TREES: FilterTrees<MockFilter> = [
-  and(
-    leaf(mockFilter("id", ">=", "10")),
-    or(
-      leaf(
-        mockFilter(
-          "status",
-          "=",
-          "paid",
-          "shipped",
-          "pending",
-          "lost",
-          "refunded",
-        ),
-      ),
-      leaf(mockFilter("subtotal", "between", "20", "100")),
-    ),
-  ),
-  leaf(mockFilter("count", ">", "5")),
-];
-
 export type KeyModifiers = Pick<
   KeyboardEventInit,
   "shiftKey" | "metaKey" | "ctrlKey" | "altKey"
@@ -338,6 +330,18 @@ export const type = (editor: Editor, text: string) => {
       editor.view.dispatch(editor.state.tr.insertText(char, from, to));
     }
   });
+};
+
+/**
+ * Types `text` with an IME, then waits for what runs after compositionend.
+ * ProseMirror reads composed text through `handleTextInput`, as `type` does,
+ * while `view.composing` is true.
+ */
+export const compose = async (editor: Editor, text: string) => {
+  fireEvent.compositionStart(editor.view.dom);
+  type(editor, text);
+  fireEvent.compositionEnd(editor.view.dom);
+  await delay(0);
 };
 
 /** Puts the caret at `pos`, which may leave a draft */
@@ -372,7 +376,12 @@ export const getCaretDraft = (editor: Editor) => {
   return draft;
 };
 
-const EDIT_COLUMN: FilterColumn = { value: "c", label: "C", icon: "int" };
+const EDIT_COLUMN: FilterColumn = {
+  key: "c",
+  value: "c",
+  label: "C",
+  icon: "int",
+};
 const EDIT_OPERATOR: FilterOperator = {
   operator: "=",
   displayName: "is",
