@@ -9577,7 +9577,7 @@
         "description" : "Schema for the REST API body that creates an Action, without the columns the server populates."
       },
       "metabase.actions.schema..action.parameter" : {
-        "description" : "One entry of an Action's `:parameters`. An implicit action's are computed from the model's Fields rather than\n  authored, and carry annotations `metabase.actions.models/implicit-action-parameters` adds and\n  `select-actions-implicit-params` reads when it filters and orders them.",
+        "description" : "One entry of an Action's `:parameters`. An implicit action's are computed from the model's Fields rather than\n  authored, and carry namespaced annotations that `select-actions-implicit-params` reads when it filters and orders\n  them. Normalizing drops every namespaced key, so they are never stored or exported.",
         "type" : "object",
         "properties" : {
           "metabase.actions.models/field-id" : {

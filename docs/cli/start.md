@@ -8,7 +8,7 @@ summary: "Each mb command, with its arguments, flags, examples, and the Metabase
 
 `mb` is the command-line client for Metabase. To install it and log in, see [Metabase CLI](../installation-and-operation/metabase-cli.md).
 
-These pages describe version 0.8.0 of the CLI.
+These pages describe version 0.8.1 of the CLI.
 
 Agent skills:
 
@@ -22,7 +22,7 @@ Agent skills:
 | [Get common tasks done](guides/common-tasks.md)                  | Short command sequences that log in from CI or to several instances, set up an AI agent to build content, save query results to a file, run a transform and its tests, sync content with git, and check a branch before merging. |
 | [Find a command and fix a mistyped one](guides/find-commands.md) | How to look up a command or a flag, and how to read the error and the suggestion that the CLI prints for one it doesn\'t know.                                                                                                   |
 | [Give an agent limited access](guides/limited-agent-access.md)   | Give an agent an API key that reaches only what it needs, and keep All Users from granting it more.                                                                                                                              |
-| [Read and page through output](guides/output.md)                 | How list and get commands print what they find, and how to narrow it, cap it, and read the rest.                                                                                                                                 |
+| [Read and page through output](guides/output.md)                 | How list and get commands print what they find, how to narrow it, cap it, and read the rest, and what a command shows while it waits.                                                                                            |
 
 ## Commands
 
@@ -52,7 +52,7 @@ Agent skills:
 | [mb transform-tag](transform-tag.md)             | Manage transform tags.                                   |
 | [mb test](test.md)                               | Manage data tests that check an entity\'s query.         |
 | [mb test-suite](test-suite.md)                   | Manage test suites — sets of data tests run together.    |
-| [mb ci](ci.md)                                   | Check a branch\'s content the way CI does.               |
+| [mb ci](ci.md)                                   | Check a branch, or the whole instance, the way CI does.  |
 | [mb lint](lint.md)                               | Check the instance\'s content against the lint rules.    |
 | [mb setting](setting.md)                         | Inspect and update settings.                             |
 | [mb search](search.md)                           | Search content (cards, dashboards, collections, …).      |
