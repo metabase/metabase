@@ -1061,7 +1061,14 @@ describe("buildQuery for Cohorts", () => {
   it("gives a query with the planner's result columns", () => {
     expect(
       getColumnNames(LibAnalysis.buildQuery(setup({ kind: "cohorts" }))),
-    ).toEqual(["cohort", "offset", "cohort_size", "retained", "avg_events"]);
+    ).toEqual([
+      "cohort",
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+      "retention",
+    ]);
   });
 
   it("builds a query that lists a cell's people for a drill", () => {

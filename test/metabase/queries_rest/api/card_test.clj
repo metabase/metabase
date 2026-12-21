@@ -6977,16 +6977,17 @@
          (/ (reduce + counts) (count counts)))])))
 
 (defn- comparable-cohort-cells
-  "Cells with the cohort as a month number and the events average rounded, so the query's and the expected ones
-  compare."
+  "Cells with the cohort as a month number and the events average and the retention rounded, so the query's and the
+  expected ones compare. The expected ones have no retention, so theirs is worked out here."
   [cells]
-  (for [[cohort offset size retained avg-events] cells]
+  (for [[cohort offset size retained avg-events retention] cells]
     [(cond-> cohort (string? cohort) month-number)
      offset
      size
      retained
      (when avg-events
-       (Math/round (* 1e6 (double avg-events))))]))
+       (Math/round (* 1e6 (double avg-events))))
+     (Math/round (* 1e6 (double (or retention (/ retained size)))))]))
 
 (deftest product-analysis-cohorts-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions

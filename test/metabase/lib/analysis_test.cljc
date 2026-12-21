@@ -382,14 +382,17 @@
                               [:field {:join-alias "returns"} "events"]
                               [:field {:join-alias "returns"} "returners"]]]}
               joined)))
-    (testing "the last stage counts the people of each cohort and offset, and those who came back"
+    (testing "the last stage counts the people of each cohort and offset, and those who came back, also as a share"
       (is (=? {:aggregation [[:max {:name "cohort_size"} [:field {} "cohort_size"]]
                              [:max {:name "retained"} [:field {} "retained"]]
-                             [:max {:name "avg_events"} [:field {} "avg_events"]]]
+                             [:max {:name "avg_events"} [:field {} "avg_events"]]
+                             [:/ {:name "retention"}
+                              [:max {} [:field {} "retained"]]
+                              [:max {} [:field {} "cohort_size"]]]]
                :breakout    [[:field {:temporal-unit :week} "cohort"]
                              [:field {} "offset"]]}
               cells))
-      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events"]
+      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
              (map :name (lib/returned-columns query)))))))
 
 (defn- table-reads

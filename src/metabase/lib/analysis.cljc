@@ -652,8 +652,9 @@
 
 (defn- cohort-cells
   "A row per cohort and offset of `grid`, from [[cohort-grid]], with the columns `cohort`, `offset`, `cohort_size`,
-  `retained` and `avg_events`: how many people can be observed at the offset, how many of them came back by the return
-  rule, and the events per person who did a return event at that very offset. `returns` is from [[cohort-returns]].
+  `retained`, `avg_events` and `retention`: how many people can be observed at the offset, how many of them came back
+  by the return rule, the events per person who did a return event at that very offset, and `retained` as a share of
+  `cohort_size`. `returns` is from [[cohort-returns]].
 
   Each table here has a row per cohort, not per person."
   [grid returns or-later? granularity]
@@ -681,6 +682,7 @@
         (lib/aggregate (named (lib/max cohort-size) "cohort_size"))
         (lib/aggregate (named (lib/max retained) "retained"))
         (lib/aggregate (named (lib/max avg-events) "avg_events"))
+        (lib/aggregate (named (lib// (lib/max retained) (lib/max cohort-size)) "retention"))
         (lib/breakout (lib/with-temporal-bucket cohort granularity))
         (lib/breakout offset))))
 
