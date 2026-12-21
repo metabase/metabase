@@ -1,13 +1,12 @@
 import { t } from "ttag";
 
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
-
 import { UpsellCard } from "./UpsellCard";
+import { PLUGIN_UPSELLS } from "./plugins";
 
 export function UpsellMetabaseBanner() {
   const campaign = "remove-mb-branding";
   const location = "static-embed-settings-look-and-feel";
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
     feature: "whitelabel",

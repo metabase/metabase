@@ -1,8 +1,8 @@
 import { t } from "ttag";
 
+import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellPill } from "metabase/common/components/upsells/components";
 import { useHasTokenFeature } from "metabase/common/hooks";
-import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSetting } from "metabase/settings";
 
 export const UpsellEmailWhitelabelPill = ({
@@ -12,7 +12,7 @@ export const UpsellEmailWhitelabelPill = ({
 }) => {
   const isHosted = useSetting("is-hosted?");
   const hasCloudSMTPFeature = useHasTokenFeature("cloud_custom_smtp");
-  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign: "smtp-whitelabeling",
     location,
     feature: "cloud_custom_smtp",
