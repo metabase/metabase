@@ -16,10 +16,10 @@ import { findColumnByUniqueKey } from "../columns";
 import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
 import { SwitchWidget } from "../components/SwitchWidget";
 import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
-import { getDateRangeFilter, parseDateRange } from "../date-range";
+import { getDateRangeFilter } from "../date-range";
 import { isJsEventDefinition, readEventDefinition } from "../event-definition";
 
-import { DATE_RANGE_SECTION, getCommonSettings } from "./common-settings";
+import { getCommonSettings } from "./common-settings";
 import type {
   AnalysisConfig,
   AnalysisContext,
@@ -137,8 +137,6 @@ const hasDateRangeBounds = (
   const timestamp = findColumnByUniqueKey(query, settings["columns.timestamp"]);
   return (
     timestamp !== undefined &&
-    // A range that is still being picked can be one that can't be stored.
-    parseDateRange(settings.date_range) !== undefined &&
     Lib.productAnalyticsDateRangeHasBounds(
       query,
       getDateRangeFilter(timestamp, settings.date_range),
@@ -182,7 +180,6 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
       "cohorts.show_empty_periods",
       {
         widget: SwitchWidget,
-        getSection: () => DATE_RANGE_SECTION,
         getDefault: () => false,
         isValid: (_context, settings) =>
           typeof settings["cohorts.show_empty_periods"] === "boolean",

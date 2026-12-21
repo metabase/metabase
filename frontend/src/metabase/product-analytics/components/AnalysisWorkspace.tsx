@@ -29,7 +29,6 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
-import { DATE_RANGE_SECTION } from "../analyses/common-settings";
 import {
   getAnalysisConfig,
   getAnalysisSettingWidgets,
@@ -287,28 +286,6 @@ export const AnalysisWorkspace = ({
     ],
   );
 
-  const setupWidgets = useMemo(
-    () =>
-      settingWidgets?.filter((widget) => widget.section !== DATE_RANGE_SECTION),
-    [settingWidgets],
-  );
-  const getDateRangeWidgets = useCallback(
-    (
-      changes: Partial<Settings>,
-      onChange: (changes: Partial<Settings>) => void,
-    ) =>
-      eventTable !== undefined && settings !== undefined
-        ? getAnalysisSettingWidgets(
-            kind,
-            { table: eventTable, metadataProvider },
-            storedSettings,
-            { ...settings, ...changes },
-            onChange,
-          ).filter((widget) => widget.section === DATE_RANGE_SECTION)
-        : [],
-    [kind, eventTable, metadataProvider, storedSettings, settings],
-  );
-
   const analysisCard =
     display !== undefined &&
     vizSettings !== undefined &&
@@ -434,7 +411,6 @@ export const AnalysisWorkspace = ({
               isSaveDisabled={isSaveDisabled}
               actionsMenu={actionsMenu}
               roleColumnChanges={roleColumnChanges}
-              getDateRangeWidgets={getDateRangeWidgets}
               onTableChange={onTableChange}
               onChangeSettings={onChangeSettings}
               onToggleFilters={toggleFilters}
@@ -465,8 +441,8 @@ export const AnalysisWorkspace = ({
                 onClose={closeSegments}
               />
             )}
-            {isSetupOpen && setupWidgets !== undefined && (
-              <SetupPanel widgets={setupWidgets} onClose={closeSetup} />
+            {isSetupOpen && settingWidgets !== undefined && (
+              <SetupPanel widgets={settingWidgets} onClose={closeSetup} />
             )}
             <ResultPanel>
               <LoadingAndErrorWrapper

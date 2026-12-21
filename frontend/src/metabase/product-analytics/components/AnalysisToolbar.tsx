@@ -18,10 +18,7 @@ import { EventTablePicker } from "./EventTablePicker";
 import { ViewSqlButton } from "./ViewSqlButton";
 import { BreakoutButton } from "./toolbar/BreakoutButton";
 import { CountingMenu } from "./toolbar/CountingMenu";
-import {
-  DateRangeButton,
-  type DateRangeWidgetsGetter,
-} from "./toolbar/DateRangeButton";
+import { DateRangeButton } from "./toolbar/DateRangeButton";
 import { FiltersButton } from "./toolbar/FiltersButton";
 import { GranularityButton } from "./toolbar/GranularityButton";
 import { SetupButton } from "./toolbar/SetupButton";
@@ -44,7 +41,6 @@ type AnalysisToolbarProps = {
   isSaveDisabled: boolean;
   actionsMenu: ReactNode;
   roleColumnChanges: RoleColumnChange[];
-  getDateRangeWidgets: DateRangeWidgetsGetter;
   /** Absent when the table is fixed, as it is for a saved analysis. */
   onTableChange?: (tableId: TableId) => void;
   onChangeSettings: (changes: Partial<CommonSettings>) => void;
@@ -75,7 +71,6 @@ export const AnalysisToolbar = ({
   isSaveDisabled,
   actionsMenu,
   roleColumnChanges,
-  getDateRangeWidgets,
   onTableChange,
   onChangeSettings,
   onToggleFilters,
@@ -152,8 +147,7 @@ export const AnalysisToolbar = ({
         <>
           <DateRangeButton
             value={settings.date_range}
-            getWidgets={getDateRangeWidgets}
-            onChange={onChangeSettings}
+            onChange={(date_range) => onChangeSettings({ date_range })}
           />
           <GranularityButton
             value={settings.granularity}

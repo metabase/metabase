@@ -54,9 +54,11 @@ export type HabitSettings = CommonSettings &
 export type CohortsSettings = CommonSettings &
   Pick<
     CohortsAnalysis,
-    "cohorts.start" | "cohorts.return" | "cohorts.return_rule"
-  > &
-  Required<Pick<CohortsAnalysis, "cohorts.show_empty_periods">>;
+    | "cohorts.start"
+    | "cohorts.return"
+    | "cohorts.return_rule"
+    | "cohorts.show_empty_periods"
+  >;
 
 export type AnalysisSettingsByKind = {
   habit: HabitSettings;

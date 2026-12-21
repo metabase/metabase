@@ -9,7 +9,6 @@ import type { DrillValue } from "../drills/drill";
 import { ORDERS_EVENT_TABLE, getColumnUniqueKey } from "../test-utils";
 
 import { COHORTS_CONFIG } from "./cohorts";
-import { DATE_RANGE_SECTION } from "./common-settings";
 import { getAnalysisSettingWidgets } from "./config";
 import type { CohortsSettings } from "./types";
 
@@ -102,9 +101,8 @@ describe("COHORTS_CONFIG periods after the last event", () => {
     ).find((widget) => widget.id === "cohorts.show_empty_periods");
   };
 
-  it("is a switch for the date range's popover that says when to turn it on", () => {
+  it("is a switch that says when to turn it on", () => {
     expect(getWidget("past90days")).toMatchObject({
-      section: DATE_RANGE_SECTION,
       value: false,
       hidden: false,
       props: {

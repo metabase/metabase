@@ -419,7 +419,6 @@
                         :activity (-> query :ctes first :query :stages second :expressions)
                         :offsets  (first (:stages query))
                         :people   (-> query :stages second :joins first :stages)}))
-        ;; The range's last moment, but not one after now.
         until      (let [last-moment [:+ {}
                                       [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]
                                       [:interval {} -1 :second]]]

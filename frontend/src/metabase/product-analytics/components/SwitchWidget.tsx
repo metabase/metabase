@@ -26,7 +26,6 @@ export const SwitchWidget = ({
     <Switch
       id={id}
       checked={value}
-      // The label holds the icon too, which isn't a part of the switch's name.
       aria-labelledby={labelId}
       aria-describedby={descriptionId}
       label={
@@ -40,7 +39,6 @@ export const SwitchWidget = ({
               size={14}
               pos="relative"
               style={ICON_STYLE}
-              // A click on anything in a label toggles its switch.
               onClick={(event) => event.preventDefault()}
             />
           </Tooltip>

@@ -66,12 +66,7 @@ export type CohortsAnalysis = CommonProductAnalysis & {
   /** The event that counts as coming back. `null` when any event does. */
   "cohorts.return": ProductAnalysisEvent | null;
   "cohorts.return_rule": CohortsReturnRule;
-  /**
-   * Whether the table goes on after the last period that has any event, up
-   * to the end of the date range. An analysis saved before this setting
-   * existed doesn't have it.
-   */
-  "cohorts.show_empty_periods"?: boolean;
+  "cohorts.show_empty_periods": boolean;
 };
 
 /**
