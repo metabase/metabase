@@ -313,7 +313,9 @@ function DefaultValueInput({
             {pickerValue ? (
               getDateFilterDisplayName(pickerValue)
             ) : (
-              <Input.Placeholder>{t`No default value`}</Input.Placeholder>
+              <Input.Placeholder c="text-disabled">
+                {t`No default value`}
+              </Input.Placeholder>
             )}
           </Input>
         </Popover.Target>
