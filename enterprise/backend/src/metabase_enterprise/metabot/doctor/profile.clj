@@ -41,6 +41,7 @@
                           #'doctor.warehouse/check-database-connection-tool
                           #'doctor.question/question-status-tool
                           #'doctor.logs/read-logs-tool
+                          #'doctor.logs/read-task-logs-tool
                           #'doctor.notification/notification-channels-tool
                           #'doctor.task-history/notification-task-history-tool
                           #'doctor.task-history/task-history-tool
