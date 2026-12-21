@@ -631,12 +631,19 @@
         (do-writes))
       (do-writes))))
 
+(defn- document-rejected?
+  "Whether a failed write of one document was about that document: the app DB rejected its data, or it was over a fixed
+  limit, such as PostgreSQL's 1 MB `tsvector`."
+  [e]
+  (or (sql-errors/row-rejected? e)
+      (sql-errors/program-limit-exceeded? e)))
+
 (defn- worktree-batch-row-by-row!
   "Write each of `documents`, a batch that a worktree index build failed to write, into `reindex-table` on its own, and
   return the count of documents written in each model.
   A document the app DB rejects every time would otherwise fail every build of the worktree, leaving it with no index
   and its searches with a 503 that never ends.
-  So the build skips a document whose write fails with an error about its data, as [[sql-errors/row-rejected?]] reads
+  So the build skips a document whose write fails with an error about the document, as [[document-rejected?]] reads
   it, and logs it.
   Any other error, such as a lost connection or a deadlock, is not about the document, so it fails the build, which is
   retried."
@@ -645,7 +652,7 @@
                   (try
                     (batch-update! reindex-table [doc] :rethrow? true)
                     (catch Exception e
-                      (when-not (sql-errors/row-rejected? e)
+                      (when-not (document-rejected? e)
                         (throw e)))))
         results (mapv (juxt identity write!) documents)
         written (keep second results)

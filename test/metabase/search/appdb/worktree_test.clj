@@ -1116,6 +1116,10 @@
     (testing "a batch of only a rejected document, such as the last batch of a build, is skipped and the build goes on"
       (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "22001"))]
         (is (nil? (row-by-row! "search_index__test" [{:model "card", :id 2}])))))
+    (testing "a document over a fixed limit of the app DB, such as an oversized tsvector, is skipped too"
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "54000"))]
+        (is (= {"card" 1, "dashboard" 1}
+               (row-by-row! "search_index__test" documents)))))
     (testing "an error that is not about the document, such as a deadlock, fails the build"
       (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "40001"))]
         (is (thrown? java.sql.SQLException
