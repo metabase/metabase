@@ -11,6 +11,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.lib.util :as lib.util]
    [metabase.models.schema :as models.schema]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.schema :as permissions.schema]
@@ -564,11 +565,25 @@
   (cond-> card
     (and (contains? #{:model "model"} card-type) (not (contains? #{:list "list"} display))) (assoc :display :table)))
 
+(defn result-metadata-derived?
+  "Whether the result metadata of `card`, serialized or not, follows from its query and its overrides, so that an export
+  leaves it out and an import derives it: `card` is a model with known overrides and a query that is not native. The
+  query can be of any MBQL version, normalized or not."
+  [{query :dataset_query, card-type :type, :keys [result_metadata_overrides]}]
+  (and (= (keyword card-type) :model)
+       (some? result_metadata_overrides)
+       (not= (lib.util/normalized-query-type query) :native)
+       (not= (some-> query :stages first :lib/type keyword) :mbql.stage/native)))
+
+(defn- remove-derived-result-metadata [card]
+  (cond-> card
+    (result-metadata-derived? card) (dissoc :result_metadata)))
+
 (mr/def ::external-card
   "A Card as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    [:merge
-    [:map {:closed true, :decode/normalize {:leave fix-model-display}}]
+    [:map {:closed true, :decode/normalize {:leave (comp remove-derived-result-metadata fix-model-display)}}]
     (mu/map-of
      (assoc properties
             :dimensions      ::lib-metric.schema/persisted-dimensions
