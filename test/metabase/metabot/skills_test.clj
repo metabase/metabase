@@ -127,6 +127,15 @@
        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Skill directory not found"
                              (skills/profile-skills :scratch "metabot/profile_skills/missing")))))))
 
+(deftest ^:parallel profiles-frontmatter-limits-a-tool-less-skill-test
+  (testing "read-resource is tied to the :sql profile, not to the read_resource tool"
+    (is (=? {:profiles [:sql] :tools []} (skills/get-skill :read-resource))))
+  (testing "the :sql profile gets it even without tools"
+    (is (contains? (set (map :id (skills/skills-for-profile {:name :sql} []))) :read-resource)))
+  (testing "another profile with read_resource does not get it"
+    (is (not (contains? (set (map :id (skills/skills-for-profile {:name :internal} ["read_resource"])))
+                        :read-resource)))))
+
 (deftest ^:parallel build-skill-manifest-test
   ;; :internal declares no :always-on-skills, so every relevant skill is on-demand (catalog).
   (let [profile  {:name :internal}
@@ -138,8 +147,8 @@
       (let [ids (map :id (:catalog manifest))]
         (is (every? string? ids))
         (is (some #{"construct-notebook-query-core"} ids))
-        (is (some #{"read-resource"} ids)
-            "without :always-on-skills, read-resource is on-demand for this profile")))
+        (is (some #{"construct-notebook-query-advanced"} ids)
+            "without :always-on-skills, a matching skill is on-demand for this profile")))
     (testing "catalog entries are display-only (id/title/description), no body"
       (is (every? #(= #{:id :title :description} (set (keys %))) (:catalog manifest))))
     (testing "catalog is sorted by descending priority then id"
@@ -151,25 +160,25 @@
 (deftest ^:parallel build-skill-manifest-always-on-is-per-profile-test
   (testing "a skill listed in the profile's :always-on-skills is inlined (body) and removed from
            the catalog, while the same skill is on-demand for a profile that doesn't list it"
-    (let [tools     ["read_resource"]
+    (let [tools     ["construct_notebook_query"]
           inlined   (skills/build-skill-manifest
-                     {:name :sql :always-on-skills [:read-resource]} tools [])
+                     {:name :x :always-on-skills [:construct-notebook-query-core]} tools [])
           on-demand (skills/build-skill-manifest
                      {:name :internal} tools [])]
       (testing "profile that opts in -> always-on with body, absent from catalog"
-        (is (= ["read-resource"] (map (comp name :id) (:always-on inlined))))
+        (is (= ["construct-notebook-query-core"] (map (comp name :id) (:always-on inlined))))
         (is (every? :body (:always-on inlined)))
-        (is (not (some #{"read-resource"} (map :id (:catalog inlined))))))
+        (is (not (some #{"construct-notebook-query-core"} (map :id (:catalog inlined))))))
       (testing "profile that opts out -> on-demand in catalog, not always-on"
         (is (empty? (:always-on on-demand)))
-        (is (some #{"read-resource"} (map :id (:catalog on-demand))))))))
+        (is (some #{"construct-notebook-query-core"} (map :id (:catalog on-demand))))))))
 
 (deftest ^:parallel build-skill-manifest-skills?-false-test
   (testing "`:skills? false` empties the manifest even when tools would match skills"
-    (binding [scope/*current-loadable-skill-ids* (atom #{:read-resource})]
+    (binding [scope/*current-loadable-skill-ids* (atom #{:construct-notebook-query-core})]
       (let [manifest (skills/build-skill-manifest
                       {:name :explorations :skills? false}
-                      ["read_resource" "search"]
+                      ["construct_notebook_query" "search"]
                       [])]
         (is (empty? (:catalog manifest)))
         (is (empty? (:always-on manifest)))
@@ -178,8 +187,8 @@
   (testing "absent or true `:skills?` leaves normal matching intact"
     (doseq [profile [{:name :internal}
                      {:name :internal :skills? true}]]
-      (is (some #{"read-resource"}
-                (map :id (:catalog (skills/build-skill-manifest profile ["read_resource"] []))))))))
+      (is (some #{"construct-notebook-query-core"}
+                (map :id (:catalog (skills/build-skill-manifest profile ["construct_notebook_query"] []))))))))
 
 (deftest ^:parallel always-on-skill-body-is-in-system-prompt-test
   ;; A "marker" line lifted verbatim from the read-resource skill body. If the skill is inlined,

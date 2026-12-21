@@ -1,5 +1,8 @@
+import { fireEvent } from "@testing-library/react";
 import { type Editor, findChildren } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+
+import { delay } from "metabase/utils/promise";
 
 import type { EditorContext } from "./editor/context";
 import { documentToTokens } from "./editor/document";
@@ -24,7 +27,6 @@ import type {
   FilterOperatorGroup,
   FilterParts,
   FilterTree,
-  FilterTrees,
   PillContent,
 } from "./types";
 
@@ -208,8 +210,9 @@ const toMockPill = (filter: MockFilter): PillContent => {
   }
   if (filter.type === "expression") {
     return {
-      type: "expression",
-      expression: filter.expression,
+      type: "opaque",
+      displayName: filter.expression,
+      icon: "function",
       editor: "custom-expression",
     };
   }
@@ -298,27 +301,6 @@ export const mockExpression = (expression: string): MockFilter => ({
   expression,
 });
 
-export const MOCK_TREES: FilterTrees<MockFilter> = [
-  and(
-    leaf(mockFilter("id", ">=", "10")),
-    or(
-      leaf(
-        mockFilter(
-          "status",
-          "=",
-          "paid",
-          "shipped",
-          "pending",
-          "lost",
-          "refunded",
-        ),
-      ),
-      leaf(mockFilter("subtotal", "between", "20", "100")),
-    ),
-  ),
-  leaf(mockFilter("count", ">", "5")),
-];
-
 export type KeyModifiers = Pick<
   KeyboardEventInit,
   "shiftKey" | "metaKey" | "ctrlKey" | "altKey"
@@ -348,6 +330,18 @@ export const type = (editor: Editor, text: string) => {
       editor.view.dispatch(editor.state.tr.insertText(char, from, to));
     }
   });
+};
+
+/**
+ * Types `text` with an IME, then waits for what runs after compositionend.
+ * ProseMirror reads composed text through `handleTextInput`, as `type` does,
+ * while `view.composing` is true.
+ */
+export const compose = async (editor: Editor, text: string) => {
+  fireEvent.compositionStart(editor.view.dom);
+  type(editor, text);
+  fireEvent.compositionEnd(editor.view.dom);
+  await delay(0);
 };
 
 /** Puts the caret at `pos`, which may leave a draft */

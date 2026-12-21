@@ -40,8 +40,7 @@ const canShowSlider = (column: Lib.ColumnMetadata, operator: string) =>
   SLIDER_OPERATORS.includes(operator) &&
   Lib.isNumeric(column) &&
   !Lib.isID(column) &&
-  !Lib.isCategory(column) &&
-  !Lib.isCoordinate(column);
+  !Lib.isCategory(column);
 
 const canShowFieldValues = (
   operator: string,

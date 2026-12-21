@@ -15,11 +15,7 @@ import {
   isDraftNode,
   isTextDraft,
 } from "../../editor";
-import {
-  isExpressionPillContent,
-  isOpaquePillContent,
-  isPartsPillContent,
-} from "../../types";
+import { isOpaquePillContent, isPartsPillContent } from "../../types";
 import { PartView } from "../pill/PartView/PartView";
 import PartsS from "../pill/PartsCommon.module.css";
 import { PillFrame } from "../pill/PillFrame/PillFrame";
@@ -78,9 +74,6 @@ export const PillNodeView = (props: NodeViewProps) => {
                 <FixedSizeIcon className={PartsS.icon} name={icon} size={10} />
                 <PillPart variant="value">{displayName}</PillPart>
               </>
-            ))
-            .with(P.when(isExpressionPillContent), ({ expression }) => (
-              <PillPart variant="expression">{expression}</PillPart>
             ))
             .with(P.when(isPartsPillContent), ({ parts }) => {
               const targetTree = getNodeViewTreeIndex(props);

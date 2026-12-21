@@ -81,6 +81,11 @@ runs:
         key: ${{ steps.cache-spec.outputs.m2-key }}
         restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
 
+    # The M2 cache contains bin/bb. On a cache miss, or if the version is wrong, bin/mage downloads it.
+    - name: Make sure that Babashka is installed
+      shell: bash
+      run: ./bin/mage -h > /dev/null
+
     - name: Restore app DB snapshots
       if: inputs.restore-app-db-snapshots == 'true'
       uses: actions/cache/restore@v5

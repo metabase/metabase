@@ -8,6 +8,7 @@ import {
   getCaretInput,
   getDraftRange,
   getInputRange,
+  getInputs,
   hasParts,
   readDraft,
 } from "../read";
@@ -35,6 +36,19 @@ const getNextStep = (
   return allowedSteps[index + (isBackward ? -1 : 1)] ?? null;
 };
 
+const goToAdjacentStep = (
+  editor: Editor,
+  draft: DraftPos,
+  step: DraftStep,
+  isBackward: boolean,
+) => {
+  placeDraftInput(editor, draft, readDraft(draft), step);
+  const placed = findDraftAt(editor.state.selection.$from);
+  const inputs = placed ? getInputs(placed) : [];
+  const input = isBackward ? inputs.at(-1) : inputs[0];
+  return input ? editor.commands.setTextSelection(input.to) : true;
+};
+
 const tabToPart = (editor: Editor, isBackward: boolean) => {
   const caret = getCaretInput(editor);
   if (!caret) {
@@ -48,7 +62,7 @@ const tabToPart = (editor: Editor, isBackward: boolean) => {
   if (!step) {
     return false;
   }
-  return placeDraftInput(editor, caret.draft, readDraft(caret.draft), step);
+  return goToAdjacentStep(editor, caret.draft, step, isBackward);
 };
 
 const removeEditedPart = (editor: Editor, draft: DraftPos) => {
@@ -138,9 +152,7 @@ const moveByArrow = (editor: Editor, isBackward: boolean) => {
     );
   }
   const step = getNextStep(readDraft(draft), isBackward);
-  return (
-    step !== null && placeDraftInput(editor, draft, readDraft(draft), step)
-  );
+  return step !== null && goToAdjacentStep(editor, draft, step, isBackward);
 };
 
 // Keyboard shortcuts that apply *after* the suggestions extension
