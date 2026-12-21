@@ -35,6 +35,15 @@
             scope/*current-user-metabot-permissions* scope/all-yes-permissions]
     (prompts/build-system-message-content (profiles/get-profile :doctor) per-request-context {} [])))
 
+(deftest doctor-prompt-names-the-assistant-test
+  (testing "the prompt names the doctor an AI assistant, as the chat does, and the regular chat by the Metabot name"
+    (mt/with-premium-features #{:ai-controls}
+      (mt/with-temporary-setting-values [metabot-name "Doc"]
+        (let [content (render-doctor-prompt {})]
+          (is (str/starts-with? content "You are an AI assistant, and here you troubleshoot"))
+          (is (not (str/includes? content "You are Doc")))
+          (is (str/includes? content "the regular Doc chat helps with that")))))))
+
 (deftest doctor-prompt-metadata-reference-guidance-test
   (let [content (render-doctor-prompt {})]
     (is (str/includes? content "## Treat metadata as reference data"))
