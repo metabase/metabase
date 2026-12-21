@@ -116,3 +116,30 @@
   (testing "more than one statement is refused"
     (is (re-find #"one statement" (try (sql-parsing/mutants "postgres" "SELECT 1; SELECT 2" 30)
                                        (catch Exception e (ex-message e)))))))
+
+(defn- operators-of
+  "The operators of the mutants of `sql`, in Postgres."
+  [sql]
+  (into #{} (map :operator) (:mutants (sql-parsing/mutants "postgres" sql 100))))
+
+(deftest ^:parallel positions-are-not-shifted-test
+  (testing "a number that names a select-list position in ORDER BY or GROUP BY is not shifted"
+    (are [sql] (not (contains? (operators-of sql) "shift-number"))
+      "SELECT a, b FROM t ORDER BY 1"
+      "SELECT a, COUNT(*) AS n FROM t GROUP BY 1")))
+
+(deftest ^:parallel drop-group-key-keeps-quoting-test
+  (testing "dropping a GROUP BY key keeps the quoting of the name MIN of it gets"
+    (are [sql expected] (str/includes? (:sql (some #(when (= "drop-group-key" (:operator %)) %)
+                                                   (:mutants (sql-parsing/mutants "postgres" sql 100))))
+                                       expected)
+      "SELECT \"UserId\", COUNT(*) AS n FROM t GROUP BY \"UserId\""  "MIN(\"UserId\") AS \"UserId\""
+      "SELECT u_id AS \"UserId\", COUNT(*) AS n FROM t GROUP BY u_id" "MIN(u_id) AS \"UserId\"")))
+
+(deftest ^:parallel drop-group-key-keeps-the-query-valid-test
+  (testing "a key that the select reads other than as a select-list column or alias of itself is not dropped"
+    (are [sql] (not (contains? (operators-of sql) "drop-group-key"))
+      "SELECT a + 1, COUNT(*) FROM t GROUP BY a"
+      "SELECT k, k + 1 AS k1, COUNT(*) AS n FROM t GROUP BY k"
+      "SELECT a AS grp, COUNT(*) FROM t GROUP BY grp"
+      "SELECT k, COUNT(*) AS n FROM t GROUP BY k HAVING k > 1")))

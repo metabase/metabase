@@ -108,13 +108,6 @@
             nil))
         (ancestors-of node)))
 
-(defn- projection-name
-  "The output name of the select-list item `projection`."
-  [projection]
-  (if (= "Alias" (type-name projection))
-    (ast/node-alias projection)
-    (ast/node-name projection)))
-
 (defn- unaliased
   "The expression of the select-list item `projection`, without its alias."
   [projection]
@@ -126,16 +119,48 @@
   (let [key-sql (ast/sql key dialect)]
     (filter #(= key-sql (ast/sql (unaliased %) dialect)) (ast/expressions select))))
 
+(defn- projection-identifier
+  "The identifier that names the select-list item `projection`, a column or an alias, as written, with its quoting."
+  ^Expr [projection]
+  (ast/copy (if (= "Alias" (type-name projection))
+              (ast/arg projection "alias")
+              (ast/this projection))))
+
+(defn- other-reads?
+  "Whether `select` reads the `GROUP BY` key `key` other than in `group` and in the select-list items `projections`
+  that are the key: in another select-list item, `HAVING`, `ORDER BY` or a subquery."
+  [select group key projections dialect]
+  (let [key-sql (ast/sql key dialect)
+        skip?   (fn [node] (some #(identical? node %) (cons group projections)))]
+    (letfn [(reads? [node]
+              (and (not (skip? node))
+                   (or (and (= (type-name node) (type-name key)) (= key-sql (ast/sql node dialect)))
+                       (some reads? (ast/iter-expressions node)))))]
+      (boolean (some reads? (ast/iter-expressions select))))))
+
+(defn- droppable-group-key?
+  "Whether the key `key` of `group`, a `GROUP BY` of `select`, can be dropped with the query staying valid: the select
+  reads it only in select-list items that are the key itself, each a column or an alias, so that `MIN` of it keeps
+  their names. A key that an unaliased expression is, a key that a select-list alias names, or a key read in another
+  expression, `HAVING` or `ORDER BY` is not."
+  [select group key dialect]
+  (let [projections (key-projections select key dialect)]
+    (and (not= "Literal" (type-name key))
+         (seq projections)
+         (every? #(#{"Column" "Alias"} (type-name %)) projections)
+         (not (other-reads? select group key projections dialect)))))
+
 (defn- drop-group-key!
   "Drop the key at `i` of `group`, a `GROUP BY` of a select, and read the select-list items that are that key as
-  `MIN` of it under the same name, so the query stays valid and only its grain changes."
+  `MIN` of it under the same name, quoted as it was, so that only the query's grain changes. Only for a key that
+  [[droppable-group-key?]] accepts, which keeps the query valid."
   [group i dialect]
   (let [keys   (ast/expressions group)
         key    (nth keys i)
         select (ast/parent group)]
     (doseq [projection (key-projections select key dialect)]
       (ast/replace! projection (ast/create "Alias" {"this"  (ast/create "Min" {"this" (ast/copy key)})
-                                                    "alias" (ast/to-identifier (projection-name projection))})))
+                                                    "alias" (projection-identifier projection)})))
     (if (= 1 (count keys))
       (ast/set-arg! select "group" nil)
       (ast/set-arg! group "expressions" (into [] (keep-indexed (fn [j k] (when (not= i j) k))) keys)))))
@@ -158,10 +183,12 @@
   (ast/create "Literal" {"this" (str (.add (BigDecimal. ^String (ast/this node)) BigDecimal/ONE)) "is_string" false}))
 
 (defn- number-literal?
-  "Whether `node` is a number literal outside a `LIMIT`, an `OFFSET` and a type."
+  "Whether `node` is a number literal outside a `LIMIT`, an `OFFSET` and a type, and not a select-list position in
+  `ORDER BY` or `GROUP BY`: shifting a position reorders rows no test sees, or breaks the query."
   [node]
   (and (= "Literal" (type-name node))
        (false? (ast/arg node "is_string"))
+       (not (#{"Ordered" "Group"} (some-> (ast/parent node) type-name)))
        (not (some #(#{"Limit" "Offset" "Fetch" "DataType"} (type-name %)) (ancestors-of node)))))
 
 (defn- edits
@@ -206,14 +233,12 @@
                         #(ast/replace! % (ast/create "Count" {"this" (ast/create "Distinct" {"expressions" [(ast/this %)]})}))]]))
        "Select"   (when (ast/arg node "distinct")
                     [["drop-distinct" #(ast/set-arg! % "distinct" nil)]])
-       ;; A key read by a select-list item that is neither a column nor aliased is left alone: the database names
-       ;; that column by its own rule (Postgres calls `EXTRACT(year FROM d)` `extract`), so its `MIN` would get
-       ;; another name.
+       ;; Only a key whose drop keeps the query valid (see `droppable-group-key?`). A key read by a select-list item
+       ;; that is neither a column nor aliased is left alone too: the database names that column by its own rule
+       ;; (Postgres calls `EXTRACT(year FROM d)` `extract`), so its `MIN` would get another name.
        "Group"    (when (= "Select" (some-> (ast/parent node) type-name))
                     (for [[i key] (map-indexed vector (ast/expressions node))
-                          :when (and (not= "Literal" (type-name key))
-                                     (every? #(#{"Column" "Alias"} (type-name %))
-                                             (key-projections (ast/parent node) key dialect)))]
+                          :when (droppable-group-key? (ast/parent node) node key dialect)]
                       ["drop-group-key" #(drop-group-key! % i dialect)]))
        "Union"    [["union-flip" #(ast/set-arg! % "distinct" (not (ast/arg % "distinct")))]]
        nil))))

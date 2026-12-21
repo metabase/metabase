@@ -8,6 +8,7 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.health :as data-testing.health]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.serialization.core :as ee.serialization]
@@ -473,6 +474,65 @@
               (is (= 2 @started)))
             (finally
               (Thread/interrupted))))))))
+
+(defn- two-test-health-archive
+  "[[health-archive]] with a second passing test of its transform."
+  []
+  (assoc (health-archive)
+         "collections/transforms/a_named_people/keeps_bob_too.yaml"
+         (test-entity "adhocHealthTest000002" "adhocHealthPeople0001"
+                      [(people-input [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}])] [(only-bob)])))
+
+(defn- health-runs
+  "The health entries of a run of `archive` with health, and how many test runs it made. Its deadline passes when the
+  mutants are made, if `on-mutants`, or once the `on-run`th test run finishes."
+  [archive on-mutants on-run]
+  (let [expired         (atom false)
+        runs            (atom 0)
+        run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)
+        mutants         (dynamic-redefs/original-fn #'sql-tools/mutants)]
+    (mt/with-dynamic-fn-redefs [data-testing.health/out-of-time? (fn [_] @expired)
+                                sql-tools/mutants                (fn [& args]
+                                                                   (when on-mutants (reset! expired true))
+                                                                   (apply mutants args))
+                                data-testing.runner/run-adhoc-test! (fn [& args]
+                                                                      (let [n      (swap! runs inc)
+                                                                            result (apply run-adhoc-test! args)]
+                                                                        (when (= on-run n) (reset! expired true))
+                                                                        result))]
+      [(:health (mt/with-test-user :crowberto (run-below-endpoint! archive {:health? true}))) @runs])))
+
+(deftest adhoc-run-health-deadline-bounds-every-run-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (testing "when the deadline passes while the mutants are made, the control does not run"
+        (let [[health runs] (health-runs (two-test-health-archive) true nil)]
+          (is (=? [{:status :not_measured :reason {:code "time-budget"}}] health))
+          (is (= 2 runs))))
+      (testing "when it passes during the control's first run, its second does not start"
+        (let [[health runs] (health-runs (two-test-health-archive) false 3)]
+          (is (=? [{:status :not_measured :reason {:code "time-budget"}}] health))
+          (is (= 3 runs)))))))
+
+(deftest adhoc-run-health-without-mutants-test
+  (testing "a transform whose SQL has no mutant is measured without a control run"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
+              archive (-> (health-archive)
+                          (assoc-in ["collections/transforms/a_named_people.yaml" :source :query :stages 0 :native]
+                                    (str "SELECT id, name FROM " (data-testing.test-util/qualified schema name)))
+                          (assoc "collections/transforms/a_named_people/keeps_bob.yaml"
+                                 (test-entity "adhocHealthTest000001" "adhocHealthPeople0001"
+                                              [(people-input [{"id" 2 "name" "Bob"}])] [(only-bob)])))
+              runs    (atom 0)
+              run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)]
+          (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& args]
+                                                                            (swap! runs inc)
+                                                                            (apply run-adhoc-test! args))]
+            (let [health (:health (mt/with-test-user :crowberto (run-below-endpoint! archive {:health? true})))]
+              (is (=? [{:status :measured :mutants 0}] health))
+              (is (= 1 @runs)))))))))
 
 (deftest adhoc-run-instance-subject-test
   (testing "a test whose transform is not in the archive runs against this instance's transform"

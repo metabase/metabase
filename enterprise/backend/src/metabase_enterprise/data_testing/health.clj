@@ -34,10 +34,11 @@
   (t/after? (t/instant) deadline))
 
 (defn- check-interrupted!
-  "Throw an InterruptedException when the current thread is interrupted, so that a canceled request stops planting
-  bugs between two runs even when a run did not throw on the interrupt."
+  "Throw an InterruptedException when the current thread is interrupted, clearing the flag as the exception takes its
+  place, so that a canceled request stops planting bugs between two runs even when a run did not throw on the
+  interrupt."
   []
-  (when (.isInterrupted (Thread/currentThread))
+  (when (Thread/interrupted)
     (throw (InterruptedException. "interrupted"))))
 
 (mr/def ::test
@@ -111,16 +112,24 @@
     (catch Exception e
       (if (sql-parsing/parse-error? e)
         {:reason {:code    "unparseable"
-                  :message (tru "The SQL of the transform could not be parsed: {0}" (ex-message e))}}
+                  :message (tru "The SQL of the transform could not be parsed: {0}"
+                                (or (sql-parsing/parse-error-message e) (ex-message e)))}}
         (do
           (log/warn e "Could not make the mutants of a transform")
           {:reason {:code    "mutants-failed"
                     :message (tru "The mutants of the transform could not be made: {0}" (ex-message e))}})))))
 
 (defn- run-all!
-  "The `[test outcome]` of each of `tests` run against `transform`."
-  [transform tests privilege-verdicts]
-  (mapv (fn [test] [test (outcome! transform (:definition test) privilege-verdicts)]) tests))
+  "The `[test outcome]` of each of `tests` run against `transform`, or `::out-of-time` when `deadline` passes before a
+  test starts. An interrupt stops the runs."
+  [transform tests privilege-verdicts deadline]
+  (reduce (fn [outcomes test]
+            (check-interrupted!)
+            (if (out-of-time? deadline)
+              (reduced ::out-of-time)
+              (conj outcomes [test (outcome! transform (:definition test) privilege-verdicts)])))
+          []
+          tests))
 
 (defn- not-measured
   "The health of a subject that gets no catch rate, for the reason `code` with `message`."
@@ -149,7 +158,8 @@
   [[max-mutants]] mutants of its SQL against all of `tests`, and the catch rate. A subject gets no catch rate when a
   query is not native SQL, when a test did not pass as written, when its mutants cannot be made (its SQL does not
   parse, or the parser fails or times out), or when a test fails on the SQL as the mutants render it before any
-  edit. `privilege-verdicts` is the atom of the request's runs. No run starts after `deadline`: a subject not measured
+  edit. A subject without mutants is measured without a control run. `privilege-verdicts` is the atom of the
+  request's runs. No run starts after `deadline`, and a run in flight when it passes finishes: a subject not measured
   by then gets no catch rate either. An interrupt stops the runs."
   [subject            :- ::data-testing.schema/adhoc-run.health-subject
    transform          :- ::data-testing.subject/transform
@@ -175,14 +185,21 @@
             mutants (mutants-or-reason driver sql)]
         (if-let [{:keys [code message]} (:reason mutants)]
           (not-measured subject tests code message)
-          (let [control (run-all! (with-sql transform (:original mutants)) tests privilege-verdicts)]
-            (if-not (every? #(= :passed (:status (second %))) control)
+          (let [control (if (empty? (:mutants mutants))
+                          []
+                          (run-all! (with-sql transform (:original mutants)) tests privilege-verdicts deadline))]
+            (cond
+              (= ::out-of-time control)
+              (out-of-time subject tests)
+
+              (not-every? #(= :passed (:status (second %))) control)
               (not-measured subject tests "control-not-green"
                             (tru "A test fails on the SQL of the transform as the mutants render it, before any edit."))
+
+              :else
               (loop [[mutant & more :as left] (:mutants mutants)
                      results                  []]
-                (cond
-                  (empty? left)
+                (if (empty? left)
                   (let [counts   (frequencies (map :verdict results))
                         killed   (get counts :killed 0)
                         survived (get counts :survived 0)]
@@ -196,15 +213,9 @@
                      :invalid    (get counts :invalid 0)
                      :catch_rate (catch-rate killed survived)
                      :results    results})
-
-                  (out-of-time? deadline)
-                  (out-of-time subject tests)
-
-                  :else
-                  (let [{:keys [id operator diff] mutant-sql :sql} mutant]
-                    (check-interrupted!)
-                    (recur more
-                           (conj results
-                                 (merge {:id id :operator operator :diff diff}
-                                        (verdict (run-all! (with-sql transform mutant-sql) tests
-                                                           privilege-verdicts)))))))))))))))
+                  (let [{:keys [id operator diff] mutant-sql :sql} mutant
+                        outcomes (run-all! (with-sql transform mutant-sql) tests privilege-verdicts deadline)]
+                    (if (= ::out-of-time outcomes)
+                      (out-of-time subject tests)
+                      (recur more (conj results (merge {:id id :operator operator :diff diff}
+                                                       (verdict outcomes)))))))))))))))
