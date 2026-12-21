@@ -34,7 +34,7 @@
   "Search the appdb index with the tracking state `tracked`. Returns the results, or the exception that the search
   throws."
   [tracked]
-  (mc/reset! (search.index/indexes-handle) tracked)
+  (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id tracked})
   (try
     (vec (search.tu/search-results "orders" {:search-engine "appdb"}))
     (catch Exception e
@@ -43,7 +43,10 @@
 (defn- search-with-tracking!
   "[[search-catching!]], where a sync of the tracking state finds `synced`."
   [tracked synced]
-  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn [] (mc/reset! (search.index/indexes-handle) synced))]
+  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn []
+                                                                  (mc/reset! (search.index/indexes-handle)
+                                                                             {mdb/default-worktree-id synced})
+                                                                  synced)]
     (search-catching! tracked)))
 
 (deftest results-sync-the-tracking-state-test
@@ -85,9 +88,11 @@
             (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]})))))
         (testing "any caller of do-with-active-table recovers from a gone index, and the transaction goes on"
           (t2/with-transaction [_conn]
-            (mc/reset! (search.index/indexes-handle) {:active gone})
+            (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active gone}})
             (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms!
-                                        (fn [] (mc/reset! (search.index/indexes-handle) {:active table}))]
+                                        (fn []
+                                          (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active table}})
+                                          {:active table})]
               (is (= {:count [{:n 0}], :ok [{:ok 1}]}
                      {:count (search.index/do-with-active-table
                               #(t2/query {:select [[[:count :*] :n]], :from [%], :where [:= :model "no-such-model"]}))
@@ -100,6 +105,23 @@
   (testing "appdb has no disjunction of its own, whatever the app DB"
     (is (= (get-method search.engine/disjunction :default)
            (get-method search.engine/disjunction :search.engine/appdb)))))
+
+(deftest ^:parallel merge-by-score-test
+  (let [results        (fn [rows] (for [[model id score] rows] {:model model, :id id, :score score}))
+        merge-by-score (fn [xs ys]
+                         (map (juxt :model :id)
+                              (#'metabase.search.appdb.core/merge-by-score (results xs) (results ys))))]
+    (testing "two lists, each best first, interleave best first"
+      (is (= [["table" 1] ["card" 1] ["table" 2] ["card" 2] ["card" 3]]
+             (merge-by-score [["card" 1 8] ["card" 2 4] ["card" 3 1]] [["table" 1 9] ["table" 2 5]]))))
+    (testing "on a tie, results sort by model, then by textual model ID, as the index sorts them"
+      (is (= [["database" 2] ["table" 7] ["card" 10] ["card" 9]]
+             (merge-by-score [["table" 7 5] ["card" 10 3]] [["database" 2 5] ["card" 9 3]]))))
+    (testing "an empty list leaves the other as it is"
+      (is (= {:no-ys [["card" 1] ["card" 2]], :no-xs [["card" 3] ["card" 4]], :neither []}
+             {:no-ys   (merge-by-score [["card" 1 2] ["card" 2 1]] [])
+              :no-xs   (merge-by-score [] [["card" 3 2] ["card" 4 1]])
+              :neither (merge-by-score [] [])})))))
 
 (deftest locale-change-reindexes-after-commit-test
   (when (contains? #{:mysql :postgres} (mdb/db-type))
@@ -175,9 +197,10 @@
         (tracing.tu/with-span-exporter [exporter]
           (mt/with-dynamic-fn-redefs [tracing/group-enabled? #(= % :search)]
             (is (= 2 (count (:data (search.impl/search (timing-search-context))))))
-            (is (=? {"search.query" {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
-                     "search.rank" {:search.row_count 4, :search.outcome "success"}
-                     "search.page" {:search.row_count 2, :search.outcome "success"}}
+            (is (=? {"search.query"   {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
+                     "search.rank"    {:search.row_count 4, :search.outcome "success"}
+                     "search.page"    {:search.row_count 2, :search.outcome "success"}
+                     "search.execute" {:search.row_count 2, :search.outcome "success"}}
                     (into {} (map (fn [{:keys [name attrs]}] [name (update-keys attrs keyword)]))
                           (tracing.tu/finished-spans exporter))))))))))
 

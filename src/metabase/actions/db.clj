@@ -32,7 +32,8 @@
   (remote-sync/synced-fk-clause alias :action_id :model/Action opts))
 
 (mu/defn synced-actions-clause :- [:fn vector?]
-  "The clause over the Action table aliased `alias` selecting the actions remote sync syncs."
+  "The clause over the Action table aliased `alias` selecting the actions remote sync syncs: those in synced
+  collections, and with the Library those in the root that belong to no model."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
   [:and
@@ -40,9 +41,10 @@
      [:= (u/qualified-key alias :archived) false])
    [:or
     (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)
-    [:and
-     [:= (u/qualified-key alias :collection_id) nil]
-     [:= (u/qualified-key alias :model_id) nil]]]])
+    (when (:library-synced? opts)
+      [:and
+       [:= (u/qualified-key alias :collection_id) nil]
+       [:= (u/qualified-key alias :model_id) nil]])]])
 
 (mu/defn database-for-action
   "The Database the Action with `action-id` runs against: its query's, or its model's or table's for an implicit action,
@@ -93,21 +95,6 @@
   "The Collections with `collection-ids` that exist, by id."
   [collection-ids :- [:sequential {:min 1} ::lib.schema.id/collection]]
   (app-db/select-batched-map #(t2/select-pk->fn identity :model/Collection :id [:in %]) collection-ids))
-
-(mu/defn action
-  "The Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one :model/Action :id action-id))
-
-(mu/defn action-collection-id
-  "The Collection id of the Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one-fn :collection_id [:model/Action :collection_id] :id action-id))
-
-(mu/defn table
-  "The Table with `table-id`, or nil."
-  [table-id :- [:maybe ::lib.schema.id/table]]
-  (t2/select-one :model/Table :id table-id))
 
 (mu/defn tables
   "The Tables with `table-ids`."
@@ -273,11 +260,6 @@
   "The QueryActions of the Actions with `action-ids`."
   [action-ids :- [:sequential ::lib.schema.id/action]]
   (app-db/select-batched #(t2/select :model/QueryAction :action_id [:in %]) action-ids))
-
-(mu/defn query-action
-  "The QueryAction of the Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one :model/QueryAction :action_id action-id))
 
 (mu/defn implicit-action-table-id
   "The Table id of the ImplicitAction of the Action with `action-id`, or nil."

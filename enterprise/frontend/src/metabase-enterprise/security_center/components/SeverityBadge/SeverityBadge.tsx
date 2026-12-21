@@ -22,13 +22,13 @@ const getSeverityLabel = (severity: AdvisorySeverity) =>
 type SeverityBadgeProps = {
   severity: AdvisorySeverity;
   isAffecting: boolean;
-  size?: "xs" | "sm";
+  size?: "sm" | "lg";
 };
 
 export const SeverityBadge = ({
   severity,
   isAffecting,
-  size = "sm",
+  size = "lg",
 }: SeverityBadgeProps) => {
   const isCritical = isAffecting && severity === "critical";
 

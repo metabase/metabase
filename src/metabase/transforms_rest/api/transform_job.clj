@@ -31,7 +31,8 @@
    [:map {:closed true}
     [:tag_ids   {:optional true} [:sequential ms/PositiveInt]]
     [:last_run  {:optional true} [:maybe ::transforms.schema/transform-job-run]]
-    [:can_run   {:optional true} :boolean]]])
+    [:can_run   {:optional true} :boolean]
+    [:can_write {:optional true} :boolean]]])
 
 (mr/def ::job-with-next-run
   [:merge
@@ -45,7 +46,7 @@
    [:id pos-int?]
    [:job_id pos-int?]
    [:job_name {:optional true} [:maybe :string]]
-   [:job_entity_id {:optional true} [:maybe :string]]
+   [:job_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:run_method :keyword]
    [:status [:enum :started :succeeded :failed :timeout :canceled]]
    [:is_active [:maybe :boolean]]
@@ -67,14 +68,15 @@
    [:schedule :string]
    [:ui_display_type [:enum :cron/raw :cron/builder]]
    [:active :boolean]
-   [:entity_id [:maybe :string]]
+   [:entity_id [:maybe ms/NanoIdString]]
    [:created_at :any]
    [:updated_at :any]
    [:built_in_type {:optional true} [:maybe :string]]
    [:tag_ids {:optional true} [:sequential pos-int?]]
    [:last_run {:optional true} [:maybe LastRunResponse]]
    [:next_run {:optional true} [:maybe NextRunResponse]]
-   [:can_run {:optional true} :boolean]])
+   [:can_run {:optional true} :boolean]
+   [:can_write {:optional true} :boolean]])
 
 (def ^:private CreatorResponse
   [:map {:closed true}
@@ -98,7 +100,7 @@
    [:source :any]
    [:target :any]
    [:source_type :keyword]
-   [:entity_id [:maybe :string]]
+   [:entity_id [:maybe ms/NanoIdString]]
    [:created_at :any]
    [:updated_at :any]
    [:creator_id pos-int?]
@@ -132,7 +134,7 @@
         _        (api/create-check :model/TransformJob (assoc job-data :tag_ids tag_ids))
         job      (first (transform-job/create-transform-jobs! [(cond-> job-data (seq tag_ids) (assoc :tag_ids tag_ids))]))]
     ;; Return with hydrated tag_ids
-    (t2/hydrate job :tag_ids :can_run)))
+    (t2/hydrate job :tag_ids :can_run :can_write)))
 
 (api.macros/defendpoint :put "/active" :- [:map {:closed true}
                                            [:updated :int]
@@ -195,7 +197,7 @@
         (transform-job/activate-job! job-id)
         (transform-job/deactivate-job! job-id)))
     (-> (transforms-rest.db/job job-id)
-        (t2/hydrate :tag_ids :last_run :can_run)
+        (t2/hydrate :tag_ids :last_run :can_run :can_write)
         (update :last_run transforms-base.u/present-run))))
 
 (api.macros/defendpoint :delete "/:job-id" :- nil
@@ -238,7 +240,7 @@
                         [:job-id ms/PositiveInt]]]
   (log/info "Getting transform job" job-id)
   (-> (api/read-check (transforms-rest.db/job job-id))
-      (t2/hydrate :tag_ids :last_run :can_run)
+      (t2/hydrate :tag_ids :last_run :can_run :can_write)
       (update :last_run transforms-base.u/present-run)))
 
 (mu/defn- add-next-run :- ::job-with-next-run
@@ -281,14 +283,14 @@
                  (map #(update % :last_run transforms-base.u/present-run))
                  (map #(update % :next_run transforms-base.u/present-run)))
            (t2/hydrate jobs :tag_ids :last_run))
-     :can_run)))
+     :can_run :can_write)))
 
 (def ^:private JobRunResponse
   [:map {:closed true}
    [:id pos-int?]
    [:job_id pos-int?]
    [:job_name {:optional true} [:maybe :string]]
-   [:job_entity_id {:optional true} [:maybe :string]]
+   [:job_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:run_method :keyword]
    [:status [:enum :started :succeeded :failed :timeout :canceled]]
    [:is_active [:maybe :boolean]]

@@ -3,7 +3,6 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useParams } from "metabase/router";
 import { TransformHeader } from "metabase/transforms/components/TransformHeader";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -18,14 +17,10 @@ export function TransformTestListPage() {
   const transformId = Urls.extractEntityId(params.transformId);
   const {
     currentData: transform,
-    isFetching: isFetchingTransform,
-    error: transformError,
+    isFetching,
+    error,
   } = useGetTransformQuery(transformId ?? skipToken);
-  const isLoadingTransform = isFetchingTransform && transform === undefined;
-  const { readOnly, isLoadingDatabases, databasesError } =
-    useTransformPermissions({ transform });
-  const isLoading = isLoadingTransform || isLoadingDatabases;
-  const error = transformError ?? databasesError;
+  const isLoading = isFetching && transform === undefined;
 
   if (transform == null || isLoading || error != null) {
     return (
@@ -37,7 +32,7 @@ export function TransformTestListPage() {
 
   return (
     <PageContainer data-testid="transform-test-list">
-      <TransformHeader transform={transform} readOnly={readOnly} />
+      <TransformHeader transform={transform} />
       <DataTestList testType="transform" subjectId={transform.id} />
     </PageContainer>
   );

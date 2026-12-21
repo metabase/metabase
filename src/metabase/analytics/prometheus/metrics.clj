@@ -257,6 +257,8 @@
                                             "request, before pagination and capped at 1000.")
                           ;; `:total` is capped at *db-max-results* (1000).
                           :buckets [0 1 2 5 10 25 50 100 250 500 1000]})
+   (prometheus/gauge :metabase-search/engine-configuration-mismatch
+                     {:description "Whether the configured search engine is unknown or unsupported."})
    (prometheus/gauge :metabase-search/engine-default
                      {:description "Whether a given engine is being used as the default. User can override via cookie."
                       :labels [:engine]})

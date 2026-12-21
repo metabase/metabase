@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -11,10 +12,15 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
+   ;; the in-place engine's model filter, until the engine is removed (BOT-2874)
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.filter :as search.in-place.filter]
+   ;; `top-results` ranks every engine's results; it moves out of here when in-place is removed (BOT-2874)
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.scoring :as scoring]
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.permissions :as search.permissions]
+   [metabase.search.worktree :as search.worktree]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -158,13 +164,31 @@
     (not (zero? v))
     v))
 
-(defn- parse-engine
-  "The engine that serves a search asking for `value`: in-place in a worktree, whose rows no index holds, else `value`
-  when it names a supported engine, else the default one."
+(defn- worktree-engine
+  "The engine that serves a search asking for `engine` in a remote sync worktree other than the default one: in-place
+  when asked for, else one that serves the worktree from an index of it.
+  Without one, requests the index's build and throws, as a search with no index does in the default worktree. Requests
+  no build in tests, where it would outlive the test's worktree."
+  [engine]
+  (cond
+    (= :search.engine/in-place engine)
+    engine
+
+    :else
+    (or (u/seek search.engine/serves-worktree? (cons engine (search.engine/active-engines)))
+        ;; Don't serve the worktree from the default worktree's index until its own is built: that index holds the
+        ;; default worktree's rows. A worktree's copy of an entity has an id of its own, so a hit there names a row this
+        ;; worktree cannot read or link to, shows the default worktree's version of anything the worktree changed, and
+        ;; misses what only the worktree has. A worktree has no index only until its first build after its creation, an
+        ;; upgrade or a change to a new site locale. A rebuild keeps the old index serving until the new one is ready.
+        (do (when-not config/is-test?
+              (search.worktree/request-index-build!))
+            (throw (search.worktree/index-not-found-exception))))))
+
+(defn- requested-engine
+  "The engine a search asks for with `value`: `value` when it names a supported engine, else the default one."
   [value]
-  (or (when (mdb/non-default-worktree?)
-        :search.engine/in-place)
-      (when-not (str/blank? value)
+  (or (when-not (str/blank? value)
         (let [engine (search.engine/canonical-engine value)]
           (cond
             (not (search.engine/known-engine? engine))
@@ -173,9 +197,20 @@
             (not (search.engine/supported-engine? engine))
             (log/warnf "Search-engine is not supported: %s" value)
 
+            (= :search.engine/in-place engine)
+            (u/prog1 engine
+              (search.engine/warn-in-place-requested!))
+
             :else
             engine)))
       (search.engine/default-engine)))
+
+(defn- parse-engine
+  "The engine that serves a search asking for `value`: the [[requested-engine]], or in a remote sync worktree other than
+  the default one, its [[worktree-engine]]."
+  [value]
+  (cond-> (requested-engine value)
+    (mdb/non-default-worktree?) worktree-engine))
 
 ;; This forwarding is here for tests, we should clean those up.
 
@@ -293,12 +328,14 @@
    :model/Table     [:can_write]})
 
 (def ^:private archived-checks
-  "The checks to hydrate on archived search results of the models [[hydrated-checks]] leaves out, which only the
-  archived permission check reads."
-  {:model/Action      [:can_write]
-   :model/Transform   [:can_write]
-   :model/Exploration [:can_write]
-   :model/DataApp     [:can_write]})
+  "Archived Cards require only write access, including metrics.
+  Actions, Transforms, Explorations and Data Apps need a check only when archived."
+  (assoc hydrated-checks
+         :model/Card        [:can_write]
+         :model/Action      [:can_write]
+         :model/Transform   [:can_write]
+         :model/Exploration [:can_write]
+         :model/DataApp     [:can_write]))
 
 (defn- collection-check-answers
   "The `:can_write` answer of each Collection with `collection-ids`, keyed by model and id, from the columns the check
@@ -322,19 +359,21 @@
          documents)))
 
 (defn- model-check-answers
-  "The check answers of `results`, keyed by model and id, for `phase`: `:read` takes the [[hydrated-checks]] without
-  `:can_write`, `:page` takes the [[page-checks]], and `:archived` takes the [[hydrated-checks]] and the
-  [[archived-checks]]."
+  "Permission answers for `results`, keyed by model and id.
+  The read phase excludes write checks and only checks metrics among Cards.
+  The page and archived phases use [[page-checks]] and [[archived-checks]], respectively."
   [phase results]
   (into {}
         (mapcat (fn [[model rows]]
                   (when-let [checks (not-empty (case phase
                                                  :read     (remove #{:can_write} (get hydrated-checks model))
                                                  :page     (get page-checks model)
-                                                 :archived (or (get hydrated-checks model)
-                                                               (get archived-checks model))))]
+                                                 :archived (get archived-checks model)))]
                     (for [row (apply t2/hydrate
                                      (cond->> rows
+                                       (and (= phase :read) (= model :model/Card))
+                                       (filter #(= "metric" (:model %)))
+
                                        (= model :model/Table)    (map #(assoc % :db_id (:database_id %)))
                                        (= model :model/Document) with-exploration-ids)
                                      checks)]
@@ -436,14 +475,44 @@
     (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
     (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
 
+(defn- result-counts [ctx model-set-fn ranked types-only?]
+  (let [capped? (::capped? (meta ranked))
+        counts  (when (:model-counts? ctx) (frequencies (map :model ranked)))
+        models  (cond
+                  (and types-only? counts (not capped?))
+                  (set (keys counts))
+
+                  (or types-only? (:calculate-available-models? ctx) (and capped? counts))
+                  (search.instrumentation/with-stage ctx :model-set
+                    (fn []
+                      ;; Semantic model-set drops the query text. At the keyword cap, keep the text
+                      ;; for the fallback lookup and retain semantic hits already in the ranking.
+                      (let [lookup (cond-> ctx
+                                     (and capped? counts (= :search.engine/semantic (:search-engine ctx)))
+                                     (update :search-engine search.engine/fallback-engine))]
+                        (into (set (keys counts)) (model-set-fn lookup))))))]
+    (cond-> {}
+      capped?              (assoc :total_capped true)
+      counts               (assoc :model_counts counts)
+      (and counts capped?) (assoc :model_counts_capped true)
+      models               (assoc :available_models models))))
+
+(defn- response [ctx ranked data]
+  {:data        data
+   :limit       (:limit-int ctx)
+   :models      (:models ctx)
+   :offset      (:offset-int ctx)
+   :table_db_id (get-in ctx [:filters :database-id])
+   :engine      (:search-engine ctx)
+   :total       (count ranked)})
+
 (defn search-results
   "Paginate `ranked` per `search-ctx`, hydrate and serialize that page, and wrap it in the search
   API response shape. `ranked` is any ranked seq of normalized index records — the output of
   [[ranked-results]] for a single search, or a combination of several. `:total` reports the size of
   the ranked set it was handed, so a caller that fuses rankings gets the total for the fused set.
 
-  `model-set-fn` computes `:available_models` from the context, and is only called when the context
-  asks for them."
+  Include matching types when requested or when a cap can leave types out of the requested counts."
   [search-ctx model-set-fn ranked]
   ;; Slice the ranked window down to the requested page *before* hydration/serialization so
   ;; display-only work (including the expensive per-row `:can_write` permission check) only runs
@@ -451,32 +520,20 @@
   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
   ;; of the full cap.
-  (cond-> (search.instrumentation/with-stage search-ctx :page
-            (fn []
-              (let [paginated-results (cond->> (paginate-results search-ctx ranked)
-                                        true hydrate-dashboards
-                                        true hydrate-user-metadata
-                                        (:include-metadata? search-ctx) (add-metadata)
-                                        true (add-collection-effective-location)
-                                        true (hydrate-checks search-ctx :page)
-                                        true (hydrate-json-access)
-                                        true (map (partial add-can-write search-ctx))
-                                        true (map serialize)
-                                        ;; Realize within the enclosing tracing span so hydration and
-                                        ;; serialization time is attributed here rather than deferred to
-                                        ;; JSON encoding after the span closes.
-                                        true vec)]
-                {:data        paginated-results
-                 :limit       (:limit-int search-ctx)
-                 :models      (:models search-ctx)
-                 :offset      (:offset-int search-ctx)
-                 :table_db_id (get-in search-ctx [:filters :database-id])
-                 :engine      (:search-engine search-ctx)
-                 :total       (count ranked)})))
-    ;; Model counts run outside the page stage, so the two stages' timings do not overlap.
-    (:calculate-available-models? search-ctx)
-    (assoc :available_models (search.instrumentation/with-stage search-ctx :model-set
-                               #(model-set-fn search-ctx)))))
+  (let [page (search.instrumentation/with-stage search-ctx :page
+               (fn []
+                 (cond->> (paginate-results search-ctx ranked)
+                   true hydrate-dashboards
+                   true hydrate-user-metadata
+                   (:include-metadata? search-ctx) (add-metadata)
+                   true (add-collection-effective-location)
+                   true (hydrate-checks search-ctx :page)
+                   true (hydrate-json-access)
+                   true (map (partial add-can-write search-ctx))
+                   true (map serialize)
+                   true vec)))]
+    (merge (response search-ctx ranked page)
+           (result-counts search-ctx model-set-fn ranked false))))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
@@ -492,18 +549,32 @@
     (fn []
       (let [reducible-results (search.engine/results search-ctx)
             scoring-ctx       (select-keys search-ctx [:search-engine :search-string :search-native-query])
+            raw-count         (volatile! 0)
             xf                (comp
                                (take search.config/*db-max-results*)
-                               (map normalize-result)
+                               (map #(do (vswap! raw-count inc) (normalize-result %)))
                                (partition-all 500)
                                (mapcat (partial hydrate-checks search-ctx (if (:archived? search-ctx) :archived :read)))
                                (filter (partial check-permissions-for-model search-ctx))
                                (map (partial normalize-result-more search-ctx))
-                               (keep #(search.engine/score scoring-ctx %)))]
-        (scoring/top-results reducible-results search.config/max-filtered-results xf)))))
+                               (keep #(search.engine/score scoring-ctx %)))
+            ranked            (scoring/top-results reducible-results search.config/max-filtered-results xf)]
+        (vary-meta ranked assoc ::capped? (or (>= @raw-count search.config/*db-max-results*)
+                                              (>= (count ranked) search.config/max-filtered-results)))))))
 
 (mu/defn search
   "Builds a search query that includes all the searchable entities, and runs it."
   [search-ctx :- SearchContext]
   (search.instrumentation/with-stage search-ctx :request
     #(search-results search-ctx search.engine/model-set (ranked-results search-ctx))))
+
+(mu/defn available-models
+  "Return matching types without hydrating a page. In-place search can list types without ranking results."
+  [search-ctx :- SearchContext]
+  (search.instrumentation/with-stage search-ctx :request
+    (fn []
+      (let [rank?  (not= :search.engine/in-place (:search-engine search-ctx))
+            ctx    (-> search-ctx (dissoc :limit-int :offset-int) (assoc :model-counts? rank?))
+            ranked (if rank? (ranked-results ctx) [])]
+        (merge (response (assoc ctx :limit-int 0) ranked [])
+               (result-counts ctx search.engine/model-set ranked true))))))

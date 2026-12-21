@@ -380,7 +380,7 @@ const CodeEditDataPart = ({
           <Icon name="document" c="text-secondary" />
           <Text fw="bold">{formatPartType(type)}</Text>
           <Text c="text-secondary">{t`Buffer ID: ${value.buffer_id}`}</Text>
-          <Badge color="brand" size="sm" variant="light">
+          <Badge color="brand" size="lg" variant="light">
             {getModeLabel(value.mode)}
           </Badge>
         </Flex>

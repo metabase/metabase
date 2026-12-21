@@ -349,7 +349,19 @@
                                   :where  [:in :b.exploration_thread_id %]})
                       thread-ids))
 
+(mu/defn page-dimension-ids :- [:maybe [:set :string]]
+  "The dimension ids of the ExplorationPages of the Cards with `card-ids`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-set #(t2/select-fn-set :dimension_id [:model/ExplorationPage :dimension_id] :card_id [:in %])
+                          card-ids))
+
 ;;; ------------------------------------------------- Queries -------------------------------------------------
+
+(mu/defn query-dimension-ids :- [:maybe [:set :string]]
+  "The dimension ids of the ExplorationQueries of the Cards with `card-ids`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-set #(t2/select-fn-set :dimension_id [:model/ExplorationQuery :dimension_id] :card_id [:in %])
+                          card-ids))
 
 (mu/defn query
   "The ExplorationQuery with `query-id`, or nil."

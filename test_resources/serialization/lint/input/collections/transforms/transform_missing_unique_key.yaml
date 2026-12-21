@@ -1,0 +1,22 @@
+entity_id: malformed_00000000070
+name: Transform every key
+source:
+  query:
+    stages:
+    - native: SELECT * FROM {{#card}}
+      template-tags:
+      - card-id: card_0000000000000000
+        display-name: Card
+        name: '#card'
+        type: card
+      lib/type: mbql.stage/native
+  source-incremental-strategy:
+    type: checkpoint
+  type: query
+target:
+  name: text
+  target-incremental-strategy:
+    type: merge
+  type: table-incremental
+serdes/meta:
+- model: Transform

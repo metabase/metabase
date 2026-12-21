@@ -1,0 +1,27 @@
+collection_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+implicit:
+  unexpected: true
+made_public_by_id:
+  unexpected: true
+model_id:
+  unexpected: true
+name:
+  unexpected: true
+parameter_mappings:
+  unexpected: true
+parameters:
+  unexpected: true
+query:
+  unexpected: true
+type:
+  unexpected: true
+visualization_settings: unexpected
+serdes/meta:
+- model: Action

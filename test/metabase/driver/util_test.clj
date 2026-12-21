@@ -21,10 +21,12 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.snake-hating-map :as snake-hating-map])
+   [metabase.util.snake-hating-map :as snake-hating-map]
+   [toucan2.core :as t2])
   (:import
    (java.sql SQLException)
-   (javax.net.ssl SSLSocketFactory)))
+   (javax.net.ssl SSLSocketFactory)
+   (org.apache.logging.log4j ThreadContext)))
 
 (comment h2/keep-me)
 
@@ -511,6 +513,14 @@
               (is (false? (driver.u/supports? :test-driver feature db)))
               (is (= []
                      (log-messages))))))))))
+
+(deftest ^:parallel table-random-sample-is-not-an-api-feature-test
+  (testing "the API features of a database leave out :table-random-sample, which only sync reads"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details {}}]
+      (let [features (set (:features (t2/select-one :model/Database :id db-id)))]
+        (is (contains? features :expressions))
+        (is (driver.u/supports? :postgres :table-random-sample (driver.u/lib-database db-id)))
+        (is (not (contains? features :table-random-sample)))))))
 
 (deftest features-batched-matches-per-feature-test
   (testing "bounding the whole scan instead of each check does not change which features come back"
@@ -1335,3 +1345,43 @@
                                   rand-nth boom
                                   shuffle  boom]
         (is (string? (driver.u/random-workspace-password)))))))
+
+(deftest can-connect-with-details?-log-context-test
+  (testing "the driver tests the connection on another thread, with the log context of the caller"
+    (let [seen (promise)]
+      (with-redefs [driver/can-connect? (fn [& _]
+                                          (deliver seen [(Thread/currentThread)
+                                                         (select-keys (ThreadContext/getImmutableContext)
+                                                                      ["mb-db-id" "mb-db-name"])])
+                                          true)]
+        (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
+          (is (true? (driver.u/can-connect-with-details? :h2 {:db "mem:toucans"} :throw-exceptions)))))
+      (let [[thread context] (deref seen 0 nil)]
+        (is (not= (Thread/currentThread) thread))
+        (is (= {"mb-db-id" "12345", "mb-db-name" "Toucans"} context))))))
+
+(deftest ^:parallel with-database-log-context-argument-test
+  (testing "a database id in place of a database is an error, not an empty log context"
+    (is (thrown-with-msg? Exception #"Invalid input"
+                          (driver.u/with-database-log-context 5 :done))))
+  (testing "a database that does not exist adds nothing"
+    (is (= :done (driver.u/with-database-log-context nil :done)))))
+
+(driver/register! ::table-statistics-driver, :parent :h2)
+
+(defmethod driver/database-supports? [::table-statistics-driver :table-statistics]
+  [_driver _feature _database]
+  true)
+
+(deftest table-statistics-is-not-in-a-databases-features-test
+  (let [db (driver.u/ensure-lib-database (mt/db))]
+    (testing "the driver supports the feature"
+      (is (true? (driver.u/supports? ::table-statistics-driver :table-statistics db))))
+    (doseq [memoize? [true false]]
+      (testing (str "memoized: " memoize?)
+        (binding [driver.u/*memoize-supports?* memoize?]
+          (let [features (driver.u/features ::table-statistics-driver db)]
+            (testing "a supported feature is in the features"
+              (is (contains? features :basic-aggregations)))
+            (testing "the feature that sync asks the driver for itself is not"
+              (is (not (contains? features :table-statistics))))))))))

@@ -391,7 +391,7 @@
    [:error_message                    {:optional true} [:maybe :string]]
    [:started_at                       {:optional true} [:maybe :any]]
    [:finished_at                      {:optional true} [:maybe :any]]
-   [:entity_id                        {:optional true} [:maybe :string]]
+   [:entity_id                        {:optional true} [:maybe ms/NanoIdString]]
    [:interestingness_score            {:optional true} [:maybe number?]]
    [:contextual_interestingness_score {:optional true} [:maybe number?]]
    [:row_count                        {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]])

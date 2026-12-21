@@ -798,6 +798,31 @@
       (get-in ["stages" 0 "filters"])
       first))
 
+(deftest ^:parallel omitted-absolute-datetime-unit-test
+  (testing "a datetime literal nested in a case condition means the same as an explicit default unit"
+    (let [timestamp "2024-12-01T00:00:00Z"
+          expression (fn [literal]
+                       {"expressions" {"Order period" ["case" {} [[["<" {} created-at literal] "Before"]]
+                                                       "On or after"]}})]
+      (is (= (repair-in-stage (expression (abs-dt timestamp "default")))
+             (repair-in-stage (expression ["absolute-datetime" {} timestamp]))))))
+  (testing "partial dates select the whole period"
+    (doseq [[literal unit start] [["2026-03" "month" "2026-03-01"]
+                                  ["2026"    "year"  "2026-01-01"]]]
+      (is (= ["=" {} (created-at-bucketed unit) start]
+             (repair-filter ["=" {} created-at ["absolute-datetime" {} literal]])))))
+  (testing "invalid strings reach temporal literal validation"
+    (is (= ["=" {} created-at (abs-dt "unknown date" "default")]
+           (repair-filter ["=" {} created-at ["absolute-datetime" {} "unknown date"]])))))
+
+(deftest ^:parallel default-datetime-expression-values-test
+  (let [literal ["absolute-datetime" {} "2026-03-01"]
+        expected (abs-dt "2026-03-01" "default")]
+    (doseq [expression [(fn [v] ["datetime-diff" {} created-at v "day"])
+                        (fn [v] ["case" {} [[["is-null" {} created-at] v]] created-at])]]
+      (is (= [(assoc (expression expected) 1 {"lib/expression-name" "Date"})]
+             (get (repair-in-stage {"expressions" {"Date" (expression literal)}}) "expressions"))))))
+
 (deftest ^:parallel hoist-temporal-bucket-comparison-test
   (testing "a bucketed absolute-datetime literal moves its unit onto the field ref"
     (doseq [op ["=" "!=" "<" "<=" ">" ">="]]

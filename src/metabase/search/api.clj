@@ -17,6 +17,7 @@
    [metabase.search.ingestion :as ingestion]
    [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
+   [metabase.search.spec :as search.spec]
    [metabase.search.task.search-index :as task.search-index]
    [metabase.settings.core :as setting]
    [metabase.task.core :as task]
@@ -228,6 +229,7 @@
    [:verified                            {:optional true} [:maybe true?]]
    [:curated                             {:optional true} [:maybe true?]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
+   [:include_model_counts                {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
    [:include_metadata                    {:default false} [:maybe :boolean]]])
 
@@ -251,6 +253,7 @@
    :last_edited_by              [:filters :last-editor-id]
    :search_native_query         [:search-native-query]
    :calculate_available_models  [:calculate-available-models?]
+   :include_model_counts        [:model-counts?]
    :include_dashboard_questions [:include-dashboard-questions?]
    :include_metadata            [:include-metadata?]
    :vector_search_explain       [:vector-search :explain?]})
@@ -277,21 +280,26 @@
 
 (defn- params->search-context
   "Build a search context from decoded search or debug query parameters."
-  [params]
-  (search/search-context
-   (reduce-kv (fn [options param value]
-                (if (http-only-params param)
-                  options
-                  (let [path (http-param->context-path param)]
-                    (assoc-in options path (http-param-value path value)))))
-              {:current-user-id       api/*current-user-id*
-               :is-superuser?         api/*is-superuser?*
-               :is-impersonated-user? (perms/impersonated-user?)
-               :is-sandboxed-user?    (perms/sandboxed-user?)
-               :is-routed-user?       (perms/routed-user?)
-               :limit-int             (request/limit)
-               :offset-int            (request/offset)}
-              params)))
+  [{:keys [models], :as params}]
+  ;; Model counts ignore the model filter, and diagnostics can probe outside it.
+  (let [skip-policy-checks? (and (seq models)
+                                 (not (:calculate_available_models params))
+                                 (not (:expected_result_type params))
+                                 (not-any? #(= :app-user (:visibility (search.spec/search-model-spec %))) models))]
+    (search/search-context
+     (reduce-kv (fn [options param value]
+                  (if (http-only-params param)
+                    options
+                    (let [path (http-param->context-path param)]
+                      (assoc-in options path (http-param-value path value)))))
+                {:current-user-id       api/*current-user-id*
+                 :is-superuser?         api/*is-superuser?*
+                 :is-impersonated-user? (or skip-policy-checks? (perms/impersonated-user?))
+                 :is-sandboxed-user?    (or skip-policy-checks? (perms/sandboxed-user?))
+                 :is-routed-user?       (or skip-policy-checks? (perms/routed-user?))
+                 :limit-int             (request/limit)
+                 :offset-int            (request/offset)}
+                params))))
 
 (defn- check-removed-parameters! [query-params]
   ;; Endpoint decoding drops undeclared keys. Check the original request to avoid returning unfiltered results.
@@ -307,11 +315,15 @@
   For the list of supported models, check [[metabase.search.config/all-models]].
 
   `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.
-  It defaults to `api`, the value for programmatic callers.
+  It defaults to `api`, the value for programmatic callers. The `type-filter` context ignores paging and
+  `models` and returns the matching types in `available_models`, with an empty `data` array.
+  When `total_capped` is true, the total and any per-type counts are lower bounds.
 
   Filters:
   - `archived`: set to true to search archived items only, default is false
   - `table_db_id`: search for tables, cards, and models of a certain DB
+  - `include_model_counts`: include per-type counts in `model_counts`. A capped search can also return
+    `available_models` for types outside the ranked results.
   - `models`: only search for items of specific models. If not provided, search for all models
   - `filter_items_in_personal_collection`: only search for items in personal collections
   - `created_at`: search for items created at a specific timestamp
@@ -342,9 +354,13 @@
       (when (some #(str/starts-with? (name %) "vector_search_") (keys query-params))
         (api/check-superuser))
       (try
-        (u/prog1 (search/search (assoc (params->search-context query-params) :telemetry-caller :api))
-          (analytics/inc! :metabase-search/response-ok)
-          (analytics/observe! :metabase-search/response-results (:total <>)))
+        (let [types? (= :type-filter (:context query-params))
+              params (cond-> query-params types? (dissoc :models))
+              ctx    (assoc (params->search-context params) :telemetry-caller :api)]
+          (u/prog1 (if types? (search/available-models ctx) (search/search ctx))
+            (analytics/inc! :metabase-search/response-ok)
+            (when-not types?
+              (analytics/observe! :metabase-search/response-results (:total <>)))))
         (catch Exception e
           (let [status-code (:status-code (ex-data e))]
             (when (or (not status-code) (= 5 (quot status-code 100)))
