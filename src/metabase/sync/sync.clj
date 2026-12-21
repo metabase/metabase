@@ -46,10 +46,11 @@
      [:steps      [:maybe [:sequential sync-util/StepNameWithMetadata]]]]]])
 
 (def ^:private phase->fn
-  "The function of each phase of a Database sync, called with the Database id and the scan options."
+  "The function of each phase of a Database sync, called with the Database id and the value-list scan options
+  `{:reason ...}`. Only the `:field-values` phase uses them."
   {:metadata     (fn [database-id _opts] (sync-metadata/sync-db-metadata! database-id))
    :analyze      (fn [database-id _opts] (analyze/analyze-db! database-id))
-   :field-values sync.field-values/update-field-values!})
+   :field-values (fn [database-id opts] (sync.field-values/update-field-values! database-id opts))})
 
 (defn- scan-phases [scan initial-sync-complete?]
   (cond
@@ -80,15 +81,15 @@
 
   By default, does a `:full` sync that performs all the different sync operations consecutively. You may instead
   specify only a `:schema` sync that will sync just the schema but skip analysis. A `:full` sync skips the FieldValues
-  scan when the `:initial_sync_status` of the Database is not `\"complete\"`. Each phase gets the `:reason` of the
-  sync, `:changed` when not given.
+  scan when the `:initial_sync_status` of the Database is not `\"complete\"`. The FieldValues phase scans with the
+  `:reason` of the sync, `:changed` when not given.
 
   Please note that this function is *not* what is called by the scheduled tasks; those call different steps
   independently. This function is called when a Database is first added."
   ([database-id :- ::lib.schema.id/database]
    (sync-database! database-id nil))
 
-  ([database-id                                       :- ::lib.schema.id/database
+  ([database-id                                             :- ::lib.schema.id/database
     {:keys [scan reason], :or {scan :full reason :changed}} :- ::sync.schema/sync-database-options]
    (let [database (driver.u/lib-database database-id)]
      (tracing/with-span :sync "sync.database" {:db/id database-id}
@@ -98,11 +99,11 @@
               (doall)))))))
 
 (mu/defn sync-table!
-  "Perform all the different sync operations synchronously for a given `table`, with `opts`, whose `:reason` is
+  "Perform all the different sync operations synchronously for a given `table`, with options whose `:reason` is
   `:changed` when not given. Since often called on a sequence of tables, caller should check if can connect."
   ([table :- ::warehouse-schema.schema/table]
    (sync-table! table nil))
-  ([table                                 :- ::warehouse-schema.schema/table
+  ([table                                   :- ::warehouse-schema.schema/table
     {:keys [reason], :or {reason :changed}} :- ::sync.schema/sync-options]
    (database-routing/with-anonymous-router-access
      (let [database (driver.u/lib-database (:db_id table))]

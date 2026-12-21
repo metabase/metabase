@@ -46,7 +46,7 @@
     (sync.field-values/update-field-values! database-id)))
 
 (mu/defn rescan-field-values!
-  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:reason :rescan}` as its scan options."
+  "Like [[update-field-values!]], for a rescan that a user asked for."
   [database-id :- ::lib.schema.id/database]
   (mdb/with-default-worktree-scope
     (sync.field-values/rescan-field-values! database-id)))
@@ -65,8 +65,7 @@
     (sync.field-values/update-field-values-for-table! table)))
 
 (mu/defn rescan-field-values-for-table!
-  "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with
-  `{:reason :rescan}` as its scan options."
+  "Like [[update-field-values-for-table!]], for a rescan that a user asked for."
   [table :- ::warehouse-schema.schema/table]
   (mdb/with-default-worktree-scope
     (sync.field-values/rescan-field-values-for-table! table)))
