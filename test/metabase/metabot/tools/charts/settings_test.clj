@@ -55,6 +55,10 @@
             "[\"name\",\"share\"]"      {:number_style "percent"}}
            (settings (venues-query) [{:column "price_rate" :format "percent" :decimals 1}
                                      {:column "share" :format "percent"}]))))
+  (testing "two formats of one column are combined"
+    (is (= {"[\"name\",\"price_rate\"]" {:number_style "percent" :decimals 1}}
+           (settings (venues-query) [{:column "price_rate" :format "percent"}
+                                     {:column "PRICE_RATE" :decimals 1}]))))
   (testing "a SQL alias is matched in the letter case the database gives it"
     (is (= {"[\"name\",\"CONVERSION_RATE\"]" {:number_style "percent" :decimals 1}}
            (settings (native-query) [{:column "conversion_rate" :format "percent" :decimals 1}])))))
@@ -148,7 +152,8 @@
 
 (deftest audit-database-test
   (testing "the columns of SQL on the audit database aren't looked up, for an admin either"
-    (let [query (native-query)]
+    (doseq [query (let [sql (lib/native-query (mt/metadata-provider) "SELECT 1 AS n")]
+                    [sql (lib/append-stage sql)])]
       (mt/with-test-user :crowberto
         (with-redefs [audit/audit-db-id (:database query)]
           (is (=? {:code ::chart-settings/query-not-permitted}

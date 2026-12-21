@@ -102,7 +102,7 @@
   (try
     (query-perms/check-run-permissions-for-queries [query])
     (not (and (= audit/audit-db-id (:database query))
-              (lib/native-only-query? query)))
+              (lib/any-native-stage? query)))
     (catch clojure.lang.ExceptionInfo e
       (log/debug e "The current user may not run a chart's query")
       false)))
@@ -242,11 +242,11 @@
       (when-let [col (some #(when-not (or (nil? cols) (numeric-column? %)) %) resolved)]
         (non-numeric-column! {:column  (:name col)
                               :numeric (mapv :name (filter numeric-column? cols))}))
-      (into {}
-            (map (fn [col override]
-                   [(lib/column-name->column-settings-key (:name col)) (override->settings override)])
-                 resolved
-                 overrides)))))
+      (apply merge-with merge
+             (map (fn [col override]
+                    {(lib/column-name->column-settings-key (:name col)) (override->settings override)})
+                  resolved
+                  overrides)))))
 
 ;;; ----------------------------------------- Settings of a chart ------------------------------------------------
 
