@@ -7,6 +7,8 @@
    [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
+   [metabase.global-system.test-util :as gs.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -16,7 +18,7 @@
   (:import
    (dev.failsafe CircuitBreaker)
    (java.net ConnectException)
-   (java.util.concurrent CountDownLatch TimeUnit)))
+   (java.util.concurrent CountDownLatch ExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -257,20 +259,31 @@
 (deftest track-event-integration-test
   (mt/with-temporary-setting-values [metaplow-url "http://fake-metaplow/api/send"
                                      anon-tracking-enabled true]
-    (testing "track-event! queues the event and a worker sends the payload"
-      (let [received (promise)]
-        (with-test-workers
-          #(deliver received %)
-          (fn [_]
-            (is (true? (metaplow/track-event! :snowplow/dashboard {:event :dashboard-created :dashboard-id 7})))
-            (let [payload (deref received 1000 ::timeout)]
-              (is (not= ::timeout payload)
-                  "No worker took the event within 1s")
-              (when (not= ::timeout payload)
-                (is (=? {:type    "event"
-                         :payload {:name "dashboard.dashboard_created"
-                                   :data {"dashboard_id" 7}}}
-                        payload))))))))
+    (testing "track-event! starts the production workers, sends through send-event-with-retries!, and stops cleanly"
+      (gs.tu/with-root @#'metaplow/workers-component nil
+        (let [received (promise)]
+          ;; worker threads don't see per-thread redefs, so only a root swap reaches them
+          #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+          (with-redefs [metaplow/breaker     (#'metaplow/new-breaker nil)
+                        metaplow/send-event! (fn [conn-mgr payload]
+                                               (deliver received {:conn-mgr conn-mgr, :payload payload})
+                                               {:status 200})]
+            (try
+              (is (true? (metaplow/track-event! :snowplow/dashboard {:event :dashboard-created :dashboard-id 7})))
+              (let [result (deref received 1000 ::timeout)]
+                (is (not= ::timeout result)
+                    "No worker took the event within 1s")
+                (when (not= ::timeout result)
+                  (is (some? (:conn-mgr result)))
+                  (is (=? {:type    "event"
+                           :payload {:name "dashboard.dashboard_created"
+                                     :data {"dashboard_id" 7}}}
+                          (:payload result)))))
+              (finally
+                (let [{:keys [^Thread pump ^ExecutorService executor]} @@#'metaplow/workers-component]
+                  (system/stop! @#'metaplow/workers-component)
+                  (is (not (.isAlive pump)))
+                  (is (.isTerminated executor)))))))))
     (testing "Sending 200 events: all of them are sent"
       (let [received (atom [])
             latch    (CountDownLatch. 200)]
@@ -290,12 +303,7 @@
 (defn- wait-until
   "Polls `pred` until it holds, for at most 5 seconds; returns whether it held."
   [pred]
-  (let [deadline (u/deadline-in 5000)]
-    (loop []
-      (cond
-        (pred)                        true
-        (u/deadline-passed? deadline) false
-        :else                         (do (Thread/sleep 10) (recur))))))
+  (boolean (u/poll {:thunk pred, :done? identity, :timeout-ms 5000, :interval-ms 10})))
 
 (defn- blocking-worker
   "A `send!` for [[metaplow/start-workers]] that holds each send until `release` counts down, tracking in `stats`
@@ -419,6 +427,18 @@
           (is (nil? @@#'metaplow/workers-component))
           (is (= 0.0 (metric :metabase-metaplow/queue-depth)))
           (is (= 0.0 (metric :metabase-metaplow/active-workers)))))
+      (testing "Unexpected worker exceptions are counted under the `:worker` stage"
+        (let [done    (CountDownLatch. 1)
+              workers (#'metaplow/start-workers (fn [_]
+                                                  (.countDown done)
+                                                  (throw (RuntimeException. "boom")))
+                                                {:worker-count 1})]
+          (try
+            (#'metaplow/offer workers {:id 1})
+            (is (true? (.await done 1 TimeUnit/SECONDS)))
+            (is (wait-until #(= 1.0 (metric :metabase-metaplow/errors {:stage :worker}))))
+            (finally
+              (#'metaplow/stop-workers workers)))))
       (testing "Queue depth and active workers are scraped, and a dropped event counts as an enqueue! error"
         (let [stats   (atom {:running 0, :most-running 0, :sent []})
               release (CountDownLatch. 1)

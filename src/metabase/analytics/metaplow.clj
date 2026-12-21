@@ -33,6 +33,7 @@
    [metabase.version.core :as version])
   (:import
    (dev.failsafe CircuitBreakerOpenException)
+   (java.util ArrayList)
    (java.util.concurrent
     BlockingQueue
     ExecutorService
@@ -98,33 +99,26 @@
                :name     event-name
                :data     enriched-data}}))
 
-(defonce ^:private
-  ^{:doc "Reuses TCP/TLS connections across requests to the metaplow collector. Same idea as Snowplow's
-         `PoolingHttpClientConnectionManager` setup in `metabase.analytics.snowplow`, just via clj-http's wrapper.
-         Sized to `worker-count`: every request goes to one host, so `:default-per-route` is the actual parallelism
-         cap. Wrapped in `delay` so the pool isn't created until the first event is sent."}
-  connection-manager
-  (delay (conn-mgr/make-reusable-conn-manager {:threads           worker-count
-                                               :default-per-route worker-count})))
-
 (defn- send-event!
   "POST a single payload to the Metaplow `/api/send` endpoint. Returns a map with `:status` (HTTP status code, or -1
   on connection failure)."
-  [payload]
-  (try
-    (http/post (analytics.settings/metaplow-url)
-               {:body               (json/encode payload)
-                :content-type       :json
-                :socket-timeout     5000
-                :connection-timeout 5000
-                :throw-exceptions   false
-                :connection-manager @connection-manager})
-    (catch Throwable e
-      (when (instance? InterruptedException e)
-        (.interrupt (Thread/currentThread)))
-      (analytics/inc! :metabase-metaplow/errors {:stage :send-event!})
-      (log/debugf "Connection failure sending Metaplow event: %s" (ex-message e))
-      {:status -1})))
+  ([payload]
+   (send-event! nil payload))
+  ([connection-manager payload]
+   (try
+     (http/post (analytics.settings/metaplow-url)
+                (cond-> {:body               (json/encode payload)
+                         :content-type       :json
+                         :socket-timeout     5000
+                         :connection-timeout 5000
+                         :throw-exceptions   false}
+                  connection-manager (assoc :connection-manager connection-manager)))
+     (catch Throwable e
+       (when (instance? InterruptedException e)
+         (.interrupt (Thread/currentThread)))
+       (analytics/inc! :metabase-metaplow/errors {:stage :send-event!})
+       (log/debugf "Connection failure sending Metaplow event: %s" (ex-message e))
+       {:status -1}))))
 
 (defn- delivered?
   "Truthy when the collector accepted the event, i.e. the response is a 2xx."
@@ -183,25 +177,29 @@
   "Send one event under [[retry-policy]], guarded by [[breaker]]. Returns `:sent` when the collector accepted the
   event, `:error` when it did not, and `:rejected` when the breaker was open and nothing was sent — never nil, so
   callers can tell the three apart."
-  [payload]
-  (try
-    ;; the breaker wraps the retry rather than being passed to it as Diehard's `:circuit-breaker` option, which would
-    ;; compose it inside the retry and count one failure per failed attempt instead of one per failed event
-    (let [response (dh/with-circuit-breaker breaker
-                     (retry/with-retry retry-policy
-                       (send-event! payload)))]
-      (if (delivered? response)
-        (do (analytics/inc! :metabase-metaplow/events-sent)
-            :sent)
-        (do (analytics/inc! :metabase-metaplow/errors {:stage :send-event-with-retries!})
-            (log/debugf "Giving up on Metaplow event; last status %s" (:status response))
-            :error)))
-    ;; `send-event!` swallows everything and the retry returns the last response rather than throwing when it gives
-    ;; up on one, so the breaker is the only thing in the body that throws
-    (catch CircuitBreakerOpenException _e
-      (analytics/inc! :metabase-metaplow/errors {:stage :circuit-breaker-open})
-      (log/debug "Metaplow circuit breaker is open; dropping event without attempting a send")
-      :rejected)))
+  ([payload]
+   (send-event-with-retries! nil payload))
+  ([connection-manager payload]
+   (try
+     ;; the breaker wraps the retry rather than being passed to it as Diehard's `:circuit-breaker` option, which would
+     ;; compose it inside the retry and count one failure per failed attempt instead of one per failed event
+     (let [response (dh/with-circuit-breaker breaker
+                      (retry/with-retry retry-policy
+                        (if connection-manager
+                          (send-event! connection-manager payload)
+                          (send-event! payload))))]
+       (if (delivered? response)
+         (do (analytics/inc! :metabase-metaplow/events-sent)
+             :sent)
+         (do (analytics/inc! :metabase-metaplow/errors {:stage :send-event-with-retries!})
+             (log/debugf "Giving up on Metaplow event; last status %s" (:status response))
+             :error)))
+     ;; `send-event!` swallows everything and the retry returns the last response rather than throwing when it gives
+     ;; up on one, so the breaker is the only thing in the body that throws
+     (catch CircuitBreakerOpenException _e
+       (analytics/inc! :metabase-metaplow/errors {:stage :circuit-breaker-open})
+       (log/debug "Metaplow circuit breaker is open; dropping event without attempting a send")
+       :rejected))))
 
 ;; The workers, started by the first event; see [[start-workers]].
 (def ^:private workers-component
@@ -217,6 +215,7 @@
                             (send! payload)
                             (catch InterruptedException _)
                             (catch Throwable e
+                              (analytics/inc! :metabase-metaplow/errors {:stage :worker})
                               (log/debug e "Unexpected error sending Metaplow event"))
                             (finally
                               (.release permits)))))
@@ -258,14 +257,19 @@
      (assoc state :pump pump))))
 
 (defn- stop-workers
-  "Stop `workers`: queued payloads are dropped and running sends are interrupted."
-  [{:keys [^Thread pump ^BlockingQueue queue ^ExecutorService executor]}]
+  "Stop `workers`: queued payloads are dropped, running sends are interrupted, and any owned HTTP connection manager
+  is shut down."
+  [{:keys [^Thread pump ^BlockingQueue queue ^ExecutorService executor connection-manager]}]
   (.shutdownNow executor)
   (.interrupt pump)
-  (.clear queue)
+  (let [dropped (.drainTo queue (ArrayList.))]
+    (when (pos? dropped)
+      (log/infof "Dropped %d queued Metaplow events at shutdown" dropped)))
   (.join pump 5000)
   (when-not (.awaitTermination executor 5 TimeUnit/SECONDS)
-    (log/warn "The Metaplow workers did not stop within 5s.")))
+    (log/warn "The Metaplow workers did not stop within 5s."))
+  (when connection-manager
+    (conn-mgr/shutdown-manager connection-manager)))
 
 (defn- offer
   "Hand `payload` to `workers`. Returns false, dropping it, when their queue is full or they are stopped."
@@ -281,11 +285,26 @@
    {:queued (.size queue)
     :active (- (int worker-count) (.availablePermits permits))}))
 
+(defn- start-production-workers
+  []
+  ;; Reuses TCP/TLS connections across requests to the metaplow collector (every request goes to one host, so
+  ;; `:default-per-route` is the actual parallelism cap). `:timeout 60` sets connection TTL in seconds instead of
+  ;; clj-http's 5s default so connections stay reusable under light traffic.
+  (let [conn-mgr (conn-mgr/make-reusable-conn-manager {:threads           worker-count
+                                                       :default-per-route worker-count
+                                                       :timeout           60})]
+    (try
+      ;; the var, not the fn: the workers start once, and a redefinition at the REPL should still reach them
+      (assoc (start-workers #(#'send-event-with-retries! conn-mgr %))
+             :connection-manager conn-mgr)
+      (catch Throwable e
+        (conn-mgr/shutdown-manager conn-mgr)
+        (throw e)))))
+
 (defn- workers
   "The workers, started on the first call."
   []
-  ;; the var, not the fn: the workers start once, and a redefinition at the REPL should still reach them
-  (system/ensure-started! workers-component #(start-workers #'send-event-with-retries!) stop-workers))
+  (system/ensure-started! workers-component start-production-workers stop-workers))
 
 (defn- enqueue!
   "Push a payload onto the async send queue. Returns true on success, false when the queue is full."
