@@ -4,10 +4,7 @@
 
    1.  Sync Metadata      [[metabase.sync.sync-metadata]]
    2.  Analysis           [[metabase.sync.analyze]]
-   3.  Cache Field Values [[metabase.sync.field-values]]
-
-   In the near future these steps will be scheduled individually, meaning those functions will
-   be called directly instead of calling the [[sync-database!]] function to do all three at once."
+   3.  Cache Field Values [[metabase.sync.field-values]]"
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]

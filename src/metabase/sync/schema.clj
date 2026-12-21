@@ -36,11 +36,10 @@
 
   - `:routine`: the scheduled value-list scan, the `UpdateFieldValues` job, which runs although nobody said the data
     changed. The scheduled sync, the `SyncAndAnalyzeDatabase` job, runs no value-list scan and carries no reason.
-  - `:changed`: the data may have changed since the last scan. This is the reason of a sync or scan whose caller
-    gives none.
-  - `:rescan`: a user asked for a rescan of the value lists.
-  - `:on-demand`: a new filter or parameter uses a Field of a Database whose value lists are read on demand."
-  [:enum :routine :changed :rescan :on-demand])
+  - `:changed`: the data may have changed since the last scan. This is the reason of every other sync or scan:
+    the rescan that a user asks for, the on-demand scan of a Field that a new filter or parameter uses, and a sync
+    or scan whose caller gives none."
+  [:enum :routine :changed])
 
 (mr/def ::sync-options
   "The options of a sync of a Table: why it runs."
