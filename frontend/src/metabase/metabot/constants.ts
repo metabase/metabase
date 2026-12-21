@@ -13,6 +13,15 @@ export const FIXED_METABOT_ENTITY_IDS = {
   EMBEDDED: "embeddedmetabotmetabo" as const,
 };
 
+type MetabotProfile = {
+  readonly label: string;
+  /**
+   * The name of the assistant in a chat with this profile. Without it, the
+   * chat shows the `metabot-name` setting.
+   */
+  readonly name?: string;
+};
+
 export const METABOT_PROFILES = {
   internal: {
     get label() {
@@ -64,8 +73,11 @@ export const METABOT_PROFILES = {
     get label() {
       return t`Troubleshooting`;
     },
+    get name() {
+      return t`AI assistant`;
+    },
   },
-} as const;
+} as const satisfies Record<string, MetabotProfile>;
 
 export type MetabotProfileId = keyof typeof METABOT_PROFILES;
 
@@ -75,6 +87,20 @@ export function isMetabotProfileId(id: string): id is MetabotProfileId {
 
 export function getMetabotProfileLabel(id: MetabotProfileId): string {
   return METABOT_PROFILES[id].label;
+}
+
+/**
+ * The name of the assistant in a chat with this profile, or `undefined` when
+ * the chat shows the `metabot-name` setting.
+ */
+export function getMetabotProfileName(
+  id: MetabotProfileId | undefined,
+): string | undefined {
+  if (id === undefined) {
+    return undefined;
+  }
+  const profile: MetabotProfile = METABOT_PROFILES[id];
+  return profile.name;
 }
 
 export function renderMetabotProfileLabel(id: string): string {

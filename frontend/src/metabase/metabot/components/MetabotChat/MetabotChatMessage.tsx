@@ -21,12 +21,12 @@ import {
   forkConversation,
   getIncompleteTurnMessage,
   getIncompleteTurnReason,
+  getMetabotName,
   isChainOfThoughtMessage,
   isContextFullError,
   isTextPart,
 } from "metabase/metabot/state";
-import { useDispatch } from "metabase/redux";
-import { useSetting } from "metabase/settings";
+import { useDispatch, useSelector } from "metabase/redux";
 import {
   ActionIcon,
   Box,
@@ -498,6 +498,7 @@ export const AgentMessage = ({
   const status = (
     <MessageStatus
       status={message.status}
+      conversationId={conversationId}
       debug={debug}
       onRetry={onRetry}
       onContinue={onContinue}
@@ -658,12 +659,14 @@ const AgentErroredTurnAlert = ({
 
 const MessageStatus = ({
   status,
+  conversationId,
   debug,
   onRetry,
   onContinue,
   onRefreshConversation,
 }: {
   status: MetabotMessageStatus;
+  conversationId: string;
   debug: boolean;
   onRetry?: () => void;
   onContinue?: () => void;
@@ -681,22 +684,34 @@ const MessageStatus = ({
       />
     ))
     .with({ type: "aborted" }, () => (
-      <AbortedTurnAlert debug={debug} onRetry={onRetry} />
+      <AbortedTurnAlert
+        conversationId={conversationId}
+        debug={debug}
+        onRetry={onRetry}
+      />
     ))
     .with({ type: "incomplete" }, (status) => (
-      <IncompleteTurnAlert status={status} onContinue={onContinue} />
+      <IncompleteTurnAlert
+        status={status}
+        conversationId={conversationId}
+        onContinue={onContinue}
+      />
     ))
     .with({ type: "in_progress" }, () => <MetabotResponseLoader />)
     .exhaustive();
 
 const AbortedTurnAlert = ({
+  conversationId,
   debug,
   onRetry,
 }: {
+  conversationId: string;
   debug: boolean;
   onRetry?: () => void;
 }) => {
-  const metabotName = useSetting("metabot-name");
+  const metabotName = useSelector((state) =>
+    getMetabotName(state, conversationId),
+  );
   return (
     <AgentTurnAlert
       variant="info"
@@ -718,12 +733,16 @@ const AbortedTurnAlert = ({
 
 const IncompleteTurnAlert = ({
   status,
+  conversationId,
   onContinue,
 }: {
   status: MetabotIncompleteMessageStatus;
+  conversationId: string;
   onContinue?: () => void;
 }) => {
-  const metabotName = useSetting("metabot-name");
+  const metabotName = useSelector((state) =>
+    getMetabotName(state, conversationId),
+  );
   const message = getIncompleteTurnMessage(
     getIncompleteTurnReason(status),
     metabotName,
@@ -907,6 +926,7 @@ export const Messages = ({
       {feedbackState.modal && (
         <MetabotFeedbackModal
           {...feedbackState.modal}
+          conversationId={conversationId}
           onClose={() =>
             setFeedbackState((prev) => ({ ...prev, modal: undefined }))
           }

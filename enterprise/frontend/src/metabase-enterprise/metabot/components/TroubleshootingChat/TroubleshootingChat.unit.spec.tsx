@@ -13,12 +13,14 @@ import { METABOT_ERR_MSG } from "metabase/metabot/constants";
 import {
   DraftProbe,
   enterChatMessage,
+  feedbackModal,
   forkButton,
   input,
   lastChatMessage,
   lastReqBody,
   mockAgentEndpoint,
   setup as setupMetabot,
+  thumbsUp,
   whoIsYourFavoriteResponse,
 } from "metabase/metabot/tests/utils";
 import { checkNotNull } from "metabase/utils/types";
@@ -240,6 +242,57 @@ describe("TroubleshootingChat", () => {
         name: "Get help from an AI assistant",
       }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("names the assistant `AI assistant`, not the Metabot name", () => {
+    it("in the alert of a turn that stopped at the step limit", async () => {
+      mockAgentEndpoint({
+        events: [
+          { type: "start", messageId: "msg_incomplete" },
+          { type: "text-start", id: "t1" },
+          { type: "text-delta", id: "t1", delta: "Sync fails because" },
+          { type: "text-end", id: "t1" },
+          { type: "finish", finishReason: "tool-calls" },
+        ],
+      });
+      setup();
+
+      await enterChatMessage("Why does sync fail?");
+
+      expect(
+        await screen.findByText(
+          "AI assistant paused after reaching its step limit for this response",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("in the error of a request that is not authenticated", async () => {
+      setup();
+      fetchMock.post("path:/api/metabot/agent-streaming", 401);
+
+      await enterChatMessage("Why does sync fail?");
+
+      expect(
+        await screen.findByText(
+          "AI assistant could not authenticate your request. Please contact your administrator.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("in the title of the feedback modal", async () => {
+      mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
+      setup();
+
+      await enterChatMessage("Why does sync fail?");
+      await screen.findByText("You, but don't tell anyone.");
+      await userEvent.click(
+        await thumbsUp(checkNotNull(await lastChatMessage())),
+      );
+
+      expect(
+        within(await feedbackModal()).getByText("AI assistant feedback"),
+      ).toBeInTheDocument();
+    });
   });
 
   it("asks the admin to connect to a model when no AI provider is set", async () => {
