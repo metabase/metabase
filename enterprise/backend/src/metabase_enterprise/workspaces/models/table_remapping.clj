@@ -70,8 +70,8 @@
 
 (defn database-ids-with-remappings
   "The set of Database ids that have a TableRemapping, as this process last read it. Queries the app DB on first use,
-  inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete or sees
-  the `workspaces-enabled` setting change. Other calls cost no query.
+  inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete. Other
+  calls cost no query.
 
   Inside a transaction it queries and leaves the cache alone: that transaction may have written rows it later rolls
   back, and a rollback runs no hook to drop what it cached.

@@ -299,10 +299,6 @@
                                        (schema-filter-entries db wsd)
                                        {:let-user-control-scheduling false})))})
 
-(defn- workspace-database-entry [wsd db]
-  [(:name db) {:input_schemas (vec (:input_schemas wsd))
-               :output        {:schema (not-empty (:output_namespace wsd))}}])
-
 (defn- stub-database-entry [db]
   {:name    (:name db)
    :engine  (:engine db)
@@ -353,12 +349,9 @@
   "Describe where `config` carries a template form (`{{` or `[[`), by database and field path. Never includes
    the value itself: it can be a secret."
   [config]
-  (concat
-   (for [db   (-> config :config :databases)
-         path (template-paths [] db)]
-     (format "database %s field %s" (pr-str (:name db)) (path->str path)))
-   (for [path (template-paths [] (-> config :config :workspace))]
-     (str "workspace field " (path->str path)))))
+  (for [db   (-> config :config :databases)
+        path (template-paths [] db)]
+    (format "database %s field %s" (pr-str (:name db)) (path->str path))))
 
 (defn- check-no-template-forms
   "Throw a 422 if any string in `config` contains `{{` or `[[`. The sidecar expands `{{env X}}`
@@ -379,16 +372,12 @@
   "Return a downloadable config.yml-shaped map for `workspace-id`:
 
     {:version 1
-     :config  {:databases [...]
-               :workspace {:name      <ws-name>
-                           :databases {<db-name> {:input_schemas [<schema-name> ...]
-                                                  :output        {:schema <schema-name>}}}}}
+     :config  {:databases [...]}}
 
   Each database entry merges the underlying `metabase_database.details`, minus the parent's login properties
   (`parent-login-keys`), with the WorkspaceDatabase's override credentials, drops SSH-tunnel secrets the tunnel does
   not use (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of the inlined secrets in use
-  (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`. Each workspace entry
-  gives the output schema as `{:schema ...}`, the shape the sidecar's `workspace:` section loader turns into settings.
+  (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`.
   Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
   database is not `:provisioned`. Retry while a database is `:provisioning` or `:deprovisioning`. In any other status,
   waiting does not clear the 409; remove that database or delete the workspace. Throws a 422 when only an admin can
@@ -413,10 +402,7 @@
                                (into {} (map (juxt :id identity))
                                      (ws.db/databases ids))
                                {})
-            pairs            (for [wsd wsds
-                                   :let [db (get dbs-by-id (:database_id wsd))]]
-                               [wsd db])
-            ws-entries       (mapv (fn [[wsd db]] (database-entry wsd db)) pairs)
+            ws-entries       (mapv #(database-entry % (get dbs-by-id (:database_id %))) wsds)
             stub-entries     (mapv stub-database-entry (stub-databases workspace-db-ids))
             sample-entries   (sample-database-entries)]
         (check-no-template-forms
@@ -424,9 +410,7 @@
          {:version 1
           :config  {:databases (-> ws-entries
                                    (into stub-entries)
-                                   (into sample-entries))
-                    :workspace {:name      (:name ws)
-                                :databases (into {} (map (fn [[wsd db]] (workspace-database-entry wsd db))) pairs)}}})))))
+                                   (into sample-entries))}})))))
 
 (defn check-no-tunnelled-databases
   "Throw a 422 naming the first database of workspace `workspace-id` whose SSH tunnel is on. A config download by a

@@ -1,0 +1,13 @@
+## Every row belongs to an instance that was a workspace as a whole, which no instance is any more, and reads would still
+## follow it to a copy.
+
+databaseChangeLog:
+  - changeSet:
+      id: w7k2dq
+      author: nvoxland
+      comment: Delete the table remappings of instances that were a workspace as a whole
+      changes:
+        - sql:
+            sql: DELETE FROM table_remapping
+      ## the deleted rows are not recoverable
+      rollback: []

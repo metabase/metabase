@@ -87,7 +87,6 @@
    :help-link-custom-destination                       :show
    ;; Its getter saves a value at the first read.
    :instance-creation                                  :show
-   :instance-workspace                                 :withheld
    :isolated-origin                                    :show
    :jwt-attribute-email                                :show
    :jwt-attribute-firstname                            :show

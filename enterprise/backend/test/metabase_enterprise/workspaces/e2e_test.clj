@@ -1,28 +1,7 @@
 (ns ^:mb/driver-tests metabase-enterprise.workspaces.e2e-test
-  "End-to-end workspace test against the real warehouse for each
-   workspace-supported driver.
-
-   Stands up the full pipeline the way `config.yml` does in production:
-   provisions an isolation schema + workspace user via
-   `workspaces.provisioning/*`, builds the canonical `config.yml` map via
-   `workspaces.config/build-workspace-config`, round-trips it through YAML,
-   and passes it to `advanced-config.file/initialize!` — which runs the same
-   `:databases` and `:workspace` section loaders the
-   child instance uses at boot. Then it runs a transform whose target gets
-   rewritten to the isolation schema, and verifies that visibility from
-   Metabase's perspective is confined to the input schema — neither the
-   app-db `Table` rows nor `describe-database` should ever surface the
-   isolation schema.
-
-   Driver branches: JDBC drivers (Postgres/SQL Server/Redshift/
-   ClickHouse) seed tables via `jdbc/execute!` and probe via `jdbc/query` against
-   an `admin-spec` JDBC db-spec. BigQuery uses the BigQuery Java API via
-   `metabase.driver.bigquery-cloud-sdk.workspace-test-util`, loaded at call time
-   through `requiring-resolve` -- that test ns lives under
-   `modules/drivers/bigquery-cloud-sdk/test/` and isn't on every test-runner
-   classpath, so a static `:require` would fail at compile time on non-BQ runs.
-   The deftest body stays driver-agnostic via the `case admin-driver` dispatch
-   inside each helper below."
+  "Workspace tests against a real warehouse. Each makes a workspace with its schema and login, loads the `config.yml`
+  that [[ws.config/build-workspace-config]] gives, which connects the Database with the workspace's login, and runs
+  transforms that write to the workspace's schema."
   (:require
    [clj-http.client :as http]
    [clojure.java.jdbc :as jdbc]
@@ -31,14 +10,13 @@
    [metabase-enterprise.advanced-config.file :as advanced-config.file]
    [metabase-enterprise.workspaces.config :as ws.config]
    [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.driver :as driver]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.util :as sql.u]
-   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
@@ -218,404 +196,24 @@
                    [(format "DROP SCHEMA IF EXISTS %s CASCADE"
                             (sql.u/quote-name driver :schema schema))])))
 
-(defn- read-canonical-rows
-  "Read all rows from `(schema.table)` on the warehouse via admin perms,
-   returning a set of `[id v]` vectors. Used by the canonical-table-protection
-   assertion."
-  [driver admin-warehouse admin-details schema table]
-  (case driver
-    :bigquery-cloud-sdk
-    (->> ((requiring-resolve 'metabase.driver.bigquery-cloud-sdk.workspace-test-util/query) admin-warehouse
-                                                                                            (format "SELECT id, v FROM %s ORDER BY id"
-                                                                                                    (qualified-table-sql driver admin-details schema table)))
-         (map (fn [{:keys [id v]}] [(Long/parseLong id) v]))
-         set)
-
-    (->> (jdbc/query admin-warehouse
-                     [(format "SELECT id, v FROM %s ORDER BY id"
-                              (qualified-table-sql driver admin-details schema table))])
-         (map (fn [row]
-                (let [vs (vals row)]
-                  (assert (= 2 (count vs))
-                          "expected 2 columns from canonical select")
-                  (vec vs))))
-         set)))
-
-(defn- load-sidecar-config!
-  "Load `config` as the sidecar would at boot. The parent and the sidecar share this
-   JVM and app DB, so the parent's own workspace rows would trip the
-   `workspaces-enabled` guard against parents; pretend they aren't there."
-  [config]
-  (mt/with-dynamic-fn-redefs [ws.db/any-workspace-exists? (constantly false)]
-    (advanced-config.file/initialize! config)))
+(defn- workspace-database-namespace
+  "The output schema of the provisioned WorkspaceDatabase of the Database with `db-id`, as
+  [[ws/db-workspace-namespace]] gives it, or nil."
+  [db-id]
+  (when-let [schema (t2/select-one-fn :output_namespace :model/WorkspaceDatabase :database_id db-id :status :provisioned)]
+    {:schema schema}))
 
 (defmacro ^:private with-committed-app-db-rows
-  "Run `body` with the test helpers committing what they write to the app DB, where a top-level `mt/with-temp` would
-  hold it in a rollback-only transaction. A workspace teardown deletes the workspace's TableRemapping rows on a
-  connection of its own (see [[provisioning/teardown-workspace-database!]]). On MySQL and MariaDB that delete waits
-  for a row that an open transaction inserted, and gives up only when the lock wait times out, after 50 seconds.
-
-  These tests turn workspace mode on and off, and a committed write outlives its test. So `body` starts with no
-  stored `workspaces-enabled`, and afterwards that row is put back as it was, or removed when there was none."
+  "Run `body` with the transforms of a Database that has a workspace writing to that workspace, and with the test
+  helpers committing what they write to the app DB, where a top-level `mt/with-temp` would hold it in a rollback-only
+  transaction. A workspace teardown deletes the workspace's TableRemapping rows on a connection of its own (see
+  [[provisioning/teardown-workspace-database!]]). On MySQL and MariaDB that delete waits for a row that an open
+  transaction inserted, and gives up only when the lock wait times out, after 50 seconds."
   [& body]
   `(mt/test-helpers-set-global-values!
-     (mt/with-temporary-raw-setting-values [:workspaces-enabled nil]
+     (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace workspace-database-namespace]
        ~@body)))
 
-;; `^:synchronized` because the `workspaces-enabled` setting is process-wide state
-;; backed by the shared test app DB; running concurrently with other workspace-mode
-;; tests would cross-pollute.
-(defn- with-redshift-describe-filter-disabled
-  "Redshift test infra normally filters describe-database to only return tables
-   prefixed by dataset name (`<dataset>_<name>`). Workspace e2e creates tables
-   with non-conforming names (`x_input_table_<run-id>`), so disable the filter
-   for the duration of `thunk`. No-op for non-Redshift drivers."
-  [thunk]
-  (if (= :redshift driver/*driver*)
-    (with-bindings* {(requiring-resolve 'metabase.test.data.redshift/*override-describe-database-to-filter-by-db-name?*)
-                     false}
-      thunk)
-    (thunk)))
-
-;; one end-to-end lifecycle per driver: create, provision, transform, remap, read, destroy share state step to step
-#_{:clj-kondo/ignore [:metabase/i-like-making-cams-eyes-bleed-with-horrifically-long-tests]}
-(deftest ^:synchronized workspace-full-e2e-test
-  (mt/test-drivers workspaces-supported-drivers
-    (with-committed-app-db-rows
-      (mt/with-premium-features #{:workspaces :config-text-file :transforms-basic :hosting}
-        ;; The default test-time `db-connection-timeout-ms` is 5s. BigQuery's
-        ;; first call through a freshly-built impersonated client (cold gRPC
-        ;; handshake + impersonation token mint + `listDatasets`) regularly
-        ;; needs >5s to return -- `init-from-config-file!`'s
-        ;; `can-connect-with-details?` then trips its `do-with-timeout` and
-        ;; throws `Timed out after 5.0 s` before the workspace-mode read path
-        ;; can warm up. Bumping the timeout matches the production default and
-        ;; gives the cold call room to complete.
-        (mt/with-temporary-setting-values [db-connection-timeout-ms 30000]
-          (with-redshift-describe-filter-disabled
-            (fn []
-              (testing "transform run on a workspaced DB → app db + describe-database stay in the input schema"
-                (let [admin-driver driver/*driver*
-                      admin-db (mt/db)
-                      admin-details (:details admin-db)
-                      admin-spec (admin-warehouse admin-driver admin-details)
-                      run-id (random-suffix)
-                      ;; All identifiers carry [[run-id]] — we share a single test DB across
-                      ;; runs, so any leftover state from a failed run has to be
-                      ;; distinguishable from this one.
-                      main-schema (canonical-schema-name run-id)
-                      src-name (str "x_input_table_" run-id)
-                      output-table-name (str "x_output_table_" run-id)]
-                  (try
-                    ;; --- Setup: DWH main schema + source table ---------------------------
-                    (create-canonical-schema! admin-driver admin-spec admin-details main-schema)
-                    (create-source-table! admin-driver admin-spec admin-details main-schema src-name)
-                    ;; Diagnostic: confirm the source table exists in the warehouse before we
-                    ;; lean on Metabase sync to surface it. If this fails, the problem is in
-                    ;; the test-side DDL, not workspace code.
-                    (let [warehouse-tables (case admin-driver
-                                             :bigquery-cloud-sdk ((requiring-resolve 'metabase.driver.bigquery-cloud-sdk.workspace-test-util/list-tables) admin-spec
-                                                                                                                                                          ((requiring-resolve 'metabase.driver.bigquery-cloud-sdk.workspace-test-util/project-id) admin-details)
-                                                                                                                                                          main-schema)
-                                             ;; No LIMIT/TOP — the source table is seeded with 3
-                                             ;; rows above ([[create-source-table!]]); the assertion
-                                             ;; below only needs >= 1 row, and avoiding `LIMIT`
-                                             ;; keeps this portable across SQL Server (`TOP`) and
-                                             ;; the LIMIT-aware drivers.
-                                             (jdbc/query admin-spec
-                                                         [(format "SELECT 1 FROM %s"
-                                                                  (qualified-table-sql admin-driver admin-details main-schema src-name))]))]
-                      (is (>= (count warehouse-tables) 1)
-                          (str "warehouse source table " main-schema "." src-name " is not queryable")))
-                    ;; TODO: copy this test, but instead of pre-seeding the canonical output table, leave it uncreated and
-                    ;;       verify the workspace transform can create it from scratch. That would be a more direct test of the
-                    ;;       transform's ability to write to the warehouse, without the wrinkle of pre-existing rows. The
-                    ;;       canonical-table-protection test covers the "pre-existing rows stay intact" angle, so we have that
-                    ;;       covered either way.
-                    ;; --- Setup: pre-existing canonical OUTPUT table with distinct rows ---------
-                    ;; The workspace transform writes to canonical {schema main-schema, name output-table-name}.
-                    ;; We seed that table with rows BEFORE the workspace is provisioned so we can
-                    ;; later verify (a) the workspace's view of the canonical name returns the
-                    ;; transform's output (via remap), and (b) the canonical warehouse table itself
-                    ;; was never mutated by the transform - the workspace transform only wrote to
-                    ;; iso.<derived>, leaving the canonical contents intact.
-                    (create-output-table! admin-driver admin-spec admin-details main-schema output-table-name
-                                          [[99 "pre-existing"]
-                                           [98 "still-pre-existing"]])
-                    ;; --- Setup: a Metabase Database row attached to the warehouse with admin
-                    ;; creds. The config-loader path (below) will rewrite its `:details` with
-                    ;; workspace user creds + schema-filters when `initialize!` runs the
-                    ;; `:databases` section, mirroring what a child instance does at boot.
-                    (mt/with-temp [:model/Database ws-db {:engine  admin-driver
-                                                          :details admin-details
-                                                          :name    (str "ws-e2e-" run-id)}]
-                      (let [{ws-id :id} (ws/create-workspace! {:name       (str "ws-e2e-" run-id)
-                                                               :creator_id (mt/user->id :crowberto)})]
-                        (try
-                          ;; --- Stage 1: provision via the workspace provisioning entrypoint.
-                          ;; Drives the same `init-workspace-isolation!` + `grant-workspace-read-access!`
-                          ;; multimethods, but through `provisioning/provision-single!`, which writes
-                          ;; the resulting `:database_details` and `:output_namespace` back to the
-                          ;; `WorkspaceDatabase` row — the inputs `build-workspace-config` reads.
-                          (add-database! ws-id (:id ws-db)
-                                         [main-schema])
-                          ;; Sanity check: provisioning must have populated :output_namespace and flipped
-                          ;; status to :provisioned. If empty, the workspace driver impl is broken.
-                          (let [wsd (-> (ws/get-workspace ws-id) :databases first)]
-                            (is (= :provisioned (:status wsd))
-                                "WorkspaceDatabase provisioning did not reach :provisioned status")
-                            (is (and (string? (:output_namespace wsd))
-                                     (seq (:output_namespace wsd)))
-                                (str "provisioning wrote an empty :output_namespace (got "
-                                     (pr-str (:output_namespace wsd)) ")")))
-                          ;; --- Stage 2: build the canonical config.yml-shaped map and round-trip
-                          ;; through YAML, the same way a child instance receives the file from disk.
-                          ;; The round-trip is load-bearing: [[build-workspace-config]] returns
-                          ;; `:engine :postgres` (keyword), but the `:databases` section spec requires
-                          ;; a string. [[yaml/parse-string]] or [[yaml/generate-string]] collapses keyword
-                          ;; values to strings, matching the on-disk wire format.
-                          (let [yaml-str (-> ws-id
-                                             ws.config/build-workspace-config
-                                             ws.config/config->yaml)
-                                ;; Read the provisioned isolation schema name back from the WSD row;
-                                ;; `provision-single!` derives it from the WSD id, not the workspace id.
-                                wsd      (-> (ws/get-workspace ws-id) :databases first)
-                                isolation-schema (:output_namespace wsd)]
-                            ;;+---------------------------+
-                            ;;|       Parent above        |
-                            ;;+---------------------------+
-
-                          ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-                            ;;+---------------------------+
-                            ;;|       Child  below        |
-                            ;;+---------------------------+
-
-                            ;; --- Stage 3: feed the parsed YAML to the file loader. This invokes
-                            ;; `init-from-config-file!` for the `:databases` section (updates the
-                            ;; existing Database row with merged workspace creds + schema-filters)
-                            ;; and `apply-workspace-section!` for the `:workspace` section (resolves
-                            ;; db names → ids and writes the `workspaces-enabled` and
-                            ;; `database-workspace-schema` settings).
-                            (load-sidecar-config! (yaml/parse-string yaml-str))
-                            ;; Diagnostic: the loader should have turned on workspace mode and rewritten the Database row's :details to workspace-user creds.
-                            (is (ws/workspace-mode?)
-                                "loader did not put the instance into workspace-mode (workspaces-enabled is off)")
-                            ;; The Database row's `:details` was just rewritten by the loader. Re-read
-                            ;; it so `mt/with-db` and the connection pool see the workspace-user creds.
-                            (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
-                              (is (not= (:details admin-db) (:details ws-db))
-                                  "loader did not rewrite Database :details with workspace-user creds")
-                              ;; Regression guard: a colleague caught a pre-fix bug visually by spotting
-                              ;; the iso DB name in the Database's `:db` detail. Pin it down with an assertion so
-                              ;; any future driver that puts :db into :database_details fails here loudly,
-                              ;; not 100 lines downstream as "sync produced no rows".
-                              (is (= (:db admin-details) (:db (:details ws-db)))
-                                  (str "loader must preserve canonical :db on the workspace Database. "
-                                       "If you see the isolation DB here, a driver's "
-                                       "workspace-isolation-details is putting :db into :database_details, "
-                                       "which the workspace config-loader merges over canonical :details "
-                                       "and breaks the connection's bound database for sync."))
-                              (mt/with-db ws-db
-                                (sync/sync-database! (:id ws-db) {:scan :schema})
-                                ;; Diagnostic: enumerate what sync produced so a missing src-table
-                                ;; gives us a useful error instead of `(some? nil)`.
-                                (let [synced (->> (t2/select :model/Table :db_id (:id ws-db) :active true)
-                                                  (map #(select-keys % [:schema :name])))]
-                                  (is (seq synced)
-                                      "sync produced no Table rows at all — connection or schema-filter is wrong")
-                                  (is (some #(= [main-schema src-name] [(:schema %) (:name %)]) synced)
-                                      (str "sync did not surface " main-schema "." src-name
-                                           " (Table.schema expected " (pr-str main-schema) ")"
-                                           ". Synced tables: " (pr-str synced))))
-                                ;; --- Action: define + run a transform ------------------
-                                (let [src-table (t2/select-one :model/Table
-                                                               :db_id (:id ws-db)
-                                                               :schema main-schema
-                                                               :name src-name)
-                                      _ (is (some? src-table)
-                                            "input-schema source table is synced before the transform runs")
-                                      mp (mt/metadata-provider)
-                                      query (lib/query mp (lib.metadata/table mp (:id src-table)))
-                                      ;; the workspace transform-hook rewrites `:schema` to `isolation-schema`
-                                      canonical-target-table {:type   :table
-                                                              :schema main-schema
-                                                              :name   output-table-name}]
-                                  (mt/with-temp [:model/Transform transform
-                                                 {:name   (str "transform-" run-id)
-                                                  :source {:type :query :query query}
-                                                  :target canonical-target-table}]
-                                    (transforms.execute/execute! transform {:run-method :manual})
-                                    ;; --- Assertion: app db tables stay in main schema ----
-                                    (testing "app db Table entities are confined to the input schema"
-                                      (let [tables (t2/select :model/Table :db_id (:id ws-db) :active true)]
-                                        (is (some #(and (= main-schema (:schema %))
-                                                        (= src-name (:name %)))
-                                                  tables)
-                                            "the input-schema source table appears in the app db")
-                                        (is (some #(and (= main-schema (:schema %))
-                                                        (= output-table-name (:name %)))
-                                                  tables)
-                                            "the input-schema output table appears in the app db")
-                                        (is (= [] (filter #(= isolation-schema (:schema %))
-                                                          (map #(select-keys % [:schema :name]) tables)))
-                                            "no app-db Table row points at the isolation schema")))
-                                    (testing "A table remapping record exists"
-                                      (is (= [{:to_schema       isolation-schema
-                                               :from_schema     main-schema
-                                               :from_table_name output-table-name
-                                               :database_id     (:id ws-db)}]
-                                             (for [r (t2/select :model/TableRemapping :database_id (:id ws-db))]
-                                               (select-keys r [:to_schema :from_schema :from_table_name
-                                                               :database_id])))))
-                                    ;; --- Assertion: describe-database stays in main ------
-                                    (testing "describe-database returns only input-schema tables"
-                                      (let [described (into [] (:tables (driver/describe-database
-                                                                         admin-driver
-                                                                         (driver.u/ensure-lib-database ws-db))))]
-                                        (is (some #(and (= main-schema (:schema %))
-                                                        (= src-name (:name %)))
-                                                  described)
-                                            "the input-schema source table is described")
-                                        (is (not-any? #(= isolation-schema (:schema %)) described)
-                                            "no isolation-schema table is described")))
-                                    ;; --- Assertion: a Card querying the canonical output table ----
-                                    ;; reads the remapped (isolation-schema) data, not the canonical
-                                    ;; main-schema table.
-                                    (testing "card query returns the remapped isolation-schema table, not the canonical main-schema table"
-                                      (let [out-table (t2/select-one :model/Table
-                                                                     :db_id  (:id ws-db)
-                                                                     :schema main-schema
-                                                                     :name   output-table-name)
-                                            {:keys [to_table_name]} (t2/select-one :model/TableRemapping
-                                                                                   :database_id     (:id ws-db)
-                                                                                   :from_table_name output-table-name)]
-                                        (is (some? out-table)
-                                            "canonical-named output table exists to represent the table that will exist as a result of the new transform running in production")
-                                        ;; Diagnostic: the Card MBQL query downstream needs Fields on
-                                        ;; out-table. If sync-table! after the transform run didn't
-                                        ;; populate them, the QP throws "Table X has no Fields"
-                                        ;; 100 lines into preprocess. Flag it here instead.
-                                        (let [field-count (t2/count :model/Field :table_id (:id out-table) :active true)]
-                                          (is (pos? field-count)
-                                              (str "out-table Table id=" (:id out-table)
-                                                   " (schema=" (pr-str (:schema out-table)) " name=" (pr-str (:name out-table)) ")"
-                                                   " has no Field rows; transform-time sync did not populate columns")))
-                                        (mt/with-temp [:model/Card card
-                                                       {:name          (str "ws-e2e-card-" run-id)
-                                                        :database_id   (:id ws-db)
-                                                        :dataset_query {:database (:id ws-db)
-                                                                        :type     :query
-                                                                        :query    {:source-table (:id out-table)}}}]
-                                          (let [rows (set (mt/rows (mt/process-query (:dataset_query card))))]
-                                            (testing "card query returns the transform output"
-                                              (is (= #{[1 "a"] [2 "b"] [3 "c"]} rows)
-                                                  "card returns the rows the transform wrote to the isolation schema"))))
-                                        (mt/with-temp [:model/Card card
-                                                       {:name          (str "ws-e2e-card-native-" run-id)
-                                                        :database_id   (:id ws-db)
-                                                        :dataset_query {:database (:id ws-db)
-                                                                        :type     :native
-                                                                        :native   {:query (format "SELECT * FROM %s"
-                                                                                                  (qualified-table-sql admin-driver
-                                                                                                                       admin-details
-                                                                                                                       isolation-schema
-                                                                                                                       to_table_name))}}}]
-                                          (let [rows (set (mt/rows (mt/process-query (:dataset_query card))))]
-                                            (testing "querying the isolation table directly works like querying any other table"
-                                              (is (= #{[1 "a"] [2 "b"] [3 "c"]} rows)))))
-                                        (mt/with-temp [:model/Card card
-                                                       {:name          (str "ws-e2e-card-native-" run-id)
-                                                        :database_id   (:id ws-db)
-                                                        :dataset_query {:database (:id ws-db)
-                                                                        :type     :native
-                                                                        :native   {:query (format "SELECT * FROM %s"
-                                                                                                  (qualified-table-sql admin-driver
-                                                                                                                       admin-details
-                                                                                                                       main-schema
-                                                                                                                       output-table-name))}}}]
-                                          (let [rows (set (mt/rows (mt/process-query (:dataset_query card))))]
-                                            (testing "native card query returns the transform output"
-                                              (is (= #{[1 "a"] [2 "b"] [3 "c"]} rows)
-                                                  "native card returns the rows the transform wrote to the isolation schema"))))))
-                                    ;; --- Assertion: canonical-table-protection invariant (GHY-3513 item 4) ----
-                                    ;; Pre-seeded canonical `main_schema.output-table-name` with rows A *before* workspace
-                                    ;; provisioning (see `create-output-table!` call at the top of the test). The
-                                    ;; transform writes its output (rows B = src's [1,a],[2,b],[3,c]) to the
-                                    ;; canonical target name, which the transform-hook redirects to iso.<derived>.
-                                    ;; The card reads above already verified workspace queries see rows B (remap
-                                    ;; engaged). What's load-bearing for *this* assertion: the workspace transform
-                                    ;; must NOT have mutated the canonical warehouse table. Probe it directly via
-                                    ;; `admin-spec` (bypasses the QP and workspace mode entirely).
-                                    (testing "the workspace transform does not mutate the canonical warehouse table"
-                                      ;; Probe directly via admin perms (bypasses QP + workspace mode).
-                                      (let [canonical-rows (read-canonical-rows admin-driver admin-spec admin-details
-                                                                                main-schema output-table-name)]
-                                        (is (= #{[99 "pre-existing"] [98 "still-pre-existing"]}
-                                               canonical-rows)
-                                            "canonical main_schema.output-table-name still has its pre-seeded rows; transform output went to iso.<derived> instead")))
-                                    (testing "app db Table rows stay confined to the input schema after card run"
-                                      (let [tables (t2/select :model/Table :db_id (:id ws-db) :active true)]
-                                        (is (some #(and (= main-schema (:schema %))
-                                                        (= src-name (:name %)))
-                                                  tables)
-                                            "the input-schema source table appears in the app db")
-                                        (is (= [] (filter #(= isolation-schema (:schema %))
-                                                          (map #(select-keys % [:schema :name]) tables)))
-                                            "no app-db Table row points at the isolation schema")))
-                                    (testing "DELETE /api/transform/:id/table succeeds for the workspace user"
-                                      (let [outcome (try (mt/user-http-request :crowberto :delete 204
-                                                                               (format "transform/%d/table" (:id transform)))
-                                                         ::ok
-                                                         (catch Throwable t [::failed (ex-message t)]))]
-                                        (is (= ::ok outcome)
-                                            (str "deleting the transform output table failed; outcome=" (pr-str outcome))))))))))
-                          (finally
-                            ;; Turn workspace mode off (turned on by `apply-workspace-section!`
-                            ;; via `initialize!` above) and tear down the WorkspaceDatabase. The
-                            ;; `:databases` initializer rewrote the `Database.details` to the workspace
-                            ;; user's creds — but `destroy-workspace-isolation!` needs admin privileges
-                            ;; (DROP SCHEMA / DROP ROLE, etc), so restore admin details first.
-                            ;; `delete-workspace!` then tears down every database (any state, calls
-                            ;; `destroy-workspace-isolation!`) before deleting the row, safe whether
-                            ;; provision succeeded fully or partially.
-                            (ws/clear-instance-workspace!)
-                            (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
-                            ;; Cleanup tries [[ws/delete-workspace!]] first. A failed warehouse
-                            ;; teardown throws and keeps the workspace + rows for retry. For test
-                            ;; cleanup we don't retry: fall back to force-clearing the rows so
-                            ;; `mt/with-temp Database` cleanup can complete. Real fix for the
-                            ;; Redshift destroy fragility is tracked separately.
-                            (let [deleted? (try (ws/delete-workspace! ws-id)
-                                                true
-                                                (catch Throwable t
-                                                  (log/warnf t "delete-workspace! left workspace %d behind; force-clearing WSD"
-                                                             ws-id)
-                                                  false))]
-                              (when-not deleted?
-                                (t2/delete! :model/WorkspaceDatabase :workspace_id ws-id)
-                                (t2/delete! :model/Workspace :id ws-id)))))))
-                    (finally
-                      (try (drop-canonical-schema! admin-driver admin-spec admin-details main-schema)
-                           (catch Throwable _ nil)))))))))))))
-
-;; -----------------------------------------------------------------------------
-;; Native transform that references a prior MBQL transform's canonical output table.
-;;
-;; Repro for the user-reported bug: on a workspace-mode child instance, given a
-;; Transform A whose target is a canonical `(main_schema, t_a)` (which the
-;; transform-hook redirects to iso.<derived>), a *native* Transform B whose SQL
-;; references `main_schema.t_a` historically failed at the warehouse with
-;; `relation does not exist`. Native transforms bypass the QP middleware
-;; pipeline, so Phase 2's `apply-workspace-sql-remapping` never saw their SQL,
-;; and the canonical name -- which exists only virtually, backed by the iso
-;; copy -- reached the warehouse unrewritten.
-;;
-;; The fix wires `transforms-base.workspace-hooks/rewrite-native-sql-for-workspace`
-;; into `transforms-base.query/run-query-transform!` so native transforms get
-;; the same SQL rewrite the QP middleware applies to cards. This test asserts
-;; that Transform B succeeds and reads the rows Transform A wrote to the iso
-;; copy.
 (deftest ^:synchronized native-transform-references-prior-canonical-output-test
   ;; Redshift omitted: `workspace-full-e2e-test` already fails on Redshift because
   ;; `describe-database` returns `{:tables #{}}` for the workspace user even though
@@ -650,7 +248,7 @@
                     (let [cfg-map  (ws.config/build-workspace-config ws-id)
                           yaml-str (ws.config/config->yaml cfg-map)
                           reparsed (yaml/parse-string yaml-str)]
-                      (load-sidecar-config! reparsed)
+                      (advanced-config.file/initialize! reparsed)
                       (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
                         (mt/with-db ws-db
                           (sync/sync-database! (:id ws-db) {:scan :schema})
@@ -712,7 +310,7 @@
                       (try (ws/delete-workspace! ws-id)
                            (catch Throwable t
                              (log/warn t "delete-workspace! failed during native-transform repro cleanup")))
-                      (ws/clear-instance-workspace!)))))
+                      (table-remapping/delete-all-table-remappings!)))))
               (finally
                 (try (drop-canonical-schema! admin-driver admin-spec admin-details main-schema)
                      (catch Throwable _ nil))
@@ -746,7 +344,7 @@
                   (try
                     (add-database! ws-id (:id ws-db)
                                    [main-schema])
-                    (load-sidecar-config!
+                    (advanced-config.file/initialize!
                      (yaml/parse-string (ws.config/config->yaml (ws.config/build-workspace-config ws-id))))
                     (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
                       (mt/with-db ws-db
@@ -790,9 +388,9 @@
                                   (is (= 3 (count (mt/rows (qp/process-query
                                                             (lib/query mp (lib.metadata/table mp (:id tgt-table)))))))))))))))
                     (finally
-                      (ws/clear-instance-workspace!)
+                      (table-remapping/delete-all-table-remappings!)
                       (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
-                      ;; If the teardown fails, force-clear the rows, as [[workspace-full-e2e-test]] does, so the
+                      ;; If the teardown fails, force-clear the rows, so the
                       ;; `with-temp` Database cleanup is not refused for active workspace_database rows.
                       (let [deleted? (try (ws/delete-workspace! ws-id)
                                           true
@@ -806,9 +404,6 @@
               (finally
                 (try (drop-canonical-schema! admin-driver admin-spec admin-details main-schema)
                      (catch Throwable _ nil))))))))))
-
-(comment
-  (workspace-full-e2e-test))
 
 (deftest input-schemas-sync-literally-test
   (mt/test-driver :postgres
@@ -846,17 +441,14 @@
                                                       (sql.u/quote-name :postgres :schema schema))])
                    (catch Throwable _ nil)))))))))
 
-(comment
-  (workspace-full-e2e-test))
-
 ;;; ------------------------------------------- Metadata copy over HTTP -------------------------------------------
 ;;
 ;; A workspace's Metabase whose first metadata is a copy from another Metabase, over real HTTP, as an app carries it:
 ;; the app asks the receiver for a request, sends it to the sender, and gives the answer to the receiver, while the
 ;; answer has `more`.
 ;;
-;; Both sides are this process. The sender is its Database for the warehouse, synced (with fingerprints) before
-;; workspace mode starts. The receiver is a second Database row, in workspace mode, which Metabase never
+;; Both sides are this process. The sender is its Database for the warehouse, synced (with fingerprints). The
+;; receiver is a second Database row, connected with the login of a workspace, which Metabase never
 ;; syncs itself. Both are in one app DB, so they cannot have one name: the test puts the sender's name in each
 ;; request, which a deployment does not need.
 
@@ -932,7 +524,6 @@
                                                   :details             admin-details
                                                   :name                (str "seed-receiver-" run-id)
                                                   :initial_sync_status "incomplete"}]
-        ;; the sender reads the warehouse while this process is not in workspace mode
         (sync/sync-database! (:id sender-db))
         (let [{ws-id :id} (ws/create-workspace! {:name       (str "seed-" run-id)
                                                  :creator_id (mt/user->id :crowberto)})]
@@ -940,7 +531,7 @@
             (add-database! ws-id (:id receiver-db) [main-schema])
             ;; a receiver starts no sync of its own while it is seeded
             (mt/with-temporary-setting-values [config-from-file-sync-databases false]
-              (load-sidecar-config!
+              (advanced-config.file/initialize!
                (yaml/parse-string (ws.config/config->yaml (ws.config/build-workspace-config ws-id)))))
             (f {:sender-name (:name sender-db)
                 :sender      (:id sender-db)
@@ -949,7 +540,7 @@
                 :src-name    src-name
                 :out-name    out-name})
             (finally
-              (ws/clear-instance-workspace!)
+              (table-remapping/delete-all-table-remappings!)
               (t2/update! :model/Database :id (:id receiver-db) {:details admin-details})
               (try (ws/delete-workspace! ws-id)
                    (catch Throwable t

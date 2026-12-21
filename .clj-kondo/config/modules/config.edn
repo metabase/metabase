@@ -3726,7 +3726,6 @@
            dependencies
            driver
            events
-           lib
            lib.schema
            models
            permissions
@@ -3776,8 +3775,7 @@
            util
            warehouses
            warehouses.schema
-           warehouses.secrets
-           workspaces}
+           warehouses.secrets}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database
@@ -3992,8 +3990,7 @@
            sync
            users
            util
-           warehouses
-           enterprise/workspaces}
+           warehouses}
    :model-imports #{:model/ApiKey
                     :model/Database
                     :model/QueryExecution
@@ -5289,7 +5286,6 @@
            cache
            database-routing
            driver
-           events
            lib.metadata
            lib.schema
            models
@@ -5300,7 +5296,6 @@
            sample-data
            settings
            sql-tools
-           transforms
            util
            warehouses
            warehouses.secrets

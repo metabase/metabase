@@ -705,18 +705,15 @@
 (defn- isolated-drop-target
   "Resolve `target` to the physical warehouse table to drop.
 
-  A `table_remapping` row for the target decides the table whenever one exists, in workspace mode
-  or outside it: the drop names the copy the row records, the table reads of the target go to. The
-  hook is then not called.
+  A `table_remapping` row for the target decides the table whenever one exists: the drop names the
+  copy the row records, the table reads of the target go to. The hook is then not called.
 
   With no row, [[transforms-base.workspace-hooks/workspace-transform-target]] decides. For a
   database with a workspace schema it returns the copy the transform would write to (a transform
   whose runs all failed has no row, but may have left a copy behind). The workspace user can only
   DROP inside the workspace schema, so the drop must name the copy. The hook throws a 409 when
   another target's row already holds that copy name, and nothing is dropped. For a database with
-  no workspace schema (outside workspace mode, or not in the workspace config) it returns `target`
-  unchanged when workspace mode is off, and the drop names the canonical table. When workspace mode
-  is on, it throws a 400 and nothing is dropped."
+  no workspace schema it returns `target` unchanged, and the drop names the canonical table."
   [db-id target]
   (if-let [copy (ws.table-remapping/workspace-remap-schema+name db-id (select-keys target [:schema :name]))]
     (merge target copy)
@@ -727,12 +724,9 @@
   deactivate its app-db Table row.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
-  `table_remapping` row for the target decides it whenever one exists, in workspace mode or
-  outside it. With no row, the drop names the workspace copy for a database with a workspace
+  `table_remapping` row for the target decides it whenever one exists. With no row, the drop names the workspace copy for a database with a workspace
   schema, and throws a 409 when another target's row already holds that copy name. For a database
-  with no workspace schema (outside workspace mode, or not in the workspace config), it names the
-  canonical table when workspace mode is off, and throws a 400 when workspace mode is on. A throw
-  leaves the warehouse and the app-db Table row unchanged.
+  with no workspace schema, it names the canonical table. A throw leaves the warehouse and the app-db Table row unchanged.
 
   The app-db Table row to deactivate is the canonical `:target`, since that is what sync
   surfaces. It is deactivated when the drop names the canonical table, and when a

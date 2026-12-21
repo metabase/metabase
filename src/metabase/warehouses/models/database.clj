@@ -1167,7 +1167,7 @@
    :identity            [:name]
    :copy                [:auto_run_queries :caveats
                          :description :engine :is_attached_dwh :is_full_sync :is_on_demand
-                         :default_schema :name :points_of_interest :refingerprint :timezone :uploads_enabled
+                         :default_schema :name :points_of_interest :refingerprint :settings :timezone :uploads_enabled
                          :uploads_schema_name :uploads_table_prefix]
    :skip                [:cache_ttl :initial_sync_error :dbms_version :provider_name]
    :transform           {:details                     serialization/import-only-transform
@@ -1180,8 +1180,7 @@
                          :is_sample                   {:import warehouses.serialization/import-false}
                          :is_stub                     {:import warehouses.serialization/import-false}
                          :creator_id                  serialization/user-transform
-                         :router_database_id          serialization/database-transform
-                         :settings                    warehouses.serialization/settings-transform}
+                         :router_database_id          serialization/database-transform}
    :defaults            {:auto_run_queries true
                          :is_attached_dwh  false
                          :is_audit         false

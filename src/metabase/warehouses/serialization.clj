@@ -2,10 +2,7 @@
   "The SerDes of Databases."
   (:require
    [metabase.driver :as driver]
-   [metabase.lib.core :as lib]
-   [metabase.premium-features.core :as premium-features]
-   [metabase.warehouses.db :as warehouses.db]
-   [metabase.warehouses.schema :as warehouses.schema]))
+   [metabase.premium-features.core :as premium-features]))
 
 (set! *warn-on-reflection* true)
 
@@ -25,36 +22,6 @@
   "A transform fn importing every value as `false`."
   [_store _entities values _opts]
   (mapv (constantly false) values))
-
-(def ^:private instance-local-settings
-  "Database-local settings that hold names in this instance's warehouse, not content: an export leaves them out, and an
-  import keeps the values of the database it updates. A copied workspace schema would point the target's transforms
-  at another schema while its remap rows still point at the old one."
-  [:database-workspace-schema])
-
-(defn- export-settings
-  "Exports the `:settings` of Databases without [[instance-local-settings]]."
-  [_store _rows values _opts]
-  (mapv #(if (map? %) (not-empty (apply dissoc % instance-local-settings)) %) values))
-
-(defn- import-settings
-  "Imports the `:settings` of Databases normalized by their schema, keeping the [[instance-local-settings]] of the
-  Databases they update, and the raw ciphertext of settings the model could not decrypt as it is."
-  [_store entities values _opts]
-  (let [name->target (warehouses.db/database-settings-by-name (into [] (keep :name) entities))]
-    (mapv (fn [{db-name :name} settings]
-            (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
-                  target   (name->target db-name)
-                  kept     (when (map? target) (select-keys target instance-local-settings))]
-              (if (map? settings)
-                (not-empty (merge (apply dissoc settings instance-local-settings) kept))
-                settings)))
-          entities values)))
-
-(def settings-transform
-  "The serialization transform of the `:settings` of Databases, which leaves out [[instance-local-settings]]."
-  {:export export-settings
-   :import import-settings})
 
 (defn storage-paths
   "The storage path of each of the Database `entities`, a directory for the database with a same-named file inside."

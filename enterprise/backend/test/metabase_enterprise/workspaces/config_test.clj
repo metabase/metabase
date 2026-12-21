@@ -39,7 +39,7 @@
       (let [cfg (config/build-workspace-config ws-id)]
         (testing "outer shape matches config.yml (version + config block)"
           (is (= 1 (:version cfg)))
-          (is (= #{:databases :workspace} (set (keys (:config cfg))))))
+          (is (= #{:databases} (set (keys (:config cfg))))))
         (testing "databases entry"
           (let [own-dbs (remove (some-fn :is_stub :is_sample) (-> cfg :config :databases))
                 db      (first own-dbs)]
@@ -55,13 +55,7 @@
                       :schema-filters-type         "inclusion"
                       :schema-filters-patterns     "raw_github"
                       :let-user-control-scheduling false}
-                     (:details db))))))
-        (testing "workspace entry uses flat input_schemas + expanded :output map"
-          (is (= "github" (-> cfg :config :workspace :name)))
-          (is (= {"Analytics Data Warehouse"
-                  {:input_schemas ["raw_github"]
-                   :output        {:schema "mb_isolation_github"}}}
-                 (-> cfg :config :workspace :databases))))))))
+                     (:details db))))))))))
 
 (deftest build-workspace-config-drops-unused-tunnel-secrets-test
   (let [tunnel-secrets {:tunnel-pass                   "tunnel-pass"
@@ -244,28 +238,6 @@
                                  "settings instead.")
                             (ex-message e)))
                      (ex-data e))))))))))
-
-(deftest build-workspace-config-output-names-no-catalog-test
-  (when (workspaces.tu/driver-loadable? :sqlserver)
-    (testing "SQL Server: the output is the workspace schema; the database is in the connection details only"
-      (mt/with-temp [:model/Database {db-id :id}
-                     {:name    "MSSQL DW"
-                      :engine  :sqlserver
-                      :details {:db "AnalyticsDB" :user "u" :password "p"}}
-                     :model/Workspace {ws-id :id} {:name       "mssql"
-                                                   :creator_id (mt/user->id :crowberto)}
-                     :model/WorkspaceDatabase _
-                     {:workspace_id     ws-id
-                      :database_id      db-id
-                      :database_details {}
-                      :output_namespace "ws_alice"
-                      :input_schemas    ["dbo"]
-                      :status           :provisioned}]
-        (let [cfg (config/build-workspace-config ws-id)]
-          (is (= {"MSSQL DW"
-                  {:input_schemas ["dbo"]
-                   :output        {:schema "ws_alice"}}}
-                 (-> cfg :config :workspace :databases))))))))
 
 (deftest build-workspace-config-joins-multiple-input-schemas-test
   (testing "Multiple input schemas are comma-joined in schema-filters-patterns"
@@ -459,7 +431,7 @@
             "the message must not echo the value")))))
 
 (deftest build-workspace-config-template-forms-outside-details-test
-  (testing "The refusal also covers database names (which are workspace map keys), workspace fields, and stub entries"
+  (testing "The refusal also covers database names and stub entries"
     (mt/with-temp [:model/Database {db-id :id}
                    {:name    "DW [[a]]"
                     :engine  :postgres
@@ -475,7 +447,7 @@
                     :database_id      db-id
                     :database_details {:user "u" :password "p"}
                     :output_namespace "ws_named"
-                    :input_schemas    ["public" "{{env MB_WS_TEST_SCHEMA}}"]
+                    :input_schemas    ["public"]
                     :status           :provisioned}]
       (let [e (try
                 (config/build-workspace-config ws-id)
@@ -483,15 +455,9 @@
                 (catch clojure.lang.ExceptionInfo e e))]
         (is (some? e))
         (is (= 422 (:status-code (ex-data e))))
-        ;; the sync filter escapes `{` as `\x{7B}`, so details.schema-filters-patterns carries no
-        ;; template form; the raw input schema is still refused at input_schemas.1
         (is (= #{"database \"DW [[a]]\" field name"
-                 "database \"Stub [[b]]\" field name"
-                 "workspace field databases.DW [[a]]"
-                 "workspace field databases.DW [[a]].input_schemas.1"}
-               (set (:locations (ex-data e)))))
-        (is (not (re-find #"MB_WS_TEST" (ex-message e)))
-            "the message must not echo a templated value")))))
+                 "database \"Stub [[b]]\" field name"}
+               (set (:locations (ex-data e)))))))))
 
 (deftest build-workspace-config-empty-workspace-test
   (testing "A workspace with no databases has no config: a 422 that names the workspace"
