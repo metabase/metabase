@@ -483,7 +483,7 @@
          (test-entity "adhocHealthTest000002" "adhocHealthPeople0001"
                       [(people-input [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}])] [(only-bob)])))
 
-(defn- health-runs
+(defn- health-runs!
   "The health entries of a run of `archive` with health, and how many test runs it made. Its deadline passes when the
   mutants are made, if `on-mutants`, or once the `on-run`th test run finishes."
   [archive on-mutants on-run]
@@ -506,11 +506,11 @@
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
       (testing "when the deadline passes while the mutants are made, the control does not run"
-        (let [[health runs] (health-runs (two-test-health-archive) true nil)]
+        (let [[health runs] (health-runs! (two-test-health-archive) true nil)]
           (is (=? [{:status :not_measured :reason {:code "time-budget"}}] health))
           (is (= 2 runs))))
       (testing "when it passes during the control's first run, its second does not start"
-        (let [[health runs] (health-runs (two-test-health-archive) false 3)]
+        (let [[health runs] (health-runs! (two-test-health-archive) false 3)]
           (is (=? [{:status :not_measured :reason {:code "time-budget"}}] health))
           (is (= 3 runs)))))))
 
