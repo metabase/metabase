@@ -29,9 +29,6 @@ outputs:
   fetch-hit:
     description: Boolean indicating if an artifact was successfully found and downloaded.
     value: ${{ steps.find_release_artifact.outputs.fetch-hit }}
-  artifact-id:
-    description: ID of the matched artifact, when found.
-    value: ${{ steps.find_release_artifact.outputs.artifact-id }}
 
 runs:
   using: "composite"
@@ -56,38 +53,91 @@ runs:
           const artifactName = `${prefix}-${edition}-${commit}-uberjar`;
           console.log(`Looking for artifact: ${artifactName}`);
 
-          let artifacts;
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            try {
-              artifacts = await github.rest.actions.listArtifactsForRepo({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                name: artifactName,
-                per_page: 30,
-              });
-              break;
-            } catch (err) {
-              if (attempt === 3) throw err;
-              const delayMs = attempt * 2000;
-              core.warning(`listArtifactsForRepo attempt ${attempt}/3 failed (${err.message}); retrying in ${delayMs / 1000}s`);
-              await new Promise((r) => setTimeout(r, delayMs));
-            }
-          }
-
           // Reject fork-PR artifacts on trusted runs; fork PRs may consume base-repo artifacts
           // (for example, master baselines) as well as their own fork's artifacts.
-          const baseRepoId = context.payload.repository?.id;
+          // Keep pagination and provenance logic in sync with .github/workflows/uberjar.yml ("Check for existing").
+          let baseRepoId = context.payload.repository?.id;
+          if (!baseRepoId && typeof github.rest.repos?.get === 'function') {
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                const repoRes = await github.rest.repos.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                });
+                baseRepoId = repoRes.data?.id;
+                break;
+              } catch (err) {
+                if (attempt === 3) {
+                  core.warning(`repos.get failed after 3 attempts (${err.message})`);
+                  break;
+                }
+                const delayMs = attempt * 2000;
+                core.warning(`repos.get attempt ${attempt}/3 failed (${err.message}); retrying in ${delayMs / 1000}s`);
+                await new Promise((r) => setTimeout(r, delayMs));
+              }
+            }
+          }
+          if (!baseRepoId) {
+            core.setOutput('fetch-hit', 'false');
+            core.setFailed('Cannot verify artifact provenance: unable to resolve base repository ID.');
+            return;
+          }
+
           const prHeadRepoId = context.payload.pull_request?.head?.repo?.id;
           const allowedRepoIds = new Set([baseRepoId, prHeadRepoId].filter(Boolean));
 
-          const candidates = artifacts.data?.artifacts ?? [];
-          const artifact = candidates.find(
-            (a) => !a.expired && (allowedRepoIds.size === 0 || allowedRepoIds.has(a.workflow_run?.head_repository_id)),
-          );
+          const perPage = 100;
+          const maxPages = 20; // bounded scan (up to 2,000 artifacts per name)
+          let artifact;
+          let firstTrusted;
+          let seen = 0;
+
+          for (let page = 1; page <= maxPages; page++) {
+            let res;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                res = await github.rest.actions.listArtifactsForRepo({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: artifactName,
+                  per_page: perPage,
+                  page,
+                });
+                break;
+              } catch (err) {
+                if (attempt === 3) throw err;
+                const delayMs = attempt * 2000;
+                core.warning(`listArtifactsForRepo page ${page} attempt ${attempt}/3 failed (${err.message}); retrying in ${delayMs / 1000}s`);
+                await new Promise((r) => setTimeout(r, delayMs));
+              }
+            }
+
+            const pageArtifacts = res.data?.artifacts ?? [];
+            seen += pageArtifacts.length;
+
+            for (const a of pageArtifacts) {
+              if (!allowedRepoIds.has(a.workflow_run?.head_repository_id)) continue;
+              if (!firstTrusted) firstTrusted = a;
+              if (!a.expired) {
+                artifact = a;
+                break;
+              }
+            }
+
+            if (artifact || pageArtifacts.length === 0) break;
+            if (typeof res.data?.total_count === 'number') {
+              if (seen >= res.data.total_count) break;
+            } else if (pageArtifacts.length < perPage) {
+              break;
+            }
+            if (page === maxPages) {
+              core.warning(`Reached pagination cap (${maxPages} pages / ${seen} artifacts) while searching for ${artifactName}`);
+            }
+          }
+
           const artifact_id = artifact ? artifact.id : undefined;
 
           core.setOutput('fetch-hit', artifact_id ? 'true' : 'false');
-          core.setOutput('artifact-id', artifact_id ? String(artifact_id) : '');
 
           if (!shouldDownload) {
             console.log(`skipping download (download: false)`);
@@ -96,9 +146,8 @@ runs:
 
           // Nothing to download, so fail now rather than retrying a request for no artifact.
           if (!artifact_id) {
-            const first = candidates[0];
-            const reason = first?.expired
-              ? `it expired on ${first.expires_at}`
+            const reason = firstTrusted?.expired
+              ? `it expired on ${firstTrusted.expires_at}`
               : `no trusted workflow uploaded it for commit ${commit}`;
             const hint = isRelease
               ? ' Release artifacts come from "Release 1 - Tag Release Artifact"; check it ran for this exact commit.'

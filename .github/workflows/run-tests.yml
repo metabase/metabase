@@ -107,7 +107,6 @@ jobs:
           java-version: "25"
           distribution: "temurin"
       - name: Fetch uberjar artifact
-        id: fetch
         uses: ./.github/actions/fetch-artifact
         with:
           commit: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -126,7 +125,8 @@ jobs:
           .github/scripts/wait-for-metabase-health.sh "$!" metabase.log "Metabase (${EDITION})"
       - name: Delete this run's JAR artifact if health check failed
         if: >-
-          ${{ steps.smoke.outcome == 'failure'
+          ${{ (failure() || cancelled())
+          && (steps.smoke.outcome == 'failure' || steps.smoke.outcome == 'cancelled')
           && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: actions/github-script@v9
         env:

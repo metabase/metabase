@@ -1,9 +1,9 @@
 name: Prepare translation resources
 description: >-
   Restore built i18n translation resources from actions/cache using an exact key over
-  the translation pin, PO catalogs, i18n build scripts, validation rules, and deps.edn,
-  or build them cleanly on a miss. Cache writes happen only when save-cache is explicitly
-  enabled by a trusted caller.
+  locales/translations.pin, the i18n build and validation sources, bin/check-clojure-cli.sh,
+  and deps.edn, or build them cleanly on a miss. Writes to actions/cache only when
+  `save-cache` is `"true"`; callers must enable `save-cache` only on trusted runs.
 
 inputs:
   save-cache:
@@ -20,15 +20,15 @@ runs:
       id: cache-key
       shell: bash
       env:
+        # Catalogs are downloaded from locales/translations.pin into untracked locales/metabase-i18n/,
+        # and startup-only resources/data_readers.clj namespaces do not affect i18n.create-artifacts outputs.
         HASH: >-
           ${{ hashFiles(
             'locales/translations.pin',
-            'locales/**/*.po',
             'bin/i18n/**',
             'bin/build/src/i18n/**',
             'bin/build/src/metabuild_common/**',
             'src/metabase/util/i18n/**',
-            'src/metabase/util/date_2.clj',
             'bin/check-clojure-cli.sh',
             'deps.edn'
           ) }}
@@ -52,8 +52,9 @@ runs:
           target/i18n-violations.edn
         key: ${{ steps.cache-key.outputs.key }}
 
-    # Defense in depth: resources/ is scanned by tools.namespace during AOT compilation, so
-    # reject any restored entry with reader-eval syntax or unexpected Clojure files.
+    # Defense in depth: resources/ is scanned by tools.namespace during AOT compilation and copied
+    # into metabase.jar, so reject symlinks across all restored paths, validate resources/locales.clj
+    # strictly as pure EDN data, and allow only regular *.edn / *.json translation outputs.
     - name: Verify restored translation resources
       id: verify
       if: ${{ steps.restore.outputs.cache-hit == 'true' }}
@@ -61,15 +62,215 @@ runs:
       run: |
         set -euo pipefail
         valid=true
-        if [ ! -s resources/locales.clj ] || grep -qE '#=|\(ns[[:space:]]' resources/locales.clj; then
-          echo "::warning::Restored resources/locales.clj failed validation; rebuilding cleanly"
+        if ! python3 - <<'PY'
+        import json
+        import os
+        import re
+        import stat
+        import sys
+
+        RESTORED_PATHS = [
+            "resources/locales.clj",
+            "resources/i18n",
+            "resources/frontend_client/app/locales",
+            "target/i18n",
+            "target/i18n-violations.csv",
+            "target/i18n-violations.edn",
+        ]
+
+        def fail(msg: str) -> None:
+            print(f"::warning::{msg}; rebuilding cleanly")
+            sys.exit(1)
+
+        def reject_symlinks(path: str) -> None:
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(st.st_mode):
+                fail(f"Symlink detected in restored translation path: {path}")
+            if stat.S_ISDIR(st.st_mode):
+                for root, dirs, files in os.walk(path, followlinks=False):
+                    for name in dirs + files:
+                        entry = os.path.join(root, name)
+                        if os.path.islink(entry):
+                            fail(f"Symlink detected in restored translation path: {entry}")
+
+        for p in RESTORED_PATHS:
+            reject_symlinks(p)
+
+        # Strict allowlist parser for resources/locales.clj produced by i18n.create-artifacts:
+        # accepts only comments, whitespace/commas, maps, sets (#{}), vectors, keywords, and strings.
+        # Rejects lists/parens, symbols (including any `ns` syntax variant), #= reader eval, #_, ^, etc.
+        TOKEN_RE = re.compile(
+            r"""
+            (?P<ws>[\s,]+)
+            |(?P<comment>;[^\n]*)
+            |(?P<set>\#\{)
+            |(?P<lbrace>\{)
+            |(?P<rbrace>\})
+            |(?P<lbrack>\[)
+            |(?P<rbrack>\])
+            |(?P<kw>:[A-Za-z][A-Za-z0-9_-]*)
+            |(?P<str>"(?:\\.|[^"\\])*")
+            """,
+            re.VERBOSE,
+        )
+
+        def parse_locales_clj(text: str):
+            tokens = []
+            pos = 0
+            n = len(text)
+            while pos < n:
+                m = TOKEN_RE.match(text, pos)
+                if not m:
+                    fail(f"Restored resources/locales.clj contains disallowed token at offset {pos}")
+                pos = m.end()
+                kind = m.lastgroup
+                if kind in ("ws", "comment"):
+                    continue
+                tokens.append((kind, m.group(0)))
+
+            idx = 0
+
+            def parse_val():
+                nonlocal idx
+                if idx >= len(tokens):
+                    fail("Restored resources/locales.clj ended unexpectedly")
+                kind, tok = tokens[idx]
+                idx += 1
+                if kind == "str":
+                    return json.loads(tok)
+                if kind == "kw":
+                    return tok
+                if kind == "lbrack":
+                    out = []
+                    while idx < len(tokens) and tokens[idx][0] != "rbrack":
+                        out.append(parse_val())
+                    if idx >= len(tokens):
+                        fail("Restored resources/locales.clj has unclosed vector")
+                    idx += 1
+                    return out
+                if kind == "set":
+                    out = set()
+                    while idx < len(tokens) and tokens[idx][0] != "rbrace":
+                        v = parse_val()
+                        if not isinstance(v, str):
+                            fail("Restored resources/locales.clj set contains non-string element")
+                        out.add(v)
+                    if idx >= len(tokens):
+                        fail("Restored resources/locales.clj has unclosed set")
+                    idx += 1
+                    return out
+                if kind == "lbrace":
+                    out = {}
+                    while idx < len(tokens) and tokens[idx][0] != "rbrace":
+                        k = parse_val()
+                        if not isinstance(k, str) or not k.startswith(":"):
+                            fail("Restored resources/locales.clj map has non-keyword key")
+                        out[k] = parse_val()
+                    if idx >= len(tokens):
+                        fail("Restored resources/locales.clj has unclosed map")
+                    idx += 1
+                    return out
+                fail(f"Restored resources/locales.clj has unexpected token {tok!r}")
+
+            val = parse_val()
+            if idx != len(tokens):
+                fail("Restored resources/locales.clj has trailing tokens")
+            return val
+
+        locales_path = "resources/locales.clj"
+        try:
+            st = os.lstat(locales_path)
+        except FileNotFoundError:
+            fail("Restored resources/locales.clj is missing")
+        if not stat.S_ISREG(st.st_mode) or st.st_size == 0:
+            fail("Restored resources/locales.clj must be a non-empty regular file")
+
+        try:
+            with open(locales_path, "r", encoding="utf-8") as fh:
+                data = parse_locales_clj(fh.read())
+        except (UnicodeDecodeError, json.JSONDecodeError) as err:
+            fail(f"Restored resources/locales.clj failed to parse ({err})")
+
+        if not isinstance(data, dict) or set(data.keys()) != {":locales", ":packages", ":bundle"}:
+            fail("Restored resources/locales.clj does not match expected {:locales :packages :bundle} map")
+        locales = data[":locales"]
+        packages = data[":packages"]
+        bundle = data[":bundle"]
+        if (
+            not isinstance(locales, set)
+            or "en" not in locales
+            or not all(isinstance(loc, str) and re.fullmatch(r"[A-Za-z0-9_-]+", loc) for loc in locales)
+        ):
+            fail("Restored resources/locales.clj has invalid :locales set")
+        if not isinstance(packages, list) or not packages or not all(isinstance(p, str) and p for p in packages):
+            fail("Restored resources/locales.clj has invalid :packages vector")
+        if not isinstance(bundle, str) or not bundle:
+            fail("Restored resources/locales.clj has invalid :bundle string")
+
+        # Validate resources/i18n: regular directory with only non-empty regular *.edn files and no unquoted #=.
+        i18n_dir = "resources/i18n"
+        try:
+            st_i18n = os.lstat(i18n_dir)
+        except FileNotFoundError:
+            fail("Restored resources/i18n directory is missing")
+        if not stat.S_ISDIR(st_i18n.st_mode):
+            fail("Restored resources/i18n is not a regular directory")
+
+        EDN_EVAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|;[^\n]*|(#=)')
+        edn_count = 0
+        for entry in os.scandir(i18n_dir):
+            est = os.lstat(entry.path)
+            if not stat.S_ISREG(est.st_mode) or not entry.name.endswith(".edn"):
+                fail(f"Unexpected entry in restored resources/i18n: {entry.name}")
+            if est.st_size == 0:
+                fail(f"Empty EDN file in restored resources/i18n: {entry.name}")
+            try:
+                with open(entry.path, "r", encoding="utf-8") as fh:
+                    content = fh.read()
+            except UnicodeDecodeError:
+                fail(f"Non-UTF-8 EDN file in restored {entry.path}")
+            if any(m.group(1) for m in EDN_EVAL_RE.finditer(content)):
+                fail(f"Disallowed #= reader-eval syntax in restored {entry.path}")
+            edn_count += 1
+        if edn_count == 0:
+            fail("Restored resources/i18n contains no .edn files")
+
+        # Validate resources/frontend_client/app/locales: regular directory with only regular JSON objects (+ optional .gitkeep).
+        fe_dir = "resources/frontend_client/app/locales"
+        try:
+            st_fe = os.lstat(fe_dir)
+        except FileNotFoundError:
+            fail("Restored resources/frontend_client/app/locales directory is missing")
+        if not stat.S_ISDIR(st_fe.st_mode):
+            fail("Restored resources/frontend_client/app/locales is not a regular directory")
+
+        json_count = 0
+        for entry in os.scandir(fe_dir):
+            est = os.lstat(entry.path)
+            if not stat.S_ISREG(est.st_mode):
+                fail(f"Unexpected non-regular entry in restored {fe_dir}: {entry.name}")
+            if entry.name == ".gitkeep":
+                continue
+            if not entry.name.endswith(".json"):
+                fail(f"Unexpected file in restored {fe_dir}: {entry.name}")
+            if est.st_size == 0:
+                fail(f"Empty JSON file in restored {fe_dir}: {entry.name}")
+            try:
+                with open(entry.path, "r", encoding="utf-8") as fh:
+                    parsed = json.load(fh)
+            except Exception:
+                fail(f"Invalid JSON in restored {entry.path}")
+            if not isinstance(parsed, dict):
+                fail(f"Expected JSON object in restored {entry.path}")
+            json_count += 1
+        if json_count == 0:
+            fail(f"Restored {fe_dir} contains no .json files")
+        PY
+        then
           valid=false
-        fi
-        if find resources/i18n resources/frontend_client/app/locales -type f \( -name '*.clj' -o -name '*.cljc' -o -name '*.cljs' \) 2>/dev/null | grep -q .; then
-          echo "::warning::Unexpected Clojure file in restored translation directories; rebuilding cleanly"
-          valid=false
-        fi
-        if [ "$valid" = "false" ]; then
           rm -rf resources/locales.clj resources/i18n resources/frontend_client/app/locales target/i18n target/i18n-violations.csv target/i18n-violations.edn
         fi
         echo "valid=${valid}" >> "$GITHUB_OUTPUT"

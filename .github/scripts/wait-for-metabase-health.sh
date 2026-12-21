@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Wait for a Metabase process to pass GET /api/health, failing fast if the JVM exits.
+# Smoke-test a Metabase process on http://localhost:3000/api/health, failing fast if the JVM exits.
+# Sends SIGTERM to <pid> on exit via `trap cleanup EXIT` (both on exit 0 after /api/health passes
+# and on failure) and prints the last 100 lines of <log-file> on non-zero exit.
 # Usage: wait-for-metabase-health.sh <pid> <log-file> [label]
 set -euo pipefail
 
