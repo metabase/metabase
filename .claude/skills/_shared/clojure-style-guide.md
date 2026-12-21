@@ -675,8 +675,8 @@ cached validators and explainers, and `mr/def` takes a docstring.
 
 ### Big or recursive schemas: refer with `[:ref ::x]`
 
-Inside another schema, use `[:ref ::x]` when `::x` is recursive, or when a large schema repeats across `:map` keys or
-`:multi` branches.
+Inside another schema, use `[:ref ::x]` when `::x` is recursive, or when a large schema repeats across `:map`
+keys or `:multi` branches.
 
 A bare keyword compiles its own copy of the schema it names, and `:map` and `:multi` compile every child up front, so
 the copies multiply. A ref compiles on first use, and nested refs to the same schema reuse it.
