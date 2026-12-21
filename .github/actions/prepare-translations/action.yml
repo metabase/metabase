@@ -1,0 +1,94 @@
+name: Prepare translation resources
+description: >-
+  Restore built i18n translation resources from actions/cache using an exact key over
+  the translation pin, PO catalogs, i18n build scripts, validation rules, and deps.edn,
+  or build them cleanly on a miss. Cache writes happen only when save-cache is explicitly
+  enabled by a trusted caller.
+
+inputs:
+  save-cache:
+    description: >-
+      Save newly built translation outputs to actions/cache on a miss. Set to "true" only
+      on trusted pushes to default/release branches building their own ref.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Compute translations cache key
+      id: cache-key
+      shell: bash
+      env:
+        HASH: >-
+          ${{ hashFiles(
+            'locales/translations.pin',
+            'locales/**/*.po',
+            'bin/i18n/**',
+            'bin/build/src/i18n/**',
+            'bin/build/src/metabuild_common/**',
+            'src/metabase/util/i18n/**',
+            'src/metabase/util/date_2.clj',
+            'bin/check-clojure-cli.sh',
+            'deps.edn'
+          ) }}
+      run: |
+        set -euo pipefail
+        if [ -n "$HASH" ]; then
+          echo "key=translations-v1-${HASH}" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Restore translation resources from cache
+      id: restore
+      if: ${{ steps.cache-key.outputs.key != '' }}
+      uses: actions/cache/restore@v5
+      with:
+        path: |
+          resources/locales.clj
+          resources/i18n
+          resources/frontend_client/app/locales
+          target/i18n
+          target/i18n-violations.csv
+          target/i18n-violations.edn
+        key: ${{ steps.cache-key.outputs.key }}
+
+    # Defense in depth: resources/ is scanned by tools.namespace during AOT compilation, so
+    # reject any restored entry with reader-eval syntax or unexpected Clojure files.
+    - name: Verify restored translation resources
+      id: verify
+      if: ${{ steps.restore.outputs.cache-hit == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        valid=true
+        if [ ! -s resources/locales.clj ] || grep -qE '#=|\(ns[[:space:]]' resources/locales.clj; then
+          echo "::warning::Restored resources/locales.clj failed validation; rebuilding cleanly"
+          valid=false
+        fi
+        if find resources/i18n resources/frontend_client/app/locales -type f \( -name '*.clj' -o -name '*.cljc' -o -name '*.cljs' \) 2>/dev/null | grep -q .; then
+          echo "::warning::Unexpected Clojure file in restored translation directories; rebuilding cleanly"
+          valid=false
+        fi
+        if [ "$valid" = "false" ]; then
+          rm -rf resources/locales.clj resources/i18n resources/frontend_client/app/locales target/i18n target/i18n-violations.csv target/i18n-violations.edn
+        fi
+        echo "valid=${valid}" >> "$GITHUB_OUTPUT"
+
+    - name: Build translation resources
+      if: ${{ steps.restore.outputs.cache-hit != 'true' || steps.verify.outputs.valid != 'true' }}
+      shell: bash
+      run: ./bin/i18n/build-translation-resources
+
+    - name: Save translation resources to cache
+      if: ${{ inputs.save-cache == 'true' && steps.cache-key.outputs.key != '' && steps.restore.outputs.cache-hit != 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: |
+          resources/locales.clj
+          resources/i18n
+          resources/frontend_client/app/locales
+          target/i18n
+          target/i18n-violations.csv
+          target/i18n-violations.edn
+        key: ${{ steps.cache-key.outputs.key }}

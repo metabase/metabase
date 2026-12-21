@@ -320,6 +320,8 @@ e2e_ci: &e2e_ci
   - *shared_ci
   - ".github/workflows/uberjar.yml"
   - ".github/actions/fetch-artifact/action.yml"
+  - ".github/actions/prepare-translations/**"
+  - ".github/scripts/wait-for-metabase-health.sh"
   - ".github/actions/e2e-prepare-containers/**"
   - ".github/actions/prepare-cypress/**"
   - ".github/workflows/e2e-*"
@@ -331,6 +333,8 @@ embedding_sdk_ci: &embedding_sdk_ci
   - *shared_ci
   - ".github/workflows/uberjar.yml"
   - ".github/actions/fetch-artifact/action.yml"
+  - ".github/actions/prepare-translations/**"
+  - ".github/scripts/wait-for-metabase-health.sh"
   - ".github/actions/prepare-cypress/**"
   - ".github/workflows/embedding-sdk*.yml"
 

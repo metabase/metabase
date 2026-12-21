@@ -461,4 +461,16 @@ describe("file-paths.yaml", () => {
     expect(matches("build_embedding_sdk_package", file)).toBe(true);
     expect(matches("ci_scripts", file)).toBe(true);
   });
+
+  it.each([
+    ".github/actions/prepare-translations/action.yml",
+    ".github/scripts/wait-for-metabase-health.sh",
+  ])("rebuilds the uberjar and runs E2E/SDK suites when %s changes", (file) => {
+    expect(matches("build_uberjar", file)).toBe(true);
+    expect(matches("e2e_all", file)).toBe(true);
+    expect(matches("e2e_infra", file)).toBe(true);
+    expect(matches("embedding_sdk_components", file)).toBe(true);
+    expect(matches("embedding_sdk_host_sample_apps", file)).toBe(true);
+    expect(matches("backend_deps", file)).toBe(false);
+  });
 });

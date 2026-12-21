@@ -6,6 +6,13 @@ concurrency:
   group: uberjar-${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: read
+
+env:
+  TARGET_SHA: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +20,13 @@ on:
         description: "Optional full-length commit SHA-1 hash"
         type: string
         default: ''
+        required: false
+      smoke-test:
+        description: >-
+          Verify the built uberjar boots and passes /api/health before finishing, deleting the
+          uploaded JAR if it fails to start
+        type: boolean
+        default: true
         required: false
   workflow_call:
     inputs:
@@ -26,6 +40,14 @@ on:
         type: string
         default: ''
         required: false
+      smoke-test:
+        description: >-
+          Verify the built uberjar boots and passes /api/health before finishing, deleting the
+          uploaded JAR if it fails to start. Callers that pass false must run their own smoke check
+          and handle cleanup.
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   runners:
@@ -36,78 +58,50 @@ jobs:
       workflow: uberjar.yml
       map: ${{ inputs.runner-map }}
 
-  setup:
+  release-requirements:
+    if: ${{ contains(github.ref, 'release-x') }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
-      build_editions: ${{ steps.matrix.outputs.build_editions }}
       java_version: ${{ steps.dependencies.outputs.java_version }}
       node_version: ${{ steps.dependencies.outputs.node_version }}
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-
-      - name: Check for existing EE uberjar
-        id: check-ee
-        uses: ./.github/actions/fetch-artifact
-        continue-on-error: true
         with:
-          commit: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
-          edition: ee
-          download: false
-
-      - name: Check for existing OSS uberjar
-        id: check-oss
-        uses: ./.github/actions/fetch-artifact
-        continue-on-error: true
-        with:
-          commit: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
-          edition: oss
-          download: false
-
-      - name: Create build matrix
-        id: matrix
-        uses: actions/github-script@v9
-        with:
-          script: | # js
-            const hit = {
-              ee: "${{ steps.check-ee.outputs.fetch-hit }}" === "true",
-              oss: "${{ steps.check-oss.outputs.fetch-hit }}" === "true",
-            };
-
-            // Don't rebuild an edition whose uberjar already exists for this commit.
-            const editions = ['ee', 'oss'].filter((edition) => !hit[edition]);
-
-            core.info(`build: ${editions.join(', ') || '(nothing, both artifacts already exist)'}`);
-
-            core.setOutput('build_editions', JSON.stringify(editions));
+          persist-credentials: false
 
       - name: Prepare release scripts
-        if: ${{ contains(github.ref, 'release-x') }}
         uses: ./.github/actions/prepare-release-scripts
 
       - name: Get build dependencies
-        if: ${{ contains(github.ref, 'release-x') }}
         uses: actions/github-script@v9
         id: dependencies
         with:
           script: | # js
-            const { getBuildRequirements, getVersionFromReleaseBranch } = require('${{ github.workspace }}/release/dist/index.cjs');
+            const { getBuildRequirements, getVersionFromReleaseBranch } = require(`${process.env.GITHUB_WORKSPACE}/release/dist/index.cjs`);
 
-            const version = getVersionFromReleaseBranch('${{ github.ref }}');
+            const version = getVersionFromReleaseBranch(process.env.GITHUB_REF);
             const requirements = getBuildRequirements(version);
 
             core.setOutput('java_version', requirements.java);
             core.setOutput('node_version', requirements.node);
 
   build:
-    needs: [setup, runners]
-    if: ${{ needs.setup.outputs.build_editions != '[]' }}
+    needs: [runners, release-requirements]
+    if: >-
+      ${{ !cancelled()
+      && needs.runners.result == 'success'
+      && needs.release-requirements.result != 'failure'
+      && needs.release-requirements.result != 'cancelled' }}
     name: build (${{ matrix.edition }})
+    permissions:
+      contents: read
+      actions: write
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['uberjar - build'] }}
     timeout-minutes: 20
     strategy:
       matrix:
-        edition: ${{ fromJson(needs.setup.outputs.build_editions) }}
+        edition: ["ee", "oss"]
     env:
       MB_EDITION: ${{ matrix.edition }}
       INTERACTIVE: false
@@ -117,64 +111,155 @@ jobs:
       # (the bundle-size check reads them for both the PR head and its base ref).
       EMIT_BUNDLE_STATS: ${{ (github.ref_name == 'master' || startsWith(github.ref_name, 'release-') || github.event_name == 'pull_request') && 'true' || 'false' }}
     steps:
+      - name: Check for existing ${{ matrix.edition }} uberjar
+        id: existing
+        uses: actions/github-script@v9
+        env:
+          INPUT_COMMIT: ${{ inputs.commit }}
+          ARTIFACT_NAME: metabase-${{ matrix.edition }}-${{ env.TARGET_SHA }}-uberjar
+        with:
+          script: | # js
+            const inputCommit = process.env.INPUT_COMMIT;
+            if (inputCommit && !/^[0-9a-f]{40}$/i.test(inputCommit)) {
+              core.setFailed(`inputs.commit must be a 40-character hex commit SHA (got "${inputCommit}")`);
+              return;
+            }
+
+            const artifactName = process.env.ARTIFACT_NAME;
+            let artifacts;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                artifacts = await github.rest.actions.listArtifactsForRepo({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: artifactName,
+                  per_page: 30,
+                });
+                break;
+              } catch (err) {
+                if (attempt === 3) {
+                  core.warning(`listArtifactsForRepo failed after 3 attempts (${err.message}); falling back to building`);
+                  core.setOutput('exists', 'false');
+                  return;
+                }
+                const delayMs = attempt * 2000;
+                core.warning(`listArtifactsForRepo attempt ${attempt}/3 failed (${err.message}); retrying in ${delayMs / 1000}s`);
+                await new Promise((r) => setTimeout(r, delayMs));
+              }
+            }
+
+            // Reject fork-PR artifacts on trusted runs; fork PRs may reuse base-repo or their own artifacts.
+            const baseRepoId = context.payload.repository?.id;
+            const prHeadRepoId = context.payload.pull_request?.head?.repo?.id;
+            const allowedRepoIds = new Set([baseRepoId, prHeadRepoId].filter(Boolean));
+
+            const artifact = artifacts.data?.artifacts?.find(
+              (a) => !a.expired && (allowedRepoIds.size === 0 || allowedRepoIds.has(a.workflow_run?.head_repository_id)),
+            );
+            const exists = Boolean(artifact);
+            core.info(`${artifactName}: ${exists ? 'already exists, skipping' : 'not found, building'}`);
+            core.setOutput('exists', exists ? 'true' : 'false');
+
       - name: Check out the code
+        if: ${{ steps.existing.outputs.exists != 'true' }}
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           ref: ${{ inputs.commit }}
+          persist-credentials: false
+
       - name: Prepare front-end environment
+        if: ${{ steps.existing.outputs.exists != 'true' }}
         uses: ./.github/actions/prepare-frontend
         with:
-          node-version: "${{ needs.setup.outputs.node_version || '22' }}"
+          node-version: "${{ needs.release-requirements.outputs.node_version || '22' }}"
+
       - name: Prepare back-end environment
+        if: ${{ steps.existing.outputs.exists != 'true' }}
         uses: ./.github/actions/prepare-backend
         with:
-          java-version: "${{ needs.setup.outputs.java_version || 25 }}"
+          java-version: "${{ needs.release-requirements.outputs.java_version || 25 }}"
+
+      - name: Prepare translation resources
+        if: ${{ steps.existing.outputs.exists != 'true' }}
+        uses: ./.github/actions/prepare-translations
+        with:
+          save-cache: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release-x.')) && inputs.commit == '' }}
+
+      # :translations already ran above, so resources/locales.clj is intact before start-background-compile!.
       - name: Build
-        run: ./bin/build.sh
+        if: ${{ steps.existing.outputs.exists != 'true' }}
+        run: ./bin/build.sh '{:steps [:version :frontend :licenses :python :uberjar]}'
+
       - name: Upload bundle stats
-        if: ${{ matrix.edition == 'ee' && env.EMIT_BUNDLE_STATS == 'true' }}
+        if: ${{ steps.existing.outputs.exists != 'true' && matrix.edition == 'ee' && env.EMIT_BUNDLE_STATS == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: metabase-bundle-stats-${{ matrix.edition }}-${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
+          name: metabase-bundle-stats-${{ matrix.edition }}-${{ env.TARGET_SHA }}
           path: target/bundle-stats
           if-no-files-found: warn
+          overwrite: true
+
       - name: Verify license files are present in uberjar
-        if: ${{ env.SKIP_LICENSES != 'true' }}
+        if: ${{ steps.existing.outputs.exists != 'true' && env.SKIP_LICENSES != 'true' }}
         run: |
           echo "Checking for license files in uberjar..."
           unzip -l ./target/uberjar/metabase.jar | grep -q "license-backend-third-party.txt" || (echo "ERROR: license-backend-third-party.txt not found in uberjar" && exit 1)
           unzip -l ./target/uberjar/metabase.jar | grep -q "license-frontend-third-party.txt" || (echo "ERROR: license-frontend-third-party.txt not found in uberjar" && exit 1)
           echo "Both license files found in uberjar"
-      # Metabase starts in the background while the JAR uploads, and only then is it checked. An uploaded JAR that
-      # turns out not to start is deleted at the end, so `setup` never finds it and skips a rebuild.
+
+      # When smoke-test is enabled, Metabase starts in the background while the JAR uploads, and
+      # only then is it checked. If it fails to start, the uploaded JAR is deleted so later runs
+      # don't reuse it.
       - name: Launch uberjar
-        run: >-
-          java --add-opens java.base/java.nio=ALL-UNNAMED -jar ./target/uberjar/metabase.jar &
+        if: ${{ steps.existing.outputs.exists != 'true' && inputs.smoke-test }}
+        shell: bash
+        run: |
+          java --add-opens java.base/java.nio=ALL-UNNAMED -jar ./target/uberjar/metabase.jar > metabase.log 2>&1 &
+          echo $! > metabase.pid
+
       - name: Mark with the commit hash
+        if: ${{ steps.existing.outputs.exists != 'true' }}
         run: git rev-parse --short HEAD > COMMIT-ID
         shell: bash
+
       - name: Calculate SHA256 checksum
+        if: ${{ steps.existing.outputs.exists != 'true' }}
         run: sha256sum ./target/uberjar/metabase.jar > SHA256.sum
         shell: bash
+
       - name: Upload JARs as artifact
         id: upload-jar
+        if: ${{ steps.existing.outputs.exists != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           # Same key the artifact lookups use, so a build for an explicitly dispatched commit
-          # uploads where `setup` and the containerize workflow go looking for it.
-          name: metabase-${{ matrix.edition }}-${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}-uberjar
+          # uploads where downstream workflows go looking for it.
+          name: metabase-${{ matrix.edition }}-${{ env.TARGET_SHA }}-uberjar
           path: |
             ./target/uberjar/metabase.jar
             ./COMMIT-ID
             ./SHA256.sum
           # The JAR is already compressed, so zipping it again only costs CPU while Metabase starts.
           compression-level: 0
+          overwrite: true
+
       - name: Wait for Metabase to start
+        if: ${{ steps.existing.outputs.exists != 'true' && inputs.smoke-test }}
         timeout-minutes: 5
-        run: while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
+        env:
+          EDITION: ${{ matrix.edition }}
+        shell: bash
+        run: .github/scripts/wait-for-metabase-health.sh "$(cat metabase.pid)" metabase.log "Metabase (${EDITION})"
+
       - name: Delete the JAR artifact if Metabase did not start
-        if: ${{ (failure() || cancelled()) && steps.upload-jar.outputs.artifact-id != '' }}
+        if: >-
+          ${{ (failure() || cancelled())
+          && inputs.smoke-test
+          && steps.upload-jar.outputs.artifact-id != ''
+          && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api --method DELETE "repos/${{ github.repository }}/actions/artifacts/${{ steps.upload-jar.outputs.artifact-id }}"
+          ARTIFACT_ID: ${{ steps.upload-jar.outputs.artifact-id }}
+        shell: bash
+        run: gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}"

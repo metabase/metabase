@@ -29,6 +29,9 @@ outputs:
   fetch-hit:
     description: Boolean indicating if an artifact was successfully found and downloaded.
     value: ${{ steps.find_release_artifact.outputs.fetch-hit }}
+  artifact-id:
+    description: ID of the matched artifact, when found.
+    value: ${{ steps.find_release_artifact.outputs.artifact-id }}
 
 runs:
   using: "composite"
@@ -36,27 +39,55 @@ runs:
     - name: find_release_artifact
       id: find_release_artifact
       uses: actions/github-script@v9
+      env:
+        INPUT_RELEASE: ${{ inputs.release }}
+        INPUT_DOWNLOAD: ${{ inputs.download }}
+        INPUT_EDITION: ${{ inputs.edition }}
+        INPUT_COMMIT: ${{ inputs.commit }}
       with:
         script: | # js
           const fs = require('fs');
 
-          const isRelease = "${{ inputs.release }}" === "true";
-          const shouldDownload = "${{ inputs.download }}" !== "false";
-          const prefix = isRelease ? "metabase-release" : "metabase";
-          const artifactName = `${prefix}-${{ inputs.edition }}-${{ inputs.commit }}-uberjar`;
+          const isRelease = process.env.INPUT_RELEASE === 'true';
+          const shouldDownload = process.env.INPUT_DOWNLOAD !== 'false';
+          const edition = process.env.INPUT_EDITION;
+          const commit = process.env.INPUT_COMMIT;
+          const prefix = isRelease ? 'metabase-release' : 'metabase';
+          const artifactName = `${prefix}-${edition}-${commit}-uberjar`;
           console.log(`Looking for artifact: ${artifactName}`);
 
-          const artifacts = await github.rest.actions.listArtifactsForRepo({
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            name: artifactName,
-            per_page: 1,
-          });
+          let artifacts;
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              artifacts = await github.rest.actions.listArtifactsForRepo({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: artifactName,
+                per_page: 30,
+              });
+              break;
+            } catch (err) {
+              if (attempt === 3) throw err;
+              const delayMs = attempt * 2000;
+              core.warning(`listArtifactsForRepo attempt ${attempt}/3 failed (${err.message}); retrying in ${delayMs / 1000}s`);
+              await new Promise((r) => setTimeout(r, delayMs));
+            }
+          }
 
-          const artifact = artifacts.data?.artifacts?.[0];
-          const artifact_id = artifact && !artifact.expired ? artifact.id : undefined;
+          // Reject fork-PR artifacts on trusted runs; fork PRs may consume base-repo artifacts
+          // (for example, master baselines) as well as their own fork's artifacts.
+          const baseRepoId = context.payload.repository?.id;
+          const prHeadRepoId = context.payload.pull_request?.head?.repo?.id;
+          const allowedRepoIds = new Set([baseRepoId, prHeadRepoId].filter(Boolean));
+
+          const candidates = artifacts.data?.artifacts ?? [];
+          const artifact = candidates.find(
+            (a) => !a.expired && (allowedRepoIds.size === 0 || allowedRepoIds.has(a.workflow_run?.head_repository_id)),
+          );
+          const artifact_id = artifact ? artifact.id : undefined;
 
           core.setOutput('fetch-hit', artifact_id ? 'true' : 'false');
+          core.setOutput('artifact-id', artifact_id ? String(artifact_id) : '');
 
           if (!shouldDownload) {
             console.log(`skipping download (download: false)`);
@@ -65,9 +96,10 @@ runs:
 
           // Nothing to download, so fail now rather than retrying a request for no artifact.
           if (!artifact_id) {
-            const reason = artifact
-              ? `it expired on ${artifact.expires_at}`
-              : `no workflow uploaded it for commit ${{ inputs.commit }}`;
+            const first = candidates[0];
+            const reason = first?.expired
+              ? `it expired on ${first.expires_at}`
+              : `no trusted workflow uploaded it for commit ${commit}`;
             const hint = isRelease
               ? ' Release artifacts come from "Release 1 - Tag Release Artifact"; check it ran for this exact commit.'
               : '';
@@ -91,7 +123,7 @@ runs:
               if (attempt === maxAttempts) throw err;
               const delay = attempt * 15000; // 15s, 30s
               console.log(`Retrying in ${delay / 1000}s...`);
-              await new Promise(r => setTimeout(r, delay));
+              await new Promise((r) => setTimeout(r, delay));
             }
           }
 
@@ -100,10 +132,10 @@ runs:
     - name: Extract and rename JAR
       if: ${{ steps.find_release_artifact.outputs.fetch-hit == 'true' && inputs.download != 'false' }}
       shell: bash
+      env:
+        OUTPUT_NAME: ${{ inputs.output-name }}
+        EXTRACT_PATH: ${{ inputs.extract-path }}
       run: | # bash
-        OUTPUT_NAME="${{ inputs.output-name }}"
-        EXTRACT_PATH="${{ inputs.extract-path }}"
-
         # Create a temporary directory for extraction to avoid conflicts
         TEMP_DIR=$(mktemp -d)
 

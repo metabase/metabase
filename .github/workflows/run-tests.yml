@@ -70,21 +70,100 @@ jobs:
     if: >-
       ${{ needs.gate.outputs.verdict != 'force-skip'
       && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
-    # `actions: write` lets the build delete an uploaded JAR that turns out not to start.
+    # `actions: write` lets `uberjar.yml` delete an uploaded JAR that fails its inline smoke check on release branches.
     permissions:
       contents: read
       actions: write
     uses: ./.github/workflows/uberjar.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
-    secrets: inherit
+      # Release branches keep the smoke check inline so it uses release-specific Java;
+      # PRs and master run it in `uberjar-smoke-test` in parallel with E2E.
+      smoke-test: ${{ contains(github.ref, 'release-x') }}
+
+  uberjar-smoke-test:
+    name: Smoke test uberjar (${{ matrix.edition }})
+    needs: [uberjar]
+    if: ${{ !contains(github.ref, 'release-x') }}
+    permissions:
+      contents: read
+      actions: write
+    # Pinned to the free default runner (not routed through ci-conductor/Blacksmith) so waiting
+    # for Metabase to boot does not consume paid Blacksmith minutes.
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ["ee", "oss"]
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Prepare JDK 25
+        uses: actions/setup-java@v5.2.0
+        with:
+          java-version: "25"
+          distribution: "temurin"
+      - name: Fetch uberjar artifact
+        id: fetch
+        uses: ./.github/actions/fetch-artifact
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          edition: ${{ matrix.edition }}
+          extract-path: target/uberjar
+          output-name: metabase.jar
+      - name: Launch uberjar and wait for health check
+        id: smoke
+        timeout-minutes: 5
+        env:
+          EDITION: ${{ matrix.edition }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          java --add-opens java.base/java.nio=ALL-UNNAMED -jar ./target/uberjar/metabase.jar > metabase.log 2>&1 &
+          .github/scripts/wait-for-metabase-health.sh "$!" metabase.log "Metabase (${EDITION})"
+      - name: Delete this run's JAR artifact if health check failed
+        if: >-
+          ${{ steps.smoke.outcome == 'failure'
+          && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: actions/github-script@v9
+        env:
+          ARTIFACT_NAME: metabase-${{ matrix.edition }}-${{ github.event.pull_request.head.sha || github.sha }}-uberjar
+        with:
+          script: | # js
+            const artifactName = process.env.ARTIFACT_NAME;
+            const res = await github.rest.actions.listWorkflowRunArtifacts({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.runId,
+              name: artifactName,
+            });
+            const toDelete = (res.data?.artifacts ?? []).filter((a) => !a.expired && a.name === artifactName);
+            if (toDelete.length === 0) {
+              core.info(`No artifact named ${artifactName} was uploaded by this run; nothing to delete.`);
+              return;
+            }
+            for (const artifact of toDelete) {
+              await github.rest.actions.deleteArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: artifact.id,
+              });
+              core.warning(`Deleted broken artifact ${artifactName} (id ${artifact.id}) from run ${context.runId}. Re-run the uberjar job (or all jobs) to rebuild.`);
+            }
 
   containerize:
-    needs: [uberjar, runners]
+    needs: [uberjar, uberjar-smoke-test, runners]
     if: >-
-      ${{ (github.event_name == 'push' && github.ref_name == 'master')
-      || (github.event_name == 'pull_request'
-      && contains(github.event.pull_request.labels.*.name, 'build-docker-uberjar')) }}
+      ${{ !cancelled()
+      && needs.uberjar.result == 'success'
+      && needs.uberjar-smoke-test.result != 'failure'
+      && needs.uberjar-smoke-test.result != 'cancelled'
+      && ((github.event_name == 'push' && github.ref_name == 'master')
+          || (github.event_name == 'pull_request'
+              && contains(github.event.pull_request.labels.*.name, 'build-docker-uberjar'))) }}
     name: containerize (${{ matrix.edition }})
     strategy:
       matrix:
