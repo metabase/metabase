@@ -20,11 +20,14 @@
    [metabase.session.api :as session.api]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.testing-api.api :as testing]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.queue :as queue]
    [metabase.util.throttle :as u.throttle]))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (set! *warn-on-reflection* true)
 

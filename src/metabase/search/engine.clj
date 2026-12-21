@@ -184,7 +184,7 @@
 
 (def ^:private removed-engines
   "Engines that were removed.
-  Old configuration, clients and cookies can still name them; they get the default engine."
+  Old configuration, clients and cookies can still name them, and are treated as naming no engine."
   #{:search.engine/in-place})
 
 (defn removed-engine?

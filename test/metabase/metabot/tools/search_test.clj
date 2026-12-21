@@ -29,6 +29,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
@@ -38,6 +39,8 @@
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent Semaphore TimeUnit)))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (set! *warn-on-reflection* true)
 

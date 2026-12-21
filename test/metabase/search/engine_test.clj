@@ -225,8 +225,8 @@
                    :additional ["semantic" "elastic"]}
       (is (= [:search.engine/appdb] (search.engine/active-engines)))))
   (testing "legacy engine names in additional engines are canonicalized"
-    (with-engines {:supported #{:search.engine/appdb} :additional ["fulltext"]}
-      (is (= [:search.engine/appdb] (search.engine/active-engines)))))
+    (with-engines {:supported all-engines :configured :semantic :additional ["fulltext"]}
+      (is (= [:search.engine/appdb] (search.engine/additional-engines)))))
   (testing "additional engines tolerate csv whitespace, blanks, and qualified names"
     (with-engines {:supported all-engines :configured :appdb :additional [" semantic" "  " "search.engine/appdb"]}
       (is (= [:search.engine/appdb :search.engine/semantic] (search.engine/active-engines))))))

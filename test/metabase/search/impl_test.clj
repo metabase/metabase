@@ -33,9 +33,16 @@
   (testing "Unknown engine resolves to the default"
     (is (=  (#'search.impl/parse-engine nil)
             (#'search.impl/parse-engine "vespa"))))
-  (testing "Removed engine resolves to the default"
-    (is (= (#'search.impl/parse-engine nil)
-           (#'search.impl/parse-engine "in-place"))))
+  (testing "Removed engine resolves to the default, in the search context too"
+    (let [engine (fn [search-engine]
+                   (:search-engine (search.impl/search-context (cond-> {:current-user-id       (mt/user->id :crowberto)
+                                                                        :is-superuser?         true
+                                                                        :is-impersonated-user? false
+                                                                        :is-sandboxed-user?    false
+                                                                        :is-routed-user?       false
+                                                                        :search-string         "x"}
+                                                                 search-engine (assoc :search-engine search-engine)))))]
+      (is (= (engine nil) (engine "in-place")))))
   (testing "Registered engines"
     (when (search/supports-index?)
       (is (= :search.engine/appdb (#'search.impl/parse-engine "appdb"))))
