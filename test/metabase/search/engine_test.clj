@@ -8,10 +8,14 @@
    [metabase.search.init]
    [metabase.search.settings :as search.settings]
    [metabase.search.task.search-index :as task.search-index]
+   [metabase.search.test-util :as search.tu]
    [metabase.startup.core :as startup]
    [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (def ^:private all-engines
   #{:search.engine/semantic :search.engine/appdb})
@@ -262,6 +266,15 @@
                   (mt/with-log-messages-for-level [messages :warn]
                     (search.engine/check-configured-engine!)
                     (messages))))))))
+  (testing "a removed engine among the additional engines warns to remove it there"
+    (forget-warnings!)
+    (with-engines {:supported all-engines :configured :appdb :additional ["in-place"]}
+      (is (=? [{:level   :warn
+                :message (str "The in-place search engine has been removed. "
+                              "Remove it from additional-search-engines to stop this warning.")}]
+              (mt/with-log-messages-for-level [messages :warn]
+                (doall (search.engine/additional-engines))
+                (messages))))))
   (testing "configuring a known engine does not warn"
     (forget-warnings!)
     (with-engines {:supported all-engines :configured :appdb}
@@ -282,8 +295,9 @@
 (deftest removed-engine-request-warning-test
   (testing "a search asking for the removed in-place engine warns once"
     (forget-warnings!)
-    (is (=? [{:level :warn, :message #"The in-place search engine has been removed.*search_engine parameter.*"}]
-            (mt/with-log-messages-for-level [messages :warn]
-              (dotimes [_ 2]
-                (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "in-place"))
-              (filterv #(re-find #"removed" (:message %)) (messages)))))))
+    (search.tu/with-appdb-search
+      (is (=? [{:level :warn, :message #"The in-place search engine has been removed.*search_engine parameter.*"}]
+              (mt/with-log-messages-for-level [messages :warn]
+                (dotimes [_ 2]
+                  (mt/user-http-request :crowberto :get 200 "search" :q "x" :search_engine "in-place"))
+                (filterv #(re-find #"removed" (:message %)) (messages))))))))

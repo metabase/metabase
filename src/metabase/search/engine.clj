@@ -202,9 +202,14 @@
               (str (removal-notice engine) " A search asked for it, with the search_engine parameter or the cookie"
                    " that parameter sets, and is served as if it named no engine.")))
 
-(defn- warn-removed-engine-configured! [engine]
-  (warn-once! [:removed :configured engine]
-              (str (removal-notice engine) " Unset MB_SEARCH_ENGINE to use the default engine without this warning.")))
+(def ^:private setting-removal-advice
+  "How to stop the warning that a setting names a removed engine, by the setting."
+  {:search-engine             "Unset MB_SEARCH_ENGINE to use the default engine without this warning."
+   :additional-search-engines "Remove it from additional-search-engines to stop this warning."})
+
+(defn- warn-removed-engine-configured! [setting engine]
+  (warn-once! [:removed setting engine]
+              (str (removal-notice engine) " " (setting-removal-advice setting))))
 
 (defn canonical-engine
   "Coerce an engine name (string or keyword) to its canonical engine keyword.
@@ -219,27 +224,27 @@
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
 
 (defn- validated-engine
-  "Coerce a configured engine name to a known engine keyword.
+  "Coerce an engine name configured in `setting` to a known engine keyword.
   Unknown and removed values return nil with a one-time warning, so a typo in MB_SEARCH_ENGINE, or an engine since
   removed, cannot break search."
-  [value]
+  [setting value]
   (when value
     (let [engine (canonical-engine value)]
       (cond
         (known-engine? engine)   engine
-        (removed-engine? engine) (warn-removed-engine-configured! engine)
+        (removed-engine? engine) (warn-removed-engine-configured! setting engine)
         :else                    (warn-once! value (format "Ignoring unknown search engine: %s" value))))))
 
 (defn check-configured-engine!
   "Warn when the search-engine setting names an unknown or removed engine, in any spelling."
   []
-  (validated-engine (settings/configured-search-engine))
+  (validated-engine :search-engine (settings/configured-search-engine))
   nil)
 
 (defn- configured-engine []
   ;; The raw setting value, not the public getter: [[settings/search-engine]] resolves its default via
   ;; [[default-engine]], so reading it here would recurse.
-  (validated-engine (settings/configured-search-engine)))
+  (validated-engine :search-engine (settings/configured-search-engine)))
 
 (mr/def ::engine
   "A search.engine keyword, as [[canonical-engine]] returns it. Registration is checked separately."
@@ -264,7 +269,7 @@
   (->> (settings/additional-search-engines)
        (map str/trim)
        (remove str/blank?)
-       (keep validated-engine)
+       (keep (partial validated-engine :additional-search-engines))
        (filter supported-engine?)))
 
 (defmulti disjunction
@@ -295,7 +300,7 @@
   Returns `:default`, and `:mismatch?`, which is true when the setting names an unknown or unsupported engine."
   []
   (let [raw        (settings/configured-search-engine)
-        configured (validated-engine raw)
+        configured (validated-engine :search-engine raw)
         default    (default-engine* configured)]
     {:default   default
      :mismatch? (and (some? raw)

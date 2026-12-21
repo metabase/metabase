@@ -493,6 +493,27 @@
       (is (=? {:engine (u/qualified-name (search.engine/default-engine))}
               (mt/user-http-request :crowberto :get 200 "search" pinned :q "x" :search_engine ""))))))
 
+(deftest engine-cookie-middleware-test
+  ;; Below the HTTP layer, because every request here resolves to appdb, the only engine this fixture serves, so the
+  ;; response alone cannot tell a pinned engine from the default.
+  (let [handler   (#'search.api/+engine-cookie
+                   (fn [request respond _raise]
+                     (respond {:status 200, :body (get-in request [:query-params "search_engine"])})))
+        forwarded (fn [params cookie]
+                    (let [result (promise)]
+                      (handler {:query-params params
+                                :cookies      (when cookie {engine-cookie-name {:value cookie}})}
+                               #(deliver result (:body %))
+                               #(deliver result %))
+                      (deref result 1000 ::timeout)))]
+    (testing "a pinned engine cookie is forwarded as the search_engine parameter"
+      (is (= "appdb" (forwarded {} "appdb"))))
+    (testing "an explicit blank search_engine drops the pinned cookie"
+      (is (nil? (forwarded {"search_engine" ""} "appdb"))))
+    (testing "an explicit removed engine is treated as no engine, so a pinned cookie still applies"
+      (is (nil? (forwarded {"search_engine" "in-place"} nil)))
+      (is (= "appdb" (forwarded {"search_engine" "in-place"} "appdb"))))))
+
 (deftest engine-cookie-round-trip-test
   ;; The in-process client is required here: it runs the handler on the test thread, inside the fixture's
   ;; engine and index bindings.

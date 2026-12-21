@@ -48,7 +48,10 @@
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (set! *warn-on-reflection* true)
 

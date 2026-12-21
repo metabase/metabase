@@ -20,9 +20,12 @@
    [metabase.search.test-util :as search.tu]
    [metabase.search.worktree :as search.worktree]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
    [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (deftest ^:parallel parse-engine-test
   (testing "Default engine"
@@ -54,6 +57,35 @@
                                          :models                nil
                                          :search-string         "x"})]
     (is (not (contains? ctx :vector-search)))))
+
+(deftest ^:parallel top-results-ties-test
+  (testing "equal scores are ordered by model and string id, including at the limit"
+    (let [results [{:score [1], :result {:model "table", :id 1}}
+                   {:score [1], :result {:model "card", :id 2}}
+                   {:score [1], :result {:model "card", :id 10}}
+                   {:score [2], :result {:model "table", :id 9}}]]
+      (doseq [rows [results (reverse results)]]
+        (is (= [["table" 9] ["card" 10] ["card" 2]]
+               (map (juxt :model :id) (#'search.impl/top-results rows 3 identity))))))))
+
+(deftest ^:parallel top-results-indexed-entity-ties-test
+  (testing "indexed entities of two model indexes that share an id still come out in one order"
+    (let [results [{:score [1], :result {:model "indexed-entity", :id 5, :model_index_id 2}}
+                   {:score [1], :result {:model "indexed-entity", :id 5, :model_index_id 1}}]]
+      (doseq [rows [results (reverse results)]]
+        (is (= [1 2] (map :model_index_id (#'search.impl/top-results rows 2 identity))))))))
+
+(deftest ^:parallel top-results-test
+  (testing "fewer results than the limit come out in score order"
+    (let [items (for [i (reverse (range 10))]
+                  {:score [2 2 i], :result (str "item " i)})]
+      (is (= (map :result items)
+             (#'search.impl/top-results (shuffle items) 200 identity)))))
+  (testing "more results than the limit keep the best ones, in score order"
+    (let [items (for [i (reverse (range (+ 10 search.config/max-filtered-results)))]
+                  {:score [1 2 3 i], :result (str "item " i)})]
+      (is (= (map :result (take 20 items))
+             (#'search.impl/top-results (shuffle items) 20 identity))))))
 
 (deftest search-db-call-count-test
   (search.tu/with-appdb-search

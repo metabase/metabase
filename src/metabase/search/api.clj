@@ -114,9 +114,10 @@
                       raise)
              (catch Exception e
                (raise e)))
+           ;; With no usable engine named, a pinned cookie applies; a removed engine's name is dropped, not forwarded.
            (let [cookie (cookie-engine request)]
              (handler (cond-> request
-                        cookie (assoc-in [:query-params "search_engine"] cookie))
+                        (or cookie raw) (assoc-in [:query-params "search_engine"] cookie))
                       respond
                       raise))))))
    (fn [prefix]
