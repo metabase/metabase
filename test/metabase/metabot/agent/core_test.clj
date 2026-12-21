@@ -1598,6 +1598,23 @@
       (is (= [edited]
              (get-in (memory/get-state (#'agent/extract-charts memory parts)) [:charts "c-456" :queries]))))))
 
+(deftest ^:parallel sql-edit-after-formatted-chart-test
+  (testing "a SQL edit later in the same response takes the column formats of a chart made before it"
+    (let [settings {"[\"name\",\"rate\"]" {:number_style "percent"}}
+          fraction (lib/native-query meta/metadata-provider "SELECT 0.423 AS rate")
+          points   (lib/native-query meta/metadata-provider "SELECT 42.3 AS rate")
+          chart    {:type :tool-output, :id "t1", :function "create_chart"
+                    :result {:structured-output {:chart-id "c-1" :query-id "q-1" :query fraction :chart-type :bar
+                                                 :column-settings settings}}}
+          edit     {:type :tool-output, :id "t2", :function "edit_sql_query"
+                    :result {:structured-output {:query-id "q-1" :query points}}}
+          saved    (fn [parts]
+                     (-> (#'agent/update-memory (memory/initialize [] nil) parts)
+                         memory/get-state
+                         (get-in [:charts "c-1" :visualization_settings])))]
+      (is (= {:chart_type :bar :column_settings settings} (saved [chart])))
+      (is (= {:chart_type :bar} (saved [chart edit]))))))
+
 (deftest extract-charts-test
   (testing "extracts charts from tool output parts"
     (let [query (lib/query meta/metadata-provider (meta/table-metadata :orders))
