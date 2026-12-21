@@ -8,6 +8,7 @@
   namespace should ignore nested fields entirely; the will be invoked with those Fields as appropriate."
   (:require
    [medley.core :as m]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.sync.schema :as sync.schema]
@@ -142,6 +143,24 @@
    parent-id           :- common/ParentID]
   (when (seq new-field-metadatas)
     (mapv :id (sync.updates/create-fields! (new-field-rows table new-field-metadatas parent-id)))))
+
+(mu/defn ensure-fields-of-copy! :- :boolean
+  "Insert into `table` a Field for each active top-level Field of `copy`, a Table that stands in for it, whose name no
+  top-level Field of `table` has. An inserted Field is inactive, so that no one lists it until a sync finds its column.
+  Returns whether `copy` has any active Field."
+  [table :- ::warehouse-schema.schema/table
+   copy  :- ::warehouse-schema.schema/table]
+  (sql-errors/call-retrying-duplicate-keys
+   #(let [copied  (filter :active (sync.db/top-level-fields (:id copy)))
+          present (into #{} (map :name) (sync.db/top-level-fields (:id table)))]
+      (sync.updates/create-fields! (for [field copied
+                                         :when (not (contains? present (:name field)))]
+                                     (assoc (select-keys field [:name :display_name :base_type :effective_type
+                                                                :coercion_strategy :database_type :database_position
+                                                                :position :json_unfolding :nfc_path])
+                                            :table_id (:id table)
+                                            :active   false)))
+      (boolean (seq copied)))))
 
 (mu/defn- create-or-reactivate-fields! :- [:maybe [:sequential ::warehouse-schema.schema/field]]
   "Create (or reactivate) Metabase Field object(s) for any Fields in `new-field-metadatas`. Does *NOT* recursively

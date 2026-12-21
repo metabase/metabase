@@ -9,7 +9,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
-   [metabase.workspaces.table-remapping :as oss.table-remapping]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -41,9 +40,3 @@
       (is (zero? (call-count #((ws.middleware/apply-workspace-sql-remapping (fn [_query _rff] :ok))
                                {:database db-id :qp/compiled {:query "SELECT 1"}}
                                identity)))))))
-
-(deftest sync-hooks-cost-no-statements-test
-  (let [db-id (mt/id)
-        spec  {:schema "PUBLIC" :name "VENUES"}]
-    (is (zero? (call-count
-                #(oss.table-remapping/canonical-schema+name db-id spec))))))

@@ -22,7 +22,7 @@
   (mt/with-temp [:model/Database           {db :id}       {}
                  :model/RemoteSyncWorktree {worktree :id} {:branch "copy-branch"}
                  :model/RemoteSyncWorktree {other :id}    {:branch "other-branch"}]
-    (mdb/with-isolated-schema-tables
+    (mdb/with-warehouse-tables
       (mt/with-temp [:model/Table {main-id :id} (merge {:db_id db :schema main-schema :name "orders"} main)
                      :model/Table {copy-id :id} (merge {:db_id db :schema copy-schema :name "public__orders"} copy)]
         (doseq [[table-id fields]  {main-id main-columns, copy-id copy-columns}
@@ -31,7 +31,7 @@
                                            :effective_type (:base_type field :type/Integer)
                                            :database_type "X" :active true}
                                           field)))
-        (mdb/without-isolated-schema-tables
+        (mdb/with-default-worktree-scope
           (f {:db db :worktree worktree :other other :main main-id :copy copy-id}))))))
 
 (defn- link!
@@ -110,7 +110,7 @@
          (is (some? (:deactivated_at (shown-table mdb/default-worktree-id main))))
          (is (=? {:active true :deactivated_at nil} (shown-table worktree main))))
        (testing "when a sync does not see the copy"
-         (mdb/with-isolated-schema-tables
+         (mdb/with-warehouse-tables
            (table/update-tables! [{:id copy :active false}]))
          (is (=? {:active true} (shown-table worktree main)))
          (is (= #{"id"} (set (keys (columns worktree main))))))))))
@@ -183,7 +183,7 @@
            (t2/insert! :model/FieldUserSettings {:field_id (main-ids "retyped") :semantic_type :type/Score}))
          (is (=? {:semantic_type :type/Score} ((apply columns worktree main ks) "retyped"))))
        (testing "source_field_id is the Field whose database state is read"
-         (let [copy-ids (mdb/with-isolated-schema-tables (t2/select-fn->pk :name :model/Field :table_id (:copy ids)))]
+         (let [copy-ids (mdb/with-warehouse-tables (t2/select-fn->pk :name :model/Field :table_id (:copy ids)))]
            (is (= {"same" (copy-ids "same"), "retyped" (copy-ids "retyped"), "copy_only" (copy-ids "copy_only")
                    "main_only" (main-ids "main_only"), "Cased" (main-ids "Cased")}
                   (t2/select-fn->fn :name :source_field_id :v_worktree_field

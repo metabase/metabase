@@ -15,6 +15,7 @@
    [metabase-enterprise.workspaces.worktree-workspace :as worktree-workspace]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -23,8 +24,10 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.query-processor :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.server.instance :as server.instance]
    [metabase.sync.core :as sync]
+   [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.test :as mt]
    [metabase.test.data.sql :as sql.tx]
    [metabase.test.fixtures :as fixtures]
@@ -515,6 +518,97 @@
                           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"This worktree has no workspace for the database"
                                                 (run! a 3)))
                           (is (= before (written)))))))))))
+            (finally
+              (drop-canonical-schema! :postgres spec details home))))))))
+
+(deftest ^:synchronized a-worktree-shows-the-columns-of-its-run-test
+  (mt/test-driver :postgres
+    (with-committed-app-db-rows
+      (mt/with-premium-features #{:workspaces :transforms-basic :hosting :remote-sync}
+        (let [details (:details (mt/db))
+              spec    (admin-warehouse :postgres details)
+              run-id  (random-suffix)
+              home    (canonical-schema-name run-id)
+              source  (str "x_" run-id)
+              target  (str "t_" run-id)]
+          (try
+            (create-canonical-schema! :postgres spec details home)
+            (create-source-table! :postgres spec details home source)
+            (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :details details :name (str "wt-show-" run-id)}]
+              (sync/sync-database! db-id {:scan :schema})
+              (do-with-worktree-workspace!
+               db-id home
+               (fn [{:keys [worktree-id login] copies :schema}]
+                 (let [mp       (mt/with-db (t2/select-one :model/Database :id db-id) (mt/metadata-provider))
+                       query    (fn [sql] {:source {:type :query, :query (lib/native-query mp sql)}})
+                       run!     (fn [transform-id]
+                                  (transforms.execute/execute! (t2/select-one :model/Transform :id transform-id)
+                                                               {:run-method :manual}))
+                       ;; the tables of the test's own schemas: other tests share the warehouse
+                       listed   (fn [worktree-id]
+                                  (into #{}
+                                        (comp (filter (comp #{home copies} :schema))
+                                              (map (juxt :schema :name)))
+                                        (mt/user-http-request :crowberto :get 200 "table"
+                                                              (worktree.tu/worktree-request-options worktree-id)
+                                                              :db-id db-id)))
+                       columns  (fn [table-id]
+                                  (into {}
+                                        (map (juxt :name :base_type))
+                                        (:fields (mt/user-http-request :crowberto :get 200
+                                                                       (format "table/%d/query_metadata" table-id)
+                                                                       (worktree.tu/worktree-request-options worktree-id)))))
+                       logins   (atom #{})
+                       describe (mt/original-fn #'fetch-metadata/table-fields-metadata)]
+                   (mdb/with-worktree-scope worktree-id
+                     (mt/with-temp [:model/Transform {transform-id :id}
+                                    (merge (query "SELECT 1 AS a, 'x' AS b")
+                                           {:target {:type :table :schema home :name target}})]
+                       (is (= #{[home source]} (listed worktree-id)) "premise")
+                       (run! transform-id)
+                       (let [table-id (t2/select-one-fn :target_table_id :model/Transform :id transform-id)]
+                         (testing "after its first run the worktree lists the table, with the columns of the copy"
+                           (is (= #{[home source] [home target]} (listed worktree-id)))
+                           (is (= {"a" "type/Integer" "b" "type/Text"} (columns table-id))))
+                         (testing "the main app lists neither the table nor the copy"
+                           (is (= #{[home source]} (listed mdb/default-worktree-id))))
+                         (testing "a run with other columns"
+                           (t2/update! :model/Transform :id transform-id (query "SELECT 1.5::float8 AS a, 2 AS c"))
+                           (run! transform-id)
+                           (is (= {"a" "type/Float" "c" "type/Integer"} (columns table-id))))
+                         (testing "a question on the table reads the copy, and keeps its Field ids without the remapping"
+                           (let [field-id #(t2/select-one-pk :model/Field :table_id table-id :name "c")
+                                 c        (field-id)
+                                 mp       (mt/with-db (t2/select-one :model/Database :id db-id) (mt/metadata-provider))
+                                 question (as-> (lib/query mp (lib.metadata/table mp table-id)) $
+                                            (lib/with-fields $ [(lib.metadata/field mp c)]))]
+                             (is (= [[2]] (mt/with-current-user (mt/user->id :crowberto)
+                                            (mt/rows (qp/process-query question)))))
+                             (ws.table-remapping/clear-mappings-for-db! db-id)
+                             (is (= c (field-id)))
+                             (is (= #{[home source]} (listed worktree-id)))))
+                         (testing "sync reads the copy with the Database's own login"
+                           (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata
+                                                       (fn [database table]
+                                                         (swap! logins conj (:user (driver.conn/effective-details database)))
+                                                         (describe database table))]
+                             (run! transform-id))
+                           (is (not= login (:user details)) "premise")
+                           (is (= #{(:user details)} @logins))
+                           (is (contains? (listed worktree-id) [home target])))
+                         (testing "a Database connection that cannot read the copy does not fail the run"
+                           (mt/with-temp [:model/Transform {other-id :id}
+                                          (merge (query "SELECT 1 AS a")
+                                                 {:target {:type :table :schema home :name (str "u_" run-id)}})]
+                             (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata
+                                                         (fn [_database {:keys [schema]}]
+                                                           (throw (ex-info (str "permission denied for schema " schema) {})))]
+                               (run! other-id))
+                             (is (= :succeeded (t2/select-one-fn :status :model/TransformRun :transform_id other-id)))
+                             (is (= {:to_schema copies :to_table_id nil}
+                                    (t2/select-one [:model/TableRemapping :to_schema :to_table_id]
+                                                   :database_id db-id :from_table_name (str "u_" run-id))))
+                             (is (= #{[home source] [home target]} (listed worktree-id))))))))))))
             (finally
               (drop-canonical-schema! :postgres spec details home))))))))
 

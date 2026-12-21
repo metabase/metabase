@@ -9,7 +9,7 @@
    app code can pass nil or omit the column. Reads return rows verbatim
    (`\"\"` shows up); callers wanting nil semantics translate locally.
 
-   Inserts and deletes invalidate the QP cache for the affected database —
+   Writes invalidate the QP cache for the affected database —
    Phase 2's SQL rewriter doesn't run on cache hits, so a stale canonical-
    identifier result post-remap would silently breach workspace isolation.
 
@@ -72,6 +72,19 @@
   (t2/with-transaction [_conn]
     (u/prog1 (ws.db/upsert-table-remapping! database-id from-spec to-spec)
       (invalidate! [database-id]))))
+
+(mu/defn link-table-remapping! :- :boolean
+  "Link the TableRemapping of the Database with `database-id` from `from-spec` to `to-spec` to the Tables with
+  `from-table-id` and `to-table-id`, so that its worktree reads the copy under the ids of the table that it stands in
+  for. Returns whether there is such a remapping."
+  [database-id   :- ms/PositiveInt
+   from-spec     :- ::ws.db/table-spec
+   to-spec       :- ::ws.db/table-spec
+   from-table-id :- ms/PositiveInt
+   to-table-id   :- ms/PositiveInt]
+  (t2/with-transaction [_conn]
+    (u/prog1 (pos? (ws.db/link-table-remapping! database-id from-spec to-spec from-table-id to-table-id))
+      (when <> (invalidate! [database-id])))))
 
 (mu/defn delete-table-remapping!
   "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`, returning the number of

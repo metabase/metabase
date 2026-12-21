@@ -4,8 +4,10 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
+   [metabase-enterprise.workspaces.table-copy :as table-copy]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.app-db.core :as app-db]
+   [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.transforms-base.output :as transforms-base.output]
    [metabase.util.i18n :refer [tru]]
@@ -36,6 +38,10 @@
     (t2/with-transaction [_conn]
       (transforms-base.output/check-current! output)
       (ws.table-remapping/add-transform-target-mapping! database-id target)))
+  (sync! [_output]
+    (table-copy/sync-copy! (driver.u/lib-database database-id)
+                           (select-keys target [:schema :name])
+                           (select-keys copy [:schema :name])))
   (dropped! [_output]
     (ws.table-remapping/remove-transform-target-mapping! database-id target)))
 

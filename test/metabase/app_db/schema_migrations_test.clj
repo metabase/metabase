@@ -6802,7 +6802,7 @@
           (is (thrown? Exception (t2/insert! :table_remapping (assoc other :from_table_id target))))
           (is (thrown? Exception (t2/insert! :table_remapping (assoc other :to_table_id copy))))))
       (testing "deleting the Table of the copy unlinks the remapping"
-        (mdb/with-isolated-schema-tables
+        (mdb/with-warehouse-tables
           (t2/delete! :metabase_field :table_id copy)
           (t2/delete! :metabase_table :id copy))
         (is (= {:from_table_id target :to_table_id nil}

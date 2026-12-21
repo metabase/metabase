@@ -16,5 +16,8 @@
   (written! [output]
     "Called when a run's write has returned, so that the worktree reads what it wrote. Can be repeated. Throws a 409 as
     [[check-current!]] does.")
+  (sync! [output]
+    "Syncs the table that a run wrote, so that the worktree shows it. Returns the Table row of the transform's target,
+    or nil when the sync did not make one.")
   (dropped! [output]
     "Called when the table was dropped, so that nothing reads it any more."))
