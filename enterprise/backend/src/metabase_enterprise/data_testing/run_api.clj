@@ -158,7 +158,8 @@
 
   Limits:
   - A table that the archive serves gets no columns from an `sql` input, nor from an input whose `table` leaves out
-    the `schema` that the transform writing it sets.
+    the `schema` that the transform writing it sets. It gets the columns that all the tests of the request declare
+    for it, so declare the same columns in every test that reads it.
   - Archive content of a Database other than the transform's is an `error`.
   - A transform that uses archive content cannot read a column of this instance that is sensitive, retired or
     inactive. A transform that uses none can, as its query then resolves on this instance alone.

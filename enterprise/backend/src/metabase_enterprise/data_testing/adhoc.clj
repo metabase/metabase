@@ -283,7 +283,14 @@
                                           (data-testing.archive-content/content-model? model)))
                                     all-keys)))
         entities (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
-        targets  (into [] (keep (fn [[[model] entity]] (when (= :model/Transform model) (:target entity)))) raw)
+        ;; A target's database defaults to its query's, as an import derives it.
+        targets  (into []
+                       (keep (fn [[[model] entity]]
+                               (when (and (= :model/Transform model) (map? (:target entity)))
+                                 (assoc (:target entity)
+                                        :database (or (get-in entity [:source :query :database])
+                                                      (get-in entity [:target :database]))))))
+                       raw)
         names    (let [names (into [] (comp (mapcat database-names) (distinct)) (vals archived))]
                    (into names
                          (comp (keep (fn [[_ entity]] (get-in entity [:dataset_query :database])))
@@ -294,7 +301,12 @@
         db-rows  (if (seq names) (data-testing.db/databases-named names) [])
         db-ids   (into {}
                        (keep (fn [[db-name rows]] (when (= 1 (count rows)) [db-name (:id (first rows))])))
-                       (group-by :name db-rows))]
+                       (group-by :name db-rows))
+        ;; A target this instance has, active or not, is this instance's table, as the store finds it first.
+        target-ref (fn [{:keys [database schema] table-name :name}]
+                     (when-let [db-id (db-ids database)] [db-id schema table-name]))
+        present  (data-testing.db/existing-tables (into [] (keep target-ref) targets))
+        targets  (into [] (remove (comp present target-ref)) targets)]
     {:content (data-testing.archive-content/content entities targets columns-by-table db-ids)
      :db-rows db-rows}))
 
