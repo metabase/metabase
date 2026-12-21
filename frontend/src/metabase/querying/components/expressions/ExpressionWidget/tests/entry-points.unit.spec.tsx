@@ -201,44 +201,49 @@ describe("ExpressionWidget > entry points > aggregation picker search", () => {
 });
 
 describe("ExpressionWidget > entry points > filter picker search", () => {
-  function getAddButton() {
-    return (
-      screen.queryByLabelText("add icon") ??
-      screen.getByText("Add filters to narrow your answer")
-    );
-  }
+  const template = "between(column, start, end)";
+  const prompt = "Add filters to narrow your answer";
 
-  async function pickFunction() {
-    await userEvent.click(getAddButton());
+  async function pickFunction(addButton: HTMLElement) {
+    await userEvent.click(addButton);
     await userEvent.type(
       await screen.findByPlaceholderText("Find..."),
       "between(",
     );
   }
 
-  it("should start a new filter with the template of a function picked from the search, and replace a changed draft only after a discard", async () => {
+  it("should start a new filter with the selected function template and hide the add control", async () => {
     setupClauseStep({ type: "filter" });
-    const template = "between(column, start, end)";
 
-    await pickFunction();
+    await pickFunction(screen.getByText(prompt));
     await findFocusedEditor();
     expect(getEditorValue()).toBe(template);
     expect(screen.getByText("New filter")).toBeInTheDocument();
+    expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("add icon")).not.toBeInTheDocument();
+  });
 
-    await typeText("x");
-    const changedFormula = getEditorValue();
-    expect(changedFormula).not.toBe(template);
-    await userEvent.click(getAddButton());
-    await userEvent.click(await screen.findByText("Custom Expression"));
-    expect(getEditorValue()).toBe(changedFormula);
+  it("should only replace an edit to an existing filter with the selected template after discard", async () => {
+    const query = Lib.filter(
+      createOrdersQuery(),
+      0,
+      Lib.expressionClause(">", [1, 0]),
+    );
+    setupClauseStep({ type: "filter", query });
 
-    await pickFunction();
+    await userEvent.click(screen.getByText("1 is greater than 0"));
+    await findFocusedEditor();
+    await pressKey("Home");
+    await typeText("2");
+    expect(getEditorValue()).toBe("21 > 0");
+
+    await pickFunction(screen.getByLabelText("add icon"));
     await userEvent.click(
       await screen.findByRole("button", { name: "Keep editing" }),
     );
-    expect(getEditorValue()).toBe(changedFormula);
+    expect(getEditorValue()).toBe("21 > 0");
 
-    await pickFunction();
+    await pickFunction(screen.getByLabelText("add icon"));
     await userEvent.click(
       await screen.findByRole("button", { name: "Discard changes" }),
     );

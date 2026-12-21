@@ -334,6 +334,48 @@ describe("Notebook > new custom filter", () => {
   });
 });
 
+describe("Notebook > add button of the filter step", () => {
+  it("should hide the add button while a new filter is a draft, and show it again after Cancel", async () => {
+    setup();
+    const filterStep = within(getFilterStep());
+
+    await userEvent.click(filterStep.getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(filterStep.getByText("New filter")).toBeInTheDocument();
+    expect(filterStep.queryByLabelText("add icon")).not.toBeInTheDocument();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Cancel" }),
+    );
+    expect(filterStep.getByLabelText("add icon")).toBeInTheDocument();
+  });
+
+  it("should hide the prompt of an empty step while its first filter is a draft, and show it with a closed picker after Cancel", async () => {
+    const { changeHostQuery } = setup();
+    changeHostQuery((query) =>
+      Lib.filters(query, 0).reduce(
+        (query, filter) => Lib.removeClause(query, 0, filter),
+        query,
+      ),
+    );
+    const prompt = "Add filters to narrow your answer";
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(within(getFilterStep()).getByText("New filter")).toBeInTheDocument();
+    expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+    expect(
+      within(getFilterStep()).queryByLabelText("add icon"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Cancel" }),
+    );
+    expect(screen.getByText(prompt)).toBeInTheDocument();
+    expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
+  });
+});
+
 describe("Notebook > new custom filter after the last saved filter is removed", () => {
   async function openDraftAndRemoveSavedFilter() {
     const utils = setup();

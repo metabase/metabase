@@ -57,7 +57,10 @@ export function AggregateStep({
     return Lib.aggregations(query, stageIndex);
   }, [query, stageIndex]);
 
-  const hasAddButton = !readOnly && (!isMetric || aggregations.length === 0);
+  const hasAddButton =
+    !readOnly &&
+    !stepEditor.isDraftOpen &&
+    (!isMetric || aggregations.length === 0);
   const hasRemoveButton = !readOnly && !isMetric;
 
   const handleReorderAggregation = (
