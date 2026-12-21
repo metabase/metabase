@@ -173,7 +173,12 @@ describe(
         cy.log("Mounting with bootstrap (default)");
         mountSdkContent(
           <InteractiveQuestion questionId={ORDERS_QUESTION_ID} />,
-          { waitForUser: false },
+          {
+            // Skip the bootstrap auth: the test ends before it does, and it
+            // would then write a stale session into the next test
+            sdkProviderProps: { authConfig: { preferredAuthMethod: "saml" } },
+            waitForUser: false,
+          },
         );
 
         cy.log("Checking error container is shown");
