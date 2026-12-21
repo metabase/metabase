@@ -949,10 +949,20 @@
   [:or ::adhoc-run.test-result ::adhoc-run.unknown-test])
 
 (mr/def ::adhoc-run.health-subject
-  "The transform a health entry is of: its entity id, and whether the run read it from the archive or this instance."
-  [:map {:closed true}
-   [:entity_id :string]
-   [:from      [:enum :archive :instance]]])
+  "The transform a health entry is of: its entity id and name, whether the run read it from the archive or this
+  instance, and, from the archive, the path of its file."
+  [:multi {:dispatch :from}
+   [:archive
+    [:map {:closed true}
+     [:entity_id :string]
+     [:name      :string]
+     [:from      [:= :archive]]
+     [:file      :string]]]
+   [:instance
+    [:map {:closed true}
+     [:entity_id :string]
+     [:name      :string]
+     [:from      [:= :instance]]]]])
 
 (defn- mutant-verdict
   "The schema of a mutant's verdict, each with exactly its own keys, and with the closed map entries `extra` in every

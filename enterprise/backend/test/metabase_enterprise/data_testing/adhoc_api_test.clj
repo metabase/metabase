@@ -310,7 +310,10 @@
                (snowplow-test/pop-event-data-and-user-id!)])
             [measured baseline mbql] (:health response)]
         (testing "a SQL transform whose tests pass gets each mutant's verdict and its catch rate"
-          (is (=? {:subject    {:entity_id "adhocHealthPeople0001" :from "archive"}
+          (is (=? {:subject    {:entity_id "adhocHealthPeople0001"
+                                :name      "Named people after the first"
+                                :from      "archive"
+                                :file      "collections/transforms/a_named_people.yaml"}
                    :tests      ["adhocHealthTest000001"]
                    :status     "measured"
                    :enumerated 7
@@ -337,7 +340,9 @@
             (is (str/includes? (:diff (mutant-result measured "comparison-boundary@11"))
                                "+  id >= 1 AND name IS NOT NULL"))))
         (testing "a transform whose tests do not all pass gets no catch rate"
-          (is (=? {:subject {:entity_id transform-eid}
+          (is (=? {:subject {:entity_id transform-eid
+                             :name      "People summary"
+                             :file      "collections/transforms/b_people_summary.yaml"}
                    :status  "not_measured"
                    :reason  {:code "baseline-not-green"}}
                   baseline)))
@@ -434,6 +439,30 @@
                                    (test-entity "adhocTestPasses000001" transform-eid
                                                 [(people-input [{"id" 1 "name" "Ann"}])]
                                                 [(no-null-names)])})))))))))
+
+(deftest adhoc-run-instance-subject-health-test
+  (testing "the health entry of this instance's transform names it, and has no file"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)]
+          (mt/with-temp [:model/Transform _ {:entity_id transform-eid
+                                             :name      "People summary"
+                                             :source    {:type  :query
+                                                         :query (lib/native-query
+                                                                 (mt/metadata-provider)
+                                                                 (str "SELECT id, name FROM "
+                                                                      (data-testing.test-util/qualified schema name)))}
+                                             :target    {:type "table" :schema schema :name "people_summary"
+                                                         :database (mt/id)}}]
+            (let [[entry] (:health (post-parts :crowberto 200
+                                               [[:file (archive-bytes
+                                                        {"collections/transforms/people_summary/passes.yaml"
+                                                         (test-entity "adhocTestPasses000001" transform-eid
+                                                                      [(people-input [{"id" 1 "name" "Ann"}])]
+                                                                      [(no-null-names)])})]
+                                                [:health "true"]]))]
+              (is (= {:entity_id transform-eid :name "People summary" :from "instance"}
+                     (:subject entry))))))))))
 
 (deftest adhoc-run-refusals-test
   (let [archive {"collections/transforms/people_summary/passes.yaml"
