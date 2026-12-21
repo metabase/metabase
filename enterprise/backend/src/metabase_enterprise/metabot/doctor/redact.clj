@@ -50,13 +50,12 @@
   "[redacted]")
 
 (mu/defn match-can-hold-marker? :- :boolean
-  "Whether a match of `text` in a redacted text can hold a part of what the redaction adds: a [[marker]], or the
-  `\"[redacted]\"` of [[redactor]] where JSON has a value with no quotes. It is true when `text` holds a `[`, a `]` or a
-  `\"`, or when all of `text` is in the marker, in any case. Only such a `text` can match a redacted text and not the
-  text before the redaction."
+  "Whether a match of `text` in a redacted text can hold a part of a [[marker]], which is all that the redaction adds.
+  It is true when `text` holds a `[` or a `]`, or when all of `text` is in the marker, in any case. Only such a `text`
+  can match a redacted text and not the text before the redaction."
   [text :- :string]
   (boolean (or (str/includes? marker (u/lower-case-en text))
-               (re-find #"[\[\]\"]" text))))
+               (re-find #"[\[\]]" text))))
 
 (def ^:private min-cut-length
   "The shortest start of a secret that the redaction replaces before a `...`, where a text was cut. A shorter start
@@ -126,94 +125,6 @@
         :when     start]
     [(.get positions (int start)) (.get positions (int end))]))
 
-(defn- unescaped?
-  "Whether no backslash escapes the character of `text` at `i`: an even number of backslashes comes before it."
-  [^String text ^long i]
-  (even? (count (take-while #(= \\ (.charAt text (int %))) (range (dec i) -1 -1)))))
-
-(defn- escape-at
-  "The `[start end]` of the escape sequence of `text` that holds the position `i`, as JSON writes it: a backslash and
-  one character, or `\\u` and four hex digits. It is nil when `i` is not in an escape sequence. A backslash starts
-  one when it is [[unescaped?]]."
-  [^String text ^long i]
-  (loop [p i]
-    (when (and (>= p 0) (> p (- i 6)))
-      (if (and (= \\ (.charAt text p)) (unescaped? text p))
-        (let [end (min (count text) (+ p (if (and (< (inc p) (count text)) (= \u (.charAt text (inc p)))) 6 2)))]
-          (when (< i end)
-            [p end]))
-        (recur (dec p))))))
-
-(defn- number-char?
-  "Whether the character of `text` at `i` is a part of a number: a digit, one of `.eE+-` before a digit, or an `e`
-  before a sign, as in `-1.5E-3`."
-  [^String text ^long i]
-  (let [char-in? (fn [chars ^long j] (and (< -1 j (count text)) (str/includes? chars (str (.charAt text j)))))]
-    (or (char-in? "0123456789" i)
-        (and (char-in? ".eE+-" i) (char-in? "0123456789" (inc i)))
-        (and (char-in? "eE" i) (char-in? "+-" (inc i))))))
-
-(defn- snap-span
-  "`span` made larger so that it holds each escape sequence and each number that it starts or ends in, whole. A
-  replacement then does not leave a lone backslash or a part of a number, which break a JSON output: for example a
-  match that starts at the `n` of a `\\n`, or a value `123456` in the number `-1234567.5E3`. It repeats until the span
-  stays the same, because a number can end in the hex digits of an escape before it, as in `\\u0007123456`."
-  [^String text span]
-  (loop [[start end :as span] span]
-    (let [start   (or (first (escape-at text start)) start)
-          end     (max end (or (second (escape-at text (dec end))) end))
-          start   (if (number-char? text start)
-                    (long (or (last (take-while #(number-char? text %) (range start -1 -1))) start))
-                    start)
-          end     (if (number-char? text (dec end))
-                    (long (or (first (drop-while #(number-char? text %) (range end (count text)))) (count text)))
-                    end)
-          snapped [start end]]
-      (if (= snapped span)
-        span
-        (recur snapped)))))
-
-(defn- in-quotes
-  "For each of the `positions` of `text`, in order, whether it is inside quotes on its line: after an odd number of
-  `\"` that no backslash escapes. A JSON string cannot hold a line break, so this is true inside each string of a JSON
-  output. It reads `text` once."
-  [^String text positions]
-  (loop [i 0, quoted? false, [position & more :as positions] positions, result []]
-    (cond
-      (empty? positions)       result
-      (>= i (long position))   (recur i quoted? more (conj result quoted?))
-      :else                    (let [c (.charAt text i)]
-                                 (recur (if (= \\ c) (+ i 2) (inc i))
-                                        (case c \" (not quoted?) \newline false quoted?)
-                                        positions
-                                        result)))))
-
-(defn- json-value-span?
-  "Whether `span` stands in `text` where a JSON value stands with no quotes: not `quoted?`, after a `:`, `,` or `[`,
-  and before a `,`, `}` or `]`, with only whitespace between. The redaction puts its `[redacted]` in quotes there, so
-  that a JSON output stays valid when a number is a secret."
-  [^String text quoted? [start end]]
-  (let [non-blank (fn [positions]
-                    (first (remove #(Character/isWhitespace ^Character %) (map #(.charAt text (int %)) positions))))]
-    (boolean (and (not quoted?)
-                  (#{\: \, \[} (non-blank (range (dec start) -1 -1)))
-                  (#{\, \} \]} (non-blank (range end (count text))))))))
-
-(defn- unescaped-quote?
-  "Whether the character of `text` at `i` is a `\"` that no backslash escapes."
-  [^String text ^long i]
-  (and (< -1 i (count text))
-       (= \" (.charAt text i))
-       (unescaped? text i)))
-
-(defn- without-edge-quotes
-  "`span` without a `\"` that no backslash escapes at its start or its end. Such a quote starts or ends a JSON
-  string, so the replacement keeps it, and a JSON output stays valid when a secret holds the quotes around a key."
-  [^String text [start end]]
-  (let [start (if (unescaped-quote? text start) (inc start) start)
-        end   (if (and (< start end) (unescaped-quote? text (dec end))) (dec end) end)]
-    [start end]))
-
 (defn- merge-spans
   "The `spans` in order, with those that overlap joined to one."
   [spans]
@@ -229,13 +140,10 @@
   "A function that gives a text with each match of the `values` and each token of [[token-patterns]] replaced with
   `[redacted]`. It compiles the patterns once, so one tool call builds it once. It trims each value, matches each of
   its [[value-forms]], and skips nil and blank values and email addresses. A match ignores case and can be a part of
-  a word, so a short value also changes the words that hold it. Whitespace in a value matches any whitespace. A match
-  that starts or ends in an escape sequence of a JSON string replaces the whole sequence, so a JSON output stays
-  valid.
+  a word, so a short value also changes the words that hold it. Whitespace in a value matches any whitespace.
 
-  A match that starts or ends in a number replaces the whole number, and a match where JSON has a value with no
-  quotes shows as `\"[redacted]\"`, so a JSON output stays valid when a number is a secret. A match keeps a `\"` that
-  no backslash escapes at its start or end, as it can start or end a JSON string.
+  A JSON output can be invalid JSON after the redaction, for example when a match is a part of a number or of an
+  escape sequence. Only the model reads a tool output, and Metabot does not parse it as JSON.
 
   The start of a value before a `...`, where a text was cut, is a match too, from [[min-cut-length]] characters on.
   All matches are found in the original text in one pass, and matches that overlap are replaced as one, so no part of
@@ -257,19 +165,12 @@
       (let [text      (str text)
             collapsed (when (and (seq cut-values) (str/includes? text "...")) (collapse-whitespace text))
             cut-ends  (when collapsed (map first (match-spans #"\.\.\." 0 (first collapsed))))
-            spans     (merge-spans (sequence
-                                    (comp (map #(without-edge-quotes text (snap-span text %)))
-                                          (filter (fn [[start end]] (< start end))))
-                                    (concat (mapcat (fn [[pattern group]] (match-spans pattern group text)) patterns)
-                                            (when collapsed
-                                              (mapcat #(cut-spans collapsed cut-ends %) cut-values)))))
-            gaps      (map (fn [[_ end] [start _]] (subs text end start))
-                           (cons [0 0] spans)
-                           (concat spans [[(count text) nil]]))
-            redacted  (map (fn [span quoted?] (if (json-value-span? text quoted? span) (str "\"" marker "\"") marker))
-                           spans
-                           (in-quotes text (map first spans)))]
-        (apply str (interleave gaps (concat redacted [""])))))))
+            spans     (merge-spans (concat (mapcat (fn [[pattern group]] (match-spans pattern group text)) patterns)
+                                           (when collapsed
+                                             (mapcat #(cut-spans collapsed cut-ends %) cut-values))))]
+        (str/join marker (map (fn [[_ end] [start _]] (subs text end start))
+                              (cons [0 0] spans)
+                              (concat spans [[(count text) nil]])))))))
 
 ;;; ------------------------------------------------- The secrets ----------------------------------------------------
 

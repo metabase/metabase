@@ -231,12 +231,8 @@
         (is (str/includes? (logs-text secret-log 0 {:text text} redact-text) "1 event matches.") text)))
     (testing "a search for [redacted] finds no event whose text does not hold it after the redaction"
       (is (str/includes? (logs-text events 0 {:text "[redacted]"} redact-text) "No event matches.")))
-    (testing "a search for the quote that the redaction adds around a secret number in JSON finds the event"
-      (let [json-log [(event 0 Level/ERROR "metabase.driver" "Details {\"port\": 314159}")]]
-        (is (str/includes? (logs-text json-log 0 {:text "\"port\": \"["} (redact/redactor ["314159"]))
-                           "1 event matches."))))
     (testing "the output shows the message as the filter searched it, so a search for a text of the output finds the
-              event, also where the log header in front of the message would change how the redaction shows"
+              event"
       (let [comma-log [(event 0 Level/ERROR "metabase.driver" "hunter2-secret, connection refused")]
             out       (logs-text comma-log 0 {} redact-text)
             shown     (re-find #"metabase\.driver: .*" out)]

@@ -120,59 +120,12 @@
                             "\n  at x.y")
                        [key])))))))
 
-(deftest ^:parallel redactor-json-escape-test
-  (testing "a match that starts inside a JSON escape replaces the whole escape, so the JSON stays valid"
-    (doseq [[text value] [["line one\nabcdefg" "nabcdefg"]
-                          ["path C:\\abcdefg" "\\abcdefg"]
-                          ["path C:\\abcdefg" "abcdefg"]
-                          ["bell \u0007abcdefg" "07abcdefg"]]]
-      (testing (pr-str text value)
-        (let [output (redact (json/encode {:message text}) [value])]
-          (is (str/ends-with? (:message (json/decode+kw output)) "[redacted]"))))))
-  (testing "a backslash that a backslash escapes stays, with its pair"
-    (is (= "{\"message\":\"C:\\\\[redacted]\"}"
-           (redact (json/encode {:message "C:\\abcdefg"}) ["abcdefg"]))))
-  (testing "a match that ends inside a JSON escape replaces the whole escape"
-    (is (= "{\"message\":\"[redacted]bc\"}"
-           (redact (json/encode {:message "xyzwvu\nbc"}) ["xyzwvu\\"]))))
-  (testing "a text with no escape is not changed around the match"
-    (is (= "a\\b [redacted] c" (redact "a\\b abcdefg c" ["abcdefg"]))))
-  (testing "a number right after a unicode escape whose hex digits end in a digit takes the whole escape"
-    (doseq [[text value] [["bell \u0007123456" "123456"]
-                          ["nul \u0000987654321" "987654321"]
-                          ["esc \u001e123456" "123456"]]]
-      (testing (pr-str text value)
-        (let [output (redact (json/encode {:message text}) [value])]
-          (is (str/ends-with? (:message (json/decode+kw output)) "[redacted]")))))))
-
-(deftest ^:parallel redactor-number-test
-  (testing "a number that is a secret, or that holds one, shows as a JSON string, so the JSON stays valid"
-    (doseq [[value number] [["123456" 123456] ["123456" 1234567] ["123456" -9123456] ["123456" 9123456.5] ["234567" 1.234567E10]]]
-      (testing (pr-str value number)
-        (let [output (redact (json/encode (array-map :id 1 :duration number :task "sync")) [value])]
-          (is (= {:id 1 :duration "[redacted]" :task "sync"} (json/decode+kw output)))))))
-  (testing "a number in a list and in pretty JSON is replaced the same way"
-    (is (= "{\"ids\": [1, \"[redacted]\"]}" (redact "{\"ids\": [1, 123456]}" ["123456"]))))
-  (testing "a number in a JSON string stays in the string, also between commas"
-    (let [output (redact (json/encode {:message "port 1, 1234567, 2"}) ["123456"])]
-      (is (= {:message "port 1, [redacted], 2"} (json/decode+kw output)))))
-  (testing "a quote that a backslash escapes does not end a string"
-    (let [output (redact (json/encode {:message "say \", 123456, \""}) ["123456"])]
-      (is (= {:message "say \", [redacted], \""} (json/decode+kw output)))))
-  (testing "a number in a text that is not JSON shows as [redacted]"
-    (is (= "pin [redacted] refused" (redact "pin 1234567 refused" ["123456"]))))
-  (testing "the `...` after a cut number stays"
-    (is (= "pin [redacted]..." (redact "pin 1234..." ["123456"])))))
-
-(deftest ^:parallel redactor-quoted-secret-test
-  (testing "a secret that holds the quotes of a JSON key keeps them, so the JSON stays valid"
-    (let [output (redact (json/encode (array-map :message "refused" :task "sync")) ["\"message\""])]
-      (is (= {(keyword "[redacted]") "refused" :task "sync"} (json/decode+kw output)))))
-  (testing "a secret with quotes in a text that is not JSON keeps its quotes, and its text is replaced"
-    (is (= "password \"[redacted]\" refused" (redact "password \"p4ssw0rd\" refused" ["\"p4ssw0rd\""]))))
-  (testing "a quote that a backslash escapes is a part of the match"
+(deftest ^:parallel redactor-json-output-test
+  (testing "a secret in a JSON output is replaced, also where JSON escapes it"
     (is (= "{\"message\":\"login [redacted] refused\"}"
-           (redact (json/encode {:message "login \"p4ssw0rd\" refused"}) ["\"p4ssw0rd\""])))))
+           (redact (json/encode {:message "login \"p4ssw0rd\" refused"}) ["\"p4ssw0rd\""]))))
+  (testing "the output is not kept valid JSON: a secret in a number replaces only its digits"
+    (is (= "{\"duration\":[redacted]7}" (redact (json/encode {:duration 1234567}) ["123456"])))))
 
 (deftest ^:parallel redactor-embedding-token-test
   (let [token "eyJhbGciOiJIUzI1NiJ9.eyJyZXNvdXJjZSI6eyJxdWVzdGlvbiI6MX19.c2lnbmF0dXJl"]
