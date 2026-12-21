@@ -117,16 +117,14 @@ def measure(jar, work, expected_favicon, compact):
                 stop(proc)
 
 
-def main(stock, full, lazy):
-    stock, full, lazy = (Path(jar).resolve(strict=True) for jar in (stock, full, lazy))
+def main(stock, staged):
+    stock, staged = (Path(jar).resolve(strict=True) for jar in (stock, staged))
     with zipfile.ZipFile(stock) as reference:
         favicon = reference.read("frontend_client" + FAVICON)
     print("| Arm | JAR bytes (% stock) | Health (s) | Δ vs stock (s) | Unpack (s) | Extracted JAR bytes | Tree RSS at health (KiB) |", flush=True)
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |", flush=True)
-    sizes = {}
-    for name, jar in (("Stock", stock), ("Full disk", full), ("Classes-hot", lazy)):
-        elapsed, rss, unpack, extracted = measure(jar, full.parent, favicon, jar != stock)
-        sizes[name] = extracted
+    for name, jar in (("Stock", stock), ("Staged classes-hot", staged)):
+        elapsed, rss, unpack, extracted = measure(jar, staged.parent, favicon, jar != stock)
         if jar == stock:
             stock_elapsed = elapsed
         size = jar.stat().st_size
@@ -134,8 +132,8 @@ def main(stock, full, lazy):
               f"{elapsed - stock_elapsed:+.3f} | {unpack:.3f} | {extracted:,} | {rss:,} |", flush=True)
     print(f"\nAll responses matched the stock {len(favicon):,}-byte favicon. Fresh disk files and H2 DBs, one launch per arm. "
           "Filesystem caches were not cleared. Tree RSS can count shared pages more than once and excludes filesystem cache.")
-    if lazy.stat().st_size >= stock.stat().st_size or sizes["Classes-hot"] >= sizes["Full disk"]:
-        raise RuntimeError("Classes-hot packing must reduce stock JAR size and full-disk extracted bytes")
+    if staged.stat().st_size >= stock.stat().st_size:
+        raise RuntimeError("Classes-hot packing must shrink the stock JAR")
 
 
 def terminate(signum, _frame):

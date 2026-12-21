@@ -81,46 +81,56 @@ jobs:
 
   compact-ee-experiment:
     name: Measure compact EE JAR
-    needs: uberjar
-    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'uladzimirdev/compact-ee-jar' }}
+    needs: [gate, runners]
+    if: >-
+      ${{ github.event_name == 'pull_request' && github.head_ref == 'uladzimirdev/compact-ee-jar'
+      && needs.gate.outputs.verdict != 'force-skip'
+      && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
     permissions:
       contents: read
-      actions: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['uberjar - build'] }}
+    timeout-minutes: 25
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5.2.0
+      - uses: ./.github/actions/prepare-frontend
         with:
-          distribution: temurin
+          node-version: '22'
+      - uses: ./.github/actions/prepare-backend
+        with:
           java-version: '25'
-      - name: Fetch the control EE JAR
-        id: ee
-        uses: ./.github/actions/fetch-artifact
-        with:
-          commit: ${{ github.event.pull_request.head.sha }}
-          edition: ee
-      - name: Verify parity and measure server readiness
+      - name: Build once, measure overlap and check both packers
         shell: bash
-        env:
-          FETCH_HIT: ${{ steps.ee.outputs.fetch-hit }}
         run: |
-          test "$FETCH_HIT" = true
-          stock=$(realpath -- "$JAR_PATH")
           work=$(mktemp -d -- "$RUNNER_TEMP/compact-ee.XXXXXX")
           trap 'rm -rf -- "$work"' EXIT
-          full="$work/full.jar"
-          lazy="$work/lazy.jar"
+          stock="$PWD/target/uberjar/metabase.jar"
+          staged="$work/staged.jar"
+          serial="$work/serial.jar"
 
-          time COMPACT_LAZY=false bash bin/build/compact-ee.sh "$stock" "$full"
-          time COMPACT_LAZY=true bash bin/build/compact-ee.sh "$stock" "$lazy"
-          for jar in "$full" "$lazy"; do
-            java -Djava.io.tmpdir="$work" --enable-native-access=ALL-UNNAMED -cp "$stock" \
-              bin/build/CompactEe.java verify "$stock" "$jar" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
-          python3 bin/build/compact-ee-benchmark.py "$stock" "$full" "$lazy" | tee -a "$GITHUB_STEP_SUMMARY"
+          shadow_status=0
+          bash bin/build/compact-ee-parallel.sh "$staged" 2>&1 | tee "$work/shadow.log" || shadow_status=$?
+          grep -E '^(Compact EE |Reused |Classes-hot entry)' "$work/shadow.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          if (( shadow_status != 0 )); then exit "$shadow_status"; fi
+
+          export COMPACT_LAZY=true
+          TIMEFORMAT='%3R'
+          { time bash bin/build/compact-ee.sh "$stock" "$serial" 2>&3; } 3>&2 2> "$work/serial.seconds"
+          serial_seconds=$(< "$work/serial.seconds")
+          echo "Serial classes-hot repack incl. javac: $serial_seconds s" | tee -a "$GITHUB_STEP_SUMMARY"
+          java -Djava.io.tmpdir="$work" --enable-native-access=ALL-UNNAMED -cp "$stock" \
+            bin/build/CompactEe.java verify "$stock" "$serial" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 bin/build/compact-ee-benchmark.py "$stock" "$staged" | tee -a "$GITHUB_STEP_SUMMARY"
+          awk -v serial="$serial_seconds" '
+            /^Compact EE timing: post-stock residual:/ { residual = $6; found = 1 }
+            END {
+              if (!found || residual > 10 || residual >= serial) {
+                print "Staged repack must finish within 10 s after stock and beat the same-stock serial repack" > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' "$work/shadow.log"
 
   containerize:
     needs: [uberjar, runners]
