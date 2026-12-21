@@ -23,6 +23,7 @@
    [metabase.app-db.query-cancelation :as app-db.query-cancelation]
    [metabase.app-db.transient-error :as transient-error]
    [metabase.config.core :as config]
+   [metabase.util :as u]
    [metabase.util.connection :as u.connection]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -474,6 +475,32 @@
   ([lock-options & body]
    `(do-with-cluster-lock ~lock-options (fn [] ~@body))))
 
+(def ^:private long-hold-ms
+  "A detached hold at least this long is logged."
+  10000)
+
+(def ^:private excessive-hold-ms
+  "A detached hold at least this long is logged as a warning."
+  (* 5 60 1000))
+
+(defn- log-hold!
+  [lock-name-str hold-ms]
+  (let [message (format "Held detached cluster lock %s for %s" lock-name-str (u/format-milliseconds hold-ms))]
+    (cond
+      (>= hold-ms excessive-hold-ms) (log/warn message)
+      (>= hold-ms long-hold-ms)      (log/info message)
+      :else                          (log/debug message))))
+
+(defn- do-while-held
+  "Run `thunk`, the body of a detached hold of the lock named `lock-name-str`, and log how long it took."
+  [lock-name-str thunk]
+  (let [timer (u/start-timer)]
+    (try
+      (binding [*detached-locks-held* (conj *detached-locks-held* lock-name-str)]
+        (thunk))
+      (finally
+        (log-hold! lock-name-str (u/since-ms timer))))))
+
 (mu/defn do-with-detached-cluster-lock
   "Impl for [[with-detached-cluster-lock]]."
   [{:keys [lock timeout-seconds retry-config]
@@ -490,8 +517,7 @@
     (if (= (mdb.connection/db-type) :h2)
       ;; the h2 in-process lock never holds a transaction, so it is already 'detached'
       (do-with-h2-cluster-locks* [{:lock-name-str lock-name-str :mode :exclusive}]
-                                 #(binding [*detached-locks-held* (conj *detached-locks-held* lock-name-str)]
-                                    (thunk)))
+                                 #(do-while-held lock-name-str thunk))
       (mdb.connection/with-unshared-connection [conn]
         (.setAutoCommit ^Connection conn false)
         (let [config (merge default-retry-config retry-config)]
@@ -516,8 +542,7 @@
             (.execute stmt "SET LOCAL idle_in_transaction_session_timeout = 0")))
         ;; the body runs outside the retry above, so its errors are never retried (its work has already
         ;; committed) and never mistaken for acquisition failure
-        (let [result (binding [*detached-locks-held* (conj *detached-locks-held* lock-name-str)]
-                       (thunk))]
+        (let [result (do-while-held lock-name-str thunk)]
           ;; releases the row lock; on a body throw the pool's check-in rollback releases it instead
           (.commit ^Connection conn)
           result)))))
@@ -530,13 +555,17 @@
   throws (pool check-in rollback) — but `body`'s already-committed work is NOT rolled back by a throw,
   so only use this for long-running work that is idempotent/self-healing (the audit boot pipeline).
 
+  The lock's own transaction stays open, on a connection of its own, until `body` ends. On PostgreSQL it
+  keeps vacuum from removing rows, in any table of the app DB, that died after it began. So keep holds
+  short, minutes at most. A hold of 10 seconds or more is logged, and one of 5 minutes or more is a warning.
+
   Not reentrant: re-acquiring a lock this scope already holds detached — in either detached or
   transactional form — throws instead of self-deadlocking against the dedicated connection. (The
   reverse — requesting a detached hold on a lock this scope holds transactionally — is not detected
   and times out; don't.) Taking *different* locks inside `body` works normally. Hold duration is
-  bounded by the connection pool's limits: c3p0's `unreturnedConnectionTimeout`, when configured,
-  destroys the connection and silently releases the lock, and with the appdb checkout timeout set to
-  0 (wait forever) a body blocked on pool checkout holds the lock indefinitely.
+  bounded by the connection pool's limits: c3p0's `unreturnedConnectionTimeout`, an hour by default,
+  destroys the connection and silently releases the lock while `body` goes on, and with the appdb
+  checkout timeout set to 0 (wait forever) a body blocked on pool checkout holds the lock indefinitely.
 
   `opts` is `{:lock, :timeout-seconds, :retry-config}` as in [[with-cluster-lock]]; retries apply to
   lock acquisition only, never to `body`."

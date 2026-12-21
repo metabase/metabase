@@ -300,6 +300,23 @@
   (testing "returns the body's value and works non-concurrently"
     (is (= :ok (sut/with-detached-cluster-lock {:lock ::detached-basic} :ok)))))
 
+(deftest detached-lock-logs-long-holds-test
+  (let [lock-logs (fn [thunk]
+                    (mt/with-log-messages-for-level [messages [metabase.app-db.cluster-lock :debug]]
+                      (thunk)
+                      (into [] (comp (filter #(re-find #"Held detached" (:message %))) (map :level)) (messages))))]
+    (testing "the level rises with the length of the hold"
+      (are [hold-ms level] (= [level] (lock-logs #(#'sut/log-hold! "test/lock" hold-ms)))
+        9999   :debug
+        10000  :info
+        299999 :info
+        300000 :warn))
+    (testing "a hold is logged when its body returns and when it throws"
+      (is (= [:debug] (lock-logs #(sut/with-detached-cluster-lock {:lock ::detached-log} :ok))))
+      (is (= [:debug] (lock-logs #(is (thrown-with-msg? Exception #"boom"
+                                                        (sut/with-detached-cluster-lock {:lock ::detached-log}
+                                                          (throw (ex-info "boom" {})))))))))))
+
 (deftest detached-lock-body-commits-incrementally-test
   (let [email (mt/random-email)]
     (try
