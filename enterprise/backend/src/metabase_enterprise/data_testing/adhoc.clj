@@ -24,11 +24,6 @@
   "An ingested serialization archive."
   [:fn {:error/message "an ingested serialization archive"} #(satisfies? ee.serialization/Ingestable %)])
 
-(mr/def ::key
-  "The `[model ref]` key of an entity of an ingestion: its entity id, or a Database's or Setting's name, or the path
-  of a Table or Field, `[db-name schema table-name & field-names]`, whose schema may be nil."
-  [:tuple :keyword [:or :string [:sequential [:maybe :string]]]])
-
 (mr/def ::entity
   "An entity of the archive, with its model under `::model` and the path of its file under `::file`."
   [:map
@@ -218,10 +213,11 @@
                  (map (fn [{entity-id :entity_id :keys [columns rows]}] [entity-id {:columns columns :rows rows}]))
                  archived))))
 
-(mu/defn- saved-test-key? :- :boolean
-  "Whether `[model entity-id]` is the key of a test. Every test model derives from `::saved-test`, so a test type added
-  later is refused until ad hoc runs run it, rather than left out of the results."
-  [[model] :- ::key]
+(mu/defn- saved-test-model? :- :boolean
+  "Whether `model` is a test model. Every test model derives from `::saved-test`, so a test type added later is refused
+  until ad hoc runs run it, rather than left out of the results. It takes the model alone, since the ref of an
+  ingestion key can be of any shape: an entity id, a name, or a path, as a Table's, Field's or FieldValues' is."
+  [model :- :keyword]
   (isa? model ::data-testing.models/saved-test))
 
 (mu/defn- unknown-test-result :- ::data-testing.schema/adhoc-run.unknown-test
@@ -246,11 +242,11 @@
         ;; Ingestion records a file it cannot read here, once it has listed the keys, and leaves it out of them.
         _        (some-> (first (ee.serialization/ingest-errors ingestion)) throw)
         selected (if (= :all selection) (constantly true) (set selection))
-        wanted?  (fn [[_model eid :as k]] (and (saved-test-key? k) (selected eid)))
+        wanted?  (fn [[model eid]] (and (saved-test-model? model) (selected eid)))
         tests    (sort-by ::file (entities ingestion (fn [[model :as k]] (and (= :model/TransformTest model) (wanted? k)))))
         ;; Not checked against their schemas: they are refused, and no run reads them.
         others   (unchecked-entities ingestion (fn [[model :as k]] (and (not= :model/TransformTest model) (wanted? k))))
-        held     (into #{} (comp (filter saved-test-key?) (map second)) all-keys)
+        held     (into #{} (comp (filter (comp saved-test-model? first)) (map second)) all-keys)
         unknown  (if (= :all selection) [] (into [] (comp (remove held) (distinct)) selection))
         eids     (into [] (comp (map :transform_id) (distinct)) tests)
         archived (u/index-by :entity_id (entities ingestion (of-model :model/Transform (set eids))))

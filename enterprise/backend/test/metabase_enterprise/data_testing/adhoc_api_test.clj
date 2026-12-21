@@ -313,7 +313,8 @@
         (update-keys extra #(str dir %))))
 
 (deftest adhoc-run-with-data-model-test
-  (testing "an archive that holds Table and Field files, as an export with the data model does, runs its tests"
+  (testing (str "an archive that holds Table, Field, FieldValues and OsiAiContext files, as an export with the data "
+                "model does, runs its tests: their refs are paths, not entity ids")
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
@@ -332,7 +333,20 @@
                                              :base_type     "type/Text"
                                              :database_type "text"
                                              :active        true
-                                             :serdes/meta   [{:model "Field"}]}})]
+                                             :serdes/meta   [{:model "Field"}]}
+                                            ;; Keyed `[[db schema table field] type]`.
+                                            (str table-dir "fields/name___fieldvalues.yaml")
+                                            {:field_id              [db-name schema name "name"]
+                                             :type                  "full"
+                                             :human_readable_values []
+                                             :serdes/meta           [{:model "FieldValues"}]}
+                                            ;; Keyed `["table" [db schema table]]`.
+                                            "osi_ai_context/people.yaml"
+                                            {:entity_type     "table"
+                                             :entity_local_id [db-name schema name]
+                                             :entity_id       "adhocOsiAiContext0001"
+                                             :ai_context      {}
+                                             :serdes/meta     [{:model "OsiAiContext"}]}})]
           (is (=? {:status  "passed"
                    :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
                   (post-archive :crowberto 200 archive))))))))
