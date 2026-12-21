@@ -148,7 +148,9 @@
    "/dependencies"                 (premium-handler metabase-enterprise.dependencies.api/routes :dependencies)
    "/email"                        (premium-handler metabase-enterprise.email.api/routes :cloud-custom-smtp)
    "/erd"                          (premium-handler metabase-enterprise.erd.api/routes :schema-viewer)
-   "/remote-sync"                  (premium-handler metabase-enterprise.remote-sync.api/routes :remote-sync)
+   "/remote-sync"                  (premium-handler (handlers/routes metabase-enterprise.remote-sync.api/routes
+                                                                     metabase-enterprise.workspaces.api/worktree-routes)
+                                                    :remote-sync)
    "/replacement"                  (premium-handler metabase-enterprise.replacement.api/routes :dependencies)
    "/gsheets"                      (-> gsheets.api/routes ;; gsheets requires both features.
                                        (premium-handler :attached-dwh)
@@ -182,7 +184,6 @@
    "/support-access-grant" (premium-handler metabase-enterprise.support-access-grants.api/routes :support-users)
    "/tenant"                       (premium-handler metabase-enterprise.tenants.api/routes :tenants)
    "/upload-management"            (premium-handler metabase-enterprise.upload-management.api/routes :upload-management)
-   "/workspace-instance"           (premium-handler metabase-enterprise.workspaces.api/instance-routes :workspaces)
    "/workspace-manager"            (premium-handler metabase-enterprise.workspaces.api/manager-routes :workspaces)})
 ;;; ↑↑↑ KEEP THIS SORTED OR ELSE ↑↑↑
 

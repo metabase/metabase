@@ -97,15 +97,6 @@
     (u/prog1 (ws.db/delete-table-remappings-of-databases! database-ids)
       (when (pos? <>) (invalidate! database-ids)))))
 
-(mu/defn delete-table-remappings-into!
-  "Delete the TableRemappings of the Database with `database-id` whose target is in the schema
-  `to-schema`, returning the number of rows deleted."
-  [database-id :- ms/PositiveInt
-   to-schema   :- :string]
-  (t2/with-transaction [_conn]
-    (u/prog1 (ws.db/delete-table-remappings-into! database-id to-schema)
-      (when (pos? <>) (invalidate! [database-id])))))
-
 (mu/defn delete-all-table-remappings!
   "Delete every TableRemapping of the worktree this thread works in, or of every worktree in the scope of every
   worktree."

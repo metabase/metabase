@@ -110,7 +110,7 @@
 ;;; ---------------------------------------------- Endpoints ---------------------------------------------------
 
 (api.macros/defendpoint :get "/" :- [:sequential WorkspaceResponse]
-  "List all Workspaces."
+  "List all Workspaces that this instance made. The ones that its remote sync worktrees use are not listed."
   {:scope api-scope.workspace-manager/workspace-manager}
   []
   (api/check-superuser)
@@ -287,7 +287,7 @@
   warehouse teardown itself marks the row `teardown_failed`. A failure before the
   warehouse call (a lock timeout, a failed connection lookup) leaves the row's
   status as it was, and the next DELETE retries it. After a successful warehouse
-  teardown, a failed row delete or remapping cleanup also restores the row's
+  teardown, a failed row delete also restores the row's
   previous status, so a `provisioned` row can then name dropped objects until the
   DELETE is retried. 204 on success, no response body.
 
@@ -399,3 +399,21 @@
      :headers {"Content-Type"        "application/x-yaml"
                "Content-Disposition" "attachment; filename=\"config.yml\""}
      :body    (ws.config/config->yaml config)}))
+
+(api.macros/defendpoint :get "/:id/worktree-workspace"
+  :- [:map {:closed true}
+      [:databases [:sequential
+                   [:map {:closed true}
+                    [:name             ms/NonBlankString]
+                    [:engine           :keyword]
+                    [:output_namespace ms/NonBlankString]
+                    [:input_schemas    [:sequential ms/NonBlankString]]
+                    [:details          :map]]]]]
+  "What gives the workspace to a remote sync worktree, of this instance or of another: send the response as it is to
+  `PUT /api/ee/remote-sync/worktree/:id/workspace` there. It has the workspace's own logins, and nothing of the
+  connections of this instance. 409 and 422 as for `GET /:id/config` when a database of the workspace is not
+  `:provisioned`, or when it has none."
+  {:scope api-scope.workspace-manager/workspace-manager}
+  [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
+  (api/write-check :model/Workspace id)
+  (api/check-404 (ws.config/worktree-workspace id)))

@@ -1159,17 +1159,11 @@
           (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
             (is (nil? (ws/delete-workspace! (:id ws))))))))))
 
-;;; -------------------------------------------- Remappings ----------------------------------------------------
-
-(deftest list-remappings-test
-  (mt/with-model-cleanup [:model/TableRemapping]
-    (t2/insert! :model/TableRemapping {:database_id     (mt/id)
-                                       :from_schema     "public"
-                                       :from_table_name "orders"
-                                       :to_schema       "mb_iso"
-                                       :to_table_name   "orders"})
-    (let [remappings (ws/list-remappings)]
-      (is (some #(= "orders" (:from_table_name %)) remappings)))))
+(deftest workspace-mode-settings-are-unknown-test
+  (doseq [setting-name ["workspaces-enabled" "instance-workspace"]]
+    (testing setting-name
+      (is (= (format "Unknown setting: :%s" setting-name)
+             (:message (mt/user-http-request :crowberto :put 500 (str "setting/" setting-name) {:value true})))))))
 
 (deftest delete-during-a-create-longer-than-the-busy-window-test
   (doseq [[aged expected] [["only the unfinished database's row is older than the busy window" :busy]

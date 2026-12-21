@@ -6,6 +6,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -66,6 +67,14 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/select-batched-map #(t2/select-pk->fn identity :model/Database :id [:in %]) database-ids))
 
+(mu/defn database-ids-by-name-and-engine :- [:map-of [:tuple :string :keyword] [:sequential ::lib.schema.id/database]]
+  "The ids of the Databases with one of `database-names`, by `[name engine]`, without database routing destinations."
+  [database-names :- [:sequential :string]]
+  (u/group-by (juxt :name :engine) :id
+              (app-db/select-batched #(t2/select [:model/Database :id :name :engine]
+                                                 :name [:in %] :router_database_id nil)
+                                     database-names)))
+
 (mu/defn active-table-schemas
   "The set of schemas of the active Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
@@ -99,25 +108,61 @@
 
 ;;; ------------------------------------------------- Workspace ------------------------------------------------
 
+;; A Workspace with a `worktree_id` was given to a worktree of this instance, which does not own its warehouse objects.
+;; The functions here that take a workspace id or a name find only the ones without, which this instance made.
+
 (mu/defn workspace-exists?
-  "Whether a Workspace with `workspace-id` exists."
+  "Whether this instance made a Workspace with `workspace-id`."
   [workspace-id :- ms/PositiveInt]
-  (t2/exists? :model/Workspace :id workspace-id))
+  (t2/exists? :model/Workspace :id workspace-id :worktree_id nil))
 
 (mu/defn workspace
-  "The Workspace with `workspace-id`, or nil."
+  "The Workspace with `workspace-id` that this instance made, or nil."
   [workspace-id :- ms/PositiveInt]
-  (t2/select-one :model/Workspace :id workspace-id))
+  (t2/select-one :model/Workspace :id workspace-id :worktree_id nil))
 
 (mu/defn workspace-by-name
-  "The lowest-id Workspace named `workspace-name`, or nil."
+  "The lowest-id Workspace named `workspace-name` that this instance made, or nil."
   [workspace-name :- :string]
-  (t2/select-one :model/Workspace :name workspace-name {:order-by [[:id :asc]]}))
+  (t2/select-one :model/Workspace :name workspace-name :worktree_id nil {:order-by [[:id :asc]]}))
 
 (mu/defn workspaces
-  "Every Workspace, ordered by id."
+  "Every Workspace that this instance made, ordered by id."
   []
-  (t2/select :model/Workspace {:order-by [[:id :asc]]}))
+  (t2/select :model/Workspace :worktree_id nil {:order-by [[:id :asc]]}))
+
+(mu/defn worktree-exists?
+  "Whether a remote sync worktree with `worktree-id` exists."
+  [worktree-id :- ms/PositiveInt]
+  (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+
+(mu/defn lock-worktree! :- :nil
+  "Lock the row of the remote sync worktree with `worktree-id` for update until the transaction ends."
+  [worktree-id :- ms/PositiveInt]
+  (t2/query {:select [:id]
+             :from   [(t2/table-name :model/RemoteSyncWorktree)]
+             :where  [:= :id worktree-id]
+             :for    [:update]})
+  nil)
+
+(mu/defn worktree-workspace
+  "The Workspace of the remote sync worktree with `worktree-id`, or nil."
+  [worktree-id :- ms/PositiveInt]
+  (t2/select-one :model/Workspace :worktree_id worktree-id))
+
+(mu/defn insert-worktree-workspace! :- ms/PositiveInt
+  "Insert the Workspace of the remote sync worktree with `worktree-id` and return its id."
+  [worktree-id    :- ms/PositiveInt
+   workspace-name :- :string
+   creator-id     :- [:maybe ::lib.schema.id/user]]
+  (t2/insert-returning-pk! :model/Workspace {:name        workspace-name
+                                             :creator_id  creator-id
+                                             :worktree_id worktree-id}))
+
+(mu/defn delete-worktree-workspace!
+  "Delete the Workspace of the remote sync worktree with `worktree-id`, and with it its WorkspaceDatabases."
+  [worktree-id :- ms/PositiveInt]
+  (t2/delete! :model/Workspace :worktree_id worktree-id))
 
 (mu/defn workspace-id-by-idempotency-key :- [:maybe ms/PositiveInt]
   "The id of the Workspace that `creator-id` created with `idempotency-key`, or nil."
@@ -136,15 +181,15 @@
                                              :idempotency_key idempotency-key}))
 
 (mu/defn update-workspace-name!
-  "Rename the Workspace with `workspace-id`."
+  "Rename the Workspace with `workspace-id` that this instance made."
   [workspace-id   :- ms/PositiveInt
    workspace-name :- :string]
-  (t2/update! :model/Workspace :id workspace-id {:name workspace-name}))
+  (t2/update! :model/Workspace {:id workspace-id :worktree_id nil} {:name workspace-name}))
 
 (mu/defn delete-workspace!
-  "Delete the Workspace with `workspace-id`."
+  "Delete the Workspace with `workspace-id` that this instance made."
   [workspace-id :- ms/PositiveInt]
-  (t2/delete! :model/Workspace :id workspace-id))
+  (t2/delete! :model/Workspace :id workspace-id :worktree_id nil))
 
 (mu/defn creators
   "The Users with ids in `user-ids`, with the columns a Workspace's `:creator` exposes."
@@ -273,28 +318,36 @@
   [database-id :- ::lib.schema.id/database]
   (t2/exists? :model/WorkspaceDatabase :database_id database-id))
 
+(defn- workspace-ids-query
+  "A subquery of the ids of the Workspaces that `where` keeps."
+  [where]
+  ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Workspace)] :where where})
+
 (mu/defn database-id-with-active-workspace-databases :- [:maybe ::lib.schema.id/database]
-  "The id of one of the Databases with `database-ids` that has a WorkspaceDatabase that is not `:unprovisioned`, or
-  nil."
+  "The id of one of the Databases with `database-ids` that has a WorkspaceDatabase that is not `:unprovisioned`, in a
+  Workspace that this instance made, or nil."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (first (sort (app-db/select-batched #(some-> (t2/select-one-fn :database_id :model/WorkspaceDatabase
                                                                  :database_id [:in %]
                                                                  :status [:not= :unprovisioned]
+                                                                 :workspace_id [:in (workspace-ids-query [:= :worktree_id nil])]
                                                                  {:order-by [[:database_id :asc]]})
                                                vector)
                                       database-ids))))
 
-(mu/defn delete-unprovisioned-workspace-databases-of-databases!
-  "Delete the `:unprovisioned` WorkspaceDatabases of the Databases with `database-ids`."
+(mu/defn delete-ownerless-workspace-databases-of-databases!
+  "Delete the WorkspaceDatabases of the Databases with `database-ids` that name no warehouse objects of this instance:
+  the `:unprovisioned` ones, and the ones of the Workspaces of remote sync worktrees."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/WorkspaceDatabase :database_id [:in %] :status :unprovisioned) database-ids))
+  (app-db/sum-batched app-db/delete-partition-size
+                      #(t2/delete! :model/WorkspaceDatabase
+                                   :database_id [:in %]
+                                   {:where [:or
+                                            [:= :status "unprovisioned"]
+                                            [:in :workspace_id (workspace-ids-query [:not= :worktree_id nil])]]})
+                      database-ids))
 
 ;;; ---------------------------------------------- TableRemapping ----------------------------------------------
-
-(mu/defn table-remappings
-  "Every TableRemapping, ordered by id."
-  []
-  (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
 
 (mu/defn table-remapping-database-ids :- [:set ::lib.schema.id/database]
   "The ids of the Databases that have a TableRemapping."
@@ -359,13 +412,6 @@
   "Delete the TableRemappings of the Databases with `database-ids`, returning the number of rows deleted."
   [database-ids :- [:sequential {:min 1} ::lib.schema.id/database]]
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableRemapping :database_id [:in %]) database-ids))
-
-(mu/defn delete-table-remappings-into!
-  "Delete the TableRemappings of the Database with `database-id` whose target is in the schema `to-schema`. Returns the
-  number of rows deleted."
-  [database-id :- ::lib.schema.id/database
-   to-schema   :- :string]
-  (t2/delete! :model/TableRemapping :database_id database-id :to_schema to-schema))
 
 (mu/defn delete-all-table-remappings!
   "Delete every TableRemapping that the scope of this thread reads."

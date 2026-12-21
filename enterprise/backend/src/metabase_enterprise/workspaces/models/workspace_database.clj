@@ -170,9 +170,10 @@
   (ws.db/delete-workspace-databases! workspace-database-ids))
 
 (mu/defn delete-workspace-databases-of-databases! :- :nil
-  "Delete the `:unprovisioned` WorkspaceDatabases of the Databases with `database-ids`, as those Databases are deleted,
-  so that the `workspace_database.database_id` foreign key does not refuse the delete, refusing (409), whatever the
-  premium features, when one of them is in another status: a `:provisioning`, `:provisioned`, `:deprovisioning` or
+  "Delete the WorkspaceDatabases of the Databases with `database-ids` that name no warehouse objects of this instance,
+  as those Databases are deleted, so that the `workspace_database.database_id` foreign key does not refuse the delete:
+  the `:unprovisioned` ones, and the ones of the workspaces of remote sync worktrees. Refuses (409), whatever the
+  premium features, when one of a workspace that this instance made is in another status: a `:provisioning`, `:provisioned`, `:deprovisioning` or
   `:teardown_failed` row points at, or is in flight against, live warehouse schemas and users that must be torn down
   first by removing the Database from its workspace or deleting the workspace, and a `:never_started` row is removed
   in the same two ways."
@@ -184,7 +185,7 @@
                          "?force=true to the workspace delete only when the warehouse is gone for good.")
                     {:status-code 409
                      :database_id db-id})))
-  (ws.db/delete-unprovisioned-workspace-databases-of-databases! database-ids)
+  (ws.db/delete-ownerless-workspace-databases-of-databases! database-ids)
   nil)
 
 (defmethod database/delete-for-databases! :model/WorkspaceDatabase

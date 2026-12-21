@@ -142,6 +142,8 @@
   column names. Add a key only when its rows are unique across every worktree."
   {;; A user has one checkout, whichever worktree it is in.
    "remote_sync_worktree_user" #{#{"user_id"}}
+   ;; Its worktree_id names the worktree whose workspace it is, and a request is retried whichever worktree it is in.
+   "workspace"                 #{#{"creator_id" "idempotency_key"}}
    ;; A search index is a table of its own, whose name is unique in the schema.
    "search_index_metadata"     #{#{"index_name"}}})
 

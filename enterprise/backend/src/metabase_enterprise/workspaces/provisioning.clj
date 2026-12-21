@@ -1,7 +1,6 @@
 (ns metabase-enterprise.workspaces.provisioning
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
-   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.driver :as driver]
@@ -222,25 +221,7 @@
         (let [db        (ws.db/database (:database_id wsd))
               driver    (driver.u/database->driver db)
               workspace (provisioned-workspace wsd)]
-          (try
-            (destroy! provisioner driver db workspace)
-            (finally
-              ;; Clear `TableRemapping` rows whose `to_*` matches this workspace's
-              ;; iso namespace. Runs in `finally` so a partial warehouse teardown
-              ;; (e.g. BQ dataset deleted, SA delete throws) still leaves app-DB
-              ;; in a "workspace no longer routes queries" state. Without this,
-              ;; future queries against canonical tables would rewrite to an iso
-              ;; namespace that no longer exists and 500 in the QP. The unique
-              ;; constraint on `(database_id, from_*)` prevents two workspaces on
-              ;; the same DB from remapping the same canonical table, so scoping
-              ;; by iso namespace alone is correct.
-              ;;
-              ;; Rebind `*current-connectable*` to nil so the DELETE runs on a
-              ;; fresh autocommit connection outside the workspace-database lock's
-              ;; tx. Otherwise, when `destroy!` throws, the surrounding tx rolls
-              ;; back and undoes the DELETE.
-              (binding [t2.connection/*current-connectable* nil]
-                (table-remapping/delete-table-remappings-into! (:database_id wsd) (or (:output_namespace wsd) "")))))
+          (destroy! provisioner driver db workspace)
           (workspace-database/update-workspace-database! workspace-database-id
                                                          {:output_namespace ""
                                                           :database_details {}
@@ -331,16 +312,13 @@
   There is no partial outcome: the teardown either fully succeeds or the row
   stays. The row is the durable record that warehouse resources may exist — it
   must survive instance crashes and disappear only once the warehouse footprint
-  is confirmed gone. On success the WorkspaceDatabase row is DELETED and the
-  app-DB `TableRemapping` rows for the iso namespace are cleared — stale
-  remappings would rewrite queries to a dropped schema and 500 the QP.
+  is confirmed gone. On success the WorkspaceDatabase row is DELETED.
 
   Throws on failure. When the destroy itself fails, the row bookkeeping runs
   first: the row is kept as `:teardown_failed` with its identifiers, since
-  warehouse objects may remain, and the remapping cleanup still runs. Failures
-  before the destroy — lock timeout, identifier computation — throw without
-  touching the row. Either way the teardown can be
-  retried. Returns nil."
+  warehouse objects may remain. Failures before the destroy — lock timeout,
+  identifier computation — throw without touching the row. Either way the
+  teardown can be retried. Returns nil."
   [wsd provisioner]
   (with-workspace-database-lock (:id wsd)
     (when-let [wsd (ws.db/workspace-database (:id wsd))]
@@ -370,14 +348,7 @@
                                                                           :output_namespace schema
                                                                           :database_details db-details
                                                                           :updated_at       (mi/current-timestamp)}))
-              (throw t))
-            (finally
-              ;; App-DB cleanup needs no warehouse connection, so it ALWAYS runs — stale
-              ;; remappings would otherwise rewrite queries to a dropped schema and 500 the
-              ;; QP. Fresh autocommit connection to survive any surrounding tx rollback
-              ;; (mirrors `deprovision-workspace-database!`).
-              (binding [t2.connection/*current-connectable* nil]
-                (table-remapping/delete-table-remappings-into! (:database_id wsd) (or schema "")))))
+              (throw t)))
           (workspace-database/delete-workspace-database! (:id wsd))
           nil)))))
 
@@ -403,8 +374,7 @@
   "Delete the WorkspaceDatabase `wsd` without a warehouse teardown, when it is
   `:teardown_failed`. Use it only when the warehouse is gone for good. Its objects
   may remain, so the identifiers are logged at WARN for manual cleanup.
-  Rows in any other state are left alone. The failed teardown already cleared the
-  `TableRemapping` rows. Returns nil."
+  Rows in any other state are left alone. Returns nil."
   [wsd]
   (with-workspace-database-lock (:id wsd)
     (when-let [wsd (ws.db/workspace-database (:id wsd))]

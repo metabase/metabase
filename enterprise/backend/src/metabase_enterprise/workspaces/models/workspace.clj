@@ -52,13 +52,13 @@
    :creator_id))
 
 (defn list-workspaces
-  "Return every Workspace with its `:databases` (each with its `:database`) and
+  "Return every Workspace that this instance made, with its `:databases` (each with its `:database`) and
   `:creator` hydrated."
   []
   (t2/hydrate (ws.db/workspaces) :creator [:databases :database]))
 
 (defn get-workspace
-  "Return the Workspace with the given id and its `:databases` (each with its
+  "Return the Workspace with the given id that this instance made, and its `:databases` (each with its
   `:database`) + `:creator` hydrated, or nil if none exists."
   [id]
   (when-let [workspace (ws.db/workspace id)]
@@ -99,6 +99,16 @@
         (workspace-database/create-workspace-databases!
          (mapv #(with-workspace-database-defaults % workspace-id) databases)))
       (get-workspace workspace-id))))
+
+(defn create-worktree-workspace!
+  "Create the Workspace of the remote sync worktree with `worktree-id`, with the WorkspaceDatabases `databases`."
+  [worktree-id creator-id databases]
+  (t2/with-transaction [_conn]
+    (let [workspace-id (ws.db/insert-worktree-workspace! worktree-id (str "Worktree " worktree-id) creator-id)]
+      (when (seq databases)
+        (workspace-database/create-workspace-databases!
+         (mapv #(with-workspace-database-defaults % workspace-id) databases)))
+      nil)))
 
 (defn create-workspace-database!
   "Insert the WorkspaceDatabase `wsd` into the Workspace `workspace-id`, filling the columns it omits as
