@@ -136,14 +136,14 @@
     (is (= ["a" "b"] (doctor.common/capped-lines ["a" "b"] 2 "tables")))))
 
 (deftest ^:parallel candidate-lines-test
-  (testing "the first rows, then a line when more match, then how to call again"
-    (let [rows  (mapv (fn [i] {:id i}) (range 12))
-          lines (doctor.common/candidate-lines "Things that match:" rows #(str "id " (:id %)) "Call again with the id.")]
+  (testing "the first matches, then a line when more match, then how to call again"
+    (let [lines (doctor.common/candidate-lines "Things that match:" (mapv #(str "id " %) (range 12))
+                                               "Call again with the id.")]
       (is (= "Things that match:" (first lines)))
       (is (= doctor.common/max-candidates (count (filter #(str/starts-with? % "- ") lines))))
       (is (= ["More than 10 match." "Call again with the id."] (take-last 2 lines)))))
   (testing "no line about more when all are listed"
-    (is (= ["T:" "- 1" "- 2" "Again."] (doctor.common/candidate-lines "T:" [{:id 1} {:id 2}] #(str (:id %)) "Again.")))))
+    (is (= ["T:" "- 1" "- 2" "Again."] (doctor.common/candidate-lines "T:" ["1" "2"] "Again.")))))
 
 (deftest ^:parallel more-line-test
   (is (= "(3 more filters)" (doctor.common/more-line 13 10 "filters")))

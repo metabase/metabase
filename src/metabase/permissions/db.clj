@@ -150,7 +150,10 @@
                                                           %))
    db-ids))
 
-(mu/defn groups-database-most-restrictive-rank-pairs :- [:sequential [:map [:db_id :int] [:mn [:maybe :int]] [:mx [:maybe :int]]]]
+(mu/defn groups-database-most-restrictive-rank-pairs :- [:sequential [:map {:closed true}
+                                                                      [:db_id :int]
+                                                                      [:mn [:maybe :int]]
+                                                                      [:mx [:maybe :int]]]]
   "[[database-most-restrictive-rank-pairs]] for the groups with `group-ids` in place of the groups of a User."
   [group-ids :- [:set ms/PositiveInt]
    perm-type :- ::permissions.schema/data-permission-type
