@@ -169,11 +169,11 @@
                   conn {:engine engine :version (str (random-uuid)) :lang-code "en"} hour)))
         (is (= #{"active" "retired"} (t2/select-fn-set :status :search_index_metadata :engine (name engine))))))))
 
-(deftest index-metadata-upkeep-stays-in-its-worktree-test
+(deftest index-metadata-upkeep-by-worktree-test
   (when config/ee-available?
     (t2/with-transaction [conn t2.connection/*current-connectable* {:rollback-only true}]
       (let [engine      :something-futureproof
-            [ours stale] (map str (repeatedly 2 random-uuid))
+            [ours stale used] (map str (repeatedly 3 random-uuid))
             worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str "upkeep-" (random-uuid))})
             hour        (* 60 60 1000)
             day         (* 24 hour)
@@ -183,14 +183,16 @@
         (doseq [id [mdb/default-worktree-id worktree-id]]
           (mdb/with-worktree-scope id
             (insert-index-row! conn engine ours "en" "active" (* 2 hour))
-            (insert-index-row! conn engine stale "en" "active" (* 8 day))))
-        (testing "a thread that works in every worktree touches and deletes the default worktree's rows only"
+            (insert-index-row! conn engine stale "en" "active" (* 8 day))
+            ;; only the default worktree still uses this version
+            (insert-index-row! conn engine used "en" "active" (if (= id worktree-id) (* 8 day) day))))
+        (testing "a thread that works in every worktree touches the default worktree's rows only"
           (mdb/with-all-worktrees-scope
-            (is (= 1 (search.db/touch-active-index-metadata! conn coordinate hour)))
-            (is (= 1 (search.db/delete-unused-index-metadata! conn coordinate week-millis))))
-          (is (= #{[mdb/default-worktree-id ours] [worktree-id ours] [worktree-id stale]} (rows))))
-        (testing "a worktree's thread touches and deletes its own rows only"
+            (is (= 1 (search.db/touch-active-index-metadata! conn coordinate hour)))))
+        (testing "a worktree's thread touches its own rows only"
           (mdb/with-worktree-scope worktree-id
-            (is (= 1 (search.db/touch-active-index-metadata! conn coordinate hour)))
-            (is (= 1 (search.db/delete-unused-index-metadata! conn coordinate week-millis))))
-          (is (= #{[mdb/default-worktree-id ours] [worktree-id ours]} (rows))))))))
+            (is (= 1 (search.db/touch-active-index-metadata! conn coordinate hour)))))
+        (testing "the default worktree's sweep deletes the unused rows of every worktree, and counts use by worktree"
+          (mdb/with-default-worktree-scope
+            (is (= 3 (search.db/delete-unused-index-metadata! conn coordinate week-millis))))
+          (is (= #{[mdb/default-worktree-id ours] [mdb/default-worktree-id used] [worktree-id ours]} (rows))))))))

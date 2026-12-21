@@ -564,30 +564,31 @@
   `grace-millis`, and that holds no unexpired rebuild lease.
   A coordinate is unused when none of its rows was updated within the grace; nodes serving it keep its active row fresh
   with [[touch-active-index-metadata!]], and its rebuilds update its rows too.
-  Only the rows of this thread's worktree count and go, so a node never deletes another worktree's metadata. The tables
-  those rows named are left as orphans for the sweep to drop, which looks at every worktree.
+  Covers every worktree, since only the default worktree's rebuilds sweep. Each worktree's use of a coordinate counts on
+  its own, so a coordinate still used in one worktree does not keep the rows of another that stopped using it.
+  The tables those rows named are left as orphans for the sweep to drop.
   Returns the number of rows deleted."
   [conn                               :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    {:keys [engine version lang-code]} :- ::search.schema/index-coordinate
    grace-millis                       :- ms/PositiveInt]
-  (with-own-worktree-scope
+  (mdb/with-all-worktrees-scope
     (let [engine (name engine)
           cutoff [:current-timestamp-plus-ms (- grace-millis)]]
       (reduce
        +
        0
-       (for [{unused-version :version, unused-locale :lang_code}
-             (t2/query conn {:select   [:version :lang_code]
+       (for [{:keys [worktree_id], unused-version :version, unused-locale :lang_code}
+             (t2/query conn {:select   [:worktree_id :version :lang_code]
                              :from     [:search_index_metadata]
                              :where    [:and
                                         [:= :engine engine]
                                         [:not [:and [:= :version version] [:= :lang_code lang-code]]]]
-                             :group-by [:version :lang_code]
+                             :group-by [:worktree_id :version :lang_code]
                              :having   [:< [:max :updated_at] cutoff]})]
          ;; Repeat the age test, so a row a node touched or activated since the SELECT survives.
          ;; MySQL cannot read the table it deletes from in a subquery, so the whole coordinate is not re-checked.
          (t2/delete! :conn conn :search_index_metadata
-                     :engine engine :version unused-version :lang_code unused-locale
+                     :worktree_id worktree_id :engine engine :version unused-version :lang_code unused-locale
                      {:where [:and
                               [:< :updated_at cutoff]
                               [:not [:exists ^:allow-subquery {:select [1]
