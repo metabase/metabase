@@ -119,7 +119,7 @@ public final class CompactEe {
                     copyCold(input, outer, lazy);
                     hotStart = System.nanoTime();
                     openPayload(outer);
-                    try (var zstd = zstdFrame(outer);
+                    try (var zstd = zstdFrame(outer, 4);
                          var inner = new ZipOutputStream(zstd)) {
                         inner.setComment(source.getComment());
                         for (var entries = source.entries(); entries.hasMoreElements();) {
@@ -179,8 +179,8 @@ public final class CompactEe {
         outer.putArchiveEntry(new ZipArchiveEntry(PAYLOAD));
     }
 
-    private static ZstdOutputStream zstdFrame(OutputStream bytes) throws IOException {
-        return new ZstdOutputStream(CloseShieldOutputStream.wrap(bytes), 10).setLong(27).setWorkers(4);
+    private static ZstdOutputStream zstdFrame(OutputStream bytes, int workers) throws IOException {
+        return new ZstdOutputStream(CloseShieldOutputStream.wrap(bytes), 10).setLong(27).setWorkers(workers);
     }
 
     private static boolean dependencyClass(String name) {
@@ -255,7 +255,7 @@ public final class CompactEe {
             inner.closeEntry();
 
             Set<String> staged;
-            try (var bytes = new BufferedOutputStream(Files.newOutputStream(frame)); var zstd = zstdFrame(bytes)) {
+            try (var bytes = new BufferedOutputStream(Files.newOutputStream(frame)); var zstd = zstdFrame(bytes, 1)) {
                 sink.frame = zstd;
                 staged = stageClasses(dependencies, inner, timings);
             }
@@ -275,7 +275,7 @@ public final class CompactEe {
                 writeManifestFrame(source, manifest, padding.length, outer);
                 long reused = Files.copy(frame, outer);
                 long tailStart = System.nanoTime();
-                try (var zstd = zstdFrame(outer)) {
+                try (var zstd = zstdFrame(outer, 4)) {
                     sink.frame = zstd;
                     inner.setComment(source.getComment());
                     for (var entries = source.entries(); entries.hasMoreElements();) {
@@ -347,7 +347,7 @@ public final class CompactEe {
         if (record.length != reservedRecord) {
             throw new IOException("Stock manifest local ZIP record length differs from reservation");
         }
-        try (var zstd = zstdFrame(outer)) {
+        try (var zstd = zstdFrame(outer, 4)) {
             zstd.write(record);
         }
     }
