@@ -82,19 +82,6 @@
 
 ;;; Query Management
 
-(defn charts-losing-column-settings
-  "The ids of the charts in `memory` that [[set-query]] would take the column settings from, for `query` stored under
-  `query-id`."
-  [memory query-id query]
-  (into []
-        (keep (fn [[chart-id chart]]
-                (when (and (= query-id (:query_id chart))
-                           (seq (:queries chart))
-                           (not= query (first (:queries chart)))
-                           (seq (get-in chart [:visualization_settings :column_settings])))
-                  chart-id)))
-        (get-in memory [:state :charts])))
-
 (defn set-query
   "Store a query in state by its query-id, and redraw every chart that holds a copy of the query under that id.
   The SQL edit tools store an edited query under its old id, and a chart saved later must show the edited query.
