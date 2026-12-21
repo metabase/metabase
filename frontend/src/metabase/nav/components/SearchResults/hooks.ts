@@ -26,10 +26,13 @@ export function useDebouncedSearch({
     [searchText],
   );
 
+  // `currentData` and `isFetching` describe the current search only, so the
+  // results of an earlier search, or the error of an earlier attempt, never
+  // show (or stay selectable) while a new request runs or after it fails.
   const {
-    data: response,
+    currentData: response,
     error,
-    isLoading,
+    isFetching,
   } = useSearchQuery(
     debouncedSearchText
       ? {
@@ -47,6 +50,6 @@ export function useDebouncedSearch({
     total: response?.total ?? 0,
     isTotalCapped: response?.total_capped ?? false,
     error,
-    isLoading: isLoading || searchText !== debouncedSearchText,
+    isLoading: isFetching || searchText !== debouncedSearchText,
   };
 }
