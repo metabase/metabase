@@ -312,7 +312,7 @@
                      :model/CardTest   t      {:card_id (:id card) :name "Row count"}]
         (testing "a test of a card in a synced collection is synced"
           (is (contains? (synced-card-test-ids) (:id t))))
-        (remote-sync.settings/set-synced-content! {(:id synced) false} nil nil)
+        (remote-sync.settings/set-synced-content! {(:id synced) false} {})
         (testing "after its card's collection stops syncing, a card test is not synced"
           (is (not (contains? (synced-card-test-ids) (:id t)))))))))
 

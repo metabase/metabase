@@ -14,6 +14,7 @@
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -332,12 +333,15 @@
        (not= value (setting/get k))
        (not= :env (setting/get-raw-value-source k))))
 
-(defn set-synced-content!
+(mu/defn set-synced-content!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those
-  it maps to false; syncs transforms, and custom visualizations, or stops syncing them as `transforms?` and
-  `custom-viz?` say, unless it is nil or an environment variable sets `git-sync-transforms` or `git-sync-custom-viz`.
+  it maps to false; syncs transforms, and custom visualizations, or stops syncing them as `:transforms?` and
+  `:custom-viz?` say, unless it is nil or an environment variable sets `git-sync-transforms` or `git-sync-custom-viz`.
   Refuses a change after which synced content depends on content that isn't synced."
-  [collections transforms? custom-viz?]
+  [collections                       :- [:maybe [:map-of pos-int? :boolean]]
+   {:keys [transforms? custom-viz?]} :- [:map {:closed true}
+                                         [:transforms? {:optional true} [:maybe :boolean]]
+                                         [:custom-viz? {:optional true} [:maybe :boolean]]]]
   (let [set-transforms? (changes-setting? :git-sync-transforms transforms?)
         set-custom-viz? (changes-setting? :git-sync-custom-viz custom-viz?)]
     (when (or (seq collections) set-transforms? set-custom-viz?)

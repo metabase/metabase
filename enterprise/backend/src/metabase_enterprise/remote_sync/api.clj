@@ -344,8 +344,8 @@
         (t2/with-transaction [_conn]
           (remote-sync.settings/save! (dissoc settings :collections) default-branch)
           (remote-sync.settings/set-synced-content! collections
-                                                    (:git-sync-transforms settings)
-                                                    (:git-sync-custom-viz settings))))
+                                                    {:transforms? (:git-sync-transforms settings)
+                                                     :custom-viz? (:git-sync-custom-viz settings)})))
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e)
                         (if-let [dependencies (:unsynced-dependencies (ex-data e))]
