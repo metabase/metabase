@@ -172,7 +172,10 @@
             (t2/update! :model/SearchIndexMetadata {:index_name (name worktree-pending)}
                         {:created_at (t/minus (t/offset-date-time) (t/days 3))}))
           (mdb/with-default-worktree-scope
-            (search.db/delete-expired-pending-index-metadata! lang_code (t/minus (t/offset-date-time) (t/days 2))))
+            (search.db/delete-expired-pending-index-metadata!
+             nil
+             {:engine :appdb, :version version, :lang-code lang_code}
+             (t/minus (t/offset-date-time) (t/days 2))))
           (is (= {} (metadata-worktree-ids [worktree-pending]))))
         (finally
           (t2/delete! :model/RemoteSyncWorktree :id worktree-id))))))
@@ -1097,7 +1100,7 @@
        (let [active (search.index/active-table)]
          ;; as a crash between inserting a pending index's metadata and creating its table leaves it
          (t2/insert! :model/SearchIndexMetadata {:engine     :appdb
-                                                 :version    (search.spec/index-version-hash)
+                                                 :version    (search.spec/effective-index-version)
                                                  :lang_code  (i18n/site-locale-string)
                                                  :status     :pending
                                                  :index_name (str "search_index__no_table_" (u/generate-nano-id))})
