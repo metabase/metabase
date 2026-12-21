@@ -18,21 +18,38 @@ import {
 } from "__support__/ui";
 import type { GeneratedCard } from "metabase/api/ai-streaming/schemas";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { deserializeCard, parseHash } from "metabase/common/utils/card";
 import { parseChartClipboard } from "metabase/common/utils/chart-clipboard";
 import { markChartSaved } from "metabase/metabot/state";
 import { Route } from "metabase/router";
+import { checkNotNull } from "metabase/utils/types";
+import { formatValue } from "metabase/value-formatting";
+import { registerVisualizations } from "metabase/visualizations/register";
+import { getComputedSettingsForSeries } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { createMockCard, createMockCollection } from "metabase-types/api/mocks";
+import type { RawSeries } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockCollection,
+  createMockColumn,
+} from "metabase-types/api/mocks";
 
 import { MetabotInlineChart } from "./MetabotInlineChart";
 
 // Visualization pulls in the whole charting stack; stub it to a sentinel so we
-// can unit test MetabotInlineChart's run / render-states logic.
+// can unit test MetabotInlineChart's run / render-states logic. The stub keeps
+// the series it was given, for the tests of how values are formatted.
+const mockVisualization = jest.fn();
 jest.mock("metabase/visualizations/components/Visualization", () => ({
   __esModule: true,
-  default: () => <div data-testid="visualization" />,
+  default: (props: unknown) => {
+    mockVisualization(props);
+    return <div data-testid="visualization" />;
+  },
 }));
+
+registerVisualizations();
 
 const datasetQuery = Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
 
@@ -112,9 +129,137 @@ async function submitSaveModal(modal: HTMLElement) {
   await userEvent.click(saveButton);
 }
 
+const PERCENT_SETTINGS = {
+  column_settings: {
+    '["name","conversion_rate"]': { number_style: "percent", decimals: 1 },
+  },
+} as const;
+
+const RATE_COLUMNS = [
+  createMockColumn({
+    name: "orders",
+    display_name: "Orders",
+    base_type: "type/Integer",
+    effective_type: "type/Integer",
+  }),
+  createMockColumn({
+    name: "conversion_rate",
+    display_name: "Conversion rate",
+    base_type: "type/Float",
+    effective_type: "type/Float",
+  }),
+];
+
+/** The series the inline chart last gave the visualization. */
+function lastSeriesDrawn(): RawSeries {
+  const [props] = mockVisualization.mock.lastCall ?? [];
+  return checkNotNull(props).rawSeries;
+}
+
+/** Each value of the row, formatted as the chart's settings format it. */
+function formatRow(series: RawSeries, row: unknown[]) {
+  const settings = getComputedSettingsForSeries(series);
+  const { cols } = series[0].data;
+  return row.map((value, index) =>
+    String(formatValue(value, { ...settings.column?.(cols[index]) })),
+  );
+}
+
 describe("MetabotInlineChart", () => {
   beforeEach(() => {
     fetchMock.clearHistory();
+    mockVisualization.mockClear();
+  });
+
+  describe("column formats", () => {
+    it("draws a rate as a percent beside a count it leaves alone", async () => {
+      setup(
+        { dataset: { data: { cols: RATE_COLUMNS, rows: [[1234, 0.423]] } } },
+        { display: "table", visualization_settings: PERCENT_SETTINGS },
+      );
+      expect(await screen.findByTestId("visualization")).toBeInTheDocument();
+
+      const series = lastSeriesDrawn();
+      expect(series[0].card.visualization_settings).toEqual(PERCENT_SETTINGS);
+      expect(formatRow(series, [1234, 0.423])).toEqual(["1,234", "42.3%"]);
+    });
+
+    it("draws a negative growth rate as a negative percent on a line chart", async () => {
+      const columns = [
+        createMockColumn({
+          name: "month",
+          display_name: "Month",
+          base_type: "type/Date",
+          effective_type: "type/Date",
+          unit: "month",
+        }),
+        createMockColumn({
+          name: "growth",
+          display_name: "Growth",
+          base_type: "type/Float",
+          effective_type: "type/Float",
+        }),
+      ];
+      setup(
+        {
+          dataset: {
+            data: {
+              cols: columns,
+              rows: [
+                ["2026-01-01", 0.1],
+                ["2026-02-01", -0.15],
+              ],
+            },
+          },
+        },
+        {
+          display: "line",
+          visualization_settings: {
+            column_settings: {
+              '["name","growth"]': { number_style: "percent" },
+            },
+          },
+        },
+      );
+      expect(await screen.findByTestId("visualization")).toBeInTheDocument();
+
+      const series = lastSeriesDrawn();
+      expect(series[0].card.display).toBe("line");
+      expect(formatRow(series, ["2026-02-01", -0.15])[1]).toBe("-15%");
+    });
+
+    it("draws the chart of an older message, which has no settings, with the defaults", async () => {
+      setup({
+        dataset: { data: { cols: RATE_COLUMNS, rows: [[1234, 0.423]] } },
+      });
+      expect(await screen.findByTestId("visualization")).toBeInTheDocument();
+
+      const series = lastSeriesDrawn();
+      expect(series[0].card.visualization_settings).toEqual({});
+      expect(formatRow(series, [1234, 0.423])).toEqual(["1,234", "0.42"]);
+    });
+
+    it("keeps the settings in the copied chart and in the link to the question", async () => {
+      const writeText = jest.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+      setup({}, { visualization_settings: PERCENT_SETTINGS });
+
+      await userEvent.click(screen.getByRole("button", { name: "Copy chart" }));
+      const copied = parseChartClipboard(String(writeText.mock.lastCall?.[0]));
+      expect(copied?.visualization_settings).toEqual(PERCENT_SETTINGS);
+
+      const { hash } = new URL(
+        checkNotNull(screen.getByText("Orders by month").getAttribute("href")),
+        "http://localhost",
+      );
+      const card = deserializeCard(
+        checkNotNull(parseHash(hash).serializedCard),
+      );
+      expect(card.visualization_settings).toEqual(PERCENT_SETTINGS);
+    });
   });
 
   it("runs the embedded query and renders the visualization", async () => {
@@ -275,6 +420,7 @@ describe("MetabotInlineChart", () => {
               name: "Orders by month",
               description: "Monthly count of orders.",
               dataset_query: datasetQuery,
+              visualization_settings: PERCENT_SETTINGS,
             },
           },
         },
@@ -282,7 +428,7 @@ describe("MetabotInlineChart", () => {
       setupCardEndpoints(
         createMockCard({ id: 99, metabot_chart_id: "card-1" }),
       );
-      setup();
+      setup({}, { visualization_settings: PERCENT_SETTINGS });
 
       const modal = await openSaveModal();
       await submitSaveModal(modal);
