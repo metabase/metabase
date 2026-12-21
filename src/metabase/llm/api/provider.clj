@@ -471,6 +471,7 @@
       ;; a secret the environment supplies may only go where the environment points, as on update
       (llm.provider/assert-routing-change-authorized! type env-config effective submitted (keys env-config))
       (llm.provider/validate-config! type effective)
+      (llm.provider/assert-model-matches-config! type effective model)
       (let [{:keys [connection-info] :as listed} (verify-credentials! conn effective model)
             conn              (update conn :config with-connection-info connection-info)
             had-usable-model? (metabot-has-a-usable-model?)]
@@ -525,6 +526,7 @@
     ;; connection away from as one the admin never entered
     (llm.provider/assert-credentials-not-captured! merged client-cfg env-config)
     (llm.provider/validate-config! conn-type effective)
+    (llm.provider/assert-model-matches-config! conn-type effective model)
     (let [{:keys [connection-info] :as listed}
           (verify-credentials! merged effective (or model (selected-model conn-key)))
           merged                   (update merged :config with-connection-info connection-info)

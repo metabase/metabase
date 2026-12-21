@@ -577,6 +577,21 @@
       (when (every? some? parts)
         (str/join "/" parts)))))
 
+(defn assert-model-matches-config!
+  "Throw a 400 when `model` has the shape of a model a `type-name` connection names in its own `config`, like Google's
+  `endpoints/{id}`, and `config` names another model or none. Such a model decides where the connection's credentials
+  go, so only an edit of the connection, which asks for them again, can change it."
+  [type-name config model]
+  (let [[prefix] (model-fields type-name)]
+    (when (and (string? prefix)
+               (str/starts-with? (str model) (str prefix "/"))
+               (not= model (connection-model type-name config)))
+      (throw (ex-info (tru "This connection does not serve {0}. Change it in the provider connection settings."
+                           (pr-str model))
+                      {:status-code 400
+                       :api-error   true
+                       :error-code  :llm-model-not-in-connection-config})))))
+
 (defn- validate-field-value!
   "Run one field's `:validate` hook against the value `config` supplies for it, if it has both."
   [{:keys [key validate]} config]

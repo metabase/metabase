@@ -914,6 +914,40 @@
                                                      secret (assoc :service-account-key secret))})))
             (is (= stored (stored-config "google")))))))))
 
+(deftest model-settings-cannot-name-another-google-endpoint-test
+  (testing "a model reference cannot send the stored key to an endpoint the connection does not name"
+    (mt/with-temporary-setting-values [llm-providers        [(connection "google" "google" stored-google-config)]
+                                       llm-metabot-provider "google/endpoints/1234567890"
+                                       llm-mini-model       nil]
+      (doseq [setting-name ["llm-metabot-provider" "llm-mini-model"]
+              [desc body]  [["the one setting" {:value "google/endpoints/999"}]
+                            ["the settings batch" {setting-name "google/endpoints/999"}]]]
+        (testing (str setting-name " through " desc)
+          (mt/user-http-request :crowberto :put 400
+                                (cond-> "setting" (:value body) (str "/" setting-name))
+                                body)
+          (is (= "google/endpoints/1234567890" (metabot.settings/llm-metabot-provider)))
+          (is (nil? (metabot.settings/explicit-mini-model)))))
+      (testing "the endpoint the connection names, and a catalog model, are accepted"
+        (doseq [setting-name ["llm-metabot-provider" "llm-mini-model"]
+                value        ["google/endpoints/1234567890" "google/google/gemini-3.5-flash"]]
+          (mt/user-http-request :crowberto :put 204 (str "setting/" setting-name) {:value value})
+          (is (= value (setting/get setting-name))))))))
+
+(deftest connection-model-cannot-name-another-google-endpoint-test
+  (testing "a model sent with a connection cannot send its key to an endpoint the connection does not name"
+    (doseq [stored [stored-google-config (dissoc stored-google-config :endpoint-id)]]
+      (mt/with-temporary-setting-values [llm-providers        [(connection "google" "google" stored)]
+                                         llm-metabot-provider "google/google/gemini-3.5-flash"]
+        (mt/with-dynamic-fn-redefs [metabot.self/list-models (fn [& _]
+                                                               (is false "the stored key must not leave")
+                                                               {:models []})]
+          (is (=? {:error-code "llm-model-not-in-connection-config"}
+                  (mt/user-http-request :crowberto :put 400 "llm/providers/google"
+                                        {:config {} :model "endpoints/999"})))
+          (is (= stored (stored-config "google")))
+          (is (= "google/google/gemini-3.5-flash" (metabot.settings/llm-metabot-provider))))))))
+
 (deftest update-changes-where-google-requests-go-with-fresh-secrets-test
   (doseq [[desc stored fresh] [["a service account key" stored-google-config
                                 {:service-account-key "{\"private_key\":\"fresh\"}"}]
