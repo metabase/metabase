@@ -327,6 +327,29 @@
               (is (= (map :id cards)
                      (map :card_id (dashcards dash-id)))))))))))
 
+(deftest reseeded-chart-with-a-renamed-custom-column-saves-new-question-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-temp [:model/Dashboard           {dash-id :id}  {:name "Venues"}
+                   :model/MetabotConversation {convo-id :id} {:user_id (mt/user->id :crowberto)}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [price (lib.metadata/field (mt/metadata-provider) (mt/id :venues :price))
+              add!  (fn [column-name]
+                      (binding [shared/*memory-atom* (chart-memory convo-id
+                                                                   (lib/expression (venues-query) column-name
+                                                                                   (lib/* price 2))
+                                                                   :table)]
+                        (call {:dashboard_id dash-id
+                               :ops          [{:op "add_card", :id -1, :chart_id "A", :name "Venues"}]})))
+              names (fn [card] (map (comp :lib/expression-name second) (lib/expressions (:dataset_query card))))]
+          (add! "Double price")
+          ;; Nothing refers to the custom column, so only its own name changes, and the table shows it as a header.
+          (add! "Price x2")
+          (testing "a chart whose custom column has a new name under the same id is saved again, and placed"
+            (let [cards (t2/select :model/Card :dashboard_id dash-id {:order-by [[:id :asc]]})]
+              (is (= [["Double price"] ["Price x2"]] (map names cards)))
+              (is (= (map :id cards)
+                     (map :card_id (dashcards dash-id)))))))))))
+
 (deftest retry-reuses-aggregated-question-test
   (mt/with-model-cleanup [:model/Card]
     (mt/with-temp [:model/Dashboard           {dash-id :id}  {:name "Venues"}
