@@ -89,6 +89,7 @@
    [metabase.lib.metric :as lib.metric]
    [metabase.lib.native :as lib.native]
    [metabase.lib.normalize :as lib.normalize]
+   [metabase.lib.notebook :as lib.notebook]
    [metabase.lib.options :as lib.options]
    [metabase.lib.order-by :as lib.order-by]
    [metabase.lib.page]
@@ -203,6 +204,7 @@
          metabase.lib.metadata.result-metadata/keep-me
          lib.metric/keep-me
          lib.native/keep-me
+         lib.notebook/keep-me
          lib.normalize/keep-me
          lib.options/keep-me
          lib.order-by/keep-me
@@ -1475,27 +1477,6 @@
 ;;; [[expression-clause]] is the reverse direction: turning an `ExpressionParts` AST into an MBQL clause suitable to
 ;;; pass to [[expression]] or [[aggregate]].
 
-;;; ## Filter Parts
-;;; In a similar vein to [[expression-parts]], [[filter-parts]] breaks down a filter expression to make it consumable
-;;; without exposing MBQL internals. Filters are simpler than expressions, since they are never nested and have at most
-;;; one column. See [[lib.filter/FilterParts]] for the output format.
-
-(mu/defn filter-parts :- ::lib.filter/filter-parts
-  "Exports an opaque MBQL filter clause as a transparent `::lib.filter/filter-parts` map.
-
-  `a-query` and the target stage are required for context, since the output contains complete column metadata.
-
-  See [[describe-filter-operator]] to get a human-readable, translated description of the filter operator keywords.
-
-  **Code Health:** Healthy. This is deliberately public, including the output format."
-  ([a-query         :- ::lib.schema/query
-    a-filter-clause :- ::lib.schema.expression/boolean]
-   (filter-parts a-query -1 a-filter-clause))
-  ([a-query         :- ::lib.schema/query
-    stage-number    :- :int
-    a-filter-clause :- ::lib.schema.expression/boolean]
-   (lib.filter/filter-parts a-query stage-number a-filter-clause)))
-
 (mu/defn describe-filter-operator :- :string
   "Returns a human-readable, translated display name for a filter operation based on the `operator` keyword.
   (For example, the `:operator` field of a [[filter-parts]] map.)
@@ -1649,6 +1630,11 @@
   order-by-clause
   order-bys
   orderable-columns]
+ [lib.notebook
+  hidden-clauses
+  remove-redundant-clauses
+  single-row-summary?
+  step-restriction]
  [lib.normalize
   normalize
   ->normalized-stage-metadata]

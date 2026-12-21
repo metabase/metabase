@@ -535,11 +535,102 @@
              :context context))
 
 (defn- turn-outcome
-  "The LLM call count, the finish reason and the text the user saw, for a turn that [[run-tool-call-turn!]] ran."
+  "Return the LLM call count, finish reason and user-visible text from a [[run-turn!]] result."
   [{:keys [llm-calls parts]}]
   {:llm-calls     llm-calls
    :finish-reason (:finish-reason (last parts))
    :text          (str/join (keep #(when (= :text (:type %)) (:text %)) parts))})
+
+(deftest repeated-failures-with-coerced-arguments-test
+  (mt/as-admin
+    (doseq [[tool args alternate]
+            [;; The handler sees an integer.
+             ["search" {:limit 15} {:limit "15"}]
+             ;; The schema removes null fields before checking for required arguments.
+             ["write_dashboard"
+              {:ops [{"op" "add_text", "id" -1}]}
+              {:ops [{"op" "add_text", "id" -1, "markdown" nil}]}]
+             ;; The model can double-encode JSON for both known and unknown tools.
+             ["load_skill"  {:ids ["missing"]} {:ids "[\"missing\"]"}]
+             ["unavailable" {:ids ["missing"]} {:ids "[\"missing\"]"}]]]
+      (testing tool
+        (let [inputs    [args alternate args]
+              responses (mapv (fn [n arguments]
+                                [{:type      :tool-input
+                                  :id        (str "t" n)
+                                  :function  tool
+                                  :arguments arguments}])
+                              (range) inputs)
+              turn      (run-turn! :internal "Find a table" responses)]
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error} (turn-outcome turn)))
+          (is (= inputs (keep :arguments (:parts turn)))))))))
+
+(deftest repeated-skill-failure-test
+  (mt/as-admin
+    (let [response (fn [n id]
+                     [(merge {:type :tool-input, :id (str "t" n)}
+                             (if id
+                               {:function "load_skill", :arguments {:ids (if (vector? id) id [id])}}
+                               {:function "ask_for_sql_clarification", :arguments {:question "Which table?"}}))])
+          run      (fn [ids]
+                     (run-turn! :sql "Write a query" (mapv response (range) ids)
+                                :context {:capabilities    ["permission:write_sql_queries"]
+                                          :user_is_viewing sql-editor-viewing}))]
+      (testing "three rejected loads end the turn without another model call (BOT-3019)"
+        (let [turn (run (repeat 4 "create-sql-query"))]
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error, :text #"(?s).*same step failed repeatedly.*"}
+                  (turn-outcome turn)))
+          (is (= 3 (count (filter #(and (= :tool-output (:type %))
+                                        (str/includes? (get-in % [:result :output]) "already in the system prompt"))
+                                  (:parts turn)))))))
+      (testing "the same skills in another order count as the same call"
+        (is (=? {:llm-calls 3, :finish-reason :terminal-error}
+                (turn-outcome (run (take 4 (cycle [["read-resource" "create-sql-query"]
+                                                   ["create-sql-query" "read-resource"]])))))))
+      (testing "changing arguments resets the count and the model can recover"
+        (is (=? {:llm-calls 5, :finish-reason :terminal-tool}
+                (turn-outcome (run ["missing" "missing" "read-resource" "read-resource" nil]))))))))
+
+(defn- failed-call [id tool]
+  [{:type      :tool-input
+    :id        id
+    :function  tool
+    :arguments {}}
+   {:type   :tool-output
+    :id     id
+    :result {:error {:class :recoverable}, :output "Invalid arguments"}}])
+
+(deftest ^:parallel failure-streak-test
+  (let [calls  (into (failed-call "a" "search") (failed-call "b" "read_resource"))
+        streak (#'agent/failure-streak nil calls)]
+    (testing "call IDs and parallel execution order can change between retries"
+      (let [retry (into (failed-call "c" "read_resource") (failed-call "d" "search"))]
+        (is (= 2 (:count (#'agent/failure-streak streak retry))))))
+    (testing "a missing result breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (pop calls)))))
+    (testing "a second identical call in the same step changes the set of retries"
+      (let [retry (into calls (failed-call "c" "search"))]
+        (is (= 1 (:count (#'agent/failure-streak streak retry))))))
+    (testing "a successful call breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (assoc-in calls [3 :result] {:output "ok"})))))))
+
+(deftest provider-failure-on-third-attempt-test
+  (mt/as-admin
+    (doseq [[reason part] [[:error  {:type :error, :error "Provider failed"}]
+                           [:length {:type          :usage
+                                     :model         "m"
+                                     :usage         {:promptTokens 1, :completionTokens 64, :totalTokens 65}
+                                     :finish-reason "length"}]]]
+      (testing (str "the retry limit preserves the provider finish reason " reason)
+        (let [calls (atom 0)
+              reply (fn [& _]
+                      (let [n (swap! calls inc)]
+                        (cond-> (failed-call (str "t" n) "load_skill")
+                          (= 3 n) (conj part))))]
+          (mt/with-dynamic-fn-redefs [self/call-llm reply]
+            (let [{:keys [parts]} (run-turn! :sql "Write a query" [])]
+              (is (= 3 @calls))
+              (is (= reason (:finish-reason (last parts)))))))))))
 
 (deftest missing-sql-editor-ends-a-forced-tool-call-turn-test
   (testing "the SQL profile ends the turn when no SQL editor is open, and tells the user why"
@@ -1838,7 +1929,8 @@
                                                   (mut/mock-llm-response [{:type      :tool-input
                                                                            :id        "call-1"
                                                                            :function  "load_skill"
-                                                                           :arguments {:ids ["read-resource"]}}]))
+                                                                           :arguments
+                                                                           {:ids ["construct-notebook-query-core"]}}]))
                                               (mut/mock-llm-response [{:type :text :text "Done."}])))]
                 (run-agent-loop! {:messages   [{:role :user :content "Help me with this dashboard."}]
                                   :state      {}

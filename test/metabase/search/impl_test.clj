@@ -17,9 +17,12 @@
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
+   ;; tests the in-place engine, until it is removed (BOT-2874)
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.legacy :as search.legacy]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
+   [metabase.search.worktree :as search.worktree]
    [metabase.test :as mt]
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
@@ -128,6 +131,23 @@
                   [large-rows large-calls] (counted large)]
               (is (= [5 15] [small-rows large-rows]))
               (is (= small-calls large-calls)))))))))
+
+(deftest card-permission-hydration-test
+  (mt/with-test-user :crowberto
+    (let [card (fn [id model]
+                 (t2/instance :model/Card {:id            id
+                                           :model         model
+                                           :collection_id nil
+                                           :document_id   nil}))
+          rows [(card 1 "card") (card 2 "dataset") (card 3 "metric")]]
+      (testing "Only active metrics need a read check"
+        (is (= {[:model/Card 3] {:can_read true}}
+               (#'search.impl/model-check-answers :read rows))))
+      (testing "Archived Cards need only a write check"
+        (is (= {[:model/Card 1] {:can_write true}
+                [:model/Card 2] {:can_write true}
+                [:model/Card 3] {:can_write true}}
+               (#'search.impl/model-check-answers :archived rows)))))))
 
 (deftest created-at-correctness-test
   (let [search-term   "created-at-filtering"
@@ -426,30 +446,38 @@
 
 (deftest search-in-worktree-reads-worktree-content-in-place-test
   (when config/ee-available?
-    (let [search-term "Worktree search test card"]
+    (let [search-term "Worktree search test card"
+          requests    (atom 0)]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
                      :model/Card               {main-card-id :id} {:name search-term}]
         (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card {card-id :id} {:name search-term}]
-            (testing "search in worktree uses in-place engine whatever engine it asks for"
-              (is (= :search.engine/in-place (#'search.impl/parse-engine "appdb"))))
-            (testing "search in worktree finds its content and not default worktree's"
-              (mt/with-current-user (mt/user->id :crowberto)
-                (is (= #{card-id}
-                       (->> (search.impl/search (search.impl/search-context
-                                                 {:search-string         search-term
-                                                  :search-engine         "appdb"
-                                                  :archived?             false
-                                                  :models                #{"card"}
-                                                  :current-user-id       (mt/user->id :crowberto)
-                                                  :is-superuser?         true
-                                                  :is-impersonated-user? false
-                                                  :is-sandboxed-user?    false
-                                                  :is-routed-user?       false}))
-                            :data
-                            (map :id)
-                            (filter #{main-card-id card-id})
-                            set)))))))))))
+            ;; a real build would run on another thread, outside the transaction that holds this test's rows
+            (with-redefs [config/is-test?                       false
+                          search.worktree/request-index-build! #(swap! requests inc)]
+              (testing "search in a worktree with no index throws, as in main, and requests the index's build"
+                (is (= {:index-not-found? true, :requests 1}
+                       {:index-not-found? (try (#'search.impl/parse-engine "appdb")
+                                               false
+                                               (catch Exception e (search/index-not-found? e)))
+                        :requests         @requests})))
+              (testing "in-place search in a worktree finds its content and not default worktree's"
+                (mt/with-current-user (mt/user->id :crowberto)
+                  (is (= #{card-id}
+                         (->> (search.impl/search (search.impl/search-context
+                                                   {:search-string         search-term
+                                                    :search-engine         "in-place"
+                                                    :archived?             false
+                                                    :models                #{"card"}
+                                                    :current-user-id       (mt/user->id :crowberto)
+                                                    :is-superuser?         true
+                                                    :is-impersonated-user? false
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
+                              :data
+                              (map :id)
+                              (filter #{main-card-id card-id})
+                              set))))))))))))
 
 (defn- timing-search-context [overrides]
   (merge {:search-engine                  :search.engine/appdb
@@ -470,7 +498,7 @@
                                        :search-string "orders"
                                        :model-counts? true
                                        :limit-int     0})
-        ranked (with-meta [{:model "card"}] {::search.impl/capped? true})]
+        ranked [{:model "card"}]]
     (mt/with-dynamic-fn-redefs [search.engine/fallback-engine (constantly :search.engine/appdb)]
       (is (=? {:total_capped     true
                :model_counts     {"card" 1}
@@ -480,7 +508,8 @@
                                             (is (= :search.engine/appdb (:search-engine lookup)))
                                             (is (= "orders" (:search-string lookup)))
                                             #{"dashboard"})
-                                          ranked))))))
+                                          ranked
+                                          {:capped? true}))))))
 
 (deftest ranked-results-timing-test
   (doseq [[ctx-overrides timed?] [[{:telemetry-caller :api, :search-string "orders"} true]

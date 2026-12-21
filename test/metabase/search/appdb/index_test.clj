@@ -602,7 +602,7 @@
 (deftest auto-refresh-test
   (when (search/supports-index?)
     (with-temp-index-version "auto-refresh-test"
-      (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+      (mc/swap! (search.index/indexes-handle) update mdb/default-worktree-id assoc :next-sync-at nil)
       (search.index/reset-index!)
       (let [active-before (search.index/active-table)
             active-after  (search.index/gen-table-name)
@@ -623,7 +623,7 @@
 (deftest pending-table-expiry-test
   (when (search/supports-index?)
     (with-temp-index-version "pending-timeout-test"
-      (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+      (mc/swap! (search.index/indexes-handle) update mdb/default-worktree-id assoc :next-sync-at nil)
       (search.index/reset-index!)
       (let [active-table (search.index/active-table)
             pending-old  (search.index/gen-table-name)
@@ -651,7 +651,7 @@
 (deftest failed-reindex-drops-orphaned-tables-test
   (when (search/supports-index?)
     (with-temp-index-version "orphan-cleanup-test"
-      (mc/swap! (search.index/indexes-handle) assoc :next-sync-at nil)
+      (mc/swap! (search.index/indexes-handle) update mdb/default-worktree-id assoc :next-sync-at nil)
       (search.index/reset-index!)
       (let [orphan (search.index/gen-table-name)]
         (search.index/create-table! orphan)
@@ -961,7 +961,7 @@
                        (search.db/drop-search-index-table-if-exists! table-name)
                        (t2/with-connection [conn (mdb/app-db)]
                          (search-index-metadata/delete-search-index-metadata-for-index! conn (name table-name))))]
-        (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+        (mc/with-bindings {(search.index/indexes-handle) {}}
           (let [interrupted (search.index/maybe-create-pending!)]
             (try
               ;; As if the process creating it had not yet created its full-text indexes.
@@ -987,7 +987,7 @@
 (deftest ^:synchronized incomplete-pending-index-is-not-activated-test
   (when (= :mysql (mdb/db-type))
     (testing "A pending index without some of its indexes is not activated"
-      (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+      (mc/with-bindings {(search.index/indexes-handle) {}}
         (let [pending (search.index/maybe-create-pending!)]
           (try
             (t2/query [(format "DROP INDEX %1$s_text_idx ON %1$s" (name pending))])

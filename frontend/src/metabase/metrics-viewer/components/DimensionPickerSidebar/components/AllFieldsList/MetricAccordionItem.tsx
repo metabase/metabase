@@ -45,7 +45,7 @@ export function MetricAccordionItem({
               circle
               className={S.occurrenceCountBadge}
               color="brand"
-              size="sm"
+              size="lg"
               variant="outline"
             >
               {group.occurrenceCount}

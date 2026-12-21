@@ -59,11 +59,6 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (mdb/select-batched-map #(t2/select-pk->fn identity :model/Table :id [:in %]) table-ids))
 
-(mu/defn table-perms-columns
-  "The Database id, schema, and id of the Table with `table-id`, or nil."
-  [table-id :- ::lib.schema.id/table]
-  (t2/select-one [:model/Table :db_id :schema :id] :id table-id))
-
 (mu/defn synced-measure-items :- [:sequential ::measures.schema/measure]
   "The Measures with `ids`, with their Table and its Collection and ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
