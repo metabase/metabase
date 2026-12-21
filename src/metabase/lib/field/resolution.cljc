@@ -104,6 +104,7 @@
               (column-with-name-in-previous-stage-returned-columns previous-stage-cols id-or-name)
               ;; `id-or-name` is an ID
               (or (m/find-first #(= (:id %) id-or-name) previous-stage-cols)
+                  (m/find-first #(= (:lib/wrapped-field-id %) id-or-name) previous-stage-cols)
                   (do
                     (log/debugf "Failed to find column in metadata with ID %s" (pr-str id-or-name))
                     (when-some [field (lib.metadata/field metadata-providerable id-or-name)]

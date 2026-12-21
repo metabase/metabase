@@ -900,7 +900,7 @@
              (:display-name (m/find-first :lib/expression-name (lib/visible-columns query))))))))
 
 (deftest ^:parallel resolve-field-ref-by-id-to-simple-expression-in-previous-stage-test
-  (testing "Propagate Field ID information in expression metadata when expression is just a plain field ref (#70233)"
+  (testing "Field ID refs resolve to an expression in a previous stage whose value is a bare ref to that Field (#70233)"
     (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
                     (lib/expression "my_expression" (lib/ref (meta/field-metadata :venues :name)))
                     (as-> $query (lib/with-fields $query [(lib/expression-ref $query "my_expression")]))
@@ -915,27 +915,25 @@
                         {:fields [[:field {} "my_expression"]]}
                         {}]}
               query))
-      (testing (str ":expression ref metadata should include Field ID and its Table ID if original expression definition"
-                    " in a previous stage was just a plain :field; should propagate correct :lib/original-name")
+      (testing ":expression ref metadata does not take the Field ID and Table ID of the Field the expression wraps"
         (is (=? {:base-type               :type/Text
                  :display-name            "my_expression"
                  :effective-type          :type/Text
-                 :id                      (meta/id :venues :name)
+                 :id                      (symbol "nil #_\"key is not present.\"")
                  :name                    "my_expression"
-                 :table-id                (meta/id :venues)
+                 :table-id                (symbol "nil #_\"key is not present.\"")
                  :lib/expression-name     "my_expression"
                  :lib/source              :source/expressions
                  :lib/source-column-alias "my_expression"
                  :lib/type                :metadata/column}
                 (lib/metadata query 0 (lib/expression-ref query -2 "my_expression")))))
-      (testing (str ":field ID refs in subsequent stages should be able resolve correctly using ID info from expressions"
-                    " in previous stages")
+      (testing ":field ID refs in subsequent stages resolve to the expression in a previous stage that wraps the Field"
         (is (=? {:base-type                                        :type/Text,
                  :display-name                                     "my_expression"
                  :effective-type                                   :type/Text
-                 :id                                               (meta/id :venues :name)
+                 :id                                               (symbol "nil #_\"key is not present.\"")
                  :name                                             "my_expression"
-                 :table-id                                         (meta/id :venues)
+                 :table-id                                         (symbol "nil #_\"key is not present.\"")
                  :lib/deduplicated-name                            "my_expression"
                  :lib/original-expression-name                     "my_expression"
                  :lib/source                                       :source/previous-stage
