@@ -51,9 +51,9 @@
 (deftest ^:parallel column-settings-keys-test
   (testing "settings go under the key the frontend gives a column: its name in the results"
     (is (= {"[\"name\",\"price_rate\"]" {:number_style "percent" :decimals 1}
-            "[\"name\",\"share\"]"      {:number_style "percent" :decimals 2}}
+            "[\"name\",\"share\"]"      {:number_style "percent"}}
            (settings (venues-query) [{:column "price_rate" :format "percent" :decimals 1}
-                                     {:column "share" :format "percent" :decimals 2}]))))
+                                     {:column "share" :format "percent"}]))))
   (testing "a SQL alias is matched in the letter case the database gives it"
     (is (= {"[\"name\",\"CONVERSION_RATE\"]" {:number_style "percent" :decimals 1}}
            (settings (native-query) [{:column "conversion_rate" :format "percent" :decimals 1}])))))
