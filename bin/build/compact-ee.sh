@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-  echo 'Usage: bash bin/build/compact-ee.sh INPUT_JAR OUTPUT_JAR (JDK 25; output must not exist)' >&2
+  echo 'Usage: [COMPACT_LAZY=true] bash bin/build/compact-ee.sh INPUT_JAR OUTPUT_JAR (JDK 25; output must not exist)' >&2
   exit 2
 fi
 
