@@ -61,3 +61,22 @@ export function getArgumentColumnFilter(
       return null;
   }
 }
+
+const TYPED_COLUMN_PLACEHOLDER = /^\[(Text|Number|Date)(?: \d+)?\]$/;
+
+/** Tests the columns that fit a typed snippet placeholder like `[Number 2]`, or null for others. */
+export function getPlaceholderColumnFilter(
+  placeholder: string,
+): ColumnFilter | null {
+  const type = TYPED_COLUMN_PLACEHOLDER.exec(placeholder)?.[1];
+  switch (type) {
+    case "Text":
+      return Lib.isStringOrStringLike;
+    case "Number":
+      return Lib.isNumeric;
+    case "Date":
+      return Lib.isTemporal;
+    default:
+      return null;
+  }
+}
