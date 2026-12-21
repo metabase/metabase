@@ -1,8 +1,9 @@
 import { t } from "ttag";
 
+import { memoize } from "metabase/utils/memoize";
 import * as Lib from "metabase-lib";
 
-import { getClauseDefinition, isDefinedClause } from "./clause";
+import { clausesForMode, getClauseDefinition, isDefinedClause } from "./clause";
 import { DiagnosticError } from "./errors";
 
 const MODE_DISPLAY_NAMES: Record<Lib.ExpressionMode, () => string> = {
@@ -15,12 +16,23 @@ export function expressionModeDisplayName(expressionMode: Lib.ExpressionMode) {
   return MODE_DISPLAY_NAMES[expressionMode]();
 }
 
+// The cache is keyed on the expression mode, of which there are three, so it
+// cannot grow with anything the user does.
+// eslint-disable-next-line metabase/no-module-level-memoize
+const clauseNamesForMode = memoize(
+  (expressionMode: Lib.ExpressionMode): ReadonlySet<string> =>
+    new Set(clausesForMode(expressionMode).map((clause) => clause.name)),
+);
+
+/**
+ * Whether the editor offers the function in this mode, as autocomplete does. The formula check
+ * uses `checkExpressionModeSupportsClause`, which also allows Offset outside summaries.
+ */
 export function expressionModeSupportsClause(
   expressionMode: Lib.ExpressionMode,
   operator: string,
 ) {
-  const error = checkExpressionModeSupportsClause(expressionMode, operator);
-  return error === null;
+  return clauseNamesForMode(expressionMode).has(operator);
 }
 
 export function checkExpressionModeSupportsClause(

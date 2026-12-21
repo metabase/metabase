@@ -124,6 +124,27 @@ describe("getExpressionListSections", () => {
     expect(findRow(summaryRows, "Multiply two columns")).toBeUndefined();
   });
 
+  it("lists the same functions in a filter and a summary, and the aggregation functions only under Aggregations", () => {
+    const filterRows = getRows({ expressionMode: "filter" });
+    const summaryRows = getRows({ expressionMode: "aggregation" });
+
+    expect(findRow(filterRows, "contains")).toBeDefined();
+    expect(summaryRows.map((row) => row.name)).toEqual(
+      filterRows.map((row) => row.name),
+    );
+    expect(findRow(summaryRows, "sum")).toBeUndefined();
+  });
+
+  it("finds aggregation functions and examples together, by name or description", () => {
+    const names = getRows({
+      expressionMode: "aggregation",
+      tab: "snippets",
+      search: "average",
+    }).map((row) => row.name);
+
+    expect(names).toEqual(["Average for matching rows", "avg", "var"]);
+  });
+
   it("hides a summary example that needs an unsupported function, and keeps the function as unsupported", () => {
     const name = "Previous period's total";
     const rows = getRows({ expressionMode: "aggregation", tab: "snippets" });

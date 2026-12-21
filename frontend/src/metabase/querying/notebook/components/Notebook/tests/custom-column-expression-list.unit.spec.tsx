@@ -504,7 +504,7 @@ describe("Notebook > custom filter and summary editors > list of expressions", (
     expect(getSelectedText()).toBe("[Number]");
   });
 
-  it("opens the details of the aggregation around the cursor from the suggestions, with the focus on Back", async () => {
+  it("opens the details of the aggregation around the cursor from the suggestions, and goes back to Aggregations", async () => {
     const { updateQuestion } = await setup({ step: "Summarize" });
 
     await typeText("Sum(");
@@ -519,6 +519,17 @@ describe("Notebook > custom filter and summary editors > list of expressions", (
         name: "Back to the list of expressions",
       }),
     ).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(
+      within(panel).getByRole("radio", { name: "Aggregations" }),
+    ).toBeChecked();
+    expect(
+      within(panel).getByRole("textbox", {
+        name: "Search the list of expressions",
+      }),
+    ).toHaveFocus();
+    expect(within(panel).getByRole("link", { name: /^Sum\s/ })).toBeVisible();
 
     await userEvent.keyboard("{Escape}");
 

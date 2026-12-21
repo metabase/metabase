@@ -33,6 +33,7 @@ import {
   type ExpressionListTab,
   type SnippetRowItem,
   getExpressionListSections,
+  getFunctionTab,
   getSnippetTemplate,
 } from "./utils";
 
@@ -53,7 +54,11 @@ export function ExpressionListPanel({
   onSnippetInsert,
   onClose,
 }: ExpressionListPanelProps) {
-  const [tab, setTab] = useState<ExpressionListTab>("functions");
+  const [tab, setTab] = useState<ExpressionListTab>(() =>
+    initialFunctionName !== undefined
+      ? getFunctionTab(initialFunctionName)
+      : "functions",
+  );
   const [search, setSearch] = useState("");
   const [openFunctionName, setOpenFunctionName] = useState(initialFunctionName);
 

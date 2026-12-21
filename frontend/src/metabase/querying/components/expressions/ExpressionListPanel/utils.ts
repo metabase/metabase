@@ -1,6 +1,6 @@
 import {
   type ExpressionSuggestion,
-  clausesForMode,
+  expressionModeSupportsClause,
   functionMatcher,
   getClauseDefinition,
   getMBQLName,
@@ -99,6 +99,14 @@ export function getExpressionListSections({
   });
 }
 
+/** The tab that lists a function, so that Back from its details shows it. */
+export function getFunctionTab(name: Lib.DefinedClauseName): ExpressionListTab {
+  const isOnFunctionsTab = getFunctionGroups().some((group) =>
+    group.blocks.some((names) => names.includes(name)),
+  );
+  return isOnFunctionsTab ? "functions" : "snippets";
+}
+
 function getSections(
   expressionMode: Lib.ExpressionMode,
   tab: ExpressionListTab,
@@ -108,10 +116,6 @@ function getSections(
     tab === "functions"
       ? getFunctionGroups()
       : getSnippetTabGroups(expressionMode);
-  const available = new Set(
-    clausesForMode(expressionMode).map((clause) => clause.name),
-  );
-
   const toRows = (
     item: SnippetTabItem,
     groupIcon: IconName,
@@ -121,7 +125,7 @@ function getSections(
         ? [{ ...item, type: "snippet", key: item.name }]
         : [];
     }
-    if (!available.has(item)) {
+    if (!expressionModeSupportsClause(expressionMode, item)) {
       return [];
     }
     return [

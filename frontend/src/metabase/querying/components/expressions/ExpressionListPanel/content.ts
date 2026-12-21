@@ -124,13 +124,13 @@ export function getFunctionIcon(
   return TIME_FUNCTIONS.has(name) ? "clock" : groupIcon;
 }
 
-export function getSnippetTabLabel(expressionMode: Lib.ExpressionMode) {
+export function getSnippetTabLabel(expressionMode: Lib.ExpressionMode): string {
   switch (expressionMode) {
     case "filter":
       return t`Conditions`;
     case "aggregation":
       return t`Aggregations`;
-    default:
+    case "expression":
       return t`Snippets`;
   }
 }
@@ -143,7 +143,7 @@ export function getSnippetTabGroups(
       return getConditionGroups();
     case "aggregation":
       return getAggregationGroups();
-    default:
+    case "expression":
       return getSnippetGroups();
   }
 }
@@ -193,7 +193,7 @@ function getSnippetGroups(): ExpressionListGroup<SnippetItem>[] {
           },
           {
             name: t`Text contains any of several words`,
-            description: t`True when the text contains at least one of the words. Capitalization must match.`,
+            description: t`True when the text contains at least one of the words.`,
             code: `contains([Text], "student") OR contains([Text], "intern")`,
           },
         ],
@@ -409,12 +409,12 @@ function getConditionGroups(): ExpressionListGroup<SnippetItem>[] {
           },
           {
             name: t`Text contains any of several words`,
-            description: t`Rows where the text contains at least one of the words. Capitalization must match.`,
+            description: t`Rows where the text contains at least one of the words.`,
             code: `contains([Text], "student") OR contains([Text], "intern")`,
           },
           {
             name: t`Text starts with`,
-            description: t`Rows where the text starts with the given text, like "AB" in "AB-1234". Capitalization must match.`,
+            description: t`Rows where the text starts with the given text, like "AB" in "AB-1234".`,
             code: `startsWith([Text], "AB")`,
           },
         ],
