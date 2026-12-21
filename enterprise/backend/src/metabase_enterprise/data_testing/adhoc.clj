@@ -4,6 +4,7 @@
   of another type is refused. Nothing is saved."
   (:require
    [java-time.api :as t]
+   [malli.error :as me]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
@@ -165,14 +166,15 @@
 
 (mu/defn- outcome :- :map
   "The keys of a result that name the archive test `entity` of `test-type` and its subject, with entity id
-  `subject-eid`, from `from`."
+  `subject-eid`, from `from`. The entity id and name are read as strings: a test of a type that ad hoc runs refuse
+  is not checked against its schema, and may lack either."
   [entity      :- ::entity
    test-type   :- ::data-testing.schema/test-type
    subject-eid :- :string
    from        :- [:maybe [:enum :archive :instance]]]
   {:test_type test-type
-   :entity_id (:entity_id entity)
-   :name      (:name entity)
+   :entity_id (str (:entity_id entity))
+   :name      (str (:name entity))
    :file      (::file entity)
    :subject   {:entity_id subject-eid :from from}})
 
@@ -201,17 +203,28 @@
                                                           ::data-testing.errors/unsupported-test-type)
                     :message    (tru "Ad hoc runs do not run {0} tests, only transform tests." (name test-type))})))
 
+(mu/defn- fixture-rows :- ::data-testing.schema/fixture-rows
+  "The columns and rows of the archive fixture `entity`. Throws a read error naming its file when a row does not carry
+  exactly the declared columns, as an import's write refuses it: the fixture's external schema, which [[entities]]
+  checks, does not check that."
+  [{:keys [columns rows] ::keys [file]} :- ::entity]
+  (let [fixture {:columns columns :rows rows}]
+    (if-let [explanation (mr/explain ::data-testing.schema/fixture-rows fixture)]
+      (throw (serialization/read-error (tru "The fixture in {0} does not match its declared columns: {1}"
+                                            file (pr-str (me/humanize explanation)))
+                                       file))
+      fixture)))
+
 (mu/defn- fixtures-by-entity-id :- [:map-of :string :map]
-  "The fixtures that the inputs of `tests` name, by entity id: those in `ingestion`, and the others from this instance."
+  "The fixtures that the inputs of `tests` name, by entity id: those in `ingestion`, each checked by [[fixture-rows]],
+  and the others from this instance."
   [ingestion :- ::ingestion
    tests     :- [:sequential :map]]
   (let [inputs   (mapv :inputs tests)
         named    (into #{} (mapcat data-testing.fixture/fixture-ids) inputs)
         archived (entities ingestion (of-model :model/TestFixture named))]
     (merge (data-testing.fixture/fixtures-by-entity-id inputs)
-           (into {}
-                 (map (fn [{entity-id :entity_id :keys [columns rows]}] [entity-id {:columns columns :rows rows}]))
-                 archived))))
+           (into {} (map (fn [entity] [(:entity_id entity) (fixture-rows entity)])) archived))))
 
 (mu/defn- saved-test-model? :- :boolean
   "Whether `model` is a test model. Every test model derives from `::saved-test`, so a test type added later is refused
