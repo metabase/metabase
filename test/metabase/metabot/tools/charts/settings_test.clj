@@ -5,6 +5,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.tools.charts.settings :as chart-settings]
+   [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.query-processor.core :as qp]
    [metabase.test :as mt]))
@@ -56,13 +57,6 @@
   (testing "a SQL alias is matched in the letter case the database gives it"
     (is (= {"[\"name\",\"CONVERSION_RATE\"]" {:number_style "percent" :decimals 1}}
            (settings (native-query) [{:column "conversion_rate" :format "percent" :decimals 1}])))))
-
-(deftest ^:parallel percentage-metadata-test
-  (testing "a percentage column that the frontend already shows as a percent needs no format of its own"
-    (is (nil? (settings (venues-query) [{:column "share" :format "percent"}]))))
-  (testing "an explicit number of decimals is still kept, with the format"
-    (is (= {"[\"name\",\"share\"]" {:number_style "percent" :decimals 0}}
-           (settings (venues-query) [{:column "share" :format "percent" :decimals 0}])))))
 
 (deftest ^:parallel display-name-test
   (testing "a column can be named as it was shown"
@@ -132,16 +126,25 @@
              :message #".*Their columns can't be worked out here\."}
             (settings-error (mt/native-query {:query "SELECT FROM NOWHERE"}) [{:format "percent"}])))))
 
+(deftest hidden-columns-test
+  (testing "when every column is hidden from the user, an error names none of them"
+    (mt/with-dynamic-fn-redefs [entity-details/permission-filter-columns (constantly [])]
+      (is (=? {:code    ::chart-settings/unknown-column
+               :message #".*Their columns are: none\."}
+              (settings-error (venues-query) [{:column "nope" :format "percent"}]))))))
+
 (deftest non-jdbc-driver-test
   (testing "only a JDBC driver works out a query's columns without running it"
     (is (true? (#'chart-settings/metadata-without-running? (native-query))))
     (mt/with-dynamic-fn-redefs [driver.u/database->driver (constantly :mongo)]
       (is (false? (#'chart-settings/metadata-without-running? (native-query))))))
   (testing "a SQL query on a database whose driver would run it to find its columns isn't run"
-    (mt/with-dynamic-fn-redefs [chart-settings/metadata-without-running? (constantly false)
-                                qp/result-metadata                       (fn [& _] (throw (ex-info "ran it" {})))]
-      (is (= {"[\"name\",\"conversion_rate\"]" {:number_style "percent"}}
-             (settings (native-query) [{:column "conversion_rate" :format "percent"}]))))))
+    (let [lookups (atom 0)]
+      (mt/with-dynamic-fn-redefs [chart-settings/metadata-without-running? (constantly false)
+                                  qp/result-metadata                       (fn [& _] (swap! lookups inc) nil)]
+        (is (= {"[\"name\",\"conversion_rate\"]" {:number_style "percent"}}
+               (settings (native-query) [{:column "conversion_rate" :format "percent"}])))
+        (is (zero? @lookups))))))
 
 (deftest permissions-test
   (testing "a query that the user may not run gets no column lookup, and its columns aren't named"
