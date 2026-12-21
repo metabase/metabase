@@ -21,6 +21,18 @@
   [sql id]
   (some #(when (= id (:id %)) %) (:mutants (sql-parsing/mutants "postgres" sql 100))))
 
+(defn- one-line
+  "`sql` with each run of whitespace as one space."
+  [sql]
+  (str/replace sql #"\s+" " "))
+
+(defn- operator-sqls
+  "The SQL of each mutant of `sql`, in Postgres, that `operator` makes, on one line."
+  [operator sql]
+  (into []
+        (comp (filter #(= operator (:operator %))) (map (comp one-line :sql)))
+        (:mutants (sql-parsing/mutants "postgres" sql 100))))
+
 (deftest ^:parallel operators-test
   (testing "each operator makes its one edit, which the diff shows"
     (are [sql id removed added] (= [removed added] (change (:diff (mutant sql id))))
@@ -45,7 +57,7 @@
       "SELECT DISTINCT a FROM t"              "drop-distinct@0"       ["SELECT DISTINCT"] ["SELECT"]
       "SELECT COUNT(DISTINCT e) FROM t"       "drop-distinct@1"       ["COUNT(DISTINCT e)"] ["COUNT(e)"]
       "SELECT k, j FROM t UNION ALL SELECT 1, 2" "union-flip@0"       ["UNION ALL"] ["UNION"]))
-  (testing "dropping a GROUP BY key reads its column as MIN of itself, so the query stays valid"
+  (testing "dropping a GROUP BY key reads its column as MIN of itself, under its own name"
     (is (= (str "SELECT\n  MIN(k) AS k,\n  j,\n  COUNT(*)\nFROM t\nGROUP BY\n  j")
            (:sql (mutant "SELECT k, j, COUNT(*) FROM t GROUP BY k, j" "drop-group-key@10.0")))))
   (testing "a key read by a select-list item that is neither a column nor aliased is not dropped, since the database
@@ -126,7 +138,15 @@
   (testing "a number that names a select-list position in ORDER BY or GROUP BY is not shifted"
     (are [sql] (not (contains? (operators-of sql) "shift-number"))
       "SELECT a, b FROM t ORDER BY 1"
-      "SELECT a, COUNT(*) AS n FROM t GROUP BY 1")))
+      "SELECT a, COUNT(*) AS n FROM t GROUP BY 1"
+      "SELECT a, b FROM t ORDER BY (1)"
+      "SELECT a, COUNT(*) AS n FROM t GROUP BY (1)"
+      "SELECT a, b, COUNT(*) AS n FROM t GROUP BY ROLLUP (1, 2)"
+      "SELECT a, b, COUNT(*) AS n FROM t GROUP BY CUBE (1, 2)"
+      "SELECT a, b, COUNT(*) AS n FROM t GROUP BY GROUPING SETS ((1), (2))"
+      "SELECT DISTINCT ON (1) a, b FROM t"))
+  (testing "a number in an expression of ORDER BY or GROUP BY is"
+    (is (= ["SELECT a FROM t ORDER BY a + 2"] (operator-sqls "shift-number" "SELECT a FROM t ORDER BY a + 1")))))
 
 (deftest ^:parallel drop-group-key-keeps-quoting-test
   (testing "dropping a GROUP BY key keeps the quoting of the name MIN of it gets"
@@ -142,4 +162,50 @@
       "SELECT a + 1, COUNT(*) FROM t GROUP BY a"
       "SELECT k, k + 1 AS k1, COUNT(*) AS n FROM t GROUP BY k"
       "SELECT a AS grp, COUNT(*) FROM t GROUP BY grp"
-      "SELECT k, COUNT(*) AS n FROM t GROUP BY k HAVING k > 1")))
+      "SELECT k, COUNT(*) AS n FROM t GROUP BY k HAVING k > 1"
+      ;; Other spellings of the same column.
+      "SELECT k, COUNT(*) AS n FROM t GROUP BY k HAVING t.k > 0"
+      "SELECT k, \"k\" + 1 AS k1, COUNT(*) AS n FROM t GROUP BY k"
+      "SELECT k, COUNT(*) AS n FROM t GROUP BY k HAVING K > 0"
+      ;; A window reads the grouped rows, also inside its aggregate.
+      "SELECT k, ROW_NUMBER() OVER (ORDER BY k) AS r FROM t GROUP BY k"
+      "SELECT k, SUM(k) OVER () AS s FROM t GROUP BY k"))
+  (testing "a key also read where its drop keeps the query valid is dropped: in WHERE, a join, a WITH query, a FROM
+            subquery or an aggregate"
+    (are [sql] (contains? (operators-of sql) "drop-group-key")
+      "SELECT k, COUNT(*) AS n FROM t WHERE k > 0 GROUP BY k"
+      "SELECT t.k, COUNT(*) AS n FROM t JOIN u ON t.k = u.k GROUP BY t.k"
+      "WITH c AS (SELECT k, x FROM t) SELECT k, COUNT(*) AS n FROM c GROUP BY k"
+      "SELECT k, COUNT(*) AS n FROM (SELECT k, x FROM t) s GROUP BY k"
+      "SELECT k, SUM(k) AS s FROM t GROUP BY k"
+      "SELECT k, COUNT(*) AS n FROM t GROUP BY k HAVING SUM(k) > 1")))
+
+(deftest ^:parallel no-equivalent-mutants-test
+  (testing "an edit that cannot change the query's rows is not made"
+    (are [operator sql] (= [] (operator-sqls operator sql))
+      "shift-number"  "SELECT k, COUNT(1) AS n FROM t GROUP BY k"
+      "shift-number"  "SELECT a FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.a)"
+      "union-flip"    "SELECT a FROM t WHERE a IN (SELECT b FROM u UNION SELECT c FROM v)"
+      "drop-distinct" "SELECT DISTINCT k, COUNT(*) AS n FROM t GROUP BY k"))
+  (testing "the same operator is still applied where its edit can change the rows"
+    (are [operator sql mutated] (= [mutated] (operator-sqls operator sql))
+      "shift-number"  "SELECT k, SUM(1) AS n FROM t GROUP BY k"
+      "SELECT k, SUM(2) AS n FROM t GROUP BY k"
+      "shift-number"  "SELECT a FROM t WHERE EXISTS (SELECT b FROM u WHERE u.id = t.a AND u.b > 1)"
+      "SELECT a FROM t WHERE EXISTS( SELECT b FROM u WHERE u.id = t.a AND u.b > 2 )"
+      "union-flip"    "SELECT b FROM u UNION SELECT c FROM v"
+      "SELECT b FROM u UNION ALL SELECT c FROM v"
+      "drop-distinct" "SELECT DISTINCT COUNT(*) AS n FROM t GROUP BY k"
+      "SELECT COUNT(*) AS n FROM t GROUP BY k"
+      "drop-distinct" "SELECT DISTINCT ON (k) k, j FROM t GROUP BY k, j"
+      "SELECT k, j FROM t GROUP BY k, j")))
+
+(deftest ^:parallel is-not-null-one-mutant-test
+  (testing "`IS NOT NULL` gets one mutant, `IS NULL`, in every dialect"
+    (doseq [dialect ["postgres" "mysql" "snowflake" "bigquery" "redshift" "tsql" "spark" "presto" "trino" "clickhouse"
+                     "duckdb" "druid" nil]]
+      (testing (pr-str dialect)
+        (is (= ["SELECT a FROM t WHERE x IS NULL"]
+               (into []
+                     (comp (remove #(= "drop-where" (:operator %))) (map (comp one-line :sql)))
+                     (:mutants (sql-parsing/mutants dialect "SELECT a FROM t WHERE x IS NOT NULL" 100)))))))))

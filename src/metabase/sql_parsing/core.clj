@@ -567,9 +567,15 @@
   `NOT`, a conjunct of a `WHERE` or `HAVING` (each conjunct of a chain of `AND`s once), or the whole `WHERE`, flips
   `IS NULL`, drops a `COALESCE`, adds 1 to a number, flips a join between `LEFT` and inner, drops a conjunct of a
   join's `ON`, swaps an aggregate, drops a `DISTINCT`, drops a `GROUP BY` key (its column then reads `MIN` of
-  itself, quoted as before; only when the select reads it only in select-list columns or aliases of itself, so the
-  query stays valid), swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`. A number that names a
-  select-list position in `ORDER BY` or `GROUP BY` is not shifted. Its `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree,
+  itself, quoted as before; not when the select reads the key after grouping other than in select-list columns or
+  aliases of itself), swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`. The database can still
+  reject a dropped key: when it has no `MIN` for the key's type, or when another select-list item depends on the key
+  as a primary key. An edit that cannot change the rows is not made: a number that is a select-list position in
+  `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also inside parentheses, `ROLLUP`, `CUBE` or `GROUPING SETS`), the number
+  of `COUNT(1)` or of an `EXISTS` subquery's select list, a `UNION` under `IN` or `EXISTS`, and the `DISTINCT` of a
+  select that lists every key of its `GROUP BY`. Some mutants still cannot change the rows, and survive any test:
+  `LEFT JOIN` to `JOIN` when `WHERE` rejects the rows with nulls it adds, and a dropped key or `COUNT(DISTINCT ...)`
+  over a primary key. A mutant's `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree,
   with `.<k>` when one operator edits one node in more than one way (a dropped conjunct's `k` is its position), so
   the same SQL gives the same ids in the same order. The mutations are taken round-robin across operators and
   rendered one at a time until `max-mutants` of them render other than `:original`, so the work grows with
