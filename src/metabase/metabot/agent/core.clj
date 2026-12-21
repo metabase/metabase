@@ -457,6 +457,8 @@
       ;; structured-output doesn't know about; a full replace would drop them.
       ;; The query comes from memory when it holds one under that id: queries are stored before charts, so a SQL
       ;; edit later in the same response is already there, and the chart must show the edited query.
+      ;; The column settings were given for the query in the output, so a chart whose query has changed since gets
+      ;; none, as in `memory/set-query`.
       ;; The title and description are kept so that an edit of the chart that gives none keeps them.
       (memory/set-chart mem
                         chart-id
@@ -465,7 +467,9 @@
                                         :query_id query-id
                                         :queries [(get-in mem [:state :queries query-id] query)]
                                         :visualization_settings (cond-> {:chart_type chart-type}
-                                                                  (seq column-settings)
+                                                                  (and (seq column-settings)
+                                                                       (= query (get-in mem [:state :queries query-id]
+                                                                                        query)))
                                                                   (assoc :column_settings column-settings))})
                           title       (assoc :title title)
                           description (assoc :description description)))))
