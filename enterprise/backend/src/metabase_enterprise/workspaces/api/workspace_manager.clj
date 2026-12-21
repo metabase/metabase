@@ -39,7 +39,8 @@
 (def ^:private CreateWorkspaceParams
   [:map {:closed true}
    [:name         WorkspaceName]
-   [:database_ids [:sequential {:min 1} ::lib.schema.id/database]]])
+   [:database_ids [:sequential {:min 1} ::lib.schema.id/database]]
+   [:base_workspace_id {:optional true} [:maybe ms/PositiveInt]]])
 
 (def ^:private UpdateWorkspaceParams
   [:map {:closed true}
@@ -83,6 +84,7 @@
    [:id          ms/PositiveInt]
    [:name        ms/NonBlankString]
    [:creator     [:maybe CreatorResponse]]
+   [:base_workspace_id [:maybe ms/PositiveInt]]
    [:created_at  DateTimeWithTimeZone]
    [:updated_at  DateTimeWithTimeZone]
    ;; Both the list and GET /:id endpoints hydrate `:databases`; it stays
@@ -103,7 +105,7 @@
 
 (defn- present-workspace [workspace]
   (some-> workspace
-          (select-keys [:id :name :creator :created_at :updated_at :databases])
+          (select-keys [:id :name :creator :base_workspace_id :created_at :updated_at :databases])
           (update :creator present-creator)
           (m/update-existing :databases #(mapv present-workspace-database %))))
 
@@ -140,6 +142,12 @@
    never a 200: the database's status code, or 500, with `message` and
    `cleanup_required`, true when the workspace was kept and must be deleted to
    finish the teardown.
+
+   `base_workspace_id` names another workspace of the current user that the new one
+   builds on. It must have every one of the databases and build on no other workspace
+   itself (400 otherwise). The warehouse logins of each of the two can read the output
+   schemas of the other. This includes tables made later. The base cannot be deleted
+   while a workspace builds on it.
 
    Send an `Idempotency-Key` header to make the request safe to retry. The key must be
    1 to 255 characters, not blank, with no leading or trailing whitespace; otherwise
@@ -290,6 +298,10 @@
   teardown, a failed row delete also restores the row's
   previous status, so a `provisioned` row can then name dropped objects until the
   DELETE is retried. 204 on success, no response body.
+
+  409 (error code `workspace_is_base`, with the `workspace_ids`), changing nothing,
+  while other workspaces build on it. Such a workspace counts until its own DELETE
+  has succeeded.
 
   `force=true` deletes `teardown_failed` rows without a warehouse teardown and
   logs at WARN the identifiers of what may remain. It does so after the busy

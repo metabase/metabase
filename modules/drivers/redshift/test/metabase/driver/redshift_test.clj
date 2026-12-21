@@ -1622,6 +1622,45 @@
       (is (= pin (first log)))
       (is (= 2 (count (filter #{pin} log)))))))
 
+(deftest workspace-grant-covers-tables-of-other-creators-test
+  (testing "the grant covers the later tables of this login and of each user that creates tables in the schema"
+    (let [{:keys [log error]} (run-with-fake-jdbc
+                               (answer-with {"has_schema_privilege"     [{:creator "etl"} {:creator "loader"}]
+                                             "privilege_type = 'CREATE' AND identity_type = 'user'"
+                                             [{:creator "loader"} {:creator "mb__isolation_user_2"}]})
+                               #(driver/grant-workspace-read-access! :redshift {:id 1} unit-workspace ["src"]))]
+      (is (nil? error))
+      (is (= ["ALTER DEFAULT PRIVILEGES IN SCHEMA \"src\" GRANT SELECT ON TABLES TO \"mb__isolation_user_1\""
+              "ALTER DEFAULT PRIVILEGES FOR USER \"etl\" IN SCHEMA \"src\" GRANT SELECT ON TABLES TO \"mb__isolation_user_1\""
+              "ALTER DEFAULT PRIVILEGES FOR USER \"loader\" IN SCHEMA \"src\" GRANT SELECT ON TABLES TO \"mb__isolation_user_1\""
+              (str "ALTER DEFAULT PRIVILEGES FOR USER \"mb__isolation_user_2\" IN SCHEMA \"src\" "
+                   "GRANT SELECT ON TABLES TO \"mb__isolation_user_1\"")]
+             (filter #(str/starts-with? % "ALTER DEFAULT") (executed log)))))))
+
+(deftest workspace-destroy-revokes-the-default-privileges-of-the-user-test
+  (testing "destroy revokes what the workspace user's later tables grant to others, before it drops the schema and the user"
+    (let [{:keys [log error]} (run-with-fake-jdbc
+                               (answer-with {"FROM pg_user WHERE"      [{:?column? 1}]
+                                             "FROM pg_namespace WHERE" [{:?column? 1}]
+                                             "AS acl"                  [{:schema "mb__isolation_ws_1"
+                                                                         :acl    (str "mb__isolation_user_1=arwdRxt/mb__isolation_user_1,"
+                                                                                      "mb__isolation_user_2=r/mb__isolation_user_1,"
+                                                                                      "\"odd-name\"=r/mb__isolation_user_1,"
+                                                                                      "group readers=r/mb__isolation_user_1,"
+                                                                                      "=r/mb__isolation_user_1")}]})
+                               #(driver/destroy-workspace-isolation! :redshift {:id 1} unit-workspace))
+          revoke-from         (fn [grantee]
+                                [:execute (str "ALTER DEFAULT PRIVILEGES FOR USER \"mb__isolation_user_1\" IN SCHEMA "
+                                               "\"mb__isolation_ws_1\" REVOKE ALL ON TABLES FROM \"" grantee "\"")])
+          positions           (map #(.indexOf ^java.util.List log %)
+                                   [(revoke-from "mb__isolation_user_2")
+                                    (revoke-from "odd-name")
+                                    [:execute "DROP SCHEMA IF EXISTS \"mb__isolation_ws_1\" CASCADE"]])]
+      (is (nil? error))
+      (is (every? nat-int? positions))
+      (is (apply < positions))
+      (is (= 2 (count (filter (fn [[_ sql]] (str/includes? sql "FOR USER")) log)))))))
+
 (deftest workspace-destroy-ends-sessions-before-drops-test
   (testing "destroy pins search_path, then ends the workspace user's sessions, before any REVOKE or DROP"
     (let [{:keys [log error]} (run-with-fake-jdbc

@@ -208,6 +208,39 @@
                                         "Database has no synced schemas to use as workspace inputs; sync it first")
    :status        :provisioning})
 
+(defn- assert-base-provisioned
+  "Refuse (400) unless the Workspace `base-id` has every Database in `database-ids` `:provisioned`: the grants between
+  the two workspaces name its login and output schema there."
+  [base-id database-ids]
+  (when-let [missing (seq (remove #(ws.db/provisioned-workspace-database base-id %) database-ids))]
+    (throw (ex-info (tru "The workspace that base_workspace_id names is not provisioned for every database of the workspace.")
+                    {:status-code 400, :workspace_id base-id, :database_ids (vec missing)}))))
+
+(defn- assert-base-workspace
+  "Refuse (400) `base-id` as the base of a new workspace of `creator-id` on `database-ids`, unless it is a workspace of
+  the same creator that builds on no other and has each of them, see [[assert-base-provisioned]]."
+  [base-id creator-id database-ids]
+  (let [base (ws.db/workspace base-id)]
+    (when-not (and base (= creator-id (:creator_id base)))
+      (throw (ex-info (tru "base_workspace_id must name a workspace that you created.")
+                      {:status-code 400, :workspace_id base-id})))
+    (when (:base_workspace_id base)
+      (throw (ex-info (tru "The workspace that base_workspace_id names builds on another workspace itself.")
+                      {:status-code 400, :workspace_id base-id}))))
+  (assert-base-provisioned base-id database-ids))
+
+(defn- assert-no-workspace-builds-on
+  "Refuse (409, error code `workspace_is_base`) while a workspace builds on the Workspace `workspace-id`, also one whose
+  own deletion is running or failed."
+  [workspace-id]
+  (when-let [ids (ws.db/ids-of-workspaces-built-on workspace-id)]
+    (throw (ex-info "Other workspaces build on this workspace. Nothing was changed. Delete them first."
+                    {:status-code   409
+                     :error-code    "workspace_is_base"
+                     :workspace_id  workspace-id
+                     :workspace_ids ids
+                     :response/keys #{:workspace_ids}}))))
+
 ;;; ------------------------------------- Manager-side reads --------------------------------------------------
 
 (defn get-workspace
@@ -519,6 +552,13 @@
    Either way the error's `:cleanup_required` says whether the workspace was kept
    and still needs that delete.
 
+   An optional `base_workspace_id` names a workspace of the same creator that the new
+   one builds on. It must have every one of the databases, and build on no other
+   workspace itself (400 otherwise). The logins of each of the two can then read the
+   output schemas of the other. This includes tables made later. The input schemas
+   and the config of the base do not change. A base that loses its login for a database while the
+   create runs fails the create with a 409.
+
    An optional `idempotency_key` makes the create safe to retry. It is stored on the
    Workspace row, unique per creator. When the creator already has a workspace with
    that key, nothing is provisioned: the call returns that workspace, refuses with
@@ -527,14 +567,17 @@
    no databases or one that is not `:provisioned`. The rest of a retry's params
    are not compared with the original's. A failed create whose cleanup deleted its
    workspace frees the key."
-  [{:keys [name creator_id database_ids idempotency_key]}]
+  [{:keys [name creator_id database_ids idempotency_key base_workspace_id]}]
   (let [;; `:provisioning` from the insert, so the busy check refuses a delete before a database's turn comes
         databases (mapv #(new-workspace-database (assert-database-exists %)) database_ids)
+        _         (when base_workspace_id
+                    (assert-base-workspace base_workspace_id creator_id database_ids))
         {ws :created retried-id :retried}
-        (insert-workspace-or-find-retried! {:name            name
-                                            :creator_id      creator_id
-                                            :idempotency_key idempotency_key
-                                            :databases       databases})]
+        (insert-workspace-or-find-retried! {:name              name
+                                            :creator_id        creator_id
+                                            :idempotency_key   idempotency_key
+                                            :base_workspace_id base_workspace_id
+                                            :databases         databases})]
     (if retried-id
       (retried-workspace retried-id)
       (do
@@ -621,6 +664,8 @@
       (assert-attached-database-provisioned attached)
       (do
         (assert-workspace-has-databases workspace-id wsds)
+        (when-let [base-id (:base_workspace_id (ws.db/workspace workspace-id))]
+          (assert-base-provisioned base-id [(:id database)]))
         (workspace/create-workspace-database! workspace-id (new-workspace-database database))
         (attached-workspace-database (ws.db/workspace-databases workspace-id) (:id database))))))
 
@@ -657,8 +702,11 @@
   [[remove-workspace-database!]] it, then add it again.
 
   A database the workspace does not have must be eligible for workspaces and have input schemas (400, see
-  [[new-workspace-database]]), as for [[create-workspace!]]. Refuses with a 409 (`workspace_has_no_databases`) to
-  add to a workspace with no databases, see [[assert-workspace-has-databases]].
+  [[new-workspace-database]]), as for [[create-workspace!]]. When the workspace builds on another, that one must have
+  the database too (400, or 409 when it loses it during the add). The logins of the workspace and of the one it builds
+  on, or of those that build on it, get read access on each other's output schema again.
+  Refuses with a 409 (`workspace_has_no_databases`) to add to a workspace with no databases, see
+  [[assert-workspace-has-databases]].
 
   The row is committed `:provisioning` before the warehouse work starts, for the reasons [[create-workspace!]]
   gives. When the provisioning fails, the new row is torn down and deleted, the workspace is as it was before the
@@ -893,9 +941,11 @@
   warehouse teardown, logging the identifiers of what may remain. Use it when the
   warehouse is gone for good and the teardown can never succeed. Refuses with a
   409 (`workspace_busy`), deleting nothing, while a create or deprovision is
-  running on any of the workspace's databases. Returns nil."
+  running on any of the workspace's databases, and with a 409 (`workspace_is_base`)
+  while another workspace builds on it. Returns nil."
   [id]
   (assert-workspace-exists id)
+  (assert-no-workspace-builds-on id)
   (assert-workspace-not-busy id)
   (run! provisioning/abandon-teardown-failed-workspace-database! (ws.db/workspace-databases id)))
 
@@ -912,9 +962,11 @@
   `:deprovisioning` row left behind by a crashed instance is torn down once
   every row of the workspace is older than [[in-flight-stale-after]]. Before its first warehouse call, the
   delete sets every database `:deprovisioning`, so a second delete gets that 409
-  while this one runs. Returns nil."
+  while this one runs. Refuses with a 409 (`workspace_is_base`), changing nothing,
+  while another workspace builds on this one. Returns nil."
   [id]
   (assert-workspace-exists id)
+  (assert-no-workspace-builds-on id)
   (teardown-workspace-databases! id)
   (workspace/delete-workspace! id)
   nil)

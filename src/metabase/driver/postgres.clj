@@ -1911,9 +1911,11 @@
   "Throws when objects in `schema-name` are owned by roles whose privileges the
    current user does not inherit, since grant's
    `ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA …` for each owner would
-   fail. Default privileges cover only tables their target role creates, so a
-   role that owns no relation in the schema at grant time, or a member of an
-   owner role creating a table as itself, is not covered."
+   fail. Default privileges cover only tables their target role creates. The grant
+   also covers a role that owns no relation in the schema but may create one, when
+   the current user inherits its privileges ([[future-table-owners]]). It does not
+   cover any other such role, or a member of an owner role that creates a table as
+   itself."
   [conn schema-name]
   (when-let [missing (seq (unmemberable-owners-in-schema conn schema-name))]
     (raise-unmemberable-default-priv-owners! (current-login conn) schema-name missing (server-version-num conn))))

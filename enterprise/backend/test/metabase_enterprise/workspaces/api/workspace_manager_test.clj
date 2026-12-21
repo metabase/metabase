@@ -15,6 +15,7 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [metabase.util.yaml :as yaml]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
@@ -468,6 +469,34 @@
           (testing "at least one database is required"
             (mt/user-http-request :crowberto :post 400 "ee/workspace-manager/"
                                   {:name "Nope" :database_ids []})))))))
+
+(deftest create-workspace-with-a-base-test
+  (testing "POST / takes base_workspace_id, the responses show it, and DELETE refuses the base"
+    (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                                :details  {}
+                                                :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db-id :schema "public" :active true}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
+          (let [create! (fn [expected-status params]
+                          (mt/user-http-request :crowberto :post expected-status "ee/workspace-manager/"
+                                                (merge {:name "Base" :database_ids [db-id]} params)))
+                delete! (fn [expected-status id & params]
+                          (apply mt/user-http-request :crowberto :delete expected-status
+                                 (str "ee/workspace-manager/" id) params))
+                base-id (:id (create! 200 {}))
+                ws-id   (:id (create! 200 {:base_workspace_id base-id}))]
+            (is (=? {base-id {:base_workspace_id nil}
+                     ws-id   {:base_workspace_id base-id}}
+                    (u/index-by :id (mt/user-http-request :crowberto :get 200 "ee/workspace-manager/"))))
+            (testing "a workspace that does not exist is a 400"
+              (is (=? #".*must name a workspace that you created.*"
+                      (create! 400 {:base_workspace_id Integer/MAX_VALUE}))))
+            (testing "the base goes after the workspace that builds on it"
+              (is (=? {:error-code "workspace_is_base" :workspace_ids [ws-id]} (delete! 409 base-id)))
+              (is (=? {:error-code "workspace_is_base" :workspace_ids [ws-id]} (delete! 409 base-id :force true)))
+              (delete! 204 ws-id)
+              (delete! 204 base-id))))))))
 
 (deftest create-workspace-over-long-name-returns-400-test
   (testing "POST / with a name longer than 254 characters returns 400"

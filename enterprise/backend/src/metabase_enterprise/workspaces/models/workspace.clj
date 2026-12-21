@@ -88,13 +88,16 @@
 
 (defn create-workspace!
   "Create a Workspace and its nested WorkspaceDatabase rows in a single transaction.
-  The param map must supply `:creator_id`; `:idempotency_key` is optional. Throws a
+  The param map must supply `:creator_id`; `:idempotency_key` and `:base_workspace_id` are optional. Throws a
   duplicate-key error, inserting nothing, when the creator already has a Workspace
   with that `:idempotency_key`. Returns the created Workspace with `:databases` and
   `:creator` hydrated."
-  [{:keys [name creator_id idempotency_key databases]}]
+  [{:keys [name creator_id idempotency_key base_workspace_id databases]}]
   (t2/with-transaction [_conn]
-    (let [workspace-id (ws.db/insert-workspace! name creator_id idempotency_key)]
+    (let [workspace-id (ws.db/insert-workspace! {:name              name
+                                                 :creator_id        creator_id
+                                                 :idempotency_key   idempotency_key
+                                                 :base_workspace_id base_workspace_id})]
       (when (seq databases)
         (workspace-database/create-workspace-databases!
          (mapv #(with-workspace-database-defaults % workspace-id) databases)))
