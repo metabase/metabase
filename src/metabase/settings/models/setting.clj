@@ -1330,8 +1330,11 @@
         (throw (ex-info (tru "Setting {0} uses :enabled-for-db?, but is not limited to only database-local values"
                              setting-name)
                         {:setting setting})))
-      (when-let [deprecated-name (:deprecated-name setting)]
-        (swap! settings-by-deprecated-name assoc (name deprecated-name) setting-name))
+      ;; a redefinition may drop or change its deprecated name, so drop the alias it had before
+      (swap! settings-by-deprecated-name
+             (fn [aliases]
+               (cond-> (m/remove-vals #{setting-name} aliases)
+                 (:deprecated-name setting) (assoc (name (:deprecated-name setting)) setting-name))))
       (swap! registered-settings assoc setting-name <>))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+

@@ -2201,6 +2201,30 @@
       (is (= "via-old-name" (setting/get :old-test-setting-name)))
       (is (not (t2/exists? :model/Setting :key "old-test-setting-name"))))))
 
+(deftest re-registering-drops-the-old-deprecated-name-test
+  (let [setting-name :test-setting-re-registered-deprecated-name
+        register!    #(setting/register-setting! (merge {:name       setting-name
+                                                         :namespace  (ns-name *ns*)
+                                                         :encryption :no
+                                                         :visibility :internal}
+                                                        %))]
+    (try
+      (register! {:deprecated-name :test-setting-first-old-name})
+      (is (setting/registered? :test-setting-first-old-name))
+      (testing "a changed deprecated name replaces the old one"
+        (register! {:deprecated-name :test-setting-second-old-name})
+        (is (setting/registered? :test-setting-second-old-name))
+        (is (not (setting/registered? :test-setting-first-old-name))))
+      (testing "a dropped deprecated name no longer resolves"
+        (register! {})
+        (is (not (setting/registered? :test-setting-second-old-name)))
+        (is (thrown-with-msg? ExceptionInfo #"Unknown setting"
+                              (#'setting/resolve-setting :test-setting-second-old-name))))
+      (finally
+        (swap! setting/registered-settings dissoc setting-name)
+        (swap! @#'setting/settings-by-deprecated-name
+               dissoc "test-setting-first-old-name" "test-setting-second-old-name")))))
+
 (deftest set-many-current-name-wins-over-deprecated-name-test
   (mt/with-temporary-setting-values [test-setting-with-deprecated-name nil]
     (testing "a deprecated name alone sets the setting"
