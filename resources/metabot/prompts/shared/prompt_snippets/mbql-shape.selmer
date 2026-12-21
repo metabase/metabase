@@ -30,6 +30,6 @@ Grouping without sort+limit answers a different question — it returns every en
 
 ## Percentage questions
 
-*"What percentage of X is Y?"* asks for one value: the share of X that is Y, a fraction from 0 to 1, as described under scalar questions above. Use the `share` aggregation when Y is a condition on rows of X; otherwise divide one aggregation by another.
+*"What percentage of X is Y?"* asks for one value: the share of X that is Y, a fraction from 0 to 1, as described under scalar questions above. Use the `share` aggregation when the question counts rows and Y is a condition on them, such as the share of orders under $50. Otherwise divide one aggregation by another: the share of revenue from orders under $50 is a `sum-where` divided by a `sum`, because `share` would count the orders, not weight them by revenue.
 
-*"What is the breakdown of X by Y?"* or *"What share does each Y have?"* asks for every category. Group by the dimension, aggregate the measure (often a count or sum), and let the visualization present the proportions. A pie chart handles this well but isn't mandatory.
+*"What is the breakdown of X by Y?"* or *"What share does each Y have?"* asks for every category. Group by the dimension, aggregate the measure (often a count or sum), and let the visualization present the proportions. A pie chart handles this well but isn't mandatory. Compute each category's percentage as a column only when the user needs the numbers as values.

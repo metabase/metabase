@@ -368,17 +368,24 @@
                               {"create_sql_query" nil})]
           (is (not (str/includes? content "# MBQL shape rules")))
           (is (str/includes? content rule))
-          (is (str/includes? content "cast counts to a decimal type"))))
+          (is (str/includes? content "REAL in SQLite"))))
       (testing "notebook only: the rule without the SQL cast advice"
         (let [content (render {:permission/metabot-sql-generation :no
                                :permission/metabot-nlq            :yes
                                :permission/metabot-other-tools    :yes}
                               {"construct_notebook_query" nil})]
           (is (str/includes? content rule))
-          (is (not (str/includes? content "cast counts to a decimal type")))))
+          (is (not (str/includes? content "REAL in SQLite")))))
       (testing "both: the rule renders once"
         (let [content (render scope/all-yes-permissions {"construct_notebook_query" nil, "create_sql_query" nil})]
-          (is (= 1 (count (re-seq (re-pattern rule) content)))))))))
+          (is (= 1 (count (re-seq (re-pattern rule) content))))))
+      (testing "Slackbot, which builds notebook queries"
+        (let [content (prompts/build-system-message-content {:prompt-template "slackbot.selmer"} {} {} [])]
+          (is (str/includes? content rule))))
+      (testing "document charts, which can be notebook or SQL"
+        (let [content (prompts/build-system-message-content {:prompt-template "document-generate-content.selmer"} {} {} [])]
+          (is (str/includes? content rule))
+          (is (str/includes? content "REAL in SQLite")))))))
 
 (deftest ^:parallel dashboard-write-guidance-follows-the-tool-test
   (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
